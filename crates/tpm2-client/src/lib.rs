@@ -35,11 +35,25 @@
 use core::fmt;
 use protocol::*;
 use sessions::{AuthError, AuthorizationArea};
+use tpm2::crypto::{Crypto, CryptoError, hash};
 use tpm2::errors::{Fmt1, TpmRc, UnmarshalError};
-use tpm2::{Command, Connection, Locality};
+use tpm2::{Command, Connection, Locality, Marshal, NameBuf, TpmsNvPublic, TpmtHaBuf};
 
 pub mod protocol;
 pub mod sessions;
+
+/// The default cryptography backend, used by sessions (and policy digests)
+/// when the backend isn't specified, e.g. [`HmacSession`](sessions::HmacSession).
+///
+/// The `rustcrypto` feature is enabled by default.
+#[cfg(feature = "rustcrypto")]
+pub type CryptoBackend = tpm2_rustcrypto::RustCrypto;
+
+/// This placeholder doesn't implement [`Crypto`], ensuring compilation errors
+/// if all crypto features are disabled (or, callers can specify the backend
+/// (e.g. `HmacSession<MyCrypto>`)).
+#[cfg(not(feature = "rustcrypto"))]
+pub enum CryptoBackend {}
 
 /// Errors that can occur during TPM client operations.
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
@@ -143,6 +157,35 @@ impl<E> PartialEq<AuthError> for ClientError<E> {
     }
 }
 
+/// Computes the Name of an NV index from its public area
+/// (TPM 2.0 Part 1, Section 16):
+///
+/// ```text
+/// Name := nameAlg || H_nameAlg(TPMS_NV_PUBLIC)
+/// ```
+///
+/// Note that the TPM sets [`TpmaNv::WRITTEN`](tpm2::TpmaNv::WRITTEN) on the
+/// first write to an index, and
+/// [`TpmaNv::WRITELOCKED`](tpm2::TpmaNv::WRITELOCKED) or
+/// [`TpmaNv::READLOCKED`](tpm2::TpmaNv::READLOCKED) when it is locked, each
+/// of which changes its Name. Commands after that (e.g. `TPM2_NV_Read`) need
+/// the Name computed with those attributes set.
+///
+/// Use [`NvHandle::from_name`](tpm2::NvHandle::from_name) with
+/// [`NameBuf::as_name`] to pair it with the index's handle for a command.
+pub fn nv_name<C: Crypto>(public: &TpmsNvPublic) -> Result<NameBuf, CryptoError> {
+    let mut public_buf = [0u8; TpmsNvPublic::MAX_SIZE];
+    let public_size = public.marshal(&mut public_buf);
+
+    let mut digest = TpmtHaBuf::zeroed(public.name_alg);
+    hash::<C>(
+        public.name_alg,
+        &[&public_buf[..public_size]],
+        digest.digest_mut(),
+    )?;
+    Ok(NameBuf::Digest(digest))
+}
+
 /// Runs a TPM command without sessions over the given connection.
 ///
 /// # Errors
@@ -156,11 +199,14 @@ pub fn run_command<'a, C: Command<MaxBuffer = [u8; N]>, T: Connection, const N: 
     tpm: &mut T,
     resp_buffer: &'a mut [u8],
 ) -> Result<C::Response<'a>, ClientError<T::Error>> {
-    run_command_with_sessions(cmd, (), tpm, resp_buffer)
+    run_command_with_sessions(cmd, &mut (), tpm, resp_buffer)
 }
 
 /// Runs a TPM command with the provided sessions over the given
 /// connection.
+///
+/// Multiple sessions can be passed as a tuple of `&mut` references,
+/// e.g. `&mut (&mut s1, &mut s2)`.
 ///
 /// # Errors
 /// Returns an error when marshaling, the underlying transaction on the
@@ -175,19 +221,30 @@ pub fn run_command_with_sessions<
     const N: usize,
 >(
     cmd: &C,
-    cmd_sessions: impl AuthorizationArea,
+    cmd_sessions: &mut impl AuthorizationArea,
     tpm: &mut T,
     resp_buffer: &'a mut [u8],
 ) -> Result<C::Response<'a>, ClientError<T::Error>> {
     let mut cmd_buffer = [0u8; CMD_BUFFER_SIZE];
-    let written = marshal_command(cmd, &cmd_sessions, &mut cmd_buffer);
+    let written = marshal_command(cmd, cmd_sessions, &mut cmd_buffer)?;
 
     let resp_buffer = tpm
         .transact(Locality::ZERO, &cmd_buffer[..written], resp_buffer)
         .map_err(ClientError::Connection)?;
 
-    unmarshal_response(&cmd_sessions, resp_buffer)
+    // BUGBUG/FIXME: The TPM computes the response HMAC with the authValue the
+    // authorized entity has *after* the command executes (see
+    // `ComputeResponseHMAC()` in the reference implementation). Sessions
+    // still validate the response with the old authValue, so commands that
+    // change or remove it (e.g. `TPM2_HierarchyChangeAuth`,
+    // `TPM2_NV_ChangeAuth`, or `TPM2_NV_UndefineSpaceSpecial` after
+    // `TPM2_PolicyAuthValue`) fail with `AuthError::InvalidResponse`, even
+    // though the TPM executed them and rolled nonceTPM. Sessions need a way to
+    // take the new authValue for validating the response only.
+    unmarshal_response(C::CMD_CODE, cmd_sessions, resp_buffer)
 }
 
+#[cfg(test)]
+mod test_crypto;
 #[cfg(test)]
 mod tests;
