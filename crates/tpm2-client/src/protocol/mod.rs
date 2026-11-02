@@ -3,11 +3,16 @@ use crate::sessions::AuthorizationArea;
 use tpm2::errors::UnmarshalError;
 use tpm2::*;
 
+//
+// Command parameters and responses can include up to ML-DSA-87 signatures
+// (4627 bytes), round the buffer size to the next power of two.
+//
+
 /// Maximum buffer size for sending TPM commands.
-pub const CMD_BUFFER_SIZE: usize = 4096;
+pub const CMD_BUFFER_SIZE: usize = 8192;
 
 /// Maximum buffer size for receiving TPM responses.
-pub const RESP_BUFFER_SIZE: usize = 4096;
+pub const RESP_BUFFER_SIZE: usize = 8192;
 
 /// Marshals a full command, returning the number of bytes written to `dst`.
 ///
