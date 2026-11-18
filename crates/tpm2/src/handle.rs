@@ -1,0 +1,377 @@
+//! TPM 2.0 handle types for command/response handle areas and `cpHash` calculation.
+use crate::{Marshal, Name, TpmtHa, Unmarshal, errors::UnmarshalError};
+
+/// `TPM_HT` (Handle Types) defined in TPM 2.0 Part 2: Structures, Section 7.2 (Table 13).
+///
+/// Represents the handle type encoded in the most significant byte (bits 31..24) of a 32-bit TPM handle ([`Handle`]).
+/// Used to classify handles (PCRs, NV Indices, HMAC/Policy sessions, Permanent handles, Transient/Persistent objects).
+#[doc(alias = "TPM_HT")]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum TpmHt {
+    PCR = 0x00,
+    NVIndex = 0x01,
+    HMACSession = 0x02,
+    PolicySession = 0x03,
+    ExternalNV = 0x11,
+    PermanentNV = 0x12,
+    Permanent = 0x40,
+    Transient = 0x80,
+    Persistent = 0x81,
+    AC = 0x90,
+}
+
+impl From<TpmHt> for u8 {
+    fn from(val: TpmHt) -> Self {
+        val as u8
+    }
+}
+
+impl Marshal for TpmHt {
+    const MAX_SIZE: usize = u8::MAX_SIZE;
+    type MaxBuffer = [u8; Self::MAX_SIZE];
+
+    fn marshal(&self, dst: &mut Self::MaxBuffer) -> usize {
+        u8::from(*self).marshal(dst)
+    }
+}
+
+impl TryFrom<u8> for TpmHt {
+    type Error = UnmarshalError;
+    fn try_from(val: u8) -> Result<Self, Self::Error> {
+        match val {
+            0x00 => Ok(Self::PCR),
+            0x01 => Ok(Self::NVIndex),
+            0x02 => Ok(Self::HMACSession),
+            0x03 => Ok(Self::PolicySession),
+            0x11 => Ok(Self::ExternalNV),
+            0x12 => Ok(Self::PermanentNV),
+            0x40 => Ok(Self::Permanent),
+            0x80 => Ok(Self::Transient),
+            0x81 => Ok(Self::Persistent),
+            0x90 => Ok(Self::AC),
+            _ => Err(UnmarshalError),
+        }
+    }
+}
+
+impl<'a> Unmarshal<'a> for TpmHt {
+    fn unmarshal(src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+        u8::unmarshal(src)?.try_into()
+    }
+}
+
+/// `TPM_HANDLE`, `TPM_RH`, and `TPM_HC` defined in TPM 2.0 Part 2: Structures, Section 7 (Tables 28–30) and Section 9 (Tables 40–50).
+///
+/// Represents 32-bit numeric handles used to reference TPM resources (transient/persistent objects,
+/// NV indices, PCRs, authorization sessions, and permanent reserved handles such as `RH_OWNER`, `RH_PLATFORM`, `RH_NULL`).
+/// The top 8 bits determine the handle type ([`TpmHt`]).
+#[doc(alias = "TPM_HANDLE")]
+#[doc(alias = "TPM_RH")]
+#[doc(alias = "TPM_HC")]
+#[doc(alias = "TPMI_DH_PERSISTENT")]
+#[doc(alias = "TPMI_DH_PCR")]
+#[doc(alias = "TPMI_SH_AUTH_SESSION")]
+#[doc(alias = "TPMI_DH_CONTEXT")]
+#[doc(alias = "TPMI_RH_HIERARCHY")]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Default)]
+pub struct Handle(pub u32);
+
+impl Handle {
+    /// Returns the [`TpmHt`] encoded in the most significant byte of this handle,
+    /// or `None` if that byte does not match a defined handle type.
+    pub fn handle_type(self) -> Option<TpmHt> {
+        self.0.to_be_bytes()[0].try_into().ok()
+    }
+
+    /// Whether this handle is a value of `TPMI_RH_HIERARCHY+`, defined in TPM 2.0 Part 2:
+    /// Structures (v185), Section 9.13 (Table 59): a hierarchy, a firmware-limited hierarchy
+    /// or an SVN-limited hierarchy, each including its NULL hierarchy.
+    pub(crate) fn is_hierarchy(self) -> bool {
+        matches!(
+            self,
+            Self::RH_OWNER
+                | Self::RH_ENDORSEMENT
+                | Self::RH_PLATFORM
+                | Self::RH_NULL
+                | Self::RH_FW_OWNER
+                | Self::RH_FW_ENDORSEMENT
+                | Self::RH_FW_PLATFORM
+                | Self::RH_FW_NULL
+        ) || (Self::RH_SVN_OWNER_BASE.0..=Self::RH_SVN_NULL_BASE.0 + 0xFFFF).contains(&self.0)
+    }
+
+    pub const NV_INDEX_FIRST: Handle = Handle(0x01000000);
+    pub const NV_INDEX_LAST: Handle = Handle(0x01FFFFFF);
+    pub const RH_OWNER: Handle = Handle(0x40000001);
+    pub const RH_NULL: Handle = Handle(0x40000007);
+    pub const RS_PW: Handle = Handle(0x40000009);
+    pub const RH_LOCKOUT: Handle = Handle(0x4000000A);
+    pub const RH_ENDORSEMENT: Handle = Handle(0x4000000B);
+    pub const RH_PLATFORM: Handle = Handle(0x4000000C);
+    pub const RH_PLATFORM_NV: Handle = Handle(0x4000000D);
+    pub const RH_ACT_0: Handle = Handle(0x40000110);
+    pub const RH_ACT_1: Handle = Handle(0x40000111);
+    pub const RH_ACT_2: Handle = Handle(0x40000112);
+    pub const RH_ACT_3: Handle = Handle(0x40000113);
+    pub const RH_ACT_4: Handle = Handle(0x40000114);
+    pub const RH_ACT_5: Handle = Handle(0x40000115);
+    pub const RH_ACT_6: Handle = Handle(0x40000116);
+    pub const RH_ACT_7: Handle = Handle(0x40000117);
+    pub const RH_ACT_8: Handle = Handle(0x40000118);
+    pub const RH_ACT_9: Handle = Handle(0x40000119);
+    pub const RH_ACT_A: Handle = Handle(0x4000011A);
+    pub const RH_ACT_B: Handle = Handle(0x4000011B);
+    pub const RH_ACT_C: Handle = Handle(0x4000011C);
+    pub const RH_ACT_D: Handle = Handle(0x4000011D);
+    pub const RH_ACT_E: Handle = Handle(0x4000011E);
+    pub const RH_ACT_F: Handle = Handle(0x4000011F);
+    pub const RH_FW_OWNER: Handle = Handle(0x40000140);
+    pub const RH_FW_ENDORSEMENT: Handle = Handle(0x40000141);
+    pub const RH_FW_PLATFORM: Handle = Handle(0x40000142);
+    pub const RH_FW_NULL: Handle = Handle(0x40000143);
+    pub const RH_SVN_OWNER_BASE: Handle = Handle(0x40010000);
+    pub const RH_SVN_ENDORSEMENT_BASE: Handle = Handle(0x40020000);
+    pub const RH_SVN_PLATFORM_BASE: Handle = Handle(0x40030000);
+    pub const RH_SVN_NULL_BASE: Handle = Handle(0x40040000);
+}
+
+impl Marshal for Handle {
+    const MAX_SIZE: usize = u32::MAX_SIZE;
+    type MaxBuffer = [u8; Self::MAX_SIZE];
+
+    fn marshal(&self, dst: &mut Self::MaxBuffer) -> usize {
+        self.0.marshal(dst)
+    }
+}
+
+/// Returns [`UnmarshalError`] unless `h` is [`EntityHandle::Handle`].
+impl TryFrom<EntityHandle<'_>> for Handle {
+    type Error = UnmarshalError;
+    fn try_from(h: EntityHandle<'_>) -> Result<Self, UnmarshalError> {
+        match h {
+            EntityHandle::Handle(h) => Ok(h),
+            _ => Err(UnmarshalError),
+        }
+    }
+}
+
+impl<'a> Unmarshal<'a> for Handle {
+    fn unmarshal(src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+        Unmarshal::unmarshal(src).map(Self)
+    }
+}
+
+/// A sequence object handle (from `TPM2_HashSequenceStart` and similar
+/// commands). Its Name is always [`Name::Empty`].
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct SequenceHandle(pub Handle);
+
+/// Returns [`UnmarshalError`] unless `h` is [`EntityHandle::Empty`].
+impl TryFrom<EntityHandle<'_>> for SequenceHandle {
+    type Error = UnmarshalError;
+    fn try_from(h: EntityHandle<'_>) -> Result<Self, UnmarshalError> {
+        match h {
+            EntityHandle::Empty(h) => Ok(Self(h)),
+            _ => Err(UnmarshalError),
+        }
+    }
+}
+
+/// An NV index handle and its Name.
+///
+/// The Name changes when the index is written or locked, so it may need to be
+/// recomputed or read again with `TPM2_NV_ReadPublic`.
+#[doc(alias = "TPMI_RH_NV_INDEX")]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct NvHandle<'a> {
+    pub handle: Handle,
+    pub digest: TpmtHa<'a>,
+}
+
+impl<'a> NvHandle<'a> {
+    /// Constructs an [`NvHandle`] from `handle` and a digest [`Name`].
+    ///
+    /// Returns `None` if `name` is not [`Name::Digest`].
+    pub const fn from_name(handle: Handle, name: Name<'a>) -> Option<Self> {
+        match name {
+            Name::Digest(digest) => Some(Self { handle, digest }),
+            _ => None,
+        }
+    }
+
+    /// Returns this NV index's [`Name`].
+    pub const fn name(self) -> Name<'a> {
+        Name::Digest(self.digest)
+    }
+}
+
+/// Returns [`UnmarshalError`] unless `h` is [`EntityHandle::Digest`].
+impl<'a> TryFrom<EntityHandle<'a>> for NvHandle<'a> {
+    type Error = UnmarshalError;
+    fn try_from(h: EntityHandle<'a>) -> Result<Self, UnmarshalError> {
+        match h {
+            EntityHandle::Digest(handle, digest) => Ok(Self { handle, digest }),
+            _ => Err(UnmarshalError),
+        }
+    }
+}
+
+/// A transient or persistent object handle and its Name.
+///
+/// `digest` is `None` when the object's Name is empty, as for an object loaded
+/// with `TPM2_LoadExternal` whose `nameAlg` is `TPM_ALG_NULL`.
+///
+/// For `TPMI_DH_OBJECT+` command slots typed as `Option<ObjectHandle>`, use
+/// `None` for `TPM_RH_NULL` rather than `Some(ObjectHandle { handle: Handle::RH_NULL, digest: None })`
+/// (whose Name would be empty rather than [`Name::Handle`]`(`[`Handle::RH_NULL`]`)`).
+#[doc(alias = "TPMI_DH_OBJECT")]
+#[doc(alias = "TPMI_DH_PARENT")]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct ObjectHandle<'a> {
+    pub handle: Handle,
+    pub digest: Option<TpmtHa<'a>>,
+}
+
+impl<'a> ObjectHandle<'a> {
+    /// Constructs an [`ObjectHandle`] from `handle` and an object [`Name`].
+    ///
+    /// Returns `None` if `name` is [`Name::Handle`].
+    pub const fn from_name(handle: Handle, name: Name<'a>) -> Option<Self> {
+        match name {
+            Name::Empty => Some(Self {
+                handle,
+                digest: None,
+            }),
+            Name::Digest(digest) => Some(Self {
+                handle,
+                digest: Some(digest),
+            }),
+            Name::Handle(_) => None,
+        }
+    }
+
+    /// Returns this object's [`Name`].
+    pub const fn name(self) -> Name<'a> {
+        match self.digest {
+            Some(d) => Name::Digest(d),
+            None => Name::Empty,
+        }
+    }
+}
+
+/// Returns [`UnmarshalError`] if `h` is [`EntityHandle::Handle`].
+impl<'a> TryFrom<EntityHandle<'a>> for ObjectHandle<'a> {
+    type Error = UnmarshalError;
+    fn try_from(h: EntityHandle<'a>) -> Result<Self, UnmarshalError> {
+        match h {
+            EntityHandle::Empty(handle) => Ok(Self {
+                handle,
+                digest: None,
+            }),
+            EntityHandle::Digest(handle, d) => Ok(Self {
+                handle,
+                digest: Some(d),
+            }),
+            EntityHandle::Handle(_) => Err(UnmarshalError),
+        }
+    }
+}
+
+/// Maps [`EntityHandle::NULL`] to `Ok(None)`, object handles to `Ok(Some(_))`,
+/// and any other [`EntityHandle::Handle`] to [`UnmarshalError`].
+impl<'a> TryFrom<EntityHandle<'a>> for Option<ObjectHandle<'a>> {
+    type Error = UnmarshalError;
+    fn try_from(h: EntityHandle<'a>) -> Result<Self, UnmarshalError> {
+        match h {
+            EntityHandle::NULL => Ok(None),
+            other => ObjectHandle::try_from(other).map(Some),
+        }
+    }
+}
+
+/// A handle together with the form of its Name.
+///
+/// Used as the uniform element type of [`Command::handles`](crate::Command::handles),
+/// and directly for command handle slots that accept multiple kinds of entity:
+/// - `TPMI_RH_NV_AUTH` (hierarchy or NV index): `NVWrite`, `NVIncrement`, `NVExtend`,
+///   `NVSetBits`, `NVWriteLock`, `NVRead`, `NVReadLock`, `NVCertify`, `PolicyNV`,
+///   and `PolicyAuthorizeNV`.
+/// - `TPMI_DH_ENTITY` (any entity or `TPM_RH_NULL`): `PolicySecret::auth_handle` and
+///   `StartAuthSession::bind`.
+#[doc(alias = "TPMI_DH_ENTITY")]
+#[doc(alias = "TPMI_RH_NV_AUTH")]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum EntityHandle<'a> {
+    /// The Name is [`Name::Empty`].
+    Empty(Handle),
+    /// The Name is [`Name::Handle`].
+    Handle(Handle),
+    /// The Name is [`Name::Digest`].
+    Digest(Handle, TpmtHa<'a>),
+}
+
+impl<'a> EntityHandle<'a> {
+    pub const NULL: Self = Self::Handle(Handle::RH_NULL);
+    pub const OWNER: Self = Self::Handle(Handle::RH_OWNER);
+    pub const LOCKOUT: Self = Self::Handle(Handle::RH_LOCKOUT);
+    pub const ENDORSEMENT: Self = Self::Handle(Handle::RH_ENDORSEMENT);
+    pub const PLATFORM: Self = Self::Handle(Handle::RH_PLATFORM);
+
+    /// Combines `handle` with `name`.
+    ///
+    /// Returns `None` if `name` is [`Name::Handle`] for a different handle.
+    pub const fn from_name(handle: Handle, name: Name<'a>) -> Option<Self> {
+        match name {
+            Name::Empty => Some(Self::Empty(handle)),
+            Name::Handle(h) if h.0 == handle.0 => Some(Self::Handle(handle)),
+            Name::Handle(_) => None,
+            Name::Digest(d) => Some(Self::Digest(handle, d)),
+        }
+    }
+
+    /// Returns the numeric [`Handle`].
+    pub const fn handle(self) -> Handle {
+        match self {
+            Self::Empty(h) | Self::Handle(h) | Self::Digest(h, _) => h,
+        }
+    }
+
+    /// Returns the entity's [`Name`].
+    pub const fn name(self) -> Name<'a> {
+        match self {
+            Self::Empty(_) => Name::Empty,
+            Self::Handle(h) => Name::Handle(h),
+            Self::Digest(_, d) => Name::Digest(d),
+        }
+    }
+}
+
+impl<'a> From<NvHandle<'a>> for EntityHandle<'a> {
+    fn from(h: NvHandle<'a>) -> Self {
+        Self::Digest(h.handle, h.digest)
+    }
+}
+
+impl<'a> From<ObjectHandle<'a>> for EntityHandle<'a> {
+    fn from(h: ObjectHandle<'a>) -> Self {
+        match h.digest {
+            Some(d) => Self::Digest(h.handle, d),
+            None => Self::Empty(h.handle),
+        }
+    }
+}
+
+impl<'a> From<Option<ObjectHandle<'a>>> for EntityHandle<'a> {
+    fn from(h: Option<ObjectHandle<'a>>) -> Self {
+        match h {
+            Some(obj) => obj.into(),
+            None => Self::NULL,
+        }
+    }
+}
+
+impl From<SequenceHandle> for EntityHandle<'_> {
+    fn from(h: SequenceHandle) -> Self {
+        Self::Empty(h.0)
+    }
+}

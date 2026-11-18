@@ -2,7 +2,7 @@
 //!
 //! This module implements the "Session Commands" commands defined in
 //! **Section 11** of the TPM 2.0 Specification.
-use super::{Command, Message, UnmarshalMessage};
+use super::{Command, Response, UnmarshalCommand, UnmarshalResponse};
 use crate::{errors::UnmarshalError, marshal::marshal_helper, *};
 
 /// TPM2_StartAuthSession (Command)
@@ -10,8 +10,8 @@ use crate::{errors::UnmarshalError, marshal::marshal_helper, *};
 #[doc(alias = "StartAuthSession_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct StartAuthSession<'a> {
-    pub tpm_key: Handle,
-    pub bind: Handle,
+    pub tpm_key: Option<ObjectHandle<'a>>,
+    pub bind: EntityHandle<'a>,
     pub nonce_caller: Tpm2bNonce<'a>,
     pub encrypted_salt: Tpm2bEncryptedSecret<'a>,
     pub session_type: TpmSe,
@@ -26,14 +26,12 @@ pub struct StartAuthSessionRsp<'a> {
     pub nonce_tpm: Tpm2bNonce<'a>,
 }
 
-impl Command for StartAuthSession<'_> {
+impl<'a> Command for StartAuthSession<'a> {
     const CMD_CODE: TpmCc = TpmCc::StartAuthSession;
-    type Response<'a> = StartAuthSessionRsp<'a>;
-}
-impl Message for StartAuthSession<'_> {
-    type Handles = [Handle; 2];
+    type Handles = [EntityHandle<'a>; 2];
+    type Response<'r> = StartAuthSessionRsp<'r>;
     fn handles(&self) -> Self::Handles {
-        [self.tpm_key, self.bind]
+        [self.tpm_key.into(), self.bind]
     }
 }
 impl Marshal for StartAuthSession<'_> {
@@ -51,13 +49,16 @@ impl Marshal for StartAuthSession<'_> {
         marshal_helper(&self.auth_hash, dst, count)
     }
 }
-impl<'a> UnmarshalMessage<'a> for StartAuthSession<'a> {
-    fn unmarshal_with_handles(
-        [tpm_key, bind]: Self::Handles,
+impl<'a> UnmarshalCommand<'a> for StartAuthSession<'a> {
+    fn unmarshal_command(
+        handles: &[EntityHandle<'a>],
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
+        let &[tpm_key, bind] = handles else {
+            return Err(UnmarshalError);
+        };
         Ok(Self {
-            tpm_key,
+            tpm_key: tpm_key.try_into()?,
             bind,
             nonce_caller: Unmarshal::unmarshal(src)?,
             encrypted_salt: Unmarshal::unmarshal(src)?,
@@ -68,10 +69,10 @@ impl<'a> UnmarshalMessage<'a> for StartAuthSession<'a> {
     }
 }
 
-impl Message for StartAuthSessionRsp<'_> {
-    type Handles = [Handle; 1];
-    fn handles(&self) -> Self::Handles {
-        [self.session_handle]
+impl Response for StartAuthSessionRsp<'_> {
+    type Handle = Handle;
+    fn handle(&self) -> Handle {
+        self.session_handle
     }
 }
 impl Marshal for StartAuthSessionRsp<'_> {
@@ -81,9 +82,9 @@ impl Marshal for StartAuthSessionRsp<'_> {
         self.nonce_tpm.marshal(dst)
     }
 }
-impl<'a> UnmarshalMessage<'a> for StartAuthSessionRsp<'a> {
-    fn unmarshal_with_handles(
-        [session_handle]: Self::Handles,
+impl<'a> UnmarshalResponse<'a> for StartAuthSessionRsp<'a> {
+    fn unmarshal_response(
+        session_handle: Handle,
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         Ok(Self {
@@ -103,12 +104,10 @@ pub struct PolicyRestart {
 
 impl Command for PolicyRestart {
     const CMD_CODE: TpmCc = TpmCc::PolicyRestart;
+    type Handles = [EntityHandle<'static>; 1];
     type Response<'a> = ();
-}
-impl Message for PolicyRestart {
-    type Handles = [Handle; 1];
     fn handles(&self) -> Self::Handles {
-        [self.session_handle]
+        [EntityHandle::Handle(self.session_handle)]
     }
 }
 impl Marshal for PolicyRestart {
@@ -118,11 +117,16 @@ impl Marshal for PolicyRestart {
         0
     }
 }
-impl<'a> UnmarshalMessage<'a> for PolicyRestart {
-    fn unmarshal_with_handles(
-        [session_handle]: Self::Handles,
+impl<'a> UnmarshalCommand<'a> for PolicyRestart {
+    fn unmarshal_command(
+        handles: &[EntityHandle<'a>],
         _: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
-        Ok(Self { session_handle })
+        let &[session_handle] = handles else {
+            return Err(UnmarshalError);
+        };
+        Ok(Self {
+            session_handle: session_handle.try_into()?,
+        })
     }
 }

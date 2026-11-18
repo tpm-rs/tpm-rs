@@ -20,7 +20,7 @@
 //! - [`tpms`]: Structure types (`TPMS_` prefix). Plain-old-data structs for
 //!   fixed parameter bundles (e.g., [`TpmsClockInfo`], [`TpmsPcrSelection`]).
 //! - [`tpmt`]: Template/Tagged Union types (`TPMT_` prefix). Modeled directly
-//!   as Rust enums carrying data variants (e.g., [`TpmtPublic`], [`TpmtHa`]).
+//!   as Rust enums carrying data variants (e.g., [`TpmtPublic`], [`TpmtSignature`]).
 //! - [`tpmu`]: Union types (`TPMU_` prefix). Unions which need special handling
 //!   not done for [`tpmt`], just [`TpmuAttest`] and [`TpmuSensitiveComposite`].
 //!

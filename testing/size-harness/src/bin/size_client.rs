@@ -13,9 +13,9 @@ use core::panic::PanicInfo;
 
 use tpm2::commands::{CreatePrimary, Encapsulate, GetCapability, GetRandom, SignDigest, Startup};
 use tpm2::{
-    Connection, Handle, PublicParmsAndId, Tpm2b, Tpm2bData, Tpm2bDigest, Tpm2bSensitiveCreate,
-    Tpm2bSignatureCtx, TpmCap, TpmSt, TpmSu, TpmaObject, TpmiAlgHash, TpmlPcrSelection,
-    TpmsSensitiveCreate, TpmtPublic, TpmtTkHashcheck,
+    Connection, Handle, Name, ObjectHandle, PublicParmsAndId, Tpm2b, Tpm2bData, Tpm2bDigest,
+    Tpm2bSensitiveCreate, Tpm2bSignatureCtx, TpmCap, TpmSt, TpmSu, TpmaObject, TpmiAlgHash,
+    TpmlPcrSelection, TpmsSensitiveCreate, TpmtPublic, TpmtTkHashcheck,
 };
 use tpm2_client::protocol::RESP_BUFFER_SIZE;
 use tpm2_client::sessions::PasswordSession;
@@ -83,19 +83,21 @@ fn measure_client() -> usize {
         acc = acc.wrapping_add(usize::from(out.more_data));
     }
 
-    let encap = Encapsulate {
-        key_handle: black_box(Handle::RS_PW),
+    let key_handle = ObjectHandle {
+        handle: black_box(Handle(0x8000_0000)),
+        digest: None,
     };
+    let encap = Encapsulate { key_handle };
     if let Ok(out) = run_command(&encap, &mut conn, &mut resp) {
         acc = acc.wrapping_add(out.ciphertext.as_slice().len());
     }
 
     if let Some(pw) = PasswordSession::new(black_box(b"auth")) {
         let sign = SignDigest {
-            key_handle: black_box(Handle::RS_PW),
+            key_handle,
             context: Tpm2bSignatureCtx::default(),
             digest: Tpm2bDigest::default(),
-            validation: TpmtTkHashcheck::Hashcheck(Handle::RS_PW, Tpm2bDigest::default()),
+            validation: TpmtTkHashcheck::Hashcheck(Handle::RH_NULL, Tpm2bDigest::default()),
         };
         if let Ok(out) = run_command_with_sessions(&sign, pw, &mut conn, &mut resp) {
             let _ = black_box(out);
@@ -103,7 +105,7 @@ fn measure_client() -> usize {
         }
 
         let create_primary = CreatePrimary {
-            primary_handle: black_box(Handle::RS_PW),
+            primary_handle: black_box(Handle::RH_OWNER),
             in_sensitive: Tpm2b(TpmsSensitiveCreate::default()),
             in_public: Tpm2b(TpmtPublic {
                 name_alg: Some(TpmiAlgHash::Sha256),
@@ -116,7 +118,8 @@ fn measure_client() -> usize {
         };
         if let Ok(out) = run_command_with_sessions(&create_primary, (pw, pw), &mut conn, &mut resp)
         {
-            acc = acc.wrapping_add(out.name.as_slice().len());
+            let mut name_buf = [0u8; Name::MAX_BYTES];
+            acc = acc.wrapping_add(out.name.to_bytes(&mut name_buf).len());
         }
     }
 

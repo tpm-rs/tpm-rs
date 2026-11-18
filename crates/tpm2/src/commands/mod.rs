@@ -1,7 +1,7 @@
 //! TPM 2.0 Commands and Request/Response Protocol Layout
 //!
 //! This module defines the request and response structures, handle lists,
-//! and [`Command`] / [`Message`] trait implementations for TPM 2.0 commands.
+//! and [`Command`] / [`Response`] trait implementations for TPM 2.0 commands.
 //!
 //! ## Differences from the TPM 2.0 Specification
 //!
@@ -11,11 +11,36 @@
 //!
 //! ### [`Handle`] types
 //!
-//! Currently, we do not use different types for any of the handles, so types
-//! like `TPMI_DH_OBJECT`, `TPMI_DH_PCR`, or `TPMI_RH_NV_INDEX` are all just
-//! represented by a [`Handle`]. In the future, when more fine-grained handle
-//! types are added, [`UnmarshalMessage::unmarshal_with_handles`] will perform
-//! additional validation to ensure handles are in the correct range.
+//! Command handles carry their [`Name`](crate::Name), as sessions hash it into
+//! `cpHash`. Each handle-area slot uses the type matching the Names it can
+//! have:
+//! - [`ObjectHandle`](crate::ObjectHandle) for objects (and
+//!   `Option<ObjectHandle>` for `TPMI_DH_OBJECT+` slots where `None` encodes
+//!   `TPM_RH_NULL`).
+//! - [`NvHandle`](crate::NvHandle) for NV indices.
+//! - [`SequenceHandle`](crate::SequenceHandle) for sequence objects.
+//! - [`EntityHandle`] for slots accepting several kinds of entity
+//!   (`TPMI_RH_NV_AUTH` and `TPMI_DH_ENTITY`).
+//! - [`Handle`] for PCRs, sessions, permanent handles, and `ContextSave`.
+//!
+//! Response handles and handles in the parameter area do not have their Names
+//! hashed (parameter-area handles are hashed directly as 4-byte values), so
+//! they are plain [`Handle`]s (or [`SequenceHandle`](crate::SequenceHandle)s).
+//!
+//! We do not yet validate handle numeric ranges per spec interface type
+//! (`TPMI_DH_OBJECT`, `TPMI_DH_PCR`, `TPMI_RH_NV_INDEX`, etc.). In the future,
+//! [`UnmarshalCommand::unmarshal_command`] and
+//! [`UnmarshalResponse::unmarshal_response`] will check that handles are in
+//! the correct range.
+//!
+//! ### `TPM2B_NAME` ([`Name`](crate::Name))
+//!
+//! The TPM 2.0 specification treats `TPM2B_NAME` as a size-prefixed byte
+//! buffer (checking only length during unmarshaling). [`Name::unmarshal`](crate::Name)
+//! parses the inner `TPMT_HA` strictly against compiled-in hash algorithms.
+//! Commands carrying Names from another TPM that uses a disabled hash
+//! algorithm (such as [`MakeCredential`], [`PolicyDuplicationSelect`], and
+//! [`PolicyTransportSPDM`]) will therefore fail to unmarshal.
 //!
 //! ### Intentionally omitted commands
 //!
@@ -62,7 +87,7 @@
 //! [`Option<TpmiAlgHash>`](crate::TpmiAlgHash) (`TPMI_ALG_HASH+`) rather than
 //! the `MAC` command using `TPMI_ALG_MAC_SCHEME+`.
 //!
-//! ## [`Message`] / [`UnmarshalMessage`] implementations
+//! ## [`Command`] / [`Response`] implementations
 //!
 //! Currently, these traits are implemented manually (and repetitively) for all
 //! the commands and responses. However these implementations are very simple
@@ -72,44 +97,101 @@
 //! - [`PolicyOR::p_hash_list`] is checked to ensure it has at least 2 digests.
 //!
 #![allow(deprecated)] // So we can define now-deprecated Commands / impls.
-use crate::{Handle, Marshal, TpmCc, errors::UnmarshalError};
+use crate::{EntityHandle, Handle, Marshal, TpmCc, Unmarshal, errors::UnmarshalError};
 
-/// Common trait for a TPM 2.0 command [`Message`].
-pub trait Command: Message {
-    /// The [command code](TpmCc) for this command.
-    const CMD_CODE: TpmCc;
-    /// The corresponding response [`Message`] for this command.
-    type Response<'a>: UnmarshalMessage<'a>;
+mod private {
+    pub trait Sealed {}
 }
 
-/// Trait implemented for every [`Command`] and [`Command::Response`].
+/// Sealed trait for fixed-length [`Command`] handle arrays (`[EntityHandle; 0..=3]`).
+pub trait CommandHandles: Copy + private::Sealed {
+    /// Number of handles in the command's handle area.
+    const NUM_HANDLES: usize;
+    /// Returns the handles as a slice.
+    fn as_slice(&self) -> &[EntityHandle<'_>];
+}
+
+macro_rules! impl_command_handles {
+    ($($n:literal),+) => {$(
+        impl private::Sealed for [EntityHandle<'_>; $n] {}
+        impl CommandHandles for [EntityHandle<'_>; $n] {
+            const NUM_HANDLES: usize = $n;
+            fn as_slice(&self) -> &[EntityHandle<'_>] {
+                self
+            }
+        }
+    )+};
+}
+impl_command_handles!(0, 1, 2, 3);
+
+/// Sealed trait for [`Response`] handle areas (`()` for 0 handles, [`Handle`] for 1).
 ///
-/// Note that the [`Marshal`] supertrait marshals only the parameter area of the
-/// message; the handle area is accessed via [`Message::handles`].
-pub trait Message: Marshal {
-    /// Fixed-size array of [`Handle`]s in this message's handle area (`[Handle; N]`).
-    type Handles: AsRef<[Handle]> + AsMut<[Handle]> + Default + Copy;
-    /// Returns the handles in this message's handle area.
+/// The [`Default`] supertrait allows generic callers (such as `tpm2-size-harness`)
+/// to construct a placeholder handle when calling [`UnmarshalResponse::unmarshal_response`].
+pub trait ResponseHandle:
+    Copy + Default + Marshal + for<'a> Unmarshal<'a> + private::Sealed
+{
+}
+
+impl private::Sealed for () {}
+impl ResponseHandle for () {}
+
+impl private::Sealed for Handle {}
+impl ResponseHandle for Handle {}
+
+/// A TPM 2.0 command.
+///
+/// The [`Marshal`] supertrait marshals only the parameter area; the handle
+/// area is accessed via [`Command::handles`].
+pub trait Command: Marshal {
+    /// The [command code](TpmCc) for this command.
+    const CMD_CODE: TpmCc;
+    /// The handles in the handle area, with their Names (`[EntityHandle; N]`).
+    type Handles: CommandHandles;
+    /// The corresponding [`Response`] for this command.
+    type Response<'a>: UnmarshalResponse<'a>;
+    /// Returns the handles in the handle area.
     fn handles(&self) -> Self::Handles;
 }
 
-/// Trait for unmarshaling a [`Message`] from its handle area and parameter bytes.
-pub trait UnmarshalMessage<'a>: Message {
-    /// Unmarshals the message's parameters from `src` and combines them with `handles`.
-    fn unmarshal_with_handles(
-        handles: Self::Handles,
+/// Trait for unmarshaling a [`Command`] from its handles and parameter bytes.
+pub trait UnmarshalCommand<'a>: Command + 'a {
+    /// Unmarshals the parameters from `src` and combines them with `handles`.
+    ///
+    /// Returns [`UnmarshalError`] if `handles.len() != Self::Handles::NUM_HANDLES`
+    /// or if any handle's Name form does not match the command's slot type
+    /// (except [`ContextSave`], which forbids sessions and discards the Name).
+    fn unmarshal_command(
+        handles: &[EntityHandle<'a>],
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError>;
 }
 
-impl Message for () {
-    type Handles = [Handle; 0];
-    fn handles(&self) -> Self::Handles {
-        []
-    }
+/// The response to a [`Command`].
+///
+/// The [`Marshal`] supertrait marshals only the parameter area; the handle
+/// area is accessed via [`Response::handle`]. Response handles never have their
+/// Names hashed, so they are either `()` or a plain [`Handle`].
+pub trait Response: Marshal {
+    /// The handle in the handle area (`()` or [`Handle`]).
+    type Handle: ResponseHandle;
+    /// Returns the handle in the handle area.
+    fn handle(&self) -> Self::Handle;
 }
-impl UnmarshalMessage<'_> for () {
-    fn unmarshal_with_handles([]: Self::Handles, _: &mut &'_ [u8]) -> Result<Self, UnmarshalError> {
+
+/// Trait for unmarshaling a [`Response`] from its handle and parameter bytes.
+pub trait UnmarshalResponse<'a>: Response + 'a {
+    /// Unmarshals the parameters from `src` and combines them with `handle`.
+    fn unmarshal_response(handle: Self::Handle, src: &mut &'a [u8])
+    -> Result<Self, UnmarshalError>;
+}
+
+impl Response for () {
+    type Handle = ();
+    fn handle(&self) {}
+}
+impl UnmarshalResponse<'_> for () {
+    fn unmarshal_response((): (), _: &mut &[u8]) -> Result<Self, UnmarshalError> {
         Ok(())
     }
 }
@@ -191,7 +273,7 @@ pub use {
     testing::{GetTestResult, IncrementalSelfTest, SelfTest},
 };
 
-/// Response [`Message`] types corresponding to commands in [`crate::commands`].
+/// [`Response`] types corresponding to commands in [`crate::commands`].
 pub mod responses {
     pub use super::asymmetric::DecapsulateRsp as Decapsulate;
     pub use super::asymmetric::ECCDecryptRsp as ECCDecrypt;

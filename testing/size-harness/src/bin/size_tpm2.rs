@@ -28,9 +28,10 @@ use tpm2::crypto::{
     SymmetricContext, SymmetricKey,
 };
 use tpm2::{
-    AlgSym, Marshal, Tpm2bDigest, Tpm2bEccParameter, Tpm2bPrivateKeyRsa, Tpm2bPublicKeyRsa,
-    TpmEccCurve, TpmiAlgCipherMode, TpmiAlgHash, TpmiRsaKeyBits, TpmsEccPoint, TpmtEccScheme,
-    TpmtPublic, TpmtSensitive, TpmtSigScheme, TpmtSignature, Unmarshal, UnmarshalMessage,
+    AlgSym, EntityHandle, Handle, Marshal, Tpm2bDigest, Tpm2bEccParameter, Tpm2bPrivateKeyRsa,
+    Tpm2bPublicKeyRsa, TpmEccCurve, TpmiAlgCipherMode, TpmiAlgHash, TpmiRsaKeyBits, TpmsEccPoint,
+    TpmtEccScheme, TpmtPublic, TpmtSensitive, TpmtSigScheme, TpmtSignature, Unmarshal,
+    UnmarshalCommand, UnmarshalResponse,
 };
 
 #[cfg(feature = "v185")]
@@ -77,18 +78,38 @@ where
 }
 
 #[inline(never)]
-fn roundtrip_msg<'a, M>(raw: &'a [u8], dst: &mut M::MaxBuffer) -> usize
+fn roundtrip_cmd<'a, C>(
+    handles: &[EntityHandle<'a>],
+    raw: &'a [u8],
+    dst: &mut C::MaxBuffer,
+) -> usize
 where
-    M: UnmarshalMessage<'a>,
-    M::MaxBuffer: AsRef<[u8]>,
+    C: UnmarshalCommand<'a>,
+    C::MaxBuffer: AsRef<[u8]>,
 {
     let mut src = black_box(raw);
-    let handles = black_box(M::Handles::default());
-    let Ok(msg) = M::unmarshal_with_handles(handles, &mut src) else {
+    let handles = black_box(handles);
+    let Ok(cmd) = C::unmarshal_command(handles, &mut src) else {
         return 0;
     };
-    let _ = black_box(msg.handles());
-    let written = msg.marshal(dst);
+    let _ = black_box(cmd.handles());
+    let written = cmd.marshal(dst);
+    black_box(&dst.as_ref()[..written]).len()
+}
+
+#[inline(never)]
+fn roundtrip_rsp<'a, R>(raw: &'a [u8], dst: &mut R::MaxBuffer) -> usize
+where
+    R: UnmarshalResponse<'a>,
+    R::MaxBuffer: AsRef<[u8]>,
+{
+    let mut src = black_box(raw);
+    let handle = black_box(R::Handle::default());
+    let Ok(rsp) = R::unmarshal_response(handle, &mut src) else {
+        return 0;
+    };
+    let _ = black_box(rsp.handle());
+    let written = rsp.marshal(dst);
     black_box(&dst.as_ref()[..written]).len()
 }
 
@@ -99,36 +120,48 @@ macro_rules! measure_type {
     }};
 }
 
-macro_rules! measure_msg {
+macro_rules! measure_cmd {
+    ($ty:ty, $handles:expr, $raw:expr) => {{
+        let mut dst = [0u8; <$ty as Marshal>::MAX_SIZE];
+        roundtrip_cmd::<$ty>(&$handles, $raw, &mut dst)
+    }};
+}
+
+macro_rules! measure_rsp {
     ($ty:ty, $raw:expr) => {{
         let mut dst = [0u8; <$ty as Marshal>::MAX_SIZE];
-        roundtrip_msg::<$ty>($raw, &mut dst)
+        roundtrip_rsp::<$ty>($raw, &mut dst)
     }};
 }
 
 #[inline(never)]
 fn measure_marshaling(raw: &[u8]) -> usize {
+    let obj = EntityHandle::Empty(Handle(0x8000_0000));
     let mut acc = 0usize;
     acc = acc.wrapping_add(measure_type!(TpmtPublic<'_>, raw));
     acc = acc.wrapping_add(measure_type!(TpmtSensitive<'_>, raw));
     acc = acc.wrapping_add(measure_type!(TpmtSignature<'_>, raw));
-    acc = acc.wrapping_add(measure_msg!(Startup, raw));
-    acc = acc.wrapping_add(measure_msg!(GetRandom, raw));
-    acc = acc.wrapping_add(measure_msg!(responses::GetRandom<'_>, raw));
-    acc = acc.wrapping_add(measure_msg!(GetCapability, raw));
-    acc = acc.wrapping_add(measure_msg!(responses::GetCapability<'_>, raw));
-    acc = acc.wrapping_add(measure_msg!(StartAuthSession<'_>, raw));
-    acc = acc.wrapping_add(measure_msg!(responses::StartAuthSession<'_>, raw));
-    acc = acc.wrapping_add(measure_msg!(CreatePrimary<'_>, raw));
-    acc = acc.wrapping_add(measure_msg!(responses::CreatePrimary<'_>, raw));
-    acc = acc.wrapping_add(measure_msg!(SignDigest<'_>, raw));
-    acc = acc.wrapping_add(measure_msg!(responses::SignDigest<'_>, raw));
-    acc = acc.wrapping_add(measure_msg!(VerifyDigestSignature<'_>, raw));
-    acc = acc.wrapping_add(measure_msg!(responses::VerifyDigestSignature<'_>, raw));
-    acc = acc.wrapping_add(measure_msg!(Encapsulate, raw));
-    acc = acc.wrapping_add(measure_msg!(responses::Encapsulate<'_>, raw));
-    acc = acc.wrapping_add(measure_msg!(Decapsulate<'_>, raw));
-    acc = acc.wrapping_add(measure_msg!(responses::Decapsulate<'_>, raw));
+    acc = acc.wrapping_add(measure_cmd!(Startup, [], raw));
+    acc = acc.wrapping_add(measure_cmd!(GetRandom, [], raw));
+    acc = acc.wrapping_add(measure_rsp!(responses::GetRandom<'_>, raw));
+    acc = acc.wrapping_add(measure_cmd!(GetCapability, [], raw));
+    acc = acc.wrapping_add(measure_rsp!(responses::GetCapability<'_>, raw));
+    acc = acc.wrapping_add(measure_cmd!(
+        StartAuthSession<'_>,
+        [EntityHandle::NULL, EntityHandle::NULL],
+        raw
+    ));
+    acc = acc.wrapping_add(measure_rsp!(responses::StartAuthSession<'_>, raw));
+    acc = acc.wrapping_add(measure_cmd!(CreatePrimary<'_>, [EntityHandle::OWNER], raw));
+    acc = acc.wrapping_add(measure_rsp!(responses::CreatePrimary<'_>, raw));
+    acc = acc.wrapping_add(measure_cmd!(SignDigest<'_>, [obj], raw));
+    acc = acc.wrapping_add(measure_rsp!(responses::SignDigest<'_>, raw));
+    acc = acc.wrapping_add(measure_cmd!(VerifyDigestSignature<'_>, [obj], raw));
+    acc = acc.wrapping_add(measure_rsp!(responses::VerifyDigestSignature<'_>, raw));
+    acc = acc.wrapping_add(measure_cmd!(Encapsulate<'_>, [obj], raw));
+    acc = acc.wrapping_add(measure_rsp!(responses::Encapsulate<'_>, raw));
+    acc = acc.wrapping_add(measure_cmd!(Decapsulate<'_>, [obj], raw));
+    acc = acc.wrapping_add(measure_rsp!(responses::Decapsulate<'_>, raw));
     acc
 }
 
