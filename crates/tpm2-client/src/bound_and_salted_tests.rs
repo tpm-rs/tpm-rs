@@ -26,8 +26,8 @@ fn start_bound_hmac_session(simulator: &mut TcpSimulator, bind: Handle, bind_aut
     let resp_buffer: &mut [u8; RESP_BUFFER_SIZE] = &mut [0u8; RESP_BUFFER_SIZE];
 
     let start_auth_session = StartAuthSession {
-        tpm_key: Handle::RH_NULL,
-        bind,
+        tpm_key: None,
+        bind: EntityHandle::Handle(bind),
         nonce_caller: Tpm2bNonce::new(&[42u8; DIGEST_SIZE]).unwrap(),
         encrypted_salt: Tpm2bEncryptedSecret::default(),
         session_type: TpmSe::HMAC,
@@ -87,15 +87,15 @@ fn bound_entity_collision(names_collide: bool) {
         Tpm2bDigest::default(), // session auth only
     );
     // The Names are zero-padded to the size of boundEntity.
-    let mut name_buf_a = [0u8; Tpm2bName::CAP];
-    nv_name::<CryptoBackend>(&nv_public_a, &mut name_buf_a).unwrap();
+    let mut name_buf_a = [0u8; Name::MAX_BYTES];
+    nv_name::<CryptoBackend>(&nv_public_a).unwrap().as_name().to_bytes(&mut name_buf_a);
 
     // Find an index B whose Name matches A's where authValues can't reach.
     let mut nv_public_b = nv_public_a;
-    let mut name_buf_b = [0u8; Tpm2bName::CAP];
+    let mut name_buf_b = [0u8; Name::MAX_BYTES];
     loop {
         nv_public_b.nv_index.0 += 1;
-        nv_name::<CryptoBackend>(&nv_public_b, &mut name_buf_b).unwrap();
+        nv_name::<CryptoBackend>(&nv_public_b).unwrap().as_name().to_bytes(&mut name_buf_b);
         if name_buf_a[..UNCOVERED] == name_buf_b[..UNCOVERED] {
             break;
         }

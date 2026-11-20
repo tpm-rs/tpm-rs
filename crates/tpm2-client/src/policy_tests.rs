@@ -49,8 +49,8 @@ fn try_start_policy_session(simulator: &mut TcpSimulator, alg: TpmiAlgHash) -> R
     let resp_buffer: &mut [u8; RESP_BUFFER_SIZE] = &mut [0u8; RESP_BUFFER_SIZE];
 
     let start_auth_session = StartAuthSession {
-        tpm_key: Handle::RH_NULL,
-        bind: Handle::RH_NULL,
+        tpm_key: None,
+        bind: EntityHandle::NULL,
         nonce_caller: Tpm2bNonce::new(&[42u8; TpmiAlgHash::MAX_DIGEST_BYTES][..alg.digest_size()]).unwrap(),
         encrypted_salt: Tpm2bEncryptedSecret::default(),
         session_type: TpmSe::Policy,
@@ -100,7 +100,7 @@ fn run_policy_command<C: Command<MaxBuffer = [u8; N]>, const N: usize>(
 ) -> Result<(), TpmRc> {
     let resp_buffer: &mut [u8; RESP_BUFFER_SIZE] = &mut [0u8; RESP_BUFFER_SIZE];
 
-    let rsp = tpm_result(run_command_with_sessions(cmd, &[], cmd_sessions, &mut simulator.connection, resp_buffer));
+    let rsp = tpm_result(run_command_with_sessions(cmd, cmd_sessions, &mut simulator.connection, resp_buffer));
     if rsp.is_ok() {
         update(session);
     }
@@ -117,18 +117,20 @@ fn define_and_write_nv_index(simulator: &mut TcpSimulator, nv_public: &mut TpmsN
     let mut owner = PasswordSession::default();
 
     // To make this test idempotent, undefine the space, but ignore the return value.
+    // Password authorization doesn't need the index's Name.
+    let name = nv_name::<CryptoBackend>(nv_public).unwrap();
     let nv_undefine_space = NVUndefineSpace {
         auth_handle: Handle::RH_OWNER,
-        nv_index: nv_public.nv_index,
+        nv_index: NvHandle::from_name(nv_public.nv_index, name.as_name()).unwrap(),
     };
-    let _ = run_command_with_sessions(&nv_undefine_space, &[], &mut owner, &mut simulator.connection, resp_buffer);
+    let _ = run_command_with_sessions(&nv_undefine_space, &mut owner, &mut simulator.connection, resp_buffer);
 
     let nv_define_space = NVDefineSpace {
         auth_handle: Handle::RH_OWNER,
         auth: Tpm2bAuth::default(),
         public_info: Tpm2b(*nv_public),
     };
-    assert!(run_command_with_sessions(&nv_define_space, &[], &mut owner, &mut simulator.connection, resp_buffer).is_ok());
+    assert!(run_command_with_sessions(&nv_define_space, &mut owner, &mut simulator.connection, resp_buffer).is_ok());
 
     assert!(write_nv_index(simulator, nv_public, Handle::RH_OWNER, &mut owner).is_ok());
 }
@@ -173,7 +175,7 @@ fn policy_secret(simulator: &mut TcpSimulator, session: &mut PolicySession, expi
     nonce_tpm.copy_from_slice(session.nonce_tpm().as_slice());
 
     let policy_secret = PolicySecret {
-        auth_handle: Handle::RH_OWNER,
+        auth_handle: EntityHandle::OWNER,
         policy_session: session.handle(),
         nonce_tpm: Tpm2bNonce::new(&nonce_tpm).unwrap(),
         cp_hash_a: Tpm2bDigest::default(),
@@ -182,9 +184,8 @@ fn policy_secret(simulator: &mut TcpSimulator, session: &mut PolicySession, expi
     };
     run_policy_command(simulator, &policy_secret, &mut PasswordSession::default(), session, |s| {
         // The owner's Name is its handle.
-        let owner_name = Handle::RH_OWNER.0.to_be_bytes();
         s.policy_mut()
-            .policy_secret(Tpm2bName::new(&owner_name).unwrap(), Tpm2bNonce::default())
+            .policy_secret(Name::Handle(Handle::RH_OWNER), Tpm2bNonce::default())
             .unwrap();
     })
 }
@@ -193,10 +194,9 @@ fn policy_secret(simulator: &mut TcpSimulator, session: &mut PolicySession, expi
 /// `TPM2_PolicySecret` assertions with the owner as `authHandle`.
 fn owner_policy_secret_digest(assertions: usize) -> PolicyDigest {
     let mut policy = PolicyDigest::new(ALG);
-    let owner_name = Handle::RH_OWNER.0.to_be_bytes();
     for _ in 0..assertions {
         policy
-            .policy_secret(Tpm2bName::new(&owner_name).unwrap(), Tpm2bNonce::default())
+            .policy_secret(Name::Handle(Handle::RH_OWNER), Tpm2bNonce::default())
             .unwrap();
     }
     policy
@@ -238,7 +238,7 @@ fn extend_pcr(simulator: &mut TcpSimulator, pcr: Handle, session: &mut impl Auth
         pcr_handle: pcr,
         digests: TpmlDigestValues::new(&[TpmtHa::Sha256(&[42u8; DIGEST_SIZE])]).unwrap(),
     };
-    tpm_result(run_command_with_sessions(&pcr_extend, &[], session, &mut simulator.connection, resp_buffer))
+    tpm_result(run_command_with_sessions(&pcr_extend, session, &mut simulator.connection, resp_buffer))
 }
 
 /// Like `read_nv_index()` (on the index itself), but retries once on
@@ -256,14 +256,13 @@ fn read_nv_index_retrying(simulator: &mut TcpSimulator, nv_public: &TpmsNvPublic
 /// its ADMIN role with `session`.
 fn change_nv_auth(simulator: &mut TcpSimulator, nv_public: &TpmsNvPublic, session: &mut impl AuthorizationArea) -> Result<(), TpmRc> {
     let resp_buffer: &mut [u8; RESP_BUFFER_SIZE] = &mut [0u8; RESP_BUFFER_SIZE];
-    let mut name_buf = [0u8; Tpm2bName::CAP];
-    let name = nv_name::<CryptoBackend>(nv_public, &mut name_buf).unwrap();
+    let name = nv_name::<CryptoBackend>(nv_public).unwrap();
 
     let nv_change_auth = NVChangeAuth {
-        nv_index: nv_public.nv_index,
+        nv_index: NvHandle::from_name(nv_public.nv_index, name.as_name()).unwrap(),
         new_auth: Tpm2bAuth::new(&[42u8; DIGEST_SIZE]).unwrap(),
     };
-    tpm_result(run_command_with_sessions(&nv_change_auth, &[Some(name)], session, &mut simulator.connection, resp_buffer))
+    tpm_result(run_command_with_sessions(&nv_change_auth, session, &mut simulator.connection, resp_buffer))
 }
 
 //
@@ -378,18 +377,18 @@ fn failed_use_keeps_policy() {
     assert!(policy_auth_value(&mut simulator, &mut session).is_ok());
 
     // Authorization succeeds, but the read is out of range.
-    let mut name_buf = [0u8; Tpm2bName::CAP];
-    let name = nv_name::<CryptoBackend>(&nv_public, &mut name_buf).unwrap();
+    let name = nv_name::<CryptoBackend>(&nv_public).unwrap();
+    let nv_index = NvHandle::from_name(NV_INDEX, name.as_name()).unwrap();
     let nv_read = NVRead {
-        auth_handle: NV_INDEX,
-        nv_index: NV_INDEX,
+        auth_handle: nv_index.into(),
+        nv_index,
         size: NV_DATA_SIZE,
         offset: NV_DATA_SIZE / 2,
     };
     // Unlike OWNER authorisation, which is exempt from DA, this might need to wait for its startup.
-    let mut nv_read_rsp = tpm_result(run_command_with_sessions(&nv_read, &[Some(name), Some(name)], &mut session, &mut simulator.connection, resp_buffer));
+    let mut nv_read_rsp = tpm_result(run_command_with_sessions(&nv_read, &mut session, &mut simulator.connection, resp_buffer));
     if nv_read_rsp == Err(TpmRc::RETRY) {
-        nv_read_rsp = tpm_result(run_command_with_sessions(&nv_read, &[Some(name), Some(name)], &mut session, &mut simulator.connection, resp_buffer));
+        nv_read_rsp = tpm_result(run_command_with_sessions(&nv_read, &mut session, &mut simulator.connection, resp_buffer));
     }
     assert_eq!(nv_read_rsp, Err(TpmRc::NV_RANGE));
     // Failure doesn't update the nonce, nor reset the policy.
