@@ -85,14 +85,14 @@ v185 = [
 ]
 
 # Optional crate selectors so building `size-tpm2` with `v184` never unifies
-# `tpm2/default` from `tpm2-client` or `tpm2-impl`.
+# `tpm2/default` from `tpm2-client` or `tpm2-engine`.
 client = ["dep:tpm2-client", "v185"]
-server = ["dep:tpm2-impl", "v185"]
+server = ["dep:tpm2-engine", "v185"]
 
 [dependencies]
 tpm2 = { path = "../../crates/tpm2", default-features = false }
 tpm2-client = { path = "../../crates/tpm2-client", default-features = false, optional = true }
-tpm2-impl = { path = "../../crates/tpm2-impl", default-features = false, optional = true }
+tpm2-engine = { path = "../../crates/tpm2-engine", default-features = false, optional = true }
 
 [[bin]]
 name = "size-tpm2"

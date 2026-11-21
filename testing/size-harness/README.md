@@ -17,9 +17,9 @@ host `cargo test` or Miri runs.
 - `size-client` (`--features client`): Exercises `tpm2_client::run_command` and
   `run_command_with_sessions` (`PasswordSession`) over a `#![no_std]` stub
   `Connection`.
-- `size-server` (`--features server`): Exercises `tpm2_impl::TpmContext`
-  (`execute_command_separate` and `execute_command_in_place`) with minimal stub
-  entropy and DRBG implementations.
+- `size-server` (`--features server`): Exercises `tpm2_engine::Engine`
+  (`Engine::init`, `execute_command`, and `Connection::transact`) with a
+  minimal stub `Platform` backed by `StubCrypto`.
 
 ## Specification Profiles
 

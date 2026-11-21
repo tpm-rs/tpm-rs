@@ -1,0 +1,155 @@
+//! # TPM 2.0 Command Execution Engine
+//!
+//! This crate provides [`Engine`], a `no_std`, allocation-free TPM 2.0 command
+//! execution engine parameterized over a [`Platform`].
+#![no_std]
+#![forbid(unsafe_code)]
+#![forbid(unreachable_pub)]
+
+mod dispatch;
+mod handler;
+pub mod platform;
+pub mod state;
+
+use core::{error::Error, fmt};
+
+use tpm2::errors::TpmRc;
+use tpm2::{Connection, Marshal, ResponseHeader, TpmCc, TpmSt, TpmiStCommandTag, Unmarshal};
+
+use crate::{dispatch::MAX_RESPONSE_BODY, platform::Platform, state::State};
+
+pub use dispatch::{MAX_COMMAND_SIZE, MAX_RESPONSE_SIZE};
+
+/// TPM 2.0 command execution engine bound to a [`Platform`] and [`State`].
+///
+/// Construct with [`Engine::init`] on `_TPM_Init`, then run commands via
+/// [`Engine::execute_command`] or [`Connection`].
+pub struct Engine<'a, P: Platform> {
+    pub(crate) platform: &'a mut P,
+    pub(crate) state: &'a mut State<P>,
+}
+
+impl<'a, P: Platform> Engine<'a, P> {
+    /// Initializes an [`Engine`] for a `_TPM_Init` indication.
+    ///
+    /// Clears failure state and resets volatile state (including the RNG)
+    /// while preserving non-volatile state ([`State::nv`]).
+    #[doc(alias = "_TPM_Init")]
+    pub fn init(platform: &'a mut P, state: &'a mut State<P>) -> Self {
+        state.failure = None;
+        state.is_started = false;
+        state.rng = Default::default();
+        Self { platform, state }
+    }
+
+    /// Returns a shared reference to the engine's [`Platform`].
+    pub fn platform(&self) -> &P {
+        self.platform
+    }
+
+    /// Returns a shared reference to the engine's [`State`].
+    pub fn state(&self) -> &State<P> {
+        self.state
+    }
+
+    /// Executes a marshaled TPM command in `cmd`, writes the response into the
+    /// start of `rsp`, and returns the populated `&mut rsp[..len]` slice.
+    ///
+    /// TPM errors are serialized as a 10-byte [`ResponseHeader`]; a result of
+    /// [`TpmRc::FAILURE`] latches sticky failure mode.
+    #[doc(alias = "ExecuteCommand")]
+    pub fn execute_command<'r>(
+        &mut self,
+        cmd: &[u8],
+        rsp: &'r mut [u8; MAX_RESPONSE_SIZE],
+    ) -> &'r mut [u8] {
+        let (hdr_buf, rsp_body) = rsp
+            .split_first_chunk_mut::<{ ResponseHeader::MAX_SIZE }>()
+            .unwrap();
+        let rsp_body: &mut [u8; MAX_RESPONSE_BODY] = rsp_body.try_into().unwrap();
+
+        let body_len = self.try_execute(cmd, rsp_body);
+        if body_len == Err(TpmRc::FAILURE) {
+            self.state.failure.get_or_insert_default();
+        }
+
+        let len = ResponseHeader::MAX_SIZE + body_len.unwrap_or(0);
+        ResponseHeader {
+            tag: TpmiStCommandTag::NoSessions,
+            size: len as u32,
+            rc: body_len.map(|_| ()),
+        }
+        .marshal(hdr_buf);
+        &mut rsp[..len]
+    }
+
+    fn try_execute(
+        &mut self,
+        cmd: &[u8],
+        rsp_body: &mut [u8; MAX_RESPONSE_BODY],
+    ) -> Result<usize, TpmRc> {
+        if self.state.failure.is_some() {
+            // TODO: `TPM2_GetTestResult` and `TPM2_GetCapability` must still
+            // execute in failure mode once implemented.
+            return Err(TpmRc::FAILURE);
+        }
+
+        let (tag, code, cmd_body) = parse_command_header(cmd)?;
+        let handler = dispatch::handler(code).ok_or(TpmRc::COMMAND_CODE)?;
+
+        if self.state.is_started == (code == TpmCc::Startup) {
+            return Err(TpmRc::INITIALIZE);
+        }
+
+        // TODO: Parse session areas (`TPM2_Startup` permanently forbids sessions).
+        if tag == TpmiStCommandTag::Sessions {
+            return Err(TpmRc::AUTH_CONTEXT);
+        }
+
+        handler(self, cmd_body, rsp_body)
+    }
+}
+
+impl<P: Platform> Connection for Engine<'_, P> {
+    type Error = ResponseBufferTooSmall;
+
+    fn transact<'r>(&mut self, cmd: &[u8], rsp: &'r mut [u8]) -> Result<&'r mut [u8], Self::Error> {
+        let rsp = rsp
+            .first_chunk_mut::<MAX_RESPONSE_SIZE>()
+            .ok_or(ResponseBufferTooSmall)?;
+        Ok(self.execute_command(cmd, rsp))
+    }
+}
+
+/// Error returned by [`Connection::transact`] when the caller's response buffer
+/// is smaller than [`MAX_RESPONSE_SIZE`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ResponseBufferTooSmall;
+
+impl fmt::Display for ResponseBufferTooSmall {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "response buffer is too small")
+    }
+}
+
+impl Error for ResponseBufferTooSmall {}
+
+/// Parses a 10-byte command header field-by-field to preserve the error-code
+/// precedence in TPM 2.0 Part 3 ("Command Header Validation").
+// TODO(https://github.com/tpm-rs/tpm-rs/issues/337): Use
+// `tpm2::CommandHeader::unmarshal` once `tpm2::errors::UnmarshalError`
+// distinguishes `TPM_RC_INSUFFICIENT` from `TPM_RC_BAD_TAG`.
+fn parse_command_header(cmd: &[u8]) -> Result<(TpmiStCommandTag, TpmCc, &[u8]), TpmRc> {
+    let mut cursor = cmd;
+
+    let raw_tag = TpmSt::unmarshal(&mut cursor).map_err(|_| TpmRc::INSUFFICIENT.to_rc())?;
+    let tag = TpmiStCommandTag::try_from(raw_tag).map_err(|_| TpmRc::BAD_TAG)?;
+
+    let size = u32::unmarshal(&mut cursor).map_err(|_| TpmRc::INSUFFICIENT.to_rc())?;
+    if u32::try_from(cmd.len()) != Ok(size) || cmd.len() > MAX_COMMAND_SIZE {
+        return Err(TpmRc::COMMAND_SIZE);
+    }
+
+    let code = TpmCc::unmarshal(&mut cursor).map_err(|_| TpmRc::INSUFFICIENT.to_rc())?;
+    Ok((tag, code, cursor))
+}

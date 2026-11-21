@@ -1,8 +1,9 @@
-//! Freestanding binary-size harness for the `tpm2-impl` server crate.
+//! Freestanding binary-size harness for the `tpm2-engine` server crate.
 //!
-//! Instantiates [`TpmContext`] over minimal `#![no_std]` entropy and DRBG stubs
-//! and executes both separate-buffer and in-place command dispatch so every new
-//! handler wired into `TpmContext` is automatically measured in CI.
+//! Instantiates [`Engine`] over a minimal `#![no_std]` [`Platform`] stub
+//! backed by [`StubCrypto`] and executes command dispatch via both
+//! [`Engine::execute_command`] and [`Connection::transact`] so every handler
+//! wired into `Engine` is automatically measured in CI.
 
 #![no_std]
 #![no_main]
@@ -12,10 +13,12 @@
 use core::hint::black_box;
 use core::panic::PanicInfo;
 
-use tpm2_impl::TpmContext;
-use tpm2_impl::platform::TpmContextDeps;
-use tpm2_impl::platform::crypto::drbg_helpers::{next_u32_via_fill, next_u64_via_fill};
-use tpm2_impl::platform::crypto::{Drbg, DrbgError, EntropySource};
+use tpm2::Connection;
+use tpm2::crypto::CryptoError;
+use tpm2_engine::platform::{EvictData, IndexData, Platform};
+use tpm2_engine::state::State;
+use tpm2_engine::{Engine, MAX_RESPONSE_SIZE};
+use tpm2_size_harness::{StubCrypto, StubRng};
 
 #[panic_handler]
 fn panic(_info: &PanicInfo<'_>) -> ! {
@@ -24,76 +27,27 @@ fn panic(_info: &PanicInfo<'_>) -> ! {
     }
 }
 
-struct StubEntropy;
+#[derive(Default)]
+struct StubIndexData;
+impl IndexData for StubIndexData {}
 
-impl EntropySource for StubEntropy {
-    #[inline(never)]
-    fn fill_entropy(&mut self, dest: &mut [u8]) {
-        if let Some(first) = dest.first_mut() {
-            *first = black_box(0x5a);
-        }
-        black_box(dest);
-    }
+#[derive(Default)]
+struct StubEvictData;
+impl EvictData for StubEvictData {}
 
-    fn instantiate() -> Self {
-        Self
-    }
-}
+struct StubPlatform;
+impl Platform for StubPlatform {
+    type Crypto = StubCrypto;
+    type IndexData = StubIndexData;
+    type EvictData = StubEvictData;
 
-struct StubDrbg(u8);
-
-impl Drbg for StubDrbg {
-    type Entropy = [u8; 32];
-    type Nonce = [u8; 16];
-
-    fn instantiate(
-        entropy_input: &Self::Entropy,
-        nonce: &Self::Nonce,
-        personalization: &[u8],
-    ) -> Result<Self, DrbgError> {
-        let seed = entropy_input[0] ^ nonce[0] ^ personalization.first().copied().unwrap_or(0);
-        Ok(Self(black_box(seed)))
-    }
-
-    fn reseed(
-        &mut self,
-        entropy_input: &Self::Entropy,
-        additional_input: &[u8],
-    ) -> Result<(), DrbgError> {
-        self.0 ^= black_box(entropy_input[0] ^ additional_input.first().copied().unwrap_or(0));
-        Ok(())
-    }
-
-    #[inline(never)]
-    fn fill_bytes(&mut self, additional_input: &[u8], buffer: &mut [u8]) -> Result<(), DrbgError> {
-        let _ = black_box(additional_input);
-        for byte in buffer.iter_mut() {
-            self.0 = self.0.wrapping_add(1);
-            *byte = black_box(self.0);
+    fn reseed(&mut self, rng: &mut StubRng) -> Result<(), CryptoError> {
+        let _ = black_box(rng);
+        if black_box(false) {
+            return Err(CryptoError::Internal);
         }
         Ok(())
     }
-
-    fn next_u32(&mut self, additional_input: &[u8]) -> Result<u32, DrbgError> {
-        next_u32_via_fill(self, additional_input)
-    }
-
-    fn next_u64(&mut self, additional_input: &[u8]) -> Result<u64, DrbgError> {
-        next_u64_via_fill(self, additional_input)
-    }
-
-    fn requires_reseeding(&mut self) -> bool {
-        black_box(false)
-    }
-}
-
-struct StubDeps;
-
-impl TpmContextDeps for StubDeps {
-    type Drbg = StubDrbg;
-    type EntropySource = StubEntropy;
-    type Request = [u8];
-    type Response = [u8];
 }
 
 #[expect(unsafe_code, reason = "freestanding ELF entry point symbol")]
@@ -107,16 +61,19 @@ extern "C" fn _start() -> ! {
 
 #[inline(never)]
 fn measure_server() -> usize {
-    let Ok(mut ctx) = TpmContext::<StubDeps>::new() else {
-        return 0;
-    };
-    let req = black_box([0u8; 64]);
-    let mut resp = [0u8; 256];
-    let n1 = ctx.execute_command_separate(&req, &mut resp);
-    let _ = black_box(&resp[..n1.min(resp.len())]);
+    let mut platform = StubPlatform;
+    let mut state = State::<StubPlatform>::default();
+    let mut engine = Engine::init(&mut platform, &mut state);
 
-    let req_len = black_box(12usize);
-    let n2 = ctx.execute_command_in_place(&mut resp, req_len);
-    let _ = black_box(&resp[..n2.min(resp.len())]);
+    let req_buf = black_box([0u8; 64]);
+    let req = black_box(&req_buf[..]);
+    let mut resp = [0u8; MAX_RESPONSE_SIZE];
+    let n1 = engine.execute_command(req, &mut resp).len();
+    let _ = black_box(&resp[..n1]);
+
+    let n2 = match engine.transact(req, black_box(&mut resp[..])) {
+        Ok(out) => black_box(out).len(),
+        Err(_) => 0,
+    };
     n1.wrapping_add(n2)
 }

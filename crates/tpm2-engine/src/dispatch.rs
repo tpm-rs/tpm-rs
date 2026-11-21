@@ -1,0 +1,71 @@
+//! Command dispatch and maximum wire-buffer sizes.
+//!
+//! Buffer sizes are computed from the headers, handle areas, and parameter
+//! areas of the implemented commands (session areas are not yet supported).
+
+use tpm2::commands::{GetRandom, Shutdown, Startup, StirRandom};
+use tpm2::errors::TpmRc;
+use tpm2::{
+    Command, CommandHandles, CommandHeader, Handle, Marshal, Response, ResponseHeader, TpmCc,
+};
+
+use crate::{Engine, handler, platform::Platform};
+
+/// `values.iter().max()`, but works in a `const fn`.
+const fn max(values: &[usize]) -> usize {
+    let mut best = 0;
+    let mut i = 0;
+    while i < values.len() {
+        if values[i] > best {
+            best = values[i];
+        }
+        i += 1;
+    }
+    best
+}
+
+const fn cmd_max_size<C: Command>() -> usize {
+    CommandHeader::MAX_SIZE + C::Handles::NUM_HANDLES * Handle::MAX_SIZE + C::MAX_SIZE
+}
+
+/// Maximum byte length of any command supported by [`Engine`].
+pub const MAX_COMMAND_SIZE: usize = max(&[
+    cmd_max_size::<Startup>(),
+    cmd_max_size::<Shutdown>(),
+    cmd_max_size::<GetRandom>(),
+    cmd_max_size::<StirRandom<'_>>(),
+]);
+
+const fn rsp_max_size<C: Command>() -> usize {
+    ResponseHeader::MAX_SIZE
+        + <C::Response<'static> as Response>::Handle::MAX_SIZE
+        + C::Response::MAX_SIZE
+}
+
+/// Maximum byte length of any response produced by [`Engine`].
+pub const MAX_RESPONSE_SIZE: usize = max(&[
+    rsp_max_size::<Startup>(),
+    rsp_max_size::<Shutdown>(),
+    rsp_max_size::<GetRandom>(),
+    rsp_max_size::<StirRandom<'_>>(),
+]);
+
+/// Maximum response payload size following [`ResponseHeader`].
+pub(crate) const MAX_RESPONSE_BODY: usize = MAX_RESPONSE_SIZE - ResponseHeader::MAX_SIZE;
+
+type Handler<P> = fn(
+    engine: &mut Engine<'_, P>,
+    cmd: &[u8],
+    rsp: &mut [u8; MAX_RESPONSE_BODY],
+) -> Result<usize, TpmRc>;
+
+/// Resolves a command code to its handler, or `None` if unimplemented.
+pub(crate) fn handler<P: Platform>(code: TpmCc) -> Option<Handler<P>> {
+    Some(match code {
+        TpmCc::Startup => handler::startup::startup,
+        TpmCc::Shutdown => handler::startup::shutdown,
+        TpmCc::GetRandom => handler::random::get_random,
+        TpmCc::StirRandom => handler::random::stir_random,
+        _ => return None,
+    })
+}

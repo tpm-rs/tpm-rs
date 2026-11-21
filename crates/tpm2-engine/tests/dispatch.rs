@@ -1,0 +1,158 @@
+mod common;
+
+use common::{NO_SESSIONS, SESSIONS, TestPlatform, exec_rc, raw_cmd, startup};
+use tpm2::errors::TpmRc;
+use tpm2::{CommandHeader, Connection, Marshal, ResponseHeader, TpmCc, TpmSt, TpmSu};
+use tpm2_engine::state::State;
+use tpm2_engine::{Engine, MAX_COMMAND_SIZE, MAX_RESPONSE_SIZE, ResponseBufferTooSmall};
+
+#[test]
+fn header_validation_and_precedence() {
+    let mut platform = TestPlatform::default();
+    let mut state = State::default();
+    let mut engine = Engine::init(&mut platform, &mut state);
+
+    let oversized_params = vec![0xAA; MAX_COMMAND_SIZE - CommandHeader::MAX_SIZE + 1];
+    let oversized = raw_cmd(
+        NO_SESSIONS,
+        (MAX_COMMAND_SIZE + 1) as u32,
+        TpmCc::StirRandom,
+        &oversized_params,
+    );
+
+    let pre_startup: &[(&[u8], TpmRc)] = &[
+        // Truncated tag (0–1 B) or size (2–5 B).
+        (b"", TpmRc::INSUFFICIENT.to_rc()),
+        (b"\x80", TpmRc::INSUFFICIENT.to_rc()),
+        (b"\x80\x01", TpmRc::INSUFFICIENT.to_rc()),
+        (b"\x80\x01\x00\x00\x00", TpmRc::INSUFFICIENT.to_rc()),
+        // Invalid tags (< 0x8000 and >= 0x8000).
+        (&raw_cmd(0x0000, 10, TpmCc::Startup, &[]), TpmRc::BAD_TAG),
+        (&raw_cmd(0x1234, 10, TpmCc::Startup, &[]), TpmRc::BAD_TAG),
+        (
+            &raw_cmd(TpmSt::NULL.id(), 10, TpmCc::Startup, &[]),
+            TpmRc::BAD_TAG,
+        ),
+        (&raw_cmd(0x8003, 10, TpmCc::Startup, &[]), TpmRc::BAD_TAG),
+        (&raw_cmd(u16::MAX, 10, TpmCc::Startup, &[]), TpmRc::BAD_TAG),
+        // Truncated 6–9 B header: mismatched size wins over missing CC; matching fails CC.
+        (b"\x80\x01\x00\x00\x00\x0a\x00\x00\x01", TpmRc::COMMAND_SIZE),
+        (b"\x80\x01\x00\x00\x00\x06", TpmRc::INSUFFICIENT.to_rc()),
+        // Size mismatch and MAX_COMMAND_SIZE win over command code.
+        (
+            &raw_cmd(NO_SESSIONS, 99, TpmCc::ReadClock, &[]),
+            TpmRc::COMMAND_SIZE,
+        ),
+        (
+            &raw_cmd(NO_SESSIONS, 10, TpmCc::Startup, &[0, 0]),
+            TpmRc::COMMAND_SIZE,
+        ),
+        (&oversized, TpmRc::COMMAND_SIZE),
+        // Unimplemented commands fail with COMMAND_CODE before INITIALIZE or AUTH_CONTEXT.
+        (
+            &raw_cmd(NO_SESSIONS, 10, TpmCc::ReadClock, &[]),
+            TpmRc::COMMAND_CODE,
+        ),
+        (
+            &raw_cmd(SESSIONS, 10, TpmCc::ReadClock, &[]),
+            TpmRc::COMMAND_CODE,
+        ),
+        (
+            &raw_cmd(NO_SESSIONS, 10, TpmCc::new(0xFFFF_FFFF), &[]),
+            TpmRc::COMMAND_CODE,
+        ),
+        // Startup rejects sessions; other implemented commands hit INITIALIZE first.
+        (
+            &raw_cmd(SESSIONS, 12, TpmCc::Startup, &[0, 0]),
+            TpmRc::AUTH_CONTEXT,
+        ),
+        (
+            &raw_cmd(SESSIONS, 12, TpmCc::GetRandom, &[0, 4]),
+            TpmRc::INITIALIZE,
+        ),
+    ];
+    for &(cmd, expected) in pre_startup {
+        assert_eq!(exec_rc(&mut engine, cmd), expected);
+    }
+
+    startup(&mut engine, TpmSu::Clear).unwrap();
+
+    let post_startup: &[(&[u8], TpmRc)] = &[
+        (
+            &raw_cmd(NO_SESSIONS, 10, TpmCc::ReadClock, &[]),
+            TpmRc::COMMAND_CODE,
+        ),
+        (
+            &raw_cmd(SESSIONS, 10, TpmCc::ReadClock, &[]),
+            TpmRc::COMMAND_CODE,
+        ),
+        (
+            &raw_cmd(SESSIONS, 12, TpmCc::Startup, &[0, 0]),
+            TpmRc::INITIALIZE,
+        ),
+        (
+            &raw_cmd(SESSIONS, 12, TpmCc::Shutdown, &[0, 0]),
+            TpmRc::AUTH_CONTEXT,
+        ),
+        (
+            &raw_cmd(SESSIONS, 12, TpmCc::GetRandom, &[0, 0]),
+            TpmRc::AUTH_CONTEXT,
+        ),
+        (
+            &raw_cmd(SESSIONS, 12, TpmCc::StirRandom, &[0, 0]),
+            TpmRc::AUTH_CONTEXT,
+        ),
+    ];
+    for &(cmd, expected) in post_startup {
+        assert_eq!(exec_rc(&mut engine, cmd), expected);
+    }
+}
+
+#[test]
+fn parameter_validation_errors() {
+    let mut platform = TestPlatform::default();
+    let mut state = State::default();
+    let mut engine = Engine::init(&mut platform, &mut state);
+
+    assert_eq!(
+        exec_rc(&mut engine, &raw_cmd(NO_SESSIONS, 11, TpmCc::Startup, &[0])),
+        TpmRc::INSUFFICIENT.to_rc()
+    );
+    assert_eq!(
+        exec_rc(
+            &mut engine,
+            &raw_cmd(NO_SESSIONS, 13, TpmCc::Startup, &[0, 0, 0xFF])
+        ),
+        TpmRc::SIZE.to_rc()
+    );
+
+    startup(&mut engine, TpmSu::Clear).unwrap();
+
+    assert_eq!(
+        exec_rc(
+            &mut engine,
+            &raw_cmd(NO_SESSIONS, 13, TpmCc::GetRandom, &[0, 4, 0])
+        ),
+        TpmRc::SIZE.to_rc()
+    );
+}
+
+#[test]
+fn transact_rejects_too_small_response_buffers() {
+    let mut platform = TestPlatform::default();
+    let mut state = State::default();
+    let mut engine = Engine::init(&mut platform, &mut state);
+    startup(&mut engine, TpmSu::Clear).unwrap();
+
+    let req = raw_cmd(NO_SESSIONS, 12, TpmCc::GetRandom, &4u16.to_be_bytes());
+    assert_eq!(engine.transact(&req, &mut []), Err(ResponseBufferTooSmall));
+    assert_eq!(
+        engine.transact(&req, &mut [0u8; MAX_RESPONSE_SIZE - 1]),
+        Err(ResponseBufferTooSmall)
+    );
+
+    // Rejected calls must not advance RNG state.
+    let mut full = [0u8; MAX_RESPONSE_SIZE];
+    let out = engine.transact(&req, &mut full).unwrap();
+    assert_eq!(&out[ResponseHeader::MAX_SIZE..], &[0x00, 0x04, 1, 2, 3, 4]);
+}

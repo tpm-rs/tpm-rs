@@ -1,0 +1,105 @@
+//! Volatile and non-volatile TPM state.
+
+use tpm2::TpmSu;
+use tpm2::crypto::backend::Random;
+
+use crate::platform::Platform;
+
+/// Diagnostic data recorded when the TPM enters failure mode.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct FailureData {}
+
+/// Top-level TPM state passed to [`Engine::init`](crate::Engine::init).
+///
+/// Holds all non-stack memory used by `tpm2-engine` (there are no globals or
+/// heap allocations).
+pub struct State<P: Platform> {
+    /// Non-volatile state retained across power cycles.
+    pub nv: Nv<P>,
+    /// Set when the TPM has entered failure mode.
+    pub failure: Option<FailureData>,
+    /// Whether `TPM2_Startup` has completed since the last `_TPM_Init`.
+    pub(crate) is_started: bool,
+    /// Non-deterministic TPM RNG (not the deterministic `TPM2_CreatePrimary`
+    /// DRBG, which is created per command via [`Rng::from_seed`](tpm2::crypto::Rng::from_seed)).
+    pub(crate) rng: <P::Crypto as Random>::Rng,
+}
+
+impl<P: Platform> Default for State<P> {
+    fn default() -> Self {
+        Self {
+            nv: Nv::default(),
+            failure: None,
+            is_started: false,
+            rng: Default::default(),
+        }
+    }
+}
+
+/// In-memory representation of non-volatile TPM state (Part 1, "NV Memory").
+///
+/// Platforms are free to serialize and store this state in any on-flash format.
+pub struct Nv<P: Platform> {
+    /// NV Index values.
+    pub index: P::IndexData,
+    /// Objects made persistent by `TPM2_EvictControl`.
+    pub evict: P::EvictData,
+    /// State saved on any `TPM2_Shutdown`.
+    pub orderly: OrderlyData,
+    /// State saved by `TPM2_Shutdown(STATE)` and cleared on TPM Reset or TPM Restart.
+    pub clear: ClearData,
+    /// State saved by `TPM2_Shutdown(STATE)` and cleared on TPM Reset.
+    pub reset: ResetData,
+    /// Immediately persisted data always present in the TPM.
+    pub persistent: PersistentData,
+}
+
+impl<P: Platform> Default for Nv<P> {
+    fn default() -> Self {
+        Self {
+            index: P::IndexData::default(),
+            evict: P::EvictData::default(),
+            orderly: OrderlyData::default(),
+            clear: ClearData::default(),
+            reset: ResetData::default(),
+            persistent: PersistentData::default(),
+        }
+    }
+}
+
+/// Data saved on any `TPM2_Shutdown` and restored on any `TPM2_Startup`.
+#[doc(alias("ORDERLY_DATA", "go"))]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OrderlyData {}
+
+/// Data saved by `TPM2_Shutdown(STATE)` and cleared on TPM Reset or TPM Restart.
+#[doc(alias("STATE_CLEAR_DATA", "gc"))]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ClearData {}
+
+/// Data saved by `TPM2_Shutdown(STATE)` and cleared on TPM Reset.
+#[doc(alias("STATE_RESET_DATA", "gr"))]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ResetData {
+    /// Incremented on TPM Restart or TPM Resume; reset to zero on TPM Reset.
+    #[doc(alias = "restartCount")]
+    pub restart_count: u32,
+    /// Incremented on TPM Restart; reset to zero on TPM Reset.
+    #[doc(alias = "clearCount")]
+    pub clear_count: u32,
+}
+
+/// Immediately saved persistent NV data.
+#[doc(alias("PERSISTENT_DATA", "gp"))]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PersistentData {
+    /// Pending orderly shutdown type, or `None` when not orderly.
+    #[doc(alias("orderlyState", "SU_NONE_VALUE"))]
+    pub orderly_state: Option<TpmSu>,
+    /// Counter incremented on every TPM Reset.
+    #[doc(alias = "resetCount")]
+    pub reset_count: u32,
+    /// Lifetime counter incremented on every TPM Reset; overflow enters failure mode.
+    #[doc(alias = "totalResetCount")]
+    pub total_reset_count: u64,
+}

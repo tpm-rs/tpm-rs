@@ -1,0 +1,262 @@
+//! Shared test fixtures and helpers for `tpm2-engine` integration tests.
+#![allow(dead_code)]
+
+use tpm2::commands::{GetRandom, Shutdown, Startup, StirRandom};
+use tpm2::crypto::{
+    Crypto, CryptoError, Rng,
+    backend::{Cmac, Ecc, Hash, Hmac, Mldsa, Mlkem, Random, Rsa, Symmetric},
+};
+use tpm2::errors::TpmRc;
+use tpm2::{
+    CommandHeader, Marshal, ResponseHeader, Tpm2bSensitiveData, TpmCc, TpmSt, TpmSu,
+    TpmiStCommandTag, Unmarshal,
+};
+use tpm2_client::protocol::RESP_BUFFER_SIZE;
+use tpm2_client::{ClientError, run_command};
+use tpm2_engine::platform::{EvictData, IndexData, Platform};
+use tpm2_engine::state::State;
+use tpm2_engine::{Engine, MAX_RESPONSE_SIZE, ResponseBufferTooSmall};
+
+pub const NO_SESSIONS: u16 = TpmSt::NO_SESSIONS.id();
+pub const SESSIONS: u16 = TpmSt::SESSIONS.id();
+
+/// Deterministic fake RNG with runtime fault-injection flags for testing.
+#[derive(Default)]
+pub struct TestRng {
+    state: u8,
+    fail_fill: bool,
+    fail_stir: bool,
+}
+
+impl Rng for TestRng {
+    fn from_seed(seed: &[u8]) -> Result<Self, CryptoError> {
+        let state = seed.iter().fold(0u8, |acc, &b| acc.wrapping_add(b));
+        Ok(Self {
+            state,
+            fail_fill: false,
+            fail_stir: false,
+        })
+    }
+
+    fn fill_bytes(&mut self, out: &mut [u8]) -> Result<(), CryptoError> {
+        if self.fail_fill {
+            return Err(CryptoError::Internal);
+        }
+        for byte in out {
+            self.state = self.state.wrapping_add(1);
+            *byte = self.state;
+        }
+        Ok(())
+    }
+
+    fn stir_bytes(&mut self, data: &[u8]) -> Result<(), CryptoError> {
+        if self.fail_stir {
+            return Err(CryptoError::Internal);
+        }
+        for &byte in data {
+            self.state = self.state.wrapping_add(byte ^ 0x5A);
+        }
+        Ok(())
+    }
+}
+
+/// Minimal fake [`Crypto`] backend with all algorithm families bound to `!`.
+pub struct TestCrypto;
+
+impl Random for TestCrypto {
+    type Rng = TestRng;
+}
+
+impl Hash for TestCrypto {
+    type Sha1 = !;
+    type Sha256 = !;
+    type Sha384 = !;
+    type Sha512 = !;
+    type Sm3_256 = !;
+    type Sha3_256 = !;
+    type Sha3_384 = !;
+    type Sha3_512 = !;
+}
+
+impl Hmac for TestCrypto {
+    type Sha1 = !;
+    type Sha256 = !;
+    type Sha384 = !;
+    type Sha512 = !;
+    type Sm3_256 = !;
+    type Sha3_256 = !;
+    type Sha3_384 = !;
+    type Sha3_512 = !;
+}
+
+impl Cmac for TestCrypto {
+    type Aes128 = !;
+    type Aes192 = !;
+    type Aes256 = !;
+    type Sm4_128 = !;
+    type Camellia128 = !;
+    type Camellia192 = !;
+    type Camellia256 = !;
+}
+
+impl Symmetric for TestCrypto {
+    type Aes128 = !;
+    type Aes192 = !;
+    type Aes256 = !;
+    type Sm4_128 = !;
+    type Camellia128 = !;
+    type Camellia192 = !;
+    type Camellia256 = !;
+}
+
+impl Rsa for TestCrypto {
+    type Rsa1024 = !;
+    type Rsa2048 = !;
+    type Rsa3072 = !;
+    type Rsa4096 = !;
+}
+
+impl Ecc for TestCrypto {
+    type NistP192 = !;
+    type NistP224 = !;
+    type NistP256 = !;
+    type NistP384 = !;
+    type NistP521 = !;
+    type BNP256 = !;
+    type BNP638 = !;
+    type SM2P256 = !;
+    type BpP256R1 = !;
+    type BpP384R1 = !;
+    type BpP512R1 = !;
+    type Ed25519 = !;
+    type Ed448 = !;
+    type X25519 = !;
+    type X448 = !;
+}
+
+impl Mldsa for TestCrypto {
+    type Mldsa44 = !;
+    type Mldsa65 = !;
+    type Mldsa87 = !;
+}
+
+impl Mlkem for TestCrypto {
+    type Mlkem512 = !;
+    type Mlkem768 = !;
+    type Mlkem1024 = !;
+}
+
+impl Crypto for TestCrypto {
+    fn ct_eq(a: &[u8], b: &[u8]) -> bool {
+        a == b
+    }
+}
+
+#[derive(Default)]
+pub struct TestIndexData {
+    pub marker: u32,
+}
+
+impl IndexData for TestIndexData {}
+
+#[derive(Default)]
+pub struct TestEvictData;
+
+impl EvictData for TestEvictData {}
+
+/// Fake [`Platform`] with runtime fault-injection flags copied into [`TestRng`]
+/// on [`Platform::reseed`].
+#[derive(Default)]
+pub struct TestPlatform {
+    pub reseed_calls: usize,
+    pub fail_reseed: bool,
+    pub fail_fill: bool,
+    pub fail_stir: bool,
+}
+
+impl Platform for TestPlatform {
+    type Crypto = TestCrypto;
+    type IndexData = TestIndexData;
+    type EvictData = TestEvictData;
+
+    fn reseed(&mut self, rng: &mut TestRng) -> Result<(), CryptoError> {
+        self.reseed_calls += 1;
+        rng.fail_fill = self.fail_fill;
+        rng.fail_stir = self.fail_stir;
+        if self.fail_reseed {
+            return Err(CryptoError::Internal);
+        }
+        Ok(())
+    }
+}
+
+pub fn parse_error_response(rsp: &[u8]) -> TpmRc {
+    assert_eq!(rsp.len(), ResponseHeader::MAX_SIZE);
+    let mut cursor = rsp;
+    let hdr = ResponseHeader::unmarshal(&mut cursor).unwrap();
+    assert!(cursor.is_empty());
+    assert_eq!(hdr.tag, TpmiStCommandTag::NoSessions);
+    assert_eq!(hdr.size, ResponseHeader::MAX_SIZE as u32);
+    hdr.rc.unwrap_err()
+}
+
+pub fn exec_rc(engine: &mut Engine<'_, TestPlatform>, cmd: &[u8]) -> TpmRc {
+    let mut rsp = [0u8; MAX_RESPONSE_SIZE];
+    parse_error_response(engine.execute_command(cmd, &mut rsp))
+}
+
+pub fn raw_cmd(tag: u16, size: u32, code: TpmCc, params: &[u8]) -> Vec<u8> {
+    let mut buf = Vec::with_capacity(CommandHeader::MAX_SIZE + params.len());
+    buf.extend_from_slice(&tag.to_be_bytes());
+    buf.extend_from_slice(&size.to_be_bytes());
+    buf.extend_from_slice(&code.code().to_be_bytes());
+    buf.extend_from_slice(params);
+    buf
+}
+
+pub fn startup(
+    engine: &mut Engine<'_, TestPlatform>,
+    startup_type: TpmSu,
+) -> Result<(), ClientError<ResponseBufferTooSmall>> {
+    let mut rsp = [0u8; RESP_BUFFER_SIZE];
+    run_command(&Startup { startup_type }, engine, &mut rsp)?;
+    Ok(())
+}
+
+pub fn shutdown(
+    engine: &mut Engine<'_, TestPlatform>,
+    shutdown_type: TpmSu,
+) -> Result<(), ClientError<ResponseBufferTooSmall>> {
+    let mut rsp = [0u8; RESP_BUFFER_SIZE];
+    run_command(&Shutdown { shutdown_type }, engine, &mut rsp)?;
+    Ok(())
+}
+
+pub fn get_random(
+    engine: &mut Engine<'_, TestPlatform>,
+    bytes_requested: u16,
+) -> Result<Vec<u8>, ClientError<ResponseBufferTooSmall>> {
+    let mut rsp = [0u8; RESP_BUFFER_SIZE];
+    let out = run_command(&GetRandom { bytes_requested }, engine, &mut rsp)?;
+    Ok(out.random_bytes.as_slice().to_vec())
+}
+
+pub fn stir_random(
+    engine: &mut Engine<'_, TestPlatform>,
+    data: &[u8],
+) -> Result<(), ClientError<ResponseBufferTooSmall>> {
+    let mut rsp = [0u8; RESP_BUFFER_SIZE];
+    let in_data = Tpm2bSensitiveData::new(data).unwrap();
+    run_command(&StirRandom { in_data }, engine, &mut rsp)?;
+    Ok(())
+}
+
+pub fn counters(state: &State<TestPlatform>) -> (u32, u64, u32, u32, Option<TpmSu>) {
+    (
+        state.nv.persistent.reset_count,
+        state.nv.persistent.total_reset_count,
+        state.nv.reset.restart_count,
+        state.nv.reset.clear_count,
+        state.nv.persistent.orderly_state,
+    )
+}
