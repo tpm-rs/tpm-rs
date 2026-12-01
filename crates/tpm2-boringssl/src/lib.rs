@@ -10,9 +10,8 @@
 //! ## Random Number Generation
 //!
 //! [`BoringSslRng`] is either BoringSSL's system RNG (`RAND_bytes`, from
-//! [`Random::from_entropy`](tpm2::crypto::Random::from_entropy)) or a
-//! deterministic `CTR_DRBG` (from
-//! [`Random::from_seed`](tpm2::crypto::Random::from_seed)). Randomized
+//! [`Default::default`]) or a deterministic `CTR_DRBG` (from
+//! [`Rng::from_seed`](tpm2::crypto::Rng::from_seed)). Randomized
 //! operations whose output depends on the randomness (ECDSA, RSASSA-PSS,
 //! RSAES-OAEP / RSAES-PKCS1-v1_5 encryption, ML-DSA signing, and ML-KEM
 //! encapsulation) use BoringSSL's system RNG directly, so they return

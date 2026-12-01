@@ -1,9 +1,9 @@
 //! [`Mldsa`] and [`MldsaKey`].
 
-use super::PrivateKey;
+use super::{PrivateKey, Random};
 use crate::{
     TpmtHa,
-    crypto::{CryptoError, Random, Rng},
+    crypto::{CryptoError, Rng},
 };
 
 /// Module-Lattice-Based Digital Signature Algorithm (FIPS 204 ML-DSA), with one

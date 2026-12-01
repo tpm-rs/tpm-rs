@@ -3,7 +3,7 @@
 use super::{
     backend::{
         Cmac, Ecc, EccCurve, EdwardsCurve, Hash, HashState, Hmac, HmacState, Mldsa, MldsaKey,
-        Mlkem, MlkemKey, MontgomeryCurve, PrivateKey, Rsa, RsaKey, Symmetric,
+        Mlkem, MlkemKey, MontgomeryCurve, PrivateKey, Random, Rsa, RsaKey, Symmetric,
     },
     *,
 };
@@ -12,7 +12,24 @@ use crate::{TpmiAlgHash, TpmtHa};
 /// Deterministic xorshift64 RNG for tests.
 struct TestRng(u64);
 
+impl Default for TestRng {
+    fn default() -> Self {
+        Self::from_seed(b"entropy").unwrap()
+    }
+}
+
 impl Rng for TestRng {
+    fn from_seed(seed: &[u8]) -> Result<Self, CryptoError> {
+        let mut state = 0x9e37_79b9_7f4a_7c15u64;
+        for &b in seed {
+            state = state.rotate_left(7) ^ u64::from(b);
+        }
+        if state == 0 {
+            state = 1;
+        }
+        Ok(TestRng(state))
+    }
+
     fn fill_bytes(&mut self, out: &mut [u8]) -> Result<(), CryptoError> {
         for b in out.iter_mut() {
             let mut x = self.0;
@@ -1251,21 +1268,6 @@ impl Mlkem for TestBackend {
 
 impl Random for TestBackend {
     type Rng = TestRng;
-
-    fn from_entropy() -> Result<TestRng, CryptoError> {
-        Self::from_seed(b"entropy")
-    }
-
-    fn from_seed(seed: &[u8]) -> Result<TestRng, CryptoError> {
-        let mut state = 0x9e37_79b9_7f4a_7c15u64;
-        for &b in seed {
-            state = state.rotate_left(7) ^ u64::from(b);
-        }
-        if state == 0 {
-            state = 1;
-        }
-        Ok(TestRng(state))
-    }
 }
 
 impl Crypto for TestBackend {
@@ -1304,7 +1306,7 @@ fn hmac_sign_and_verify_unsupported() {
     use crate::{TpmiRsaKeyBits, TpmtSigScheme, TpmtSignature};
 
     let alg = first_enabled_hash();
-    let mut rng = TestBackend::from_seed(b"hmac-test").unwrap();
+    let mut rng = TestRng::from_seed(b"hmac-test").unwrap();
     let priv_key =
         RsaPrivateKey::<TestBackend>::generate(&mut rng, TpmiRsaKeyBits::Rsa1024, 0).unwrap();
     let mut mod_buf: RsaModulusBuffer = [0u8; TpmiRsaKeyBits::MAX_PUB_KEY_BYTES];
@@ -1351,7 +1353,7 @@ fn rsa_key_roundtrip_and_encrypt_schemes() {
     use crate::{Tpm2bPrivateKeyRsa, TpmiRsaKeyBits};
 
     let alg = first_enabled_hash();
-    let mut rng = TestBackend::from_seed(b"rsa-seed").unwrap();
+    let mut rng = TestRng::from_seed(b"rsa-seed").unwrap();
 
     // Exponent 0 normalizes to 65537; invalid exponents fail gracefully.
     let priv_key =
@@ -1507,7 +1509,7 @@ fn rsa_sign_and_verify_rsassa_and_rsapss() {
     use crate::{TpmiRsaKeyBits, TpmtSigScheme};
 
     let alg = first_enabled_hash();
-    let mut rng = TestBackend::from_seed(b"rsa-sig").unwrap();
+    let mut rng = TestRng::from_seed(b"rsa-sig").unwrap();
     let priv_key =
         RsaPrivateKey::<TestBackend>::generate(&mut rng, TpmiRsaKeyBits::Rsa1024, 0).unwrap();
     let mut mod_buf: RsaModulusBuffer = [0u8; TpmiRsaKeyBits::MAX_PUB_KEY_BYTES];
@@ -1543,7 +1545,7 @@ fn rsa_sign_and_verify_rsassa_and_rsapss() {
 fn ecc_padding_and_ecdh() {
     use crate::{Tpm2bEccParameter, TpmEccCurve, TpmsEccPoint};
 
-    let mut rng = TestBackend::from_seed(b"ecc-seed").unwrap();
+    let mut rng = TestRng::from_seed(b"ecc-seed").unwrap();
 
     let alice =
         EccPrivateKey::<TestBackend>::generate(&mut rng, TpmEccCurve::NistP256, None).unwrap();
@@ -1651,7 +1653,7 @@ fn ecc_signing() {
     use crate::{TpmEccCurve, TpmtSigScheme};
 
     let alg = first_enabled_hash();
-    let mut rng = TestBackend::from_seed(b"ecc-sig").unwrap();
+    let mut rng = TestRng::from_seed(b"ecc-sig").unwrap();
     let alice =
         EccPrivateKey::<TestBackend>::generate(&mut rng, TpmEccCurve::NistP256, None).unwrap();
     let (mut ax, mut ay) = ([0u8; MAX_ECC_COORD_BYTES], [0u8; MAX_ECC_COORD_BYTES]);
@@ -1683,7 +1685,7 @@ fn ecschnorr_sign_and_verify_unsupported() {
     use crate::{Tpm2bEccParameter, TpmEccCurve, TpmsSignatureEcc, TpmtSigScheme, TpmtSignature};
 
     let alg = first_enabled_hash();
-    let mut rng = TestBackend::from_seed(b"ecschnorr").unwrap();
+    let mut rng = TestRng::from_seed(b"ecschnorr").unwrap();
     let key =
         EccPrivateKey::<TestBackend>::generate(&mut rng, TpmEccCurve::NistP256, None).unwrap();
     let (mut x, mut y) = ([0u8; MAX_ECC_COORD_BYTES], [0u8; MAX_ECC_COORD_BYTES]);
@@ -1721,7 +1723,7 @@ fn ecdaa_sign_and_verify_unsupported() {
     };
 
     let alg = first_enabled_hash();
-    let mut rng = TestBackend::from_seed(b"ecdaa").unwrap();
+    let mut rng = TestRng::from_seed(b"ecdaa").unwrap();
     let key =
         EccPrivateKey::<TestBackend>::generate(&mut rng, TpmEccCurve::NistP256, None).unwrap();
     let (mut x, mut y) = ([0u8; MAX_ECC_COORD_BYTES], [0u8; MAX_ECC_COORD_BYTES]);
@@ -1753,7 +1755,7 @@ fn ecdaa_sign_and_verify_unsupported() {
 fn x25519_key_roundtrip_and_ecdh() {
     use crate::{Tpm2bEccParameter, TpmEccCurve, TpmsEccPoint};
 
-    let mut rng = TestBackend::from_seed(b"x25519-seed").unwrap();
+    let mut rng = TestRng::from_seed(b"x25519-seed").unwrap();
     let alice =
         EccPrivateKey::<TestBackend>::generate(&mut rng, TpmEccCurve::Curve25519, None).unwrap();
     let bob =
@@ -1844,7 +1846,7 @@ fn x25519_key_roundtrip_and_ecdh() {
 fn ed25519_sign_message_and_hash_eddsa() {
     use crate::{Tpm2bEccParameter, TpmEccCurve, TpmtEccScheme, TpmtSigScheme, TpmtSignature};
 
-    let mut rng = TestBackend::from_seed(b"ed25519-seed").unwrap();
+    let mut rng = TestRng::from_seed(b"ed25519-seed").unwrap();
     let priv_key = EccPrivateKey::<TestBackend>::generate(
         &mut rng,
         TpmEccCurve::Curve25519,
@@ -1951,7 +1953,7 @@ fn ed448_sizing_and_sign_message() {
         assert!(MAX_SIGNATURE_BYTES >= 114);
     }
 
-    let mut rng = TestBackend::from_seed(b"ed448-seed").unwrap();
+    let mut rng = TestRng::from_seed(b"ed448-seed").unwrap();
     let priv_key = EccPrivateKey::<TestBackend>::generate(
         &mut rng,
         TpmEccCurve::Curve448,
@@ -1993,7 +1995,7 @@ fn ed448_sizing_and_sign_message() {
 fn mldsa_message_mu_and_hash_mldsa() {
     use crate::{Tpm2b, Tpm2bPublicKeyMldsa, TpmiMldsaParms, TpmtSignature};
 
-    let mut rng = TestBackend::from_seed(b"mldsa-seed").unwrap();
+    let mut rng = TestRng::from_seed(b"mldsa-seed").unwrap();
     let priv_key =
         MldsaPrivateKey::<TestBackend>::generate(&mut rng, TpmiMldsaParms::Mldsa44).unwrap();
     assert_eq!(priv_key.parms(), TpmiMldsaParms::Mldsa44);
@@ -2116,7 +2118,7 @@ fn mldsa_message_mu_and_hash_mldsa() {
 fn mlkem_encapsulate_and_decapsulate() {
     use crate::{Tpm2b, Tpm2bKemCiphertext, Tpm2bPublicKeyMlkem, TpmiMlkemParms};
 
-    let mut rng = TestBackend::from_seed(b"mlkem-seed").unwrap();
+    let mut rng = TestRng::from_seed(b"mlkem-seed").unwrap();
     let priv_key =
         MlkemPrivateKey::<TestBackend>::generate(&mut rng, TpmiMlkemParms::Mlkem768).unwrap();
     assert_eq!(priv_key.parms(), TpmiMlkemParms::Mlkem768);

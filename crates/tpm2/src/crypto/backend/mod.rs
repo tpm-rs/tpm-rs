@@ -8,6 +8,7 @@
 //! ## Structure
 //!
 //! Each algorithm family has a *family trait*:
+//! - [`Random`]
 //! - [`Hash`]
 //! - [`Hmac`]
 //! - [`Cmac`]
@@ -38,22 +39,21 @@
 //! have a matching [`PublicKey`](PrivateKey::PublicKey) associated type.
 //!
 //! The asymmetric family traits ([`Rsa`], [`Ecc`], [`Mldsa`], [`Mlkem`]) extend
-//! [`Random`](super::Random), and their key traits are parameterized by the
-//! backend's [`Random::Rng`](super::Random::Rng) type. Randomized key
-//! operations (e.g. [`PrivateKey::generate`] or [`RsaKey::rsassa_sign`])
-//! receive that concrete RNG type, so a backend can use the RNG's internals
-//! (e.g. to call a native implementation when the RNG uses the system entropy
-//! source).
+//! [`Random`], and their key traits are parameterized by the backend's
+//! [`Random::Rng`] type. Randomized key operations (e.g.
+//! [`PrivateKey::generate`] or [`RsaKey::rsassa_sign`]) receive that concrete
+//! RNG type, so a backend can use the RNG's internals (e.g. to call a native
+//! implementation when the RNG uses the system entropy source).
 //!
 //! Only key generation ([`PrivateKey::generate`]) needs to be deterministic
-//! for an RNG from [`Random::from_seed`](super::Random::from_seed). Operations
-//! whose output depends on randomness (e.g. signing, encryption, and
-//! encapsulation) are always called with an RNG from
-//! [`Random::from_entropy`](super::Random::from_entropy), so a backend may use
-//! its own (approved) RNG for them instead of drawing from the one passed in.
+//! for an RNG from [`Rng::from_seed`](super::Rng::from_seed). Operations whose
+//! output depends on randomness (e.g. signing, encryption, and encapsulation)
+//! are always called with a non-deterministic RNG (created via
+//! [`Default::default`]), so a backend may use its own (approved) RNG for them
+//! instead of drawing from the one passed in.
 //!
-//! A complete backend implements all the family traits,
-//! [`Random`](super::Random), and the [`Crypto`](super::Crypto) supertrait.
+//! A complete backend implements all the family traits and the
+//! [`Crypto`](super::Crypto) supertrait.
 //!
 //! ## Unsupported Algorithms
 //!
@@ -70,7 +70,7 @@
 //! `Err(`[`CryptoError::Unsupported`](super::CryptoError::Unsupported)`)` from
 //! that scheme's methods.
 //!
-//! Random number generation ([`Random`](super::Random)) is not optional, so
+//! Random number generation ([`Random`]) is not optional, so
 //! there is no `!` implementation of [`Rng`](super::Rng).
 //!
 //! ## Default Methods
@@ -101,8 +101,8 @@
 //!
 //! ```
 //! use tpm2::crypto::{
-//!     Crypto, CryptoError, Random, Rng,
-//!     backend::{Cmac, Ecc, Hash, HashState, Hmac, Mldsa, Mlkem, Rsa, Symmetric},
+//!     Crypto, CryptoError, Rng,
+//!     backend::{Cmac, Ecc, Hash, HashState, Hmac, Mldsa, Mlkem, Random, Rsa, Symmetric},
 //! };
 //!
 //! struct MyBackend;
@@ -195,9 +195,13 @@
 //! }
 //!
 //! // Random number generation is always required.
+//! #[derive(Default)]
 //! struct MyRng { /* ... */ }
 //!
 //! impl Rng for MyRng {
+//!     fn from_seed(seed: &[u8]) -> Result<Self, CryptoError> {
+//!         todo!()
+//!     }
 //!     fn fill_bytes(&mut self, out: &mut [u8]) -> Result<(), CryptoError> {
 //!         todo!()
 //!     }
@@ -208,12 +212,6 @@
 //!
 //! impl Random for MyBackend {
 //!     type Rng = MyRng;
-//!     fn from_entropy() -> Result<MyRng, CryptoError> {
-//!         todo!()
-//!     }
-//!     fn from_seed(seed: &[u8]) -> Result<MyRng, CryptoError> {
-//!         todo!()
-//!     }
 //! }
 //!
 //! impl Crypto for MyBackend {
@@ -254,9 +252,8 @@
 //!   `match &mut Self::init(key) { Ok(state) => .., Err(e) => .. }`), as
 //!   moving a state out copies it.
 //! - **Override one-shot methods.** Hardware, ROM, or C backends can override
-//!   one-shot methods (e.g. [`HashState::hash`], [`SymmetricState::crypt_once`],
-//!   or [`Random::rand_bytes`](super::Random::rand_bytes)) to skip software
-//!   state entirely.
+//!   one-shot methods (e.g. [`HashState::hash`] or
+//!   [`SymmetricState::crypt_once`]) to skip software state entirely.
 //!
 //! ### Dispatch design notes
 //!
@@ -282,9 +279,10 @@ mod hmac;
 mod kdf;
 mod mldsa;
 mod mlkem;
+mod random;
 mod rsa;
 mod symmetric;
 pub use {
-    asymmetric::*, cmac::*, ecc::*, hash::*, hmac::*, kdf::*, mldsa::*, mlkem::*, rsa::*,
-    symmetric::*,
+    asymmetric::*, cmac::*, ecc::*, hash::*, hmac::*, kdf::*, mldsa::*, mlkem::*, random::*,
+    rsa::*, symmetric::*,
 };

@@ -1,7 +1,7 @@
 #![allow(missing_docs)]
-use crate::{ChaChaRng, RngWrapper};
+use crate::RustCryptoRng;
 use tpm2::crypto::{
-    CryptoError,
+    CryptoError, Rng,
     backend::{MontgomeryCurve, PrivateKey},
 };
 use x25519_dalek::{PublicKey, StaticSecret};
@@ -11,13 +11,12 @@ pub struct KeyPair {
     pub public: PublicKey,
 }
 
-impl PrivateKey<32, 32, ChaChaRng> for KeyPair {
+impl PrivateKey<32, 32, RustCryptoRng> for KeyPair {
     type PublicKey = PublicKey;
 
-    fn generate(rng: &mut ChaChaRng, _: ()) -> Result<Self, CryptoError> {
-        let mut wrapper = RngWrapper(rng);
+    fn generate(rng: &mut RustCryptoRng, _: ()) -> Result<Self, CryptoError> {
         let mut secret = [0u8; 32];
-        rand_core::Rng::fill_bytes(&mut wrapper, &mut secret);
+        rng.fill_bytes(&mut secret)?;
         let private = StaticSecret::from(secret);
         let public = PublicKey::from(&private);
         Ok(KeyPair { private, public })
@@ -50,7 +49,7 @@ impl PrivateKey<32, 32, ChaChaRng> for KeyPair {
     }
 }
 
-impl MontgomeryCurve<32, ChaChaRng> for KeyPair {
+impl MontgomeryCurve<32, RustCryptoRng> for KeyPair {
     fn ecdh(
         &self,
         peer_public: &Self::PublicKey,

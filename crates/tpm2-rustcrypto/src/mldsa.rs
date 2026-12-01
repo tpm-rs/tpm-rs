@@ -9,7 +9,7 @@ use tpm2::crypto::{
     backend::{MldsaKey, PrivateKey},
 };
 
-use crate::{ChaChaRng, RngWrapper};
+use crate::RustCryptoRng;
 
 fn der_oid_for_hash(alg: tpm2::TpmiAlgHash) -> &'static [u8] {
     match alg {
@@ -76,7 +76,7 @@ impl<P: MlDsaParams> MldsaKeyPair<P> {
 
     #[inline(never)]
     fn sign_mu_inner(
-        rng: &mut ChaChaRng,
+        rng: &mut RustCryptoRng,
         seed: &[u8; 32],
         mu: &[u8; 64],
         out_sig: &mut [u8],
@@ -84,7 +84,7 @@ impl<P: MlDsaParams> MldsaKeyPair<P> {
         let sk = SigningKey::<P>::from_seed(seed.into());
         let sig = sk
             .expanded_key()
-            .sign_mu_randomized(mu.into(), &mut RngWrapper(rng))
+            .sign_mu_randomized(mu.into(), rng)
             .map_err(|_| CryptoError::Internal)?;
         out_sig.copy_from_slice(&sig.encode());
         Ok(())
@@ -99,14 +99,14 @@ impl<P: MlDsaParams> MldsaKeyPair<P> {
     }
 }
 
-impl<P, const PUB_SIZE: usize> PrivateKey<PUB_SIZE, 32, ChaChaRng> for MldsaKeyPair<P>
+impl<P, const PUB_SIZE: usize> PrivateKey<PUB_SIZE, 32, RustCryptoRng> for MldsaKeyPair<P>
 where
     P: MlDsaParams,
     P::VerifyingKeySize: ml_dsa::common::array::ArraySize<ArrayType<u8> = [u8; PUB_SIZE]>,
 {
     type PublicKey = EncodedVerifyingKey<P>;
 
-    fn generate(rng: &mut ChaChaRng, _: ()) -> Result<Self, CryptoError> {
+    fn generate(rng: &mut RustCryptoRng, _: ()) -> Result<Self, CryptoError> {
         let mut seed = [0u8; 32];
         rng.fill_bytes(&mut seed)?;
         let public = Self::derive_public(&seed);
@@ -142,7 +142,7 @@ where
     }
 }
 
-impl<P, const PUB_SIZE: usize, const SIG_SIZE: usize> MldsaKey<PUB_SIZE, SIG_SIZE, ChaChaRng>
+impl<P, const PUB_SIZE: usize, const SIG_SIZE: usize> MldsaKey<PUB_SIZE, SIG_SIZE, RustCryptoRng>
     for MldsaKeyPair<P>
 where
     P: MlDsaParams,
@@ -151,7 +151,7 @@ where
 {
     fn sign_message(
         &self,
-        rng: &mut ChaChaRng,
+        rng: &mut RustCryptoRng,
         context: &[u8],
         msg: &[&[u8]],
         out_sig: &mut [u8; SIG_SIZE],
@@ -172,7 +172,7 @@ where
 
     fn sign_mu(
         &self,
-        rng: &mut ChaChaRng,
+        rng: &mut RustCryptoRng,
         mu: &[u8; 64],
         out_sig: &mut [u8; SIG_SIZE],
     ) -> Result<(), CryptoError> {
@@ -189,7 +189,7 @@ where
 
     fn sign_prehash(
         &self,
-        rng: &mut ChaChaRng,
+        rng: &mut RustCryptoRng,
         context: &[u8],
         digest: TpmtHa<'_>,
         out_sig: &mut [u8; SIG_SIZE],

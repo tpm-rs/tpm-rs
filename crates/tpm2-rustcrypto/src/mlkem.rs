@@ -9,7 +9,7 @@ use tpm2::crypto::{
     backend::{MlkemKey, PrivateKey},
 };
 
-use crate::{ChaChaRng, RngWrapper};
+use crate::RustCryptoRng;
 
 /// ML-KEM private key, storing the 64-byte seed and the expanded keys.
 pub struct MlkemKeyPair<K: Kem> {
@@ -29,14 +29,14 @@ impl<K: FromSeed<SeedSize = U64>> MlkemKeyPair<K> {
     }
 }
 
-impl<K, const PUB_SIZE: usize> PrivateKey<PUB_SIZE, 64, ChaChaRng> for MlkemKeyPair<K>
+impl<K, const PUB_SIZE: usize> PrivateKey<PUB_SIZE, 64, RustCryptoRng> for MlkemKeyPair<K>
 where
     K: FromSeed<SeedSize = U64>,
     <K::EncapsulationKey as KeySizeUser>::KeySize: ArraySize<ArrayType<u8> = [u8; PUB_SIZE]>,
 {
     type PublicKey = K::EncapsulationKey;
 
-    fn generate(rng: &mut ChaChaRng, _: ()) -> Result<Self, CryptoError> {
+    fn generate(rng: &mut RustCryptoRng, _: ()) -> Result<Self, CryptoError> {
         let mut seed = [0u8; 64];
         rng.fill_bytes(&mut seed)?;
         Ok(Self::expand(&seed))
@@ -66,7 +66,7 @@ where
     }
 }
 
-impl<K, const PUB_SIZE: usize, const CT_SIZE: usize> MlkemKey<PUB_SIZE, CT_SIZE, ChaChaRng>
+impl<K, const PUB_SIZE: usize, const CT_SIZE: usize> MlkemKey<PUB_SIZE, CT_SIZE, RustCryptoRng>
     for MlkemKeyPair<K>
 where
     K: FromSeed<SeedSize = U64> + Kem<SharedKeySize = U32>,
@@ -76,11 +76,11 @@ where
 {
     fn encapsulate(
         public: &Self::PublicKey,
-        rng: &mut ChaChaRng,
+        rng: &mut RustCryptoRng,
         out_ct: &mut [u8; CT_SIZE],
         out_ss: &mut [u8; 32],
     ) -> Result<(), CryptoError> {
-        let (ct, ss) = public.encapsulate_with_rng(&mut RngWrapper(rng));
+        let (ct, ss) = rng.with_chacha(|r| public.encapsulate_with_rng(r))?;
         *out_ct = ct.into();
         *out_ss = ss.into();
         Ok(())

@@ -1,5 +1,5 @@
 #![allow(missing_docs)]
-use crate::{ChaChaRng, RngWrapper};
+use crate::RustCryptoRng;
 use ed25519_dalek::{Signature, SigningKey, VerifyingKey};
 use ml_dsa::signature::{MultipartSigner, MultipartVerifier};
 use sha2::digest::typenum::U64;
@@ -7,7 +7,7 @@ use sha2::digest::{
     self, FixedOutput, FixedOutputReset, HashMarker, OutputSizeUser, Reset, Update,
 };
 use tpm2::crypto::{
-    CryptoError,
+    CryptoError, Rng,
     backend::{EdwardsCurve, PrivateKey},
 };
 
@@ -47,13 +47,12 @@ pub struct KeyPair {
     pub public: VerifyingKey,
 }
 
-impl PrivateKey<32, 32, ChaChaRng> for KeyPair {
+impl PrivateKey<32, 32, RustCryptoRng> for KeyPair {
     type PublicKey = VerifyingKey;
 
-    fn generate(rng: &mut ChaChaRng, _: ()) -> Result<Self, CryptoError> {
-        let mut wrapper = RngWrapper(rng);
+    fn generate(rng: &mut RustCryptoRng, _: ()) -> Result<Self, CryptoError> {
         let mut secret = [0u8; 32];
-        rand_core::Rng::fill_bytes(&mut wrapper, &mut secret);
+        rng.fill_bytes(&mut secret)?;
         let private = SigningKey::from_bytes(&secret);
         let public = private.verifying_key();
         Ok(KeyPair { private, public })
@@ -92,7 +91,7 @@ impl PrivateKey<32, 32, ChaChaRng> for KeyPair {
     }
 }
 
-impl EdwardsCurve<32, ChaChaRng> for KeyPair {
+impl EdwardsCurve<32, RustCryptoRng> for KeyPair {
     fn sign_message(
         &self,
         msg: &[&[u8]],

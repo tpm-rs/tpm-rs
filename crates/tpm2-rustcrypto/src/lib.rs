@@ -17,7 +17,7 @@
 //! | Montgomery | Partial | X25519 (`ECDH`). X448 bound to `!`. |
 //! | ML-DSA | Yes | ML-DSA-44, ML-DSA-65, ML-DSA-87 (pure `ML-DSA`, external `µ`, `HashML-DSA`). |
 //! | ML-KEM | Yes | ML-KEM-512, ML-KEM-768, ML-KEM-1024. |
-//! | RNG | Yes | ChaCha20 RNG, seeded from the OS via `getrandom` |
+//! | RNG | Yes | OS RNG via `getrandom` and seeded ChaCha20 RNG |
 //! | Constant Time Eq| Yes | Using `ct_eq` from `ctutils` |
 //!
 //! ## Note on `#![no_std]` and ML-DSA Stack Usage
@@ -65,7 +65,7 @@ pub mod x25519;
 pub use {
     cmac::CmacWrapper,
     hash::{HashWrapper, HmacWrapper},
-    rng::ChaChaRng,
+    rng::RustCryptoRng,
     symmetric::AesKey,
 };
 
@@ -170,25 +170,3 @@ impl Crypto for RustCrypto {
         ctutils::CtEq::ct_eq(a, b).into()
     }
 }
-
-pub(crate) struct RngWrapper<'a, R: tpm2::crypto::Rng>(pub &'a mut R);
-
-impl<'a, R: tpm2::crypto::Rng> rand_core::TryRng for RngWrapper<'a, R> {
-    type Error = core::convert::Infallible;
-    fn try_next_u32(&mut self) -> Result<u32, Self::Error> {
-        let mut buf = [0u8; 4];
-        self.try_fill_bytes(&mut buf)?;
-        Ok(u32::from_le_bytes(buf))
-    }
-    fn try_next_u64(&mut self) -> Result<u64, Self::Error> {
-        let mut buf = [0u8; 8];
-        self.try_fill_bytes(&mut buf)?;
-        Ok(u64::from_le_bytes(buf))
-    }
-    fn try_fill_bytes(&mut self, dst: &mut [u8]) -> Result<(), Self::Error> {
-        let _ = self.0.fill_bytes(dst);
-        Ok(())
-    }
-}
-
-impl<'a, R: tpm2::crypto::Rng> rand_core::TryCryptoRng for RngWrapper<'a, R> {}

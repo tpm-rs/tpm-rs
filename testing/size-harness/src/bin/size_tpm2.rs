@@ -19,13 +19,13 @@ use tpm2::commands::{
 };
 use tpm2::crypto::backend::{
     Cmac, CmacState, Ecc, EccCurve, EdwardsCurve, Hash, HashState, Hmac, HmacState, Mldsa,
-    MldsaKey, Mlkem, MlkemKey, MontgomeryCurve, PrivateKey, Rsa, RsaKey, Symmetric, SymmetricState,
+    MldsaKey, Mlkem, MlkemKey, MontgomeryCurve, PrivateKey, Random, Rsa, RsaKey, Symmetric,
+    SymmetricState,
 };
 use tpm2::crypto::{
     self, Block, CipherInput, CmacContext, Crypto, CryptoError, Direction, EccCoordBuffer,
-    EccPrivateKey, EccPublicKey, HashContext, HmacContext, Random, Rng, RsaEncryptScheme,
-    RsaModulusBuffer, RsaPrimeBuffer, RsaPrivateKey, RsaPublicKey, SignatureBuffer,
-    SymmetricContext, SymmetricKey,
+    EccPrivateKey, EccPublicKey, HashContext, HmacContext, Rng, RsaEncryptScheme, RsaModulusBuffer,
+    RsaPrimeBuffer, RsaPrivateKey, RsaPublicKey, SignatureBuffer, SymmetricContext, SymmetricKey,
 };
 use tpm2::{
     AlgSym, EntityHandle, Handle, Marshal, Tpm2bDigest, Tpm2bEccParameter, Tpm2bPrivateKeyRsa,
@@ -194,7 +194,17 @@ fn check_opaque(tag: u8, input: &[u8]) -> Result<bool, CryptoError> {
     Ok(black_box(input.first().copied().unwrap_or(0)) == black_box(tag))
 }
 
+impl Default for StubRng {
+    fn default() -> Self {
+        Self(black_box(1))
+    }
+}
+
 impl Rng for StubRng {
+    fn from_seed(seed: &[u8]) -> Result<Self, CryptoError> {
+        Ok(Self(black_box(seed.first().copied().unwrap_or(2))))
+    }
+
     fn fill_bytes(&mut self, out: &mut [u8]) -> Result<(), CryptoError> {
         fill_opaque(self.0, out)
     }
@@ -207,14 +217,6 @@ impl Rng for StubRng {
 
 impl Random for StubCrypto {
     type Rng = StubRng;
-
-    fn from_entropy() -> Result<Self::Rng, CryptoError> {
-        Ok(StubRng(black_box(1)))
-    }
-
-    fn from_seed(seed: &[u8]) -> Result<Self::Rng, CryptoError> {
-        Ok(StubRng(black_box(seed.first().copied().unwrap_or(2))))
-    }
 }
 
 impl<const DIGEST_SIZE: usize> HashState<DIGEST_SIZE> for StubState {
@@ -720,9 +722,9 @@ const LABEL: &CStr = c"STORAGE";
 
 #[inline(never)]
 fn measure_crypto(raw: &[u8]) -> Result<(), CryptoError> {
-    let mut rng = StubCrypto::from_seed(raw)?;
+    let mut rng = StubRng::from_seed(raw)?;
     let mut scratch = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
-    StubCrypto::rand_bytes(&mut scratch)?;
+    StubRng::default().fill_bytes(&mut scratch)?;
     rng.stir_bytes(raw)?;
     let _ = black_box(StubCrypto::ct_eq(raw, &scratch));
 

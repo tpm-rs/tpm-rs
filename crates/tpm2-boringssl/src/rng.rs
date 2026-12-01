@@ -3,7 +3,7 @@
 
 use core::{mem::MaybeUninit, ptr};
 
-use tpm2::crypto::{CryptoError, Random, Rng};
+use tpm2::crypto::{CryptoError, Rng, backend::Random};
 
 use crate::bssl_sys;
 use crate::{
@@ -16,15 +16,21 @@ const MAX_GENERATE_LEN: usize = bssl_sys::CTR_DRBG_MAX_GENERATE_LENGTH as usize;
 
 /// BoringSSL random number generator.
 ///
-/// [`Random::from_entropy`] returns BoringSSL's system RNG (`RAND_bytes`),
-/// which ignores [`Rng::stir_bytes`]. [`Random::from_seed`] returns a
-/// deterministic `CTR_DRBG`, instantiated from `SHA-384(seed)` and reseeded
-/// with `SHA-384(data)` by [`Rng::stir_bytes`].
+/// [`Default::default`] returns BoringSSL's system RNG (`RAND_bytes`), which
+/// ignores [`Rng::stir_bytes`]. [`Rng::from_seed`] returns a deterministic
+/// `CTR_DRBG`, instantiated from `SHA-384(seed)` and reseeded with
+/// `SHA-384(data)` by [`Rng::stir_bytes`].
 pub struct BoringSslRng(Kind);
 
 enum Kind {
     RandBytes,
     Drbg(Owned<bssl_sys::CTR_DRBG_STATE>),
+}
+
+impl Default for BoringSslRng {
+    fn default() -> Self {
+        Self(Kind::RandBytes)
+    }
 }
 
 impl BoringSslRng {
@@ -56,27 +62,19 @@ fn sha384(input: &[u8]) -> Secret<[u8; ENTROPY_LEN]> {
 
 impl Random for BoringSsl {
     type Rng = BoringSslRng;
-
-    fn from_entropy() -> Result<BoringSslRng, CryptoError> {
-        Ok(BoringSslRng(Kind::RandBytes))
-    }
-
-    fn from_seed(seed: &[u8]) -> Result<BoringSslRng, CryptoError> {
-        let entropy = sha384(seed);
-        let drbg = unsafe { bssl_sys::CTR_DRBG_new(entropy.0.as_ptr(), ptr::null(), 0) };
-        Ok(BoringSslRng(Kind::Drbg(Owned::new(drbg)?)))
-    }
-
-    fn rand_bytes(out: &mut [u8]) -> Result<(), CryptoError> {
-        unsafe { bssl_sys::RAND_bytes(out.as_mut_ptr(), out.len()) };
-        Ok(())
-    }
 }
 
 impl Rng for BoringSslRng {
+    fn from_seed(seed: &[u8]) -> Result<Self, CryptoError> {
+        let entropy = sha384(seed);
+        let drbg = unsafe { bssl_sys::CTR_DRBG_new(entropy.0.as_ptr(), ptr::null(), 0) };
+        Ok(Self(Kind::Drbg(Owned::new(drbg)?)))
+    }
+
     fn fill_bytes(&mut self, out: &mut [u8]) -> Result<(), CryptoError> {
         let Kind::Drbg(drbg) = &self.0 else {
-            return BoringSsl::rand_bytes(out);
+            unsafe { bssl_sys::RAND_bytes(out.as_mut_ptr(), out.len()) };
+            return Ok(());
         };
         for chunk in out.chunks_mut(MAX_GENERATE_LEN) {
             check(unsafe {

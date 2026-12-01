@@ -14,7 +14,7 @@ use tpm2::{
     TpmtSigScheme, TpmtSignature,
     crypto::{
         Crypto, EccPrivateKey, EccPublicKey, MAX_ECC_COORD_BYTES, MAX_SIGNATURE_BYTES,
-        MldsaPrivateKey, MldsaPublicKey, MlkemPrivateKey, MlkemPublicKey, RsaEncryptScheme,
+        MldsaPrivateKey, MldsaPublicKey, MlkemPrivateKey, MlkemPublicKey, Rng, RsaEncryptScheme,
         RsaPrivateKey, RsaPublicKey,
     },
 };
@@ -57,7 +57,7 @@ fn ecc_public<X: Crypto, Y: Crypto>(
 
 /// Generates an RSA-2048 key in `X`, and loads its public key into `Y`.
 fn rsa_keys<X: Crypto, Y: Crypto>(seed: &[u8]) -> Option<(RsaPrivateKey<X>, RsaPublicKey<Y>)> {
-    let mut rng = X::from_seed(seed).unwrap();
+    let mut rng = X::Rng::from_seed(seed).unwrap();
     let key = supported(RsaPrivateKey::<X>::generate(
         &mut rng,
         TpmiRsaKeyBits::Rsa2048,
@@ -78,7 +78,7 @@ fn rsa_signatures<S: Crypto, V: Crypto>() {
     let Some((key, public)) = rsa_keys::<S, V>(b"rsa_signatures") else {
         return;
     };
-    let mut rng = S::from_entropy().unwrap();
+    let mut rng = S::Rng::default();
     let digest = [0x55; 32];
     for scheme in [
         TpmtSigScheme::Rsassa(TpmiAlgHash::Sha256),
@@ -103,8 +103,8 @@ fn rsa_encryption<E: Crypto, D: Crypto>() {
     let Some((key, public)) = rsa_keys::<D, E>(b"rsa_encryption") else {
         return;
     };
-    let mut rng_e = E::from_entropy().unwrap();
-    let mut rng_d = D::from_seed(b"rsa_encryption D").unwrap();
+    let mut rng_e = E::Rng::default();
+    let mut rng_d = D::Rng::from_seed(b"rsa_encryption D").unwrap();
     let msg = b"secret payload";
     for scheme in [
         RsaEncryptScheme::Rsaes,
@@ -145,8 +145,8 @@ fn rsa_private_key_import<G: Crypto, L: Crypto>() {
     let imported = RsaPrivateKey::<L>::load(public, key.prime_p(&mut p).unwrap())
         .unwrap()
         .expect("valid prime");
-    let mut rng_g = G::from_entropy().unwrap();
-    let mut rng_l = L::from_entropy().unwrap();
+    let mut rng_g = G::Rng::default();
+    let mut rng_l = L::Rng::default();
 
     let digest = [0x55; 32];
     let scheme = TpmtSigScheme::Rsapss(TpmiAlgHash::Sha256);
@@ -179,7 +179,7 @@ fn rsa_private_key_import_interoperates() {
 /// Signatures with `scheme` (`ECDSA` or `SM2`) from `S` verify in `V`, on
 /// every Weierstrass curve.
 fn ecc_signatures<S: Crypto, V: Crypto>(scheme: TpmtSigScheme) {
-    let mut rng = S::from_entropy().unwrap();
+    let mut rng = S::Rng::default();
     let digest = [0x44; 32];
     for curve in WEIERSTRASS_CURVES {
         let Some(key) = supported(EccPrivateKey::<S>::generate(&mut rng, curve, None)) else {
@@ -218,8 +218,8 @@ fn sm2_signatures_interoperate() {
 /// ECDH between keys from `X` and `Y` agrees, on every Weierstrass and
 /// Montgomery (X25519, X448) curve.
 fn ecdh<X: Crypto, Y: Crypto>() {
-    let mut rng_x = X::from_seed(b"ecdh X").unwrap();
-    let mut rng_y = Y::from_seed(b"ecdh Y").unwrap();
+    let mut rng_x = X::Rng::from_seed(b"ecdh X").unwrap();
+    let mut rng_y = Y::Rng::from_seed(b"ecdh Y").unwrap();
     let curves = WEIERSTRASS_CURVES
         .into_iter()
         .chain([TpmEccCurve::Curve25519, TpmEccCurve::Curve448]);
@@ -248,7 +248,7 @@ fn ecdh_interoperates() {
 
 /// EdDSA and HashEdDSA signatures from `S` verify in `V`, on Ed25519 and Ed448.
 fn eddsa_signatures<S: Crypto, V: Crypto>() {
-    let mut rng = S::from_seed(b"eddsa_signatures").unwrap();
+    let mut rng = S::Rng::from_seed(b"eddsa_signatures").unwrap();
     let scheme = Some(TpmtEccScheme::Eddsa);
     for curve in [TpmEccCurve::Curve25519, TpmEccCurve::Curve448] {
         let Some(key) = supported(EccPrivateKey::<S>::generate(&mut rng, curve, scheme)) else {
@@ -309,8 +309,8 @@ fn eddsa_signatures_interoperate() {
 /// `E` encapsulates to an ML-KEM key from `D`, and `D` decapsulates the same
 /// shared secret.
 fn mlkem<E: Crypto, D: Crypto>() {
-    let mut rng_e = E::from_entropy().unwrap();
-    let mut rng_d = D::from_seed(b"mlkem D").unwrap();
+    let mut rng_e = E::Rng::default();
+    let mut rng_d = D::Rng::from_seed(b"mlkem D").unwrap();
     for parms in MLKEM_PARMS {
         let Some(key) = supported(MlkemPrivateKey::<D>::generate(&mut rng_d, parms)) else {
             continue;
@@ -338,7 +338,7 @@ fn mlkem_interoperates() {
 /// External-µ ML-DSA, pure ML-DSA, and HashML-DSA signatures from `S` verify
 /// in `V`.
 fn mldsa_signatures<S: Crypto, V: Crypto>() {
-    let mut rng = S::from_entropy().unwrap();
+    let mut rng = S::Rng::default();
     for parms in MLDSA_PARMS {
         let Some(key) = supported(MldsaPrivateKey::<S>::generate(&mut rng, parms)) else {
             continue;

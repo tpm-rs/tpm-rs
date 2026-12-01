@@ -14,7 +14,7 @@ use tpm2::crypto::{
     backend::{EccCurve, PrivateKey},
 };
 
-use crate::{ChaChaRng, RngWrapper};
+use crate::RustCryptoRng;
 
 /// Weierstrass curve private key, storing both the private scalar and the
 /// public point.
@@ -134,7 +134,7 @@ where
     Ok(())
 }
 
-impl<C, const SIZE: usize, const POINT_SIZE: usize> PrivateKey<POINT_SIZE, SIZE, ChaChaRng>
+impl<C, const SIZE: usize, const POINT_SIZE: usize> PrivateKey<POINT_SIZE, SIZE, RustCryptoRng>
     for EccKeyPair<C>
 where
     C: CurveArithmetic,
@@ -145,8 +145,8 @@ where
 {
     type PublicKey = PublicKey<C>;
 
-    fn generate(rng: &mut ChaChaRng, _: ()) -> Result<Self, CryptoError> {
-        let private = SecretKey::<C>::generate_from_rng(&mut RngWrapper(rng));
+    fn generate(rng: &mut RustCryptoRng, _: ()) -> Result<Self, CryptoError> {
+        let private = SecretKey::<C>::try_generate_from_rng(rng)?;
         let public = private.public_key();
         Ok(EccKeyPair { private, public })
     }
@@ -193,7 +193,7 @@ where
     }
 }
 
-impl<C, const SIZE: usize, const POINT_SIZE: usize> EccCurve<SIZE, POINT_SIZE, ChaChaRng>
+impl<C, const SIZE: usize, const POINT_SIZE: usize> EccCurve<SIZE, POINT_SIZE, RustCryptoRng>
     for EccKeyPair<C>
 where
     C: Ecdsa,
@@ -218,12 +218,12 @@ where
 
     fn sign(
         &self,
-        rng: &mut ChaChaRng,
+        rng: &mut RustCryptoRng,
         digest: &[u8],
         out_r: &mut [u8; SIZE],
         out_s: &mut [u8; SIZE],
     ) -> Result<(), CryptoError> {
-        let k = NonZeroScalar::<C>::generate_from_rng(&mut RngWrapper(rng));
+        let k = NonZeroScalar::<C>::try_generate_from_rng(rng)?;
         let (r, s) = C::Impl::sign(&self.private.to_nonzero_scalar(), &k, digest)?;
         out_r.copy_from_slice(&r);
         out_s.copy_from_slice(&s);

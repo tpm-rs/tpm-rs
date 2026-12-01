@@ -17,7 +17,6 @@
 //! - KDFs: [`kdfa`], [`kdfa_xor`], [`kdfe`]
 //! - Encryption and Decryption: [`SymmetricKey::crypt`]
 //! - CMACs: [`SymmetricKey::cmac`]
-//! - Random bytes: [`Random::rand_bytes`]
 //!
 //! ## Stateful `enum`s and RNG
 //!
@@ -27,8 +26,8 @@
 //! - HMACs: [`HmacContext`]
 //! - Encryption and Decryption: [`SymmetricContext`]
 //! - CMACs: [`CmacContext`]
-//! - Random number generation: [`Rng`] (created via [`Random::from_entropy`] or
-//!   [`Random::from_seed`])
+//! - Random number generation: [`Rng`] (created via [`Default::default`] or
+//!   [`Rng::from_seed`])
 //! - RSA: [`RsaPublicKey`] (`encrypt`, `verify`) and [`RsaPrivateKey`]
 //!   (`decrypt`, `sign`)
 //! - ECC: [`EccPublicKey`] (`verify`, `verify_message`) and [`EccPrivateKey`]
@@ -107,11 +106,11 @@ impl core::error::Error for CryptoError {}
 
 /// A complete cryptography backend.
 ///
-/// Backends implement [`Random`], the [`backend`] family traits, and then this
-/// trait. Generic code should use a `C: Crypto` bound rather than naming the
-/// backend traits directly.
+/// Backends implement the [`backend`] family traits and then this trait.
+/// Generic code should use a `C: Crypto` bound rather than naming the backend
+/// traits directly.
 pub trait Crypto:
-    Random
+    backend::Random
     + backend::Hash
     + backend::Hmac
     + backend::Cmac

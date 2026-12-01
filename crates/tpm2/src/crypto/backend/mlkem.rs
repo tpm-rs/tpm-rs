@@ -1,7 +1,7 @@
 //! [`Mlkem`] and [`MlkemKey`].
 
-use super::PrivateKey;
-use crate::crypto::{CryptoError, Random, Rng};
+use super::{PrivateKey, Random};
+use crate::crypto::{CryptoError, Rng};
 
 /// Module-Lattice-Based Key-Encapsulation Mechanism (FIPS 203 ML-KEM), with one
 /// associated type per parameter set.

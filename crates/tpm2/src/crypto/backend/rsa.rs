@@ -1,9 +1,9 @@
 //! [`Rsa`] and [`RsaKey`].
 
-use super::PrivateKey;
+use super::{PrivateKey, Random};
 use crate::{
     TpmiAlgHash, TpmtHa,
-    crypto::{CryptoError, Random, Rng},
+    crypto::{CryptoError, Rng},
 };
 
 /// RSA asymmetric cryptography, with one associated type per key size.

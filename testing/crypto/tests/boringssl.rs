@@ -10,14 +10,16 @@ use tpm2::{
     AlgSym, TpmEccCurve, TpmiAlgHash, TpmiMldsaParms, TpmiMlkemParms, TpmtEccScheme, TpmtHa,
     crypto::{
         CipherInput, CmacContext, CryptoError, Direction, EccPrivateKey, MAX_SIGNATURE_BYTES,
-        MldsaPrivateKey, MlkemPrivateKey, Random, SymmetricKey,
+        MldsaPrivateKey, MlkemPrivateKey, Rng, SymmetricKey,
         backend::{
             Ecc, EccCurve, EdwardsCurve, Hash, HashState, Mldsa, MldsaKey, Mlkem, MlkemKey,
-            PrivateKey, Rsa, RsaKey,
+            PrivateKey, Random, Rsa, RsaKey,
         },
         hash, hmac,
     },
 };
+
+type CRng = <C as Random>::Rng;
 
 /// BoringSSL hash states can be cloned mid-stream.
 #[test]
@@ -71,7 +73,7 @@ fn unsupported_ciphers() {
 
 #[test]
 fn unsupported_curves() {
-    let mut rng = C::from_seed(b"unsupported_curves").unwrap();
+    let mut rng = CRng::from_seed(b"unsupported_curves").unwrap();
     for curve in [
         TpmEccCurve::NistP192,
         TpmEccCurve::BNP256,
@@ -92,7 +94,7 @@ fn unsupported_curves() {
 
 #[test]
 fn unsupported_mlkem512() {
-    let mut rng = C::from_seed(b"unsupported_mlkem512").unwrap();
+    let mut rng = CRng::from_seed(b"unsupported_mlkem512").unwrap();
     let result = MlkemPrivateKey::<C>::generate(&mut rng, TpmiMlkemParms::Mlkem512);
     assert!(matches!(result, Err(CryptoError::Unsupported)));
 }
@@ -101,7 +103,7 @@ fn unsupported_mlkem512() {
 #[test]
 fn unsupported_rsa_signature_hashes() {
     type Rsa1024 = <C as Rsa>::Rsa1024;
-    let mut rng = C::from_seed(b"unsupported_rsa_signature_hashes").unwrap();
+    let mut rng = CRng::from_seed(b"unsupported_rsa_signature_hashes").unwrap();
     let key = Rsa1024::generate(&mut rng, 65537).unwrap();
     let digest = TpmtHa::new(TpmiAlgHash::Sha3_256, &[0x5a; 32]).unwrap();
     let mut sig = [0; 128];
@@ -114,7 +116,7 @@ fn unsupported_rsa_signature_hashes() {
 /// HashML-DSA needs a FIPS 204 approved hash (not SHA-1).
 #[test]
 fn unsupported_hash_mldsa_sha1() {
-    let mut rng = C::from_seed(b"unsupported_hash_mldsa_sha1").unwrap();
+    let mut rng = CRng::from_seed(b"unsupported_hash_mldsa_sha1").unwrap();
     let key = MldsaPrivateKey::<C>::generate(&mut rng, TpmiMldsaParms::Mldsa44).unwrap();
     let mut buf = [0; MAX_SIGNATURE_BYTES];
     let result = key.sign_prehash(&mut rng, TpmiAlgHash::Sha1, b"", &[0; 20], &mut buf);
@@ -125,8 +127,8 @@ fn unsupported_hash_mldsa_sha1() {
 /// so they reject a seeded RNG (rather than silently ignoring it).
 #[test]
 fn randomized_operations_require_system_rng() {
-    let mut seeded = C::from_seed(b"randomized_operations_require_system_rng").unwrap();
-    let mut system = C::from_entropy().unwrap();
+    let mut seeded = CRng::from_seed(b"randomized_operations_require_system_rng").unwrap();
+    let mut system = CRng::default();
     let digest = TpmtHa::new(TpmiAlgHash::Sha256, &[0x5a; 32]).unwrap();
 
     let ecc = <C as Ecc>::NistP256::generate(&mut seeded, ()).unwrap();
@@ -190,7 +192,7 @@ fn randomized_operations_require_system_rng() {
 #[test]
 fn eddsa_long_multi_part_messages() {
     type Ed25519 = <C as Ecc>::Ed25519;
-    let mut rng = C::from_entropy().unwrap();
+    let mut rng = CRng::default();
     let key = Ed25519::generate(&mut rng, ()).unwrap();
     let (a, b) = ([0x41; 2048], [0x42; 2049]);
     let (mut r, mut s) = ([0; 32], [0; 32]);
