@@ -97,14 +97,6 @@ impl AlgSym {
     #[doc(alias = "TPM2_MAX_SYM_BLOCK_SIZE")]
     pub const BLOCK_SIZE: usize = 16;
 
-    /// Returns [`None`] if the specified algorithm + key size isn't supported.
-    pub const fn new(alg: Alg, bits: u16) -> Option<Self> {
-        find_by!(Self::ALL, |s| {
-            let (a, b) = s.info();
-            a.id() == alg.id() && b == bits
-        })
-    }
-
     const fn info(self) -> (Alg, u16) {
         match self {
             #[cfg(feature = "aes128")]
@@ -151,7 +143,38 @@ impl Marshal for AlgSym {
 
 impl<'a> Unmarshal<'a> for AlgSym {
     fn unmarshal(src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
-        Self::new(Alg::unmarshal(src)?, u16::unmarshal(src)?).ok_or(UnmarshalError)
+        match Alg::unmarshal(src)? {
+            #[cfg(any(feature = "aes128", feature = "aes192", feature = "aes256"))]
+            Alg::AES => match u16::unmarshal(src)? {
+                #[cfg(feature = "aes128")]
+                128 => Ok(Self::Aes128),
+                #[cfg(feature = "aes192")]
+                192 => Ok(Self::Aes192),
+                #[cfg(feature = "aes256")]
+                256 => Ok(Self::Aes256),
+                _ => Err(UnmarshalError::Value),
+            },
+            #[cfg(feature = "sm4_128")]
+            Alg::SM4 => match u16::unmarshal(src)? {
+                128 => Ok(Self::Sm4_128),
+                _ => Err(UnmarshalError::Value),
+            },
+            #[cfg(any(
+                feature = "camellia128",
+                feature = "camellia192",
+                feature = "camellia256"
+            ))]
+            Alg::CAMELLIA => match u16::unmarshal(src)? {
+                #[cfg(feature = "camellia128")]
+                128 => Ok(Self::Camellia128),
+                #[cfg(feature = "camellia192")]
+                192 => Ok(Self::Camellia192),
+                #[cfg(feature = "camellia256")]
+                256 => Ok(Self::Camellia256),
+                _ => Err(UnmarshalError::Value),
+            },
+            _ => Err(UnmarshalError::Symmetric),
+        }
     }
 }
 

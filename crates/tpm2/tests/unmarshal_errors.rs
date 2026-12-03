@@ -1,4 +1,23 @@
 use tpm2::errors::{Position, TpmRc, UnmarshalError};
+use tpm2::*;
+
+#[test]
+fn alg_sym_distinguishes_algorithm_from_key_bits() {
+    assert_eq!(
+        AlgSym::unmarshal(&mut &Alg::SHA256.id().to_be_bytes()[..]),
+        Err(UnmarshalError::Symmetric)
+    );
+
+    #[cfg(feature = "aes128")]
+    {
+        let [a, b] = Alg::AES.id().to_be_bytes();
+        let [c, d] = 999u16.to_be_bytes();
+        assert_eq!(
+            AlgSym::unmarshal(&mut &[a, b, c, d][..]),
+            Err(UnmarshalError::Value)
+        );
+    }
+}
 
 #[test]
 fn unmarshal_error_to_rc_and_position() {
