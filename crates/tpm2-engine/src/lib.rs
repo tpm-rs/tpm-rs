@@ -13,8 +13,10 @@ pub mod state;
 
 use core::{error::Error, fmt};
 
-use tpm2::errors::TpmRc;
-use tpm2::{Connection, Marshal, ResponseHeader, TpmCc, TpmSt, TpmiStCommandTag, Unmarshal};
+use tpm2::errors::{TpmRc, UnmarshalError};
+use tpm2::{
+    CommandHeader, Connection, Marshal, ResponseHeader, TpmCc, TpmiStCommandTag, Unmarshal,
+};
 
 use crate::{dispatch::MAX_RESPONSE_BODY, platform::Platform, state::State};
 
@@ -85,7 +87,7 @@ impl<'a, P: Platform> Engine<'a, P> {
 
     fn try_execute(
         &mut self,
-        cmd: &[u8],
+        mut cmd: &[u8],
         rsp_body: &mut [u8; MAX_RESPONSE_BODY],
     ) -> Result<usize, TpmRc> {
         if self.state.failure.is_some() {
@@ -94,19 +96,26 @@ impl<'a, P: Platform> Engine<'a, P> {
             return Err(TpmRc::FAILURE);
         }
 
-        let (tag, code, cmd_body) = parse_command_header(cmd)?;
-        let handler = dispatch::handler(code).ok_or(TpmRc::COMMAND_CODE)?;
+        let cmd_len = cmd.len();
+        let hdr = CommandHeader::unmarshal(&mut cmd).map_err(|e| match e {
+            UnmarshalError::Tag => TpmRc::BAD_TAG,
+            other => other.to_rc(),
+        })?;
+        if u32::try_from(cmd_len) != Ok(hdr.size) || cmd_len > MAX_COMMAND_SIZE {
+            return Err(TpmRc::COMMAND_SIZE);
+        }
+        let handler = dispatch::handler(hdr.code).ok_or(TpmRc::COMMAND_CODE)?;
 
-        if self.state.is_started == (code == TpmCc::Startup) {
+        if self.state.is_started == (hdr.code == TpmCc::Startup) {
             return Err(TpmRc::INITIALIZE);
         }
 
         // TODO: Parse session areas (`TPM2_Startup` permanently forbids sessions).
-        if tag == TpmiStCommandTag::Sessions {
+        if hdr.tag == TpmiStCommandTag::Sessions {
             return Err(TpmRc::AUTH_CONTEXT);
         }
 
-        handler(self, cmd_body, rsp_body)
+        handler(self, cmd, rsp_body)
     }
 }
 
@@ -133,23 +142,3 @@ impl fmt::Display for ResponseBufferTooSmall {
 }
 
 impl Error for ResponseBufferTooSmall {}
-
-/// Parses a 10-byte command header field-by-field to preserve the error-code
-/// precedence in TPM 2.0 Part 3 ("Command Header Validation").
-// TODO(https://github.com/tpm-rs/tpm-rs/issues/337): Use
-// `tpm2::CommandHeader::unmarshal` once `tpm2::errors::UnmarshalError`
-// distinguishes `TPM_RC_INSUFFICIENT` from `TPM_RC_BAD_TAG`.
-fn parse_command_header(cmd: &[u8]) -> Result<(TpmiStCommandTag, TpmCc, &[u8]), TpmRc> {
-    let mut cursor = cmd;
-
-    let raw_tag = TpmSt::unmarshal(&mut cursor).map_err(|_| TpmRc::INSUFFICIENT.to_rc())?;
-    let tag = TpmiStCommandTag::try_from(raw_tag).map_err(|_| TpmRc::BAD_TAG)?;
-
-    let size = u32::unmarshal(&mut cursor).map_err(|_| TpmRc::INSUFFICIENT.to_rc())?;
-    if u32::try_from(cmd.len()) != Ok(size) || cmd.len() > MAX_COMMAND_SIZE {
-        return Err(TpmRc::COMMAND_SIZE);
-    }
-
-    let code = TpmCc::unmarshal(&mut cursor).map_err(|_| TpmRc::INSUFFICIENT.to_rc())?;
-    Ok((tag, code, cursor))
-}
