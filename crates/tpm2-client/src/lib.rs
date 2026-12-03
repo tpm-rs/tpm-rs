@@ -35,7 +35,7 @@
 use core::fmt;
 use protocol::*;
 use sessions::{AuthError, AuthorizationArea};
-use tpm2::errors::{TpmRc, UnmarshalError};
+use tpm2::errors::{Fmt1, TpmRc, UnmarshalError};
 use tpm2::{Command, Connection};
 
 pub mod protocol;
@@ -108,6 +108,16 @@ impl<E> From<AuthError> for ClientError<E> {
 
 impl<E> PartialEq<TpmRc> for ClientError<E> {
     fn eq(&self, other: &TpmRc) -> bool {
+        match self {
+            Self::Tpm(rc) => rc == other,
+            _ => false,
+        }
+    }
+}
+
+/// Compares only the base [`Fmt1`] error code, ignoring any [`Position`](tpm2::errors::Position).
+impl<E> PartialEq<Fmt1> for ClientError<E> {
+    fn eq(&self, other: &Fmt1) -> bool {
         match self {
             Self::Tpm(rc) => rc == other,
             _ => false,

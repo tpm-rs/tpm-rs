@@ -295,3 +295,12 @@ fn test_response_handles() {
         unmarshal_response::<_, !>(&(), raw_seq_resp).unwrap();
     assert_eq!(seq_rsp.sequence_handle, SequenceHandle(seq_handle));
 }
+
+#[test]
+fn test_client_error_fmt1() {
+    use tpm2::errors::Position;
+
+    let err: ClientError<!> = ClientError::Tpm(TpmRc::VALUE.with(Position::parameter(2)));
+    assert_eq!(err, TpmRc::VALUE);
+    assert_ne!(err, TpmRc::SIZE);
+}
