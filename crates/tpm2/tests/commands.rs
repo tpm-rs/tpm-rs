@@ -1,9 +1,10 @@
 #![cfg(feature = "sha256")]
 
-use tpm2::commands::{ContextSave, NVRead, responses};
+use tpm2::commands::{ContextSave, NVRead, PolicyOR, responses};
+use tpm2::errors::UnmarshalError;
 use tpm2::{
-    Command, EntityHandle, Handle, Marshal, Name, NvHandle, Response, SequenceHandle, TpmtHa,
-    UnmarshalCommand, UnmarshalResponse,
+    Command, EntityHandle, Handle, Marshal, Name, NvHandle, Response, SequenceHandle, Tpm2bDigest,
+    TpmlDigest, TpmtHa, UnmarshalCommand, UnmarshalResponse,
 };
 
 const DIGEST: [u8; 32] = [7; 32];
@@ -70,4 +71,26 @@ fn context_save_accepts_all_saved_entity_kinds() {
         assert_eq!(cs.save_handle, entity.handle());
         assert_eq!(cs.handles(), [EntityHandle::Handle(entity.handle())]);
     }
+}
+
+#[test]
+fn policy_or_requires_at_least_two_digests() {
+    let session = EntityHandle::Handle(Handle(0x0300_0000));
+    let one = TpmlDigest::new(&[Tpm2bDigest::new(&[1; 32]).unwrap()]).unwrap();
+    let mut buf = [0u8; TpmlDigest::MAX_SIZE];
+    let n = one.marshal(&mut buf);
+    assert_eq!(
+        PolicyOR::unmarshal_command(&[session], &mut &buf[..n]),
+        Err(UnmarshalError::Size)
+    );
+    // Truncated count < 2 fails with Size before element unmarshaling.
+    assert_eq!(
+        PolicyOR::unmarshal_command(&[session], &mut &[0, 0, 0, 1][..]),
+        Err(UnmarshalError::Size)
+    );
+    // Handle error takes precedence over parameter validation.
+    assert_eq!(
+        PolicyOR::unmarshal_command(&[EntityHandle::from(NV)], &mut &buf[..n]),
+        Err(UnmarshalError::Handle)
+    );
 }

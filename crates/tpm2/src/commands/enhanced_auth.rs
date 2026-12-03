@@ -257,15 +257,11 @@ impl<'a> UnmarshalCommand<'a> for PolicyOR<'a> {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[policy_session] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
-        let p_hash_list = TpmlDigest::unmarshal(src)?;
-        if p_hash_list.as_slice().len() < 2 {
-            return Err(UnmarshalError);
-        }
         Ok(Self {
             policy_session: policy_session.try_into()?,
-            p_hash_list,
+            p_hash_list: TpmlDigest::unmarshal_min(src, 2)?,
         })
     }
 }
