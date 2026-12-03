@@ -1418,6 +1418,9 @@ impl Marshal for TpmtPublic<'_> {
 impl<'a> Unmarshal<'a> for TpmtPublic<'a> {
     fn unmarshal(src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         let selector = Alg::unmarshal(src)?;
+        if !PublicParmsAndId::is_valid_selector(selector) {
+            return Err(UnmarshalError::Type);
+        }
         Ok(TpmtPublic {
             name_alg: Unmarshal::unmarshal(src)?,
             object_attributes: Unmarshal::unmarshal(src)?,
@@ -1462,7 +1465,10 @@ impl Marshal for TpmtSensitive<'_> {
 
 impl<'a> Unmarshal<'a> for TpmtSensitive<'a> {
     fn unmarshal(src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
-        let selector = Unmarshal::unmarshal(src)?;
+        let selector = Alg::unmarshal(src)?;
+        if !PublicParmsAndId::is_valid_selector(selector) {
+            return Err(UnmarshalError::Type);
+        }
         Ok(Self {
             auth_value: Unmarshal::unmarshal(src)?,
             seed_value: Unmarshal::unmarshal(src)?,

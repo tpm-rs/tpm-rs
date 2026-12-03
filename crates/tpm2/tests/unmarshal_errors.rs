@@ -20,6 +20,14 @@ fn alg_sym_distinguishes_algorithm_from_key_bits() {
 }
 
 #[test]
+fn eager_object_type_validation() {
+    assert_eq!(
+        TpmtSensitive::unmarshal(&mut &Alg::SHA256.id().to_be_bytes()[..]),
+        Err(UnmarshalError::Type)
+    );
+}
+
+#[test]
 fn unmarshal_error_to_rc_and_position() {
     assert_eq!(size_of::<UnmarshalError>(), 1);
     let p2 = Position::parameter(2);
