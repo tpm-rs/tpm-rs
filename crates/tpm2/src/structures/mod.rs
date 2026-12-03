@@ -101,6 +101,23 @@ impl PublicParmsAndId<'_> {
     }
 }
 impl<'a> PublicParmsAndId<'a> {
+    pub(crate) fn is_valid_selector(selector: Alg) -> bool {
+        match selector {
+            Alg::KEYEDHASH | Alg::SYMCIPHER => true,
+            #[cfg(feature = "rsa")]
+            Alg::RSA => true,
+            #[cfg(feature = "ecc")]
+            Alg::ECC => true,
+            #[cfg(feature = "mldsa")]
+            Alg::MLDSA => true,
+            #[cfg(feature = "hash_mldsa")]
+            Alg::HASH_MLDSA => true,
+            #[cfg(feature = "mlkem")]
+            Alg::MLKEM => true,
+            _ => false,
+        }
+    }
+
     fn unmarshal_variant(selector: Alg, src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(match selector {
             Alg::KEYEDHASH => {
