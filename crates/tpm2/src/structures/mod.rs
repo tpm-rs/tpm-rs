@@ -136,7 +136,7 @@ impl<'a> PublicParmsAndId<'a> {
             }
             #[cfg(feature = "mlkem")]
             Alg::MLKEM => Self::Mlkem(Unmarshal::unmarshal(src)?, Unmarshal::unmarshal(src)?),
-            _ => return Err(UnmarshalError),
+            _ => return Err(UnmarshalError::Type),
         })
     }
 }

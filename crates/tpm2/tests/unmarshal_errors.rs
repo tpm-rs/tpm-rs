@@ -2,6 +2,77 @@ use tpm2::errors::{Position, TpmRc, UnmarshalError};
 use tpm2::*;
 
 #[test]
+fn distinct_unmarshal_error_codes() {
+    let sha256 = Alg::SHA256.id().to_be_bytes();
+    let null_alg = Alg::NULL.id().to_be_bytes();
+    let null_st = TpmSt::NULL.id().to_be_bytes();
+    let bad_u16 = 0xFFFFu16.to_be_bytes();
+    assert_eq!(
+        u16::unmarshal(&mut &[0x00][..]),
+        Err(UnmarshalError::Insufficient)
+    );
+    assert_eq!(bool::unmarshal(&mut &[2][..]), Err(UnmarshalError::Value));
+    assert_eq!(
+        TpmSu::unmarshal(&mut &[0, 2][..]),
+        Err(UnmarshalError::Value)
+    );
+    assert_eq!(
+        TpmEccCurve::unmarshal(&mut &bad_u16[..]),
+        Err(UnmarshalError::Curve)
+    );
+    assert_eq!(
+        TpmiAlgHash::unmarshal(&mut &null_alg[..]),
+        Err(UnmarshalError::Hash)
+    );
+    assert_eq!(
+        Option::<TpmiAlgKdf>::unmarshal(&mut &sha256[..]),
+        Err(UnmarshalError::Kdf)
+    );
+    assert_eq!(
+        Option::<TpmiAlgCipherMode>::unmarshal(&mut &sha256[..]),
+        Err(UnmarshalError::Mode)
+    );
+    #[cfg(feature = "mlkem")]
+    assert_eq!(
+        TpmiMlkemParms::unmarshal(&mut &bad_u16[..]),
+        Err(UnmarshalError::Parms)
+    );
+    #[cfg(feature = "mldsa")]
+    assert_eq!(
+        TpmiMldsaParms::unmarshal(&mut &bad_u16[..]),
+        Err(UnmarshalError::Parms)
+    );
+    assert_eq!(
+        TpmtSignature::unmarshal(&mut &sha256[..]),
+        Err(UnmarshalError::Scheme)
+    );
+    assert_eq!(
+        Option::<TpmtSigScheme>::unmarshal(&mut &sha256[..]),
+        Err(UnmarshalError::Scheme)
+    );
+    assert_eq!(
+        TpmuAttest::unmarshal_variant(TpmSt::NULL, &mut &[][..]),
+        Err(UnmarshalError::Selector)
+    );
+    assert_eq!(
+        TpmtTkCreation::unmarshal(&mut &null_st[..]),
+        Err(UnmarshalError::Tag)
+    );
+    assert_eq!(
+        TpmtPublicParms::unmarshal(&mut &sha256[..]),
+        Err(UnmarshalError::Type)
+    );
+    assert_eq!(
+        TpmiStCommandTag::unmarshal(&mut &null_st[..]),
+        Err(UnmarshalError::Tag)
+    );
+    assert_eq!(
+        TpmiStCommandTag::unmarshal(&mut &[0x80][..]),
+        Err(UnmarshalError::Insufficient)
+    );
+}
+
+#[test]
 fn alg_sym_distinguishes_algorithm_from_key_bits() {
     assert_eq!(
         AlgSym::unmarshal(&mut &Alg::SHA256.id().to_be_bytes()[..]),

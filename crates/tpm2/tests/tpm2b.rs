@@ -267,7 +267,7 @@ fn test_unmarshal_invalid_public_type() {
 
     let mut slice: &[u8] = &buf;
     let res = Tpm2bPublic::unmarshal(&mut slice);
-    assert_eq!(res.unwrap_err(), tpm2::errors::UnmarshalError);
+    assert_eq!(res.unwrap_err(), UnmarshalError::Type);
 }
 
 #[test]

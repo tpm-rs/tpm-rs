@@ -38,7 +38,7 @@ impl<'a> UnmarshalCommand<'a> for ReadClock {
         _: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self)
     }
@@ -93,7 +93,7 @@ impl<'a> UnmarshalCommand<'a> for ClockSet {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[auth] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             auth: auth.try_into()?,
@@ -132,7 +132,7 @@ impl<'a> UnmarshalCommand<'a> for ClockRateAdjust {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[auth] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             auth: auth.try_into()?,
@@ -171,7 +171,7 @@ impl<'a> UnmarshalCommand<'a> for ACTSetTimeout {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[act_handle] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             act_handle: act_handle.try_into()?,

@@ -41,7 +41,7 @@ impl<'a> UnmarshalCommand<'a> for FieldUpgradeStart<'a> {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[authorization, key_handle] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             authorization: authorization.try_into()?,
@@ -88,7 +88,7 @@ impl<'a> UnmarshalCommand<'a> for FieldUpgradeData<'a> {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             fu_data: Unmarshal::unmarshal(src)?,
@@ -152,7 +152,7 @@ impl<'a> UnmarshalCommand<'a> for FirmwareRead {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             sequence_number: Unmarshal::unmarshal(src)?,

@@ -46,7 +46,7 @@ impl<'a> UnmarshalCommand<'a> for Duplicate<'a> {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[object_handle, new_parent_handle] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             object_handle: object_handle.try_into()?,
@@ -124,7 +124,7 @@ impl<'a> UnmarshalCommand<'a> for Rewrap<'a> {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[old_parent, new_parent] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             old_parent: old_parent.try_into()?,
@@ -205,7 +205,7 @@ impl<'a> UnmarshalCommand<'a> for Import<'a> {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[parent_handle] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             parent_handle: parent_handle.try_into()?,

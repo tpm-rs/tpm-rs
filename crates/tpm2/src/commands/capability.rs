@@ -45,7 +45,7 @@ impl<'a> UnmarshalCommand<'a> for GetCapability {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             capability: Unmarshal::unmarshal(src)?,
@@ -105,7 +105,7 @@ impl<'a> UnmarshalCommand<'a> for TestParms {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             parameters: Unmarshal::unmarshal(src)?,

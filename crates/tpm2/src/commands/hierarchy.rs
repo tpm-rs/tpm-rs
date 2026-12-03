@@ -55,7 +55,7 @@ impl<'a> UnmarshalCommand<'a> for CreatePrimary<'a> {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[primary_handle] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             primary_handle: primary_handle.try_into()?,
@@ -136,7 +136,7 @@ impl<'a> UnmarshalCommand<'a> for HierarchyControl {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[auth_handle] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             auth_handle: auth_handle.try_into()?,
@@ -178,7 +178,7 @@ impl<'a> UnmarshalCommand<'a> for SetPrimaryPolicy<'a> {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[auth_handle] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             auth_handle: auth_handle.try_into()?,
@@ -217,7 +217,7 @@ impl<'a> UnmarshalCommand<'a> for ChangePPS {
         _: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[auth_handle] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             auth_handle: auth_handle.try_into()?,
@@ -254,7 +254,7 @@ impl<'a> UnmarshalCommand<'a> for ChangeEPS {
         _: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[auth_handle] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             auth_handle: auth_handle.try_into()?,
@@ -291,7 +291,7 @@ impl<'a> UnmarshalCommand<'a> for Clear {
         _: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[auth_handle] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             auth_handle: auth_handle.try_into()?,
@@ -329,7 +329,7 @@ impl<'a> UnmarshalCommand<'a> for ClearControl {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[auth] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             auth: auth.try_into()?,
@@ -368,7 +368,7 @@ impl<'a> UnmarshalCommand<'a> for HierarchyChangeAuth<'a> {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[auth_handle] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             auth_handle: auth_handle.try_into()?,
@@ -407,7 +407,7 @@ impl<'a> UnmarshalCommand<'a> for ReadOnlyControl {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[auth_handle] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             auth_handle: auth_handle.try_into()?,

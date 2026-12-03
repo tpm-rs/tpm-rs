@@ -35,7 +35,7 @@ impl<'a> UnmarshalCommand<'a> for PCRExtend<'a> {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[pcr_handle] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             pcr_handle: pcr_handle.try_into()?,
@@ -80,7 +80,7 @@ impl<'a> UnmarshalCommand<'a> for PCREvent<'a> {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[pcr_handle] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             pcr_handle: pcr_handle.try_into()?,
@@ -145,7 +145,7 @@ impl<'a> UnmarshalCommand<'a> for PCRRead {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             pcr_selection_in: Unmarshal::unmarshal(src)?,
@@ -215,7 +215,7 @@ impl<'a> UnmarshalCommand<'a> for PCRAllocate {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[auth_handle] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             auth_handle: auth_handle.try_into()?,
@@ -284,7 +284,7 @@ impl<'a> UnmarshalCommand<'a> for PCRSetAuthPolicy<'a> {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[auth_handle] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             auth_handle: auth_handle.try_into()?,
@@ -325,7 +325,7 @@ impl<'a> UnmarshalCommand<'a> for PCRSetAuthValue<'a> {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[pcr_handle] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             pcr_handle: pcr_handle.try_into()?,
@@ -363,7 +363,7 @@ impl<'a> UnmarshalCommand<'a> for PCRReset {
         _: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[pcr_handle] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             pcr_handle: pcr_handle.try_into()?,

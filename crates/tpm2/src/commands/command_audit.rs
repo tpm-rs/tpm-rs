@@ -39,7 +39,7 @@ impl<'a> UnmarshalCommand<'a> for SetCommandCodeAuditStatus {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[auth] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             auth: auth.try_into()?,

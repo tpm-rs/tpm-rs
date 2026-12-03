@@ -1,3 +1,4 @@
+use tpm2::errors::UnmarshalError;
 use tpm2::*;
 
 #[test]
@@ -94,7 +95,7 @@ fn test_marshal_tpmt_public() {
     assert!(Alg::SHA256.marshal(&mut alg_buf) > 0);
     let mut alg_slice = &alg_buf[..];
     unmarsh = TpmtPublic::unmarshal(&mut alg_slice);
-    assert_eq!(unmarsh.err(), Some(tpm2::errors::UnmarshalError));
+    assert_eq!(unmarsh.err(), Some(UnmarshalError::Type));
 }
 
 #[test]
@@ -142,7 +143,7 @@ fn test_tpml_digest_values_marshalling() {
 
     let mut reader = &invalid_buf[..offset];
     let err = TpmlDigestValues::unmarshal(&mut reader).unwrap_err();
-    assert_eq!(err, tpm2::errors::UnmarshalError);
+    assert_eq!(err, UnmarshalError::Size);
 }
 
 #[test]
@@ -176,7 +177,7 @@ fn test_tpml_pcr_selection_marshalling() {
 
     let mut reader = &invalid_buf[..offset];
     let err = TpmlPcrSelection::unmarshal(&mut reader).unwrap_err();
-    assert_eq!(err, tpm2::errors::UnmarshalError);
+    assert_eq!(err, UnmarshalError::Size);
 
     // Verifying constructing TpmsPcrSelect with invalid bounds (length > MAX or < MIN) fails
     assert!(TpmsPcrSelect::new(&[0xF; TpmsPcrSelect::MAX + 1]).is_none());
@@ -191,7 +192,7 @@ fn test_tpml_pcr_selection_marshalling() {
 
     let mut reader = &invalid_select_buf[..3 + TpmsPcrSelect::MAX + 1];
     let err = TpmsPcrSelection::unmarshal(&mut reader).unwrap_err();
-    assert_eq!(err, tpm2::errors::UnmarshalError);
+    assert_eq!(err, UnmarshalError::Value);
 }
 
 #[test]
@@ -282,7 +283,7 @@ fn test_tpmt_nv_public_2_marshalling() {
     let len = mismatched.marshal(&mut buf);
     let mut reader = &buf[..len];
     let err = TpmtNvPublic2::unmarshal(&mut reader).unwrap_err();
-    assert_eq!(err, tpm2::errors::UnmarshalError);
+    assert_eq!(err, UnmarshalError::Value);
 }
 
 #[test]
@@ -337,16 +338,16 @@ fn test_unmarshal_tpma_reserved_bits() {
         let value = object | reserved;
         assert_eq!(
             TpmaObject::unmarshal(&mut &value.to_be_bytes()[..]),
-            Err(tpm2::errors::UnmarshalError)
+            Err(UnmarshalError::ReservedBits)
         );
     }
     assert_eq!(
         TpmaNv::unmarshal(&mut &0x0004_0104u32.to_be_bytes()[..]),
-        Err(tpm2::errors::UnmarshalError)
+        Err(UnmarshalError::ReservedBits)
     );
     assert_eq!(
         TpmaNvExp::unmarshal(&mut &0x0000_0008_0004_0004u64.to_be_bytes()[..]),
-        Err(tpm2::errors::UnmarshalError)
+        Err(UnmarshalError::ReservedBits)
     );
 }
 

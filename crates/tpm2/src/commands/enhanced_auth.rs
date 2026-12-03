@@ -58,7 +58,7 @@ impl<'a> UnmarshalCommand<'a> for PolicySigned<'a> {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[auth_object, policy_session] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             auth_object: auth_object.try_into()?,
@@ -138,7 +138,7 @@ impl<'a> UnmarshalCommand<'a> for PolicySecret<'a> {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[auth_handle, policy_session] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             auth_handle,
@@ -214,7 +214,7 @@ impl<'a> UnmarshalCommand<'a> for PolicyTicket<'a> {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[policy_session] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             policy_session: policy_session.try_into()?,
@@ -257,14 +257,15 @@ impl<'a> UnmarshalCommand<'a> for PolicyOR<'a> {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[policy_session] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
+        let policy_session = policy_session.try_into()?;
         let p_hash_list = TpmlDigest::unmarshal(src)?;
         if p_hash_list.as_slice().len() < 2 {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Size);
         }
         Ok(Self {
-            policy_session: policy_session.try_into()?,
+            policy_session,
             p_hash_list,
         })
     }
@@ -302,7 +303,7 @@ impl<'a> UnmarshalCommand<'a> for PolicyPCR<'a> {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[policy_session] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             policy_session: policy_session.try_into()?,
@@ -342,7 +343,7 @@ impl<'a> UnmarshalCommand<'a> for PolicyLocality {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[policy_session] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             policy_session: policy_session.try_into()?,
@@ -391,7 +392,7 @@ impl<'a> UnmarshalCommand<'a> for PolicyNV<'a> {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[auth_handle, nv_index, policy_session] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             auth_handle,
@@ -438,7 +439,7 @@ impl<'a> UnmarshalCommand<'a> for PolicyCounterTimer<'a> {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[policy_session] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             policy_session: policy_session.try_into()?,
@@ -479,7 +480,7 @@ impl<'a> UnmarshalCommand<'a> for PolicyCommandCode {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[policy_session] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             policy_session: policy_session.try_into()?,
@@ -517,7 +518,7 @@ impl<'a> UnmarshalCommand<'a> for PolicyPhysicalPresence {
         _: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[policy_session] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             policy_session: policy_session.try_into()?,
@@ -555,7 +556,7 @@ impl<'a> UnmarshalCommand<'a> for PolicyCpHash<'a> {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[policy_session] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             policy_session: policy_session.try_into()?,
@@ -594,7 +595,7 @@ impl<'a> UnmarshalCommand<'a> for PolicyNameHash<'a> {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[policy_session] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             policy_session: policy_session.try_into()?,
@@ -637,7 +638,7 @@ impl<'a> UnmarshalCommand<'a> for PolicyDuplicationSelect<'a> {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[policy_session] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             policy_session: policy_session.try_into()?,
@@ -685,7 +686,7 @@ impl<'a> UnmarshalCommand<'a> for PolicyAuthorize<'a> {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[policy_session] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             policy_session: policy_session.try_into()?,
@@ -726,7 +727,7 @@ impl<'a> UnmarshalCommand<'a> for PolicyAuthValue {
         _: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[policy_session] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             policy_session: policy_session.try_into()?,
@@ -763,7 +764,7 @@ impl<'a> UnmarshalCommand<'a> for PolicyPassword {
         _: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[policy_session] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             policy_session: policy_session.try_into()?,
@@ -806,7 +807,7 @@ impl<'a> UnmarshalCommand<'a> for PolicyGetDigest {
         _: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[policy_session] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             policy_session: policy_session.try_into()?,
@@ -863,7 +864,7 @@ impl<'a> UnmarshalCommand<'a> for PolicyNvWritten {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[policy_session] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             policy_session: policy_session.try_into()?,
@@ -902,7 +903,7 @@ impl<'a> UnmarshalCommand<'a> for PolicyTemplate<'a> {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[policy_session] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             policy_session: policy_session.try_into()?,
@@ -946,7 +947,7 @@ impl<'a> UnmarshalCommand<'a> for PolicyAuthorizeNV<'a> {
         _: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[auth_handle, nv_index, policy_session] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             auth_handle,
@@ -995,7 +996,7 @@ impl<'a> UnmarshalCommand<'a> for PolicyCapability<'a> {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[policy_session] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             policy_session: policy_session.try_into()?,
@@ -1038,7 +1039,7 @@ impl<'a> UnmarshalCommand<'a> for PolicyParameters<'a> {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[policy_session] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             policy_session: policy_session.try_into()?,
@@ -1079,7 +1080,7 @@ impl<'a> UnmarshalCommand<'a> for PolicyTransportSPDM<'a> {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[policy_session] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             policy_session: policy_session.try_into()?,
