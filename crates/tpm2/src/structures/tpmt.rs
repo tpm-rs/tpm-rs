@@ -151,7 +151,12 @@ impl Marshal for AlgSym {
 
 impl<'a> Unmarshal<'a> for AlgSym {
     fn unmarshal(src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
-        Self::new(Alg::unmarshal(src)?, u16::unmarshal(src)?).ok_or(UnmarshalError)
+        let alg = Alg::unmarshal(src)?;
+        if !Self::ALL.iter().any(|s| s.algorithm() == alg) {
+            return Err(UnmarshalError::Symmetric);
+        }
+        let bits = u16::unmarshal(src)?;
+        Self::new(alg, bits).ok_or(UnmarshalError::Value)
     }
 }
 
