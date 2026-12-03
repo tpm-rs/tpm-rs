@@ -53,7 +53,7 @@ impl<'a> UnmarshalCommand<'a> for EncryptDecrypt<'a> {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[key_handle] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             key_handle: key_handle.try_into()?,
@@ -132,7 +132,7 @@ impl<'a> UnmarshalCommand<'a> for EncryptDecrypt2<'a> {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[key_handle] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             key_handle: key_handle.try_into()?,
@@ -205,7 +205,7 @@ impl<'a> UnmarshalCommand<'a> for Hash<'a> {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             data: Unmarshal::unmarshal(src)?,
@@ -274,7 +274,7 @@ impl<'a> UnmarshalCommand<'a> for HMAC<'a> {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[handle] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             handle: handle.try_into()?,

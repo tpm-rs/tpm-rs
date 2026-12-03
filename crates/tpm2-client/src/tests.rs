@@ -304,3 +304,14 @@ fn test_client_error_fmt1() {
     assert_eq!(err, TpmRc::VALUE);
     assert_ne!(err, TpmRc::SIZE);
 }
+
+#[test]
+fn test_client_error_unmarshal_display() {
+    extern crate std;
+
+    let unm: ClientError<!> = ClientError::Unmarshal(UnmarshalError::Insufficient);
+    assert_eq!(
+        std::format!("{unm}"),
+        "unmarshal error: Insufficient (TPM_RC(0x09A))"
+    );
+}

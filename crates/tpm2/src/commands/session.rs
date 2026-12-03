@@ -55,7 +55,7 @@ impl<'a> UnmarshalCommand<'a> for StartAuthSession<'a> {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[tpm_key, bind] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             tpm_key: tpm_key.try_into()?,
@@ -123,7 +123,7 @@ impl<'a> UnmarshalCommand<'a> for PolicyRestart {
         _: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[session_handle] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             session_handle: session_handle.try_into()?,

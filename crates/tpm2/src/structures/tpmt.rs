@@ -47,7 +47,7 @@ impl<'a> Unmarshal<'a> for Option<TpmtKeyedHashScheme> {
         Ok(Some(match alg {
             Alg::HMAC => TpmtKeyedHashScheme::Hmac(Unmarshal::unmarshal(src)?),
             Alg::XOR => TpmtKeyedHashScheme::Xor(Unmarshal::unmarshal(src)?),
-            _ => return Err(UnmarshalError),
+            _ => return Err(UnmarshalError::Value),
         }))
     }
 }
@@ -427,7 +427,7 @@ impl<'a> Unmarshal<'a> for TpmtSignature<'a> {
             Alg::MLDSA => Self::Mldsa(Unmarshal::unmarshal(src)?),
             #[cfg(feature = "hash_mldsa")]
             Alg::HASH_MLDSA => Self::HashMldsa(Unmarshal::unmarshal(src)?),
-            _ => return Err(UnmarshalError),
+            _ => return Err(UnmarshalError::Scheme),
         })
     }
 }
@@ -584,7 +584,7 @@ impl<'a> Unmarshal<'a> for Option<TpmtSigScheme> {
             Alg::MLDSA => TpmtSigScheme::Mldsa,
             #[cfg(feature = "hash_mldsa")]
             Alg::HASH_MLDSA => TpmtSigScheme::HashMldsa,
-            _ => return Err(UnmarshalError),
+            _ => return Err(UnmarshalError::Scheme),
         }))
     }
 }
@@ -658,7 +658,7 @@ impl<'a> Unmarshal<'a> for Option<TpmtRsaScheme> {
             #[cfg(feature = "rsapss")]
             Alg::RSAPSS => TpmtRsaScheme::Rsapss(Unmarshal::unmarshal(src)?),
             Alg::OAEP => TpmtRsaScheme::Oaep(Unmarshal::unmarshal(src)?),
-            _ => return Err(UnmarshalError),
+            _ => return Err(UnmarshalError::Value),
         }))
     }
 }
@@ -712,7 +712,7 @@ impl<'a> Unmarshal<'a> for Option<TpmtRsaDecrypt> {
             #[cfg(feature = "rsaes")]
             Alg::RSAES => TpmtRsaDecrypt::Rsaes,
             Alg::OAEP => TpmtRsaDecrypt::Oaep(Unmarshal::unmarshal(src)?),
-            _ => return Err(UnmarshalError),
+            _ => return Err(UnmarshalError::Value),
         }))
     }
 }
@@ -856,7 +856,7 @@ impl<'a> Unmarshal<'a> for Option<TpmtEccScheme> {
             Alg::EDDSA => TpmtEccScheme::Eddsa,
             #[cfg(feature = "hash_eddsa")]
             Alg::HASH_EDDSA => TpmtEccScheme::HashEddsa,
-            _ => return Err(UnmarshalError),
+            _ => return Err(UnmarshalError::Scheme),
         }))
     }
 }
@@ -1090,7 +1090,7 @@ impl<'a> Unmarshal<'a> for TpmtPublicParms {
             Alg::HASH_MLDSA => Self::HashMldsa(Unmarshal::unmarshal(src)?),
             #[cfg(feature = "mlkem")]
             Alg::MLKEM => Self::Mlkem(Unmarshal::unmarshal(src)?),
-            _ => return Err(UnmarshalError),
+            _ => return Err(UnmarshalError::Type),
         })
     }
 }
@@ -1150,7 +1150,7 @@ impl Marshal for TpmtTkCreation<'_> {
 fn unmarshal_hierarchy(src: &mut &[u8]) -> Result<Handle, UnmarshalError> {
     let hierarchy: Handle = Unmarshal::unmarshal(src)?;
     if !hierarchy.is_hierarchy() {
-        return Err(UnmarshalError);
+        return Err(UnmarshalError::Value);
     }
     Ok(hierarchy)
 }
@@ -1161,7 +1161,7 @@ impl<'a> Unmarshal<'a> for TpmtTkCreation<'a> {
             TpmSt::CREATION => {
                 Self::Creation(unmarshal_hierarchy(src)?, Unmarshal::unmarshal(src)?)
             }
-            _ => return Err(UnmarshalError),
+            _ => return Err(UnmarshalError::Tag),
         })
     }
 }
@@ -1238,7 +1238,7 @@ impl<'a> Unmarshal<'a> for TpmtTkVerified<'a> {
                 Unmarshal::unmarshal(src)?,
                 Unmarshal::unmarshal(src)?,
             ),
-            _ => return Err(UnmarshalError),
+            _ => return Err(UnmarshalError::Tag),
         })
     }
 }
@@ -1298,7 +1298,7 @@ impl<'a> Unmarshal<'a> for TpmtTkAuth<'a> {
             TpmSt::AUTH_SECRET => {
                 Self::Secret(unmarshal_hierarchy(src)?, Unmarshal::unmarshal(src)?)
             }
-            _ => return Err(UnmarshalError),
+            _ => return Err(UnmarshalError::Tag),
         })
     }
 }
@@ -1353,7 +1353,7 @@ impl<'a> Unmarshal<'a> for TpmtTkHashcheck<'a> {
             TpmSt::HASHCHECK => {
                 Self::Hashcheck(unmarshal_hierarchy(src)?, Unmarshal::unmarshal(src)?)
             }
-            _ => return Err(UnmarshalError),
+            _ => return Err(UnmarshalError::Tag),
         })
     }
 }

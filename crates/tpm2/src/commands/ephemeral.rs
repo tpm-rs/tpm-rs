@@ -49,7 +49,7 @@ impl<'a> UnmarshalCommand<'a> for Commit<'a> {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[sign_handle] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             sign_handle: sign_handle.try_into()?,
@@ -122,7 +122,7 @@ impl<'a> UnmarshalCommand<'a> for ECEphemeral {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             curve_id: Unmarshal::unmarshal(src)?,

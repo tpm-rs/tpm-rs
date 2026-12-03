@@ -45,7 +45,7 @@ impl<'a> UnmarshalCommand<'a> for Certify<'a> {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[object_handle, sign_handle] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             object_handle: object_handle.try_into()?,
@@ -124,7 +124,7 @@ impl<'a> UnmarshalCommand<'a> for CertifyCreation<'a> {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[sign_handle, object_handle] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             sign_handle: sign_handle.try_into()?,
@@ -200,7 +200,7 @@ impl<'a> UnmarshalCommand<'a> for Quote<'a> {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[sign_handle] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             sign_handle: sign_handle.try_into()?,
@@ -277,7 +277,7 @@ impl<'a> UnmarshalCommand<'a> for GetSessionAuditDigest<'a> {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[privacy_admin_handle, sign_handle, session_handle] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             privacy_admin_handle: privacy_admin_handle.try_into()?,
@@ -353,7 +353,7 @@ impl<'a> UnmarshalCommand<'a> for GetCommandAuditDigest<'a> {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[privacy_handle, sign_handle] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             privacy_handle: privacy_handle.try_into()?,
@@ -428,7 +428,7 @@ impl<'a> UnmarshalCommand<'a> for GetTime<'a> {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[privacy_admin_handle, sign_handle] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             privacy_admin_handle: privacy_admin_handle.try_into()?,

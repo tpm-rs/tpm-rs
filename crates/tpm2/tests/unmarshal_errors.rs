@@ -6,6 +6,32 @@ fn assert_err<'a, T: Unmarshal<'a> + core::fmt::Debug>(mut src: &'a [u8], err: U
 }
 
 #[test]
+fn distinct_unmarshal_error_codes() {
+    let sha256 = Alg::SHA256.id().to_be_bytes();
+    assert_err::<u16>(&[0x00], UnmarshalError::Insufficient);
+    assert_err::<bool>(&[2], UnmarshalError::Value);
+    assert_err::<TpmSu>(&[0, 2], UnmarshalError::Value);
+    assert_err::<TpmEccCurve>(&0xFFFFu16.to_be_bytes(), UnmarshalError::Curve);
+    assert_err::<TpmiAlgHash>(&Alg::NULL.id().to_be_bytes(), UnmarshalError::Hash);
+    assert_err::<Option<TpmiAlgKdf>>(&sha256, UnmarshalError::Kdf);
+    assert_err::<Option<TpmiAlgCipherMode>>(&sha256, UnmarshalError::Mode);
+    #[cfg(feature = "mlkem")]
+    assert_err::<TpmiMlkemParms>(&0xFFFFu16.to_be_bytes(), UnmarshalError::Parms);
+    #[cfg(feature = "mldsa")]
+    assert_err::<TpmiMldsaParms>(&0xFFFFu16.to_be_bytes(), UnmarshalError::Parms);
+    assert_err::<TpmtSignature>(&sha256, UnmarshalError::Scheme);
+    assert_err::<Option<TpmtSigScheme>>(&sha256, UnmarshalError::Scheme);
+    assert_eq!(
+        TpmuAttest::unmarshal_variant(TpmSt::NULL, &mut &[][..]),
+        Err(UnmarshalError::Selector)
+    );
+    assert_err::<TpmtTkCreation>(&TpmSt::NULL.id().to_be_bytes(), UnmarshalError::Tag);
+    assert_err::<TpmtPublicParms>(&sha256, UnmarshalError::Type);
+    assert_err::<TpmiStCommandTag>(&TpmSt::NULL.id().to_be_bytes(), UnmarshalError::Tag);
+    assert_err::<TpmiStCommandTag>(&[0x80], UnmarshalError::Insufficient);
+}
+
+#[test]
 fn alg_sym_distinguishes_algorithm_from_key_bits() {
     assert_err::<AlgSym>(&Alg::SHA256.id().to_be_bytes(), UnmarshalError::Symmetric);
 

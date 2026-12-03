@@ -34,7 +34,7 @@ impl<'a> UnmarshalCommand<'a> for SelfTest {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             full_test: Unmarshal::unmarshal(src)?,
@@ -77,7 +77,7 @@ impl<'a> UnmarshalCommand<'a> for IncrementalSelfTest {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             to_test: Unmarshal::unmarshal(src)?,
@@ -138,7 +138,7 @@ impl<'a> UnmarshalCommand<'a> for GetTestResult {
         _: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self)
     }

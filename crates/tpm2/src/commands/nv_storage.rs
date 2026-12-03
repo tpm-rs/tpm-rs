@@ -37,7 +37,7 @@ impl<'a> UnmarshalCommand<'a> for NVDefineSpace<'a> {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[auth_handle] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             auth_handle: auth_handle.try_into()?,
@@ -77,7 +77,7 @@ impl<'a> UnmarshalCommand<'a> for NVUndefineSpace<'a> {
         _: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[auth_handle, nv_index] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             auth_handle: auth_handle.try_into()?,
@@ -116,7 +116,7 @@ impl<'a> UnmarshalCommand<'a> for NVUndefineSpaceSpecial<'a> {
         _: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[nv_index, platform] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             nv_index: nv_index.try_into()?,
@@ -163,7 +163,7 @@ impl<'a> UnmarshalCommand<'a> for NVReadPublic<'a> {
         _: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[nv_index] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             nv_index: nv_index.try_into()?,
@@ -225,7 +225,7 @@ impl<'a> UnmarshalCommand<'a> for NVWrite<'a> {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[auth_handle, nv_index] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             auth_handle,
@@ -266,7 +266,7 @@ impl<'a> UnmarshalCommand<'a> for NVIncrement<'a> {
         _: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[auth_handle, nv_index] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             auth_handle,
@@ -306,7 +306,7 @@ impl<'a> UnmarshalCommand<'a> for NVExtend<'a> {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[auth_handle, nv_index] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             auth_handle,
@@ -347,7 +347,7 @@ impl<'a> UnmarshalCommand<'a> for NVSetBits<'a> {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[auth_handle, nv_index] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             auth_handle,
@@ -387,7 +387,7 @@ impl<'a> UnmarshalCommand<'a> for NVWriteLock<'a> {
         _: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[auth_handle, nv_index] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             auth_handle,
@@ -425,7 +425,7 @@ impl<'a> UnmarshalCommand<'a> for NVGlobalWriteLock {
         _: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[auth_handle] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             auth_handle: auth_handle.try_into()?,
@@ -472,7 +472,7 @@ impl<'a> UnmarshalCommand<'a> for NVRead<'a> {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[auth_handle, nv_index] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             auth_handle,
@@ -532,7 +532,7 @@ impl<'a> UnmarshalCommand<'a> for NVReadLock<'a> {
         _: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[auth_handle, nv_index] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             auth_handle,
@@ -571,7 +571,7 @@ impl<'a> UnmarshalCommand<'a> for NVChangeAuth<'a> {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[nv_index] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             nv_index: nv_index.try_into()?,
@@ -630,7 +630,7 @@ impl<'a> UnmarshalCommand<'a> for NVCertify<'a> {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[sign_handle, auth_handle, nv_index] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             sign_handle: sign_handle.try_into()?,
@@ -697,7 +697,7 @@ impl<'a> UnmarshalCommand<'a> for NVDefineSpace2<'a> {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[auth_handle] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             auth_handle: auth_handle.try_into()?,
@@ -745,7 +745,7 @@ impl<'a> UnmarshalCommand<'a> for NVReadPublic2<'a> {
         _: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[nv_index] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             nv_index: nv_index.try_into()?,
