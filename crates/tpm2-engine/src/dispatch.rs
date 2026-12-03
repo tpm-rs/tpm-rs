@@ -5,9 +5,7 @@
 
 use tpm2::commands::{GetRandom, Shutdown, Startup, StirRandom};
 use tpm2::errors::TpmRc;
-use tpm2::{
-    Command, CommandHandles, CommandHeader, Handle, Marshal, Response, ResponseHeader, TpmCc,
-};
+use tpm2::{Command, CommandHeader, Handle, Marshal, Response, ResponseHeader, TpmCc};
 
 use crate::{Engine, handler, platform::Platform};
 
@@ -25,7 +23,7 @@ const fn max(values: &[usize]) -> usize {
 }
 
 const fn cmd_max_size<C: Command>() -> usize {
-    CommandHeader::MAX_SIZE + C::Handles::NUM_HANDLES * Handle::MAX_SIZE + C::MAX_SIZE
+    CommandHeader::MAX_SIZE + C::NUM_HANDLES * Handle::MAX_SIZE + C::MAX_SIZE
 }
 
 /// Maximum byte length of any command supported by [`Engine`].
