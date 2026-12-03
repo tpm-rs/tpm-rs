@@ -26,7 +26,8 @@ fn header_validation_and_precedence() {
         (b"\x80", TpmRc::INSUFFICIENT.to_rc()),
         (b"\x80\x01", TpmRc::INSUFFICIENT.to_rc()),
         (b"\x80\x01\x00\x00\x00", TpmRc::INSUFFICIENT.to_rc()),
-        // Invalid tags (< 0x8000 and >= 0x8000).
+        // Invalid tags (< 0x8000 and >= 0x8000), including on truncated headers.
+        (b"\x80\x03", TpmRc::BAD_TAG),
         (&raw_cmd(0x0000, 10, TpmCc::Startup, &[]), TpmRc::BAD_TAG),
         (&raw_cmd(0x1234, 10, TpmCc::Startup, &[]), TpmRc::BAD_TAG),
         (
@@ -35,8 +36,11 @@ fn header_validation_and_precedence() {
         ),
         (&raw_cmd(0x8003, 10, TpmCc::Startup, &[]), TpmRc::BAD_TAG),
         (&raw_cmd(u16::MAX, 10, TpmCc::Startup, &[]), TpmRc::BAD_TAG),
-        // Truncated 6–9 B header: mismatched size wins over missing CC; matching fails CC.
-        (b"\x80\x01\x00\x00\x00\x0a\x00\x00\x01", TpmRc::COMMAND_SIZE),
+        // Truncated 6–9 B header fails with INSUFFICIENT.
+        (
+            b"\x80\x01\x00\x00\x00\x0a\x00\x00\x01",
+            TpmRc::INSUFFICIENT.to_rc(),
+        ),
         (b"\x80\x01\x00\x00\x00\x06", TpmRc::INSUFFICIENT.to_rc()),
         // Size mismatch and MAX_COMMAND_SIZE win over command code.
         (
