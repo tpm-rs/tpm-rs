@@ -23,6 +23,19 @@ fn eager_object_type_validation() {
 }
 
 #[test]
+fn tpm2b_checks_max_size_before_insufficient() {
+    assert_err::<Tpm2bDigest>(
+        &((Tpm2bDigest::CAP + 1) as u16).to_be_bytes(),
+        UnmarshalError::Size,
+    );
+    assert_err::<Tpm2bSensitiveCreate>(
+        &((Tpm2bSensitiveCreate::CAP + 1) as u16).to_be_bytes(),
+        UnmarshalError::Size,
+    );
+    assert_err::<Tpm2bSensitiveCreate>(&[0, 1, 0xAA], UnmarshalError::Size);
+}
+
+#[test]
 fn unmarshal_error_to_rc_and_position() {
     assert_eq!(size_of::<UnmarshalError>(), 1);
     let p2 = Position::parameter(2);

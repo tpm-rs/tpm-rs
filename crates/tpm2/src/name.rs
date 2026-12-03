@@ -77,19 +77,27 @@ impl PartialEq<NameBuf> for Name<'_> {
 impl<'a> Unmarshal<'a> for Name<'a> {
     fn unmarshal(src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         let len: usize = u16::unmarshal(src)?.into();
+        if len > Self::MAX_BYTES {
+            return Err(UnmarshalError::Size);
+        }
         let mut buf: &'a [u8];
-        (buf, *src) = src.split_at_checked(len).ok_or(UnmarshalError)?;
+        (buf, *src) = src
+            .split_at_checked(len)
+            .ok_or(UnmarshalError::Insufficient)?;
         // A digest Name is always longer than a handle.
         let name = match len {
             0 => Self::Empty,
             // TODO: reject handle types whose Name is a digest (NV, transient, persistent).
             Handle::MAX_SIZE => Self::Handle(Handle::unmarshal(&mut buf)?),
-            _ => Self::Digest(TpmtHa::unmarshal(&mut buf)?),
+            _ => Self::Digest(TpmtHa::unmarshal(&mut buf).map_err(|e| match e {
+                UnmarshalError::Insufficient => UnmarshalError::Size,
+                other => other,
+            })?),
         };
         if buf.is_empty() {
             Ok(name)
         } else {
-            Err(UnmarshalError)
+            Err(UnmarshalError::Size)
         }
     }
 }

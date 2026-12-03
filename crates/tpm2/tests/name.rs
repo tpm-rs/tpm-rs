@@ -1,5 +1,6 @@
 #![cfg(feature = "sha256")]
 
+use tpm2::errors::UnmarshalError;
 use tpm2::{Handle, Marshal, Name, NameBuf, TpmtHa, Unmarshal};
 
 const DIGEST: [u8; 32] = [7; 32];
@@ -42,18 +43,27 @@ fn name_rejects_malformed() {
     let mut trailing_byte = [0u8; 37];
     trailing_byte[..4].copy_from_slice(&[0, 35, 0x00, 0x0b]); // SHA-256 + 1 trailing byte
 
-    let bad: [&[u8]; 9] = [
-        &[],
-        &[0, 1],
-        &[0, 2, 0x00, 0x10], // TPM_ALG_NULL
-        &[0, 3, 1, 2, 3],
-        &[0, 4, 0x40, 0, 0],
-        &[0, 6, 0x00, 0x0b, 1, 2, 3, 4],
-        &unknown_alg,
-        &wrong_len,
-        &trailing_byte,
+    let oversized = ((Name::MAX_BYTES + 1) as u16).to_be_bytes();
+    let wrong_len_err = if cfg!(feature = "sha384") {
+        UnmarshalError::Size
+    } else {
+        UnmarshalError::Hash
+    };
+
+    let bad: [(&[u8], UnmarshalError); 11] = [
+        (&[], UnmarshalError::Insufficient),
+        (&[0, 1], UnmarshalError::Insufficient),
+        (&oversized, UnmarshalError::Size),
+        (&[0, 1, 0xAA], UnmarshalError::Size),
+        (&[0, 2, 0x00, 0x10], UnmarshalError::Hash), // TPM_ALG_NULL
+        (&[0, 3, 1, 2, 3], UnmarshalError::Hash),
+        (&[0, 4, 0x40, 0, 0], UnmarshalError::Insufficient),
+        (&[0, 6, 0x00, 0x0b, 1, 2, 3, 4], UnmarshalError::Size),
+        (&unknown_alg, UnmarshalError::Hash),
+        (&wrong_len, wrong_len_err),
+        (&trailing_byte, UnmarshalError::Size),
     ];
-    for mut src in bad {
-        assert!(Name::unmarshal(&mut src).is_err(), "{src:?}");
+    for (mut src, expected) in bad {
+        assert_eq!(Name::unmarshal(&mut src), Err(expected), "{src:?}");
     }
 }
