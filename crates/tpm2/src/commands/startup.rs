@@ -9,8 +9,8 @@
 //! Each command includes its corresponding request parameters, handle list,
 //! response parameters, and [`Command`] trait implementation.
 
-use super::{Command, UnmarshalCommand};
-use crate::{errors::UnmarshalError, *};
+use super::{Command, UnmarshalCommand, unmarshal_parameter};
+use crate::{errors::TpmRc, *};
 
 /// TPM2_Startup (Command)
 #[doc(alias = "TPM2_Startup")]
@@ -21,11 +21,12 @@ pub struct Startup {
 }
 impl Command for Startup {
     const CMD_CODE: TpmCc = TpmCc::Startup;
-    type Handles = [EntityHandle<'static>; 0];
-    type Response<'a> = ();
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 0;
+    type HandleArray<T> = [T; 0];
+    fn handles(&self) -> [EntityHandle<'_>; 0] {
         []
     }
+    type Response<'a> = ();
 }
 impl Marshal for Startup {
     const MAX_SIZE: usize = TpmSu::MAX_SIZE;
@@ -35,15 +36,9 @@ impl Marshal for Startup {
     }
 }
 impl<'a> UnmarshalCommand<'a> for Startup {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
-        src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[] = handles else {
-            return Err(UnmarshalError::Handle);
-        };
+    fn unmarshal(&[]: &[EntityHandle<'a>; 0], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            startup_type: Unmarshal::unmarshal(src)?,
+            startup_type: unmarshal_parameter::<1, _>(src)?,
         })
     }
 }
@@ -58,11 +53,12 @@ pub struct Shutdown {
 
 impl Command for Shutdown {
     const CMD_CODE: TpmCc = TpmCc::Shutdown;
-    type Handles = [EntityHandle<'static>; 0];
-    type Response<'a> = ();
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 0;
+    type HandleArray<T> = [T; 0];
+    fn handles(&self) -> [EntityHandle<'_>; 0] {
         []
     }
+    type Response<'a> = ();
 }
 impl Marshal for Shutdown {
     const MAX_SIZE: usize = TpmSu::MAX_SIZE;
@@ -72,15 +68,9 @@ impl Marshal for Shutdown {
     }
 }
 impl<'a> UnmarshalCommand<'a> for Shutdown {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
-        src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[] = handles else {
-            return Err(UnmarshalError::Handle);
-        };
+    fn unmarshal(&[]: &[EntityHandle<'a>; 0], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            shutdown_type: Unmarshal::unmarshal(src)?,
+            shutdown_type: unmarshal_parameter::<1, _>(src)?,
         })
     }
 }

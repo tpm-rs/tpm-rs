@@ -2,8 +2,13 @@
 //!
 //! This module implements the "Context Management" commands defined in
 //! **Section 28** of the TPM 2.0 Specification.
-use super::{Command, Response, UnmarshalCommand, UnmarshalResponse};
-use crate::{errors::UnmarshalError, *};
+use super::{
+    Command, Response, UnmarshalCommand, UnmarshalResponse, unmarshal_handle, unmarshal_parameter,
+};
+use crate::{
+    errors::{TpmRc, UnmarshalError},
+    *,
+};
 
 /// TPM2_ContextSave (Command)
 #[doc(alias = "TPM2_ContextSave")]
@@ -14,7 +19,7 @@ pub struct ContextSave {
     ///
     /// `TPM2_ContextSave` forbids sessions (`TPM_ST_NO_SESSIONS`), so its Name
     /// is never hashed; [`Command::handles`] always reports
-    /// [`EntityHandle::Handle`] and [`UnmarshalCommand::unmarshal_command`]
+    /// [`EntityHandle::Handle`] and [`UnmarshalCommand::unmarshal`]
     /// discards the Name.
     pub save_handle: Handle,
 }
@@ -27,11 +32,12 @@ pub struct ContextSaveRsp<'a> {
 
 impl Command for ContextSave {
     const CMD_CODE: TpmCc = TpmCc::ContextSave;
-    type Handles = [EntityHandle<'static>; 1];
-    type Response<'a> = ContextSaveRsp<'a>;
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [EntityHandle::Handle(self.save_handle)]
     }
+    type Response<'a> = ContextSaveRsp<'a>;
 }
 impl Marshal for ContextSave {
     const MAX_SIZE: usize = 0;
@@ -41,13 +47,7 @@ impl Marshal for ContextSave {
     }
 }
 impl<'a> UnmarshalCommand<'a> for ContextSave {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
-        _: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[save_handle] = handles else {
-            return Err(UnmarshalError::Handle);
-        };
+    fn unmarshal(&[save_handle]: &[EntityHandle<'a>; 1], _: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
             save_handle: save_handle.handle(),
         })
@@ -66,7 +66,7 @@ impl Marshal for ContextSaveRsp<'_> {
     }
 }
 impl<'a> UnmarshalResponse<'a> for ContextSaveRsp<'a> {
-    fn unmarshal_response((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+    fn unmarshal((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(Self {
             context: Unmarshal::unmarshal(src)?,
         })
@@ -87,13 +87,14 @@ pub struct ContextLoadRsp {
     pub loaded_handle: Handle,
 }
 
-impl<'a> Command for ContextLoad<'a> {
+impl Command for ContextLoad<'_> {
     const CMD_CODE: TpmCc = TpmCc::ContextLoad;
-    type Handles = [EntityHandle<'a>; 0];
-    type Response<'r> = ContextLoadRsp;
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 0;
+    type HandleArray<T> = [T; 0];
+    fn handles(&self) -> [EntityHandle<'_>; 0] {
         []
     }
+    type Response<'a> = ContextLoadRsp;
 }
 impl Marshal for ContextLoad<'_> {
     const MAX_SIZE: usize = TpmsContext::MAX_SIZE;
@@ -103,15 +104,9 @@ impl Marshal for ContextLoad<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for ContextLoad<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
-        src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[] = handles else {
-            return Err(UnmarshalError::Handle);
-        };
+    fn unmarshal(&[]: &[EntityHandle<'a>; 0], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            context: Unmarshal::unmarshal(src)?,
+            context: unmarshal_parameter::<1, _>(src)?,
         })
     }
 }
@@ -130,7 +125,7 @@ impl Marshal for ContextLoadRsp {
     }
 }
 impl<'a> UnmarshalResponse<'a> for ContextLoadRsp {
-    fn unmarshal_response(loaded_handle: Handle, _: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+    fn unmarshal(loaded_handle: Handle, _: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(Self { loaded_handle })
     }
 }
@@ -145,11 +140,12 @@ pub struct FlushContext {
 
 impl Command for FlushContext {
     const CMD_CODE: TpmCc = TpmCc::FlushContext;
-    type Handles = [EntityHandle<'static>; 0];
-    type Response<'a> = ();
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 0;
+    type HandleArray<T> = [T; 0];
+    fn handles(&self) -> [EntityHandle<'_>; 0] {
         []
     }
+    type Response<'a> = ();
 }
 impl Marshal for FlushContext {
     const MAX_SIZE: usize = Handle::MAX_SIZE;
@@ -159,15 +155,9 @@ impl Marshal for FlushContext {
     }
 }
 impl<'a> UnmarshalCommand<'a> for FlushContext {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
-        src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[] = handles else {
-            return Err(UnmarshalError::Handle);
-        };
+    fn unmarshal(&[]: &[EntityHandle<'a>; 0], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            flush_handle: Unmarshal::unmarshal(src)?,
+            flush_handle: unmarshal_parameter::<1, _>(src)?,
         })
     }
 }
@@ -182,13 +172,14 @@ pub struct EvictControl<'a> {
     pub persistent_handle: Handle,
 }
 
-impl<'a> Command for EvictControl<'a> {
+impl Command for EvictControl<'_> {
     const CMD_CODE: TpmCc = TpmCc::EvictControl;
-    type Handles = [EntityHandle<'a>; 2];
-    type Response<'r> = ();
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 2;
+    type HandleArray<T> = [T; 2];
+    fn handles(&self) -> [EntityHandle<'_>; 2] {
         [EntityHandle::Handle(self.auth), self.object_handle.into()]
     }
+    type Response<'a> = ();
 }
 impl Marshal for EvictControl<'_> {
     const MAX_SIZE: usize = Handle::MAX_SIZE;
@@ -198,17 +189,14 @@ impl Marshal for EvictControl<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for EvictControl<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
+    fn unmarshal(
+        &[auth, object_handle]: &[EntityHandle<'a>; 2],
         src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[auth, object_handle] = handles else {
-            return Err(UnmarshalError::Handle);
-        };
+    ) -> Result<Self, TpmRc> {
         Ok(Self {
-            auth: auth.try_into()?,
-            object_handle: object_handle.try_into()?,
-            persistent_handle: Unmarshal::unmarshal(src)?,
+            auth: unmarshal_handle::<1, _>(auth)?,
+            object_handle: unmarshal_handle::<2, _>(object_handle)?,
+            persistent_handle: unmarshal_parameter::<1, _>(src)?,
         })
     }
 }

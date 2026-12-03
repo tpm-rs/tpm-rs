@@ -2,8 +2,14 @@
 //!
 //! This module implements the "Enhanced Authorization (EA) Commands" commands defined in
 //! **Section 23** of the TPM 2.0 Specification.
-use super::{Command, Response, UnmarshalCommand, UnmarshalResponse};
-use crate::{errors::UnmarshalError, marshal::marshal_helper, *};
+use super::{
+    Command, Response, UnmarshalCommand, UnmarshalResponse, unmarshal_handle, unmarshal_parameter,
+};
+use crate::{
+    errors::{Position, TpmRc, UnmarshalError},
+    marshal::marshal_helper,
+    *,
+};
 
 /// TPM2_PolicySigned (Command)
 #[doc(alias = "TPM2_PolicySigned")]
@@ -26,16 +32,17 @@ pub struct PolicySignedRsp<'a> {
     pub policy_ticket: TpmtTkAuth<'a>,
 }
 
-impl<'a> Command for PolicySigned<'a> {
+impl Command for PolicySigned<'_> {
     const CMD_CODE: TpmCc = TpmCc::PolicySigned;
-    type Handles = [EntityHandle<'a>; 2];
-    type Response<'r> = PolicySignedRsp<'r>;
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 2;
+    type HandleArray<T> = [T; 2];
+    fn handles(&self) -> [EntityHandle<'_>; 2] {
         [
             self.auth_object.into(),
             EntityHandle::Handle(self.policy_session),
         ]
     }
+    type Response<'a> = PolicySignedRsp<'a>;
 }
 impl Marshal for PolicySigned<'_> {
     const MAX_SIZE: usize = Tpm2bNonce::MAX_SIZE
@@ -53,21 +60,18 @@ impl Marshal for PolicySigned<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for PolicySigned<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
+    fn unmarshal(
+        &[auth_object, policy_session]: &[EntityHandle<'a>; 2],
         src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[auth_object, policy_session] = handles else {
-            return Err(UnmarshalError::Handle);
-        };
+    ) -> Result<Self, TpmRc> {
         Ok(Self {
-            auth_object: auth_object.try_into()?,
-            policy_session: policy_session.try_into()?,
-            nonce_tpm: Unmarshal::unmarshal(src)?,
-            cp_hash_a: Unmarshal::unmarshal(src)?,
-            policy_ref: Unmarshal::unmarshal(src)?,
-            expiration: Unmarshal::unmarshal(src)?,
-            auth: Unmarshal::unmarshal(src)?,
+            auth_object: unmarshal_handle::<1, _>(auth_object)?,
+            policy_session: unmarshal_handle::<2, _>(policy_session)?,
+            nonce_tpm: unmarshal_parameter::<1, _>(src)?,
+            cp_hash_a: unmarshal_parameter::<2, _>(src)?,
+            policy_ref: unmarshal_parameter::<3, _>(src)?,
+            expiration: unmarshal_parameter::<4, _>(src)?,
+            auth: unmarshal_parameter::<5, _>(src)?,
         })
     }
 }
@@ -85,7 +89,7 @@ impl Marshal for PolicySignedRsp<'_> {
     }
 }
 impl<'a> UnmarshalResponse<'a> for PolicySignedRsp<'a> {
-    fn unmarshal_response((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+    fn unmarshal((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(Self {
             timeout: Unmarshal::unmarshal(src)?,
             policy_ticket: Unmarshal::unmarshal(src)?,
@@ -113,13 +117,14 @@ pub struct PolicySecretRsp<'a> {
     pub policy_ticket: TpmtTkAuth<'a>,
 }
 
-impl<'a> Command for PolicySecret<'a> {
+impl Command for PolicySecret<'_> {
     const CMD_CODE: TpmCc = TpmCc::PolicySecret;
-    type Handles = [EntityHandle<'a>; 2];
-    type Response<'r> = PolicySecretRsp<'r>;
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 2;
+    type HandleArray<T> = [T; 2];
+    fn handles(&self) -> [EntityHandle<'_>; 2] {
         [self.auth_handle, EntityHandle::Handle(self.policy_session)]
     }
+    type Response<'a> = PolicySecretRsp<'a>;
 }
 impl Marshal for PolicySecret<'_> {
     const MAX_SIZE: usize =
@@ -133,20 +138,17 @@ impl Marshal for PolicySecret<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for PolicySecret<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
+    fn unmarshal(
+        &[auth_handle, policy_session]: &[EntityHandle<'a>; 2],
         src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[auth_handle, policy_session] = handles else {
-            return Err(UnmarshalError::Handle);
-        };
+    ) -> Result<Self, TpmRc> {
         Ok(Self {
             auth_handle,
-            policy_session: policy_session.try_into()?,
-            nonce_tpm: Unmarshal::unmarshal(src)?,
-            cp_hash_a: Unmarshal::unmarshal(src)?,
-            policy_ref: Unmarshal::unmarshal(src)?,
-            expiration: Unmarshal::unmarshal(src)?,
+            policy_session: unmarshal_handle::<2, _>(policy_session)?,
+            nonce_tpm: unmarshal_parameter::<1, _>(src)?,
+            cp_hash_a: unmarshal_parameter::<2, _>(src)?,
+            policy_ref: unmarshal_parameter::<3, _>(src)?,
+            expiration: unmarshal_parameter::<4, _>(src)?,
         })
     }
 }
@@ -164,7 +166,7 @@ impl Marshal for PolicySecretRsp<'_> {
     }
 }
 impl<'a> UnmarshalResponse<'a> for PolicySecretRsp<'a> {
-    fn unmarshal_response((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+    fn unmarshal((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(Self {
             timeout: Unmarshal::unmarshal(src)?,
             policy_ticket: Unmarshal::unmarshal(src)?,
@@ -185,13 +187,14 @@ pub struct PolicyTicket<'a> {
     pub ticket: TpmtTkAuth<'a>,
 }
 
-impl<'a> Command for PolicyTicket<'a> {
+impl Command for PolicyTicket<'_> {
     const CMD_CODE: TpmCc = TpmCc::PolicyTicket;
-    type Handles = [EntityHandle<'a>; 1];
-    type Response<'r> = ();
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [EntityHandle::Handle(self.policy_session)]
     }
+    type Response<'a> = ();
 }
 impl Marshal for PolicyTicket<'_> {
     const MAX_SIZE: usize = Tpm2bTimeout::MAX_SIZE
@@ -209,20 +212,17 @@ impl Marshal for PolicyTicket<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for PolicyTicket<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
+    fn unmarshal(
+        &[policy_session]: &[EntityHandle<'a>; 1],
         src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[policy_session] = handles else {
-            return Err(UnmarshalError::Handle);
-        };
+    ) -> Result<Self, TpmRc> {
         Ok(Self {
-            policy_session: policy_session.try_into()?,
-            timeout: Unmarshal::unmarshal(src)?,
-            cp_hash_a: Unmarshal::unmarshal(src)?,
-            policy_ref: Unmarshal::unmarshal(src)?,
-            auth_name: Unmarshal::unmarshal(src)?,
-            ticket: Unmarshal::unmarshal(src)?,
+            policy_session: unmarshal_handle::<1, _>(policy_session)?,
+            timeout: unmarshal_parameter::<1, _>(src)?,
+            cp_hash_a: unmarshal_parameter::<2, _>(src)?,
+            policy_ref: unmarshal_parameter::<3, _>(src)?,
+            auth_name: unmarshal_parameter::<4, _>(src)?,
+            ticket: unmarshal_parameter::<5, _>(src)?,
         })
     }
 }
@@ -236,13 +236,14 @@ pub struct PolicyOR<'a> {
     pub p_hash_list: TpmlDigest<'a>,
 }
 
-impl<'a> Command for PolicyOR<'a> {
+impl Command for PolicyOR<'_> {
     const CMD_CODE: TpmCc = TpmCc::PolicyOR;
-    type Handles = [EntityHandle<'a>; 1];
-    type Response<'r> = ();
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [EntityHandle::Handle(self.policy_session)]
     }
+    type Response<'a> = ();
 }
 impl Marshal for PolicyOR<'_> {
     const MAX_SIZE: usize = TpmlDigest::MAX_SIZE;
@@ -252,16 +253,14 @@ impl Marshal for PolicyOR<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for PolicyOR<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
+    fn unmarshal(
+        &[policy_session]: &[EntityHandle<'a>; 1],
         src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[policy_session] = handles else {
-            return Err(UnmarshalError::Handle);
-        };
+    ) -> Result<Self, TpmRc> {
         Ok(Self {
-            policy_session: policy_session.try_into()?,
-            p_hash_list: TpmlDigest::unmarshal_min(src, 2)?,
+            policy_session: unmarshal_handle::<1, _>(policy_session)?,
+            p_hash_list: TpmlDigest::unmarshal_min(src, 2)
+                .map_err(|e| e.with(Position::parameter(1)))?,
         })
     }
 }
@@ -276,13 +275,14 @@ pub struct PolicyPCR<'a> {
     pub pcrs: TpmlPcrSelection,
 }
 
-impl<'a> Command for PolicyPCR<'a> {
+impl Command for PolicyPCR<'_> {
     const CMD_CODE: TpmCc = TpmCc::PolicyPCR;
-    type Handles = [EntityHandle<'a>; 1];
-    type Response<'r> = ();
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [EntityHandle::Handle(self.policy_session)]
     }
+    type Response<'a> = ();
 }
 impl Marshal for PolicyPCR<'_> {
     const MAX_SIZE: usize = Tpm2bDigest::MAX_SIZE + TpmlPcrSelection::MAX_SIZE;
@@ -293,17 +293,14 @@ impl Marshal for PolicyPCR<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for PolicyPCR<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
+    fn unmarshal(
+        &[policy_session]: &[EntityHandle<'a>; 1],
         src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[policy_session] = handles else {
-            return Err(UnmarshalError::Handle);
-        };
+    ) -> Result<Self, TpmRc> {
         Ok(Self {
-            policy_session: policy_session.try_into()?,
-            pcr_digest: Unmarshal::unmarshal(src)?,
-            pcrs: Unmarshal::unmarshal(src)?,
+            policy_session: unmarshal_handle::<1, _>(policy_session)?,
+            pcr_digest: unmarshal_parameter::<1, _>(src)?,
+            pcrs: unmarshal_parameter::<2, _>(src)?,
         })
     }
 }
@@ -319,11 +316,12 @@ pub struct PolicyLocality {
 
 impl Command for PolicyLocality {
     const CMD_CODE: TpmCc = TpmCc::PolicyLocality;
-    type Handles = [EntityHandle<'static>; 1];
-    type Response<'a> = ();
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [EntityHandle::Handle(self.policy_session)]
     }
+    type Response<'a> = ();
 }
 impl Marshal for PolicyLocality {
     const MAX_SIZE: usize = TpmaLocality::MAX_SIZE;
@@ -333,16 +331,13 @@ impl Marshal for PolicyLocality {
     }
 }
 impl<'a> UnmarshalCommand<'a> for PolicyLocality {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
+    fn unmarshal(
+        &[policy_session]: &[EntityHandle<'a>; 1],
         src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[policy_session] = handles else {
-            return Err(UnmarshalError::Handle);
-        };
+    ) -> Result<Self, TpmRc> {
         Ok(Self {
-            policy_session: policy_session.try_into()?,
-            locality: Unmarshal::unmarshal(src)?,
+            policy_session: unmarshal_handle::<1, _>(policy_session)?,
+            locality: unmarshal_parameter::<1, _>(src)?,
         })
     }
 }
@@ -360,17 +355,18 @@ pub struct PolicyNV<'a> {
     pub operation: TpmEo,
 }
 
-impl<'a> Command for PolicyNV<'a> {
+impl Command for PolicyNV<'_> {
     const CMD_CODE: TpmCc = TpmCc::PolicyNV;
-    type Handles = [EntityHandle<'a>; 3];
-    type Response<'r> = ();
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 3;
+    type HandleArray<T> = [T; 3];
+    fn handles(&self) -> [EntityHandle<'_>; 3] {
         [
             self.auth_handle,
             self.nv_index.into(),
             EntityHandle::Handle(self.policy_session),
         ]
     }
+    type Response<'a> = ();
 }
 impl Marshal for PolicyNV<'_> {
     const MAX_SIZE: usize = Tpm2bOperand::MAX_SIZE + u16::MAX_SIZE + TpmEo::MAX_SIZE;
@@ -382,20 +378,17 @@ impl Marshal for PolicyNV<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for PolicyNV<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
+    fn unmarshal(
+        &[auth_handle, nv_index, policy_session]: &[EntityHandle<'a>; 3],
         src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[auth_handle, nv_index, policy_session] = handles else {
-            return Err(UnmarshalError::Handle);
-        };
+    ) -> Result<Self, TpmRc> {
         Ok(Self {
             auth_handle,
-            nv_index: nv_index.try_into()?,
-            policy_session: policy_session.try_into()?,
-            operand_b: Unmarshal::unmarshal(src)?,
-            offset: Unmarshal::unmarshal(src)?,
-            operation: Unmarshal::unmarshal(src)?,
+            nv_index: unmarshal_handle::<2, _>(nv_index)?,
+            policy_session: unmarshal_handle::<3, _>(policy_session)?,
+            operand_b: unmarshal_parameter::<1, _>(src)?,
+            offset: unmarshal_parameter::<2, _>(src)?,
+            operation: unmarshal_parameter::<3, _>(src)?,
         })
     }
 }
@@ -411,13 +404,14 @@ pub struct PolicyCounterTimer<'a> {
     pub operation: TpmEo,
 }
 
-impl<'a> Command for PolicyCounterTimer<'a> {
+impl Command for PolicyCounterTimer<'_> {
     const CMD_CODE: TpmCc = TpmCc::PolicyCounterTimer;
-    type Handles = [EntityHandle<'a>; 1];
-    type Response<'r> = ();
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [EntityHandle::Handle(self.policy_session)]
     }
+    type Response<'a> = ();
 }
 impl Marshal for PolicyCounterTimer<'_> {
     const MAX_SIZE: usize = Tpm2bOperand::MAX_SIZE + u16::MAX_SIZE + TpmEo::MAX_SIZE;
@@ -429,18 +423,15 @@ impl Marshal for PolicyCounterTimer<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for PolicyCounterTimer<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
+    fn unmarshal(
+        &[policy_session]: &[EntityHandle<'a>; 1],
         src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[policy_session] = handles else {
-            return Err(UnmarshalError::Handle);
-        };
+    ) -> Result<Self, TpmRc> {
         Ok(Self {
-            policy_session: policy_session.try_into()?,
-            operand_b: Unmarshal::unmarshal(src)?,
-            offset: Unmarshal::unmarshal(src)?,
-            operation: Unmarshal::unmarshal(src)?,
+            policy_session: unmarshal_handle::<1, _>(policy_session)?,
+            operand_b: unmarshal_parameter::<1, _>(src)?,
+            offset: unmarshal_parameter::<2, _>(src)?,
+            operation: unmarshal_parameter::<3, _>(src)?,
         })
     }
 }
@@ -456,11 +447,12 @@ pub struct PolicyCommandCode {
 
 impl Command for PolicyCommandCode {
     const CMD_CODE: TpmCc = TpmCc::PolicyCommandCode;
-    type Handles = [EntityHandle<'static>; 1];
-    type Response<'a> = ();
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [EntityHandle::Handle(self.policy_session)]
     }
+    type Response<'a> = ();
 }
 impl Marshal for PolicyCommandCode {
     const MAX_SIZE: usize = TpmCc::MAX_SIZE;
@@ -470,16 +462,13 @@ impl Marshal for PolicyCommandCode {
     }
 }
 impl<'a> UnmarshalCommand<'a> for PolicyCommandCode {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
+    fn unmarshal(
+        &[policy_session]: &[EntityHandle<'a>; 1],
         src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[policy_session] = handles else {
-            return Err(UnmarshalError::Handle);
-        };
+    ) -> Result<Self, TpmRc> {
         Ok(Self {
-            policy_session: policy_session.try_into()?,
-            code: Unmarshal::unmarshal(src)?,
+            policy_session: unmarshal_handle::<1, _>(policy_session)?,
+            code: unmarshal_parameter::<1, _>(src)?,
         })
     }
 }
@@ -494,11 +483,12 @@ pub struct PolicyPhysicalPresence {
 
 impl Command for PolicyPhysicalPresence {
     const CMD_CODE: TpmCc = TpmCc::PolicyPhysicalPresence;
-    type Handles = [EntityHandle<'static>; 1];
-    type Response<'a> = ();
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [EntityHandle::Handle(self.policy_session)]
     }
+    type Response<'a> = ();
 }
 impl Marshal for PolicyPhysicalPresence {
     const MAX_SIZE: usize = 0;
@@ -508,15 +498,12 @@ impl Marshal for PolicyPhysicalPresence {
     }
 }
 impl<'a> UnmarshalCommand<'a> for PolicyPhysicalPresence {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
+    fn unmarshal(
+        &[policy_session]: &[EntityHandle<'a>; 1],
         _: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[policy_session] = handles else {
-            return Err(UnmarshalError::Handle);
-        };
+    ) -> Result<Self, TpmRc> {
         Ok(Self {
-            policy_session: policy_session.try_into()?,
+            policy_session: unmarshal_handle::<1, _>(policy_session)?,
         })
     }
 }
@@ -530,13 +517,14 @@ pub struct PolicyCpHash<'a> {
     pub cp_hash_a: Tpm2bDigest<'a>,
 }
 
-impl<'a> Command for PolicyCpHash<'a> {
+impl Command for PolicyCpHash<'_> {
     const CMD_CODE: TpmCc = TpmCc::PolicyCpHash;
-    type Handles = [EntityHandle<'a>; 1];
-    type Response<'r> = ();
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [EntityHandle::Handle(self.policy_session)]
     }
+    type Response<'a> = ();
 }
 impl Marshal for PolicyCpHash<'_> {
     const MAX_SIZE: usize = Tpm2bDigest::MAX_SIZE;
@@ -546,16 +534,13 @@ impl Marshal for PolicyCpHash<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for PolicyCpHash<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
+    fn unmarshal(
+        &[policy_session]: &[EntityHandle<'a>; 1],
         src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[policy_session] = handles else {
-            return Err(UnmarshalError::Handle);
-        };
+    ) -> Result<Self, TpmRc> {
         Ok(Self {
-            policy_session: policy_session.try_into()?,
-            cp_hash_a: Unmarshal::unmarshal(src)?,
+            policy_session: unmarshal_handle::<1, _>(policy_session)?,
+            cp_hash_a: unmarshal_parameter::<1, _>(src)?,
         })
     }
 }
@@ -569,13 +554,14 @@ pub struct PolicyNameHash<'a> {
     pub name_hash: Tpm2bDigest<'a>,
 }
 
-impl<'a> Command for PolicyNameHash<'a> {
+impl Command for PolicyNameHash<'_> {
     const CMD_CODE: TpmCc = TpmCc::PolicyNameHash;
-    type Handles = [EntityHandle<'a>; 1];
-    type Response<'r> = ();
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [EntityHandle::Handle(self.policy_session)]
     }
+    type Response<'a> = ();
 }
 impl Marshal for PolicyNameHash<'_> {
     const MAX_SIZE: usize = Tpm2bDigest::MAX_SIZE;
@@ -585,16 +571,13 @@ impl Marshal for PolicyNameHash<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for PolicyNameHash<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
+    fn unmarshal(
+        &[policy_session]: &[EntityHandle<'a>; 1],
         src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[policy_session] = handles else {
-            return Err(UnmarshalError::Handle);
-        };
+    ) -> Result<Self, TpmRc> {
         Ok(Self {
-            policy_session: policy_session.try_into()?,
-            name_hash: Unmarshal::unmarshal(src)?,
+            policy_session: unmarshal_handle::<1, _>(policy_session)?,
+            name_hash: unmarshal_parameter::<1, _>(src)?,
         })
     }
 }
@@ -610,13 +593,14 @@ pub struct PolicyDuplicationSelect<'a> {
     pub include_object: bool,
 }
 
-impl<'a> Command for PolicyDuplicationSelect<'a> {
+impl Command for PolicyDuplicationSelect<'_> {
     const CMD_CODE: TpmCc = TpmCc::PolicyDuplicationSelect;
-    type Handles = [EntityHandle<'a>; 1];
-    type Response<'r> = ();
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [EntityHandle::Handle(self.policy_session)]
     }
+    type Response<'a> = ();
 }
 impl Marshal for PolicyDuplicationSelect<'_> {
     const MAX_SIZE: usize = Name::MAX_SIZE + Name::MAX_SIZE + bool::MAX_SIZE;
@@ -628,18 +612,15 @@ impl Marshal for PolicyDuplicationSelect<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for PolicyDuplicationSelect<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
+    fn unmarshal(
+        &[policy_session]: &[EntityHandle<'a>; 1],
         src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[policy_session] = handles else {
-            return Err(UnmarshalError::Handle);
-        };
+    ) -> Result<Self, TpmRc> {
         Ok(Self {
-            policy_session: policy_session.try_into()?,
-            object_name: Unmarshal::unmarshal(src)?,
-            new_parent_name: Unmarshal::unmarshal(src)?,
-            include_object: Unmarshal::unmarshal(src)?,
+            policy_session: unmarshal_handle::<1, _>(policy_session)?,
+            object_name: unmarshal_parameter::<1, _>(src)?,
+            new_parent_name: unmarshal_parameter::<2, _>(src)?,
+            include_object: unmarshal_parameter::<3, _>(src)?,
         })
     }
 }
@@ -656,13 +637,14 @@ pub struct PolicyAuthorize<'a> {
     pub check_ticket: TpmtTkVerified<'a>,
 }
 
-impl<'a> Command for PolicyAuthorize<'a> {
+impl Command for PolicyAuthorize<'_> {
     const CMD_CODE: TpmCc = TpmCc::PolicyAuthorize;
-    type Handles = [EntityHandle<'a>; 1];
-    type Response<'r> = ();
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [EntityHandle::Handle(self.policy_session)]
     }
+    type Response<'a> = ();
 }
 impl Marshal for PolicyAuthorize<'_> {
     const MAX_SIZE: usize =
@@ -676,19 +658,16 @@ impl Marshal for PolicyAuthorize<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for PolicyAuthorize<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
+    fn unmarshal(
+        &[policy_session]: &[EntityHandle<'a>; 1],
         src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[policy_session] = handles else {
-            return Err(UnmarshalError::Handle);
-        };
+    ) -> Result<Self, TpmRc> {
         Ok(Self {
-            policy_session: policy_session.try_into()?,
-            approved_policy: Unmarshal::unmarshal(src)?,
-            policy_ref: Unmarshal::unmarshal(src)?,
-            key_sign: Unmarshal::unmarshal(src)?,
-            check_ticket: Unmarshal::unmarshal(src)?,
+            policy_session: unmarshal_handle::<1, _>(policy_session)?,
+            approved_policy: unmarshal_parameter::<1, _>(src)?,
+            policy_ref: unmarshal_parameter::<2, _>(src)?,
+            key_sign: unmarshal_parameter::<3, _>(src)?,
+            check_ticket: unmarshal_parameter::<4, _>(src)?,
         })
     }
 }
@@ -703,11 +682,12 @@ pub struct PolicyAuthValue {
 
 impl Command for PolicyAuthValue {
     const CMD_CODE: TpmCc = TpmCc::PolicyAuthValue;
-    type Handles = [EntityHandle<'static>; 1];
-    type Response<'a> = ();
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [EntityHandle::Handle(self.policy_session)]
     }
+    type Response<'a> = ();
 }
 impl Marshal for PolicyAuthValue {
     const MAX_SIZE: usize = 0;
@@ -717,15 +697,12 @@ impl Marshal for PolicyAuthValue {
     }
 }
 impl<'a> UnmarshalCommand<'a> for PolicyAuthValue {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
+    fn unmarshal(
+        &[policy_session]: &[EntityHandle<'a>; 1],
         _: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[policy_session] = handles else {
-            return Err(UnmarshalError::Handle);
-        };
+    ) -> Result<Self, TpmRc> {
         Ok(Self {
-            policy_session: policy_session.try_into()?,
+            policy_session: unmarshal_handle::<1, _>(policy_session)?,
         })
     }
 }
@@ -740,11 +717,12 @@ pub struct PolicyPassword {
 
 impl Command for PolicyPassword {
     const CMD_CODE: TpmCc = TpmCc::PolicyPassword;
-    type Handles = [EntityHandle<'static>; 1];
-    type Response<'a> = ();
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [EntityHandle::Handle(self.policy_session)]
     }
+    type Response<'a> = ();
 }
 impl Marshal for PolicyPassword {
     const MAX_SIZE: usize = 0;
@@ -754,15 +732,12 @@ impl Marshal for PolicyPassword {
     }
 }
 impl<'a> UnmarshalCommand<'a> for PolicyPassword {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
+    fn unmarshal(
+        &[policy_session]: &[EntityHandle<'a>; 1],
         _: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[policy_session] = handles else {
-            return Err(UnmarshalError::Handle);
-        };
+    ) -> Result<Self, TpmRc> {
         Ok(Self {
-            policy_session: policy_session.try_into()?,
+            policy_session: unmarshal_handle::<1, _>(policy_session)?,
         })
     }
 }
@@ -783,11 +758,12 @@ pub struct PolicyGetDigestRsp<'a> {
 
 impl Command for PolicyGetDigest {
     const CMD_CODE: TpmCc = TpmCc::PolicyGetDigest;
-    type Handles = [EntityHandle<'static>; 1];
-    type Response<'a> = PolicyGetDigestRsp<'a>;
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [EntityHandle::Handle(self.policy_session)]
     }
+    type Response<'a> = PolicyGetDigestRsp<'a>;
 }
 impl Marshal for PolicyGetDigest {
     const MAX_SIZE: usize = 0;
@@ -797,15 +773,12 @@ impl Marshal for PolicyGetDigest {
     }
 }
 impl<'a> UnmarshalCommand<'a> for PolicyGetDigest {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
+    fn unmarshal(
+        &[policy_session]: &[EntityHandle<'a>; 1],
         _: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[policy_session] = handles else {
-            return Err(UnmarshalError::Handle);
-        };
+    ) -> Result<Self, TpmRc> {
         Ok(Self {
-            policy_session: policy_session.try_into()?,
+            policy_session: unmarshal_handle::<1, _>(policy_session)?,
         })
     }
 }
@@ -822,7 +795,7 @@ impl Marshal for PolicyGetDigestRsp<'_> {
     }
 }
 impl<'a> UnmarshalResponse<'a> for PolicyGetDigestRsp<'a> {
-    fn unmarshal_response((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+    fn unmarshal((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(Self {
             policy_digest: Unmarshal::unmarshal(src)?,
         })
@@ -840,11 +813,12 @@ pub struct PolicyNvWritten {
 
 impl Command for PolicyNvWritten {
     const CMD_CODE: TpmCc = TpmCc::PolicyNvWritten;
-    type Handles = [EntityHandle<'static>; 1];
-    type Response<'a> = ();
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [EntityHandle::Handle(self.policy_session)]
     }
+    type Response<'a> = ();
 }
 impl Marshal for PolicyNvWritten {
     const MAX_SIZE: usize = bool::MAX_SIZE;
@@ -854,16 +828,13 @@ impl Marshal for PolicyNvWritten {
     }
 }
 impl<'a> UnmarshalCommand<'a> for PolicyNvWritten {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
+    fn unmarshal(
+        &[policy_session]: &[EntityHandle<'a>; 1],
         src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[policy_session] = handles else {
-            return Err(UnmarshalError::Handle);
-        };
+    ) -> Result<Self, TpmRc> {
         Ok(Self {
-            policy_session: policy_session.try_into()?,
-            written_set: Unmarshal::unmarshal(src)?,
+            policy_session: unmarshal_handle::<1, _>(policy_session)?,
+            written_set: unmarshal_parameter::<1, _>(src)?,
         })
     }
 }
@@ -877,13 +848,14 @@ pub struct PolicyTemplate<'a> {
     pub template_hash: Tpm2bDigest<'a>,
 }
 
-impl<'a> Command for PolicyTemplate<'a> {
+impl Command for PolicyTemplate<'_> {
     const CMD_CODE: TpmCc = TpmCc::PolicyTemplate;
-    type Handles = [EntityHandle<'a>; 1];
-    type Response<'r> = ();
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [EntityHandle::Handle(self.policy_session)]
     }
+    type Response<'a> = ();
 }
 impl Marshal for PolicyTemplate<'_> {
     const MAX_SIZE: usize = Tpm2bDigest::MAX_SIZE;
@@ -893,16 +865,13 @@ impl Marshal for PolicyTemplate<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for PolicyTemplate<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
+    fn unmarshal(
+        &[policy_session]: &[EntityHandle<'a>; 1],
         src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[policy_session] = handles else {
-            return Err(UnmarshalError::Handle);
-        };
+    ) -> Result<Self, TpmRc> {
         Ok(Self {
-            policy_session: policy_session.try_into()?,
-            template_hash: Unmarshal::unmarshal(src)?,
+            policy_session: unmarshal_handle::<1, _>(policy_session)?,
+            template_hash: unmarshal_parameter::<1, _>(src)?,
         })
     }
 }
@@ -917,17 +886,18 @@ pub struct PolicyAuthorizeNV<'a> {
     pub policy_session: Handle,
 }
 
-impl<'a> Command for PolicyAuthorizeNV<'a> {
+impl Command for PolicyAuthorizeNV<'_> {
     const CMD_CODE: TpmCc = TpmCc::PolicyAuthorizeNV;
-    type Handles = [EntityHandle<'a>; 3];
-    type Response<'r> = ();
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 3;
+    type HandleArray<T> = [T; 3];
+    fn handles(&self) -> [EntityHandle<'_>; 3] {
         [
             self.auth_handle,
             self.nv_index.into(),
             EntityHandle::Handle(self.policy_session),
         ]
     }
+    type Response<'a> = ();
 }
 impl Marshal for PolicyAuthorizeNV<'_> {
     const MAX_SIZE: usize = 0;
@@ -937,17 +907,14 @@ impl Marshal for PolicyAuthorizeNV<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for PolicyAuthorizeNV<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
+    fn unmarshal(
+        &[auth_handle, nv_index, policy_session]: &[EntityHandle<'a>; 3],
         _: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[auth_handle, nv_index, policy_session] = handles else {
-            return Err(UnmarshalError::Handle);
-        };
+    ) -> Result<Self, TpmRc> {
         Ok(Self {
             auth_handle,
-            nv_index: nv_index.try_into()?,
-            policy_session: policy_session.try_into()?,
+            nv_index: unmarshal_handle::<2, _>(nv_index)?,
+            policy_session: unmarshal_handle::<3, _>(policy_session)?,
         })
     }
 }
@@ -965,13 +932,14 @@ pub struct PolicyCapability<'a> {
     pub property: u32,
 }
 
-impl<'a> Command for PolicyCapability<'a> {
+impl Command for PolicyCapability<'_> {
     const CMD_CODE: TpmCc = TpmCc::PolicyCapability;
-    type Handles = [EntityHandle<'a>; 1];
-    type Response<'r> = ();
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [EntityHandle::Handle(self.policy_session)]
     }
+    type Response<'a> = ();
 }
 impl Marshal for PolicyCapability<'_> {
     const MAX_SIZE: usize =
@@ -986,20 +954,17 @@ impl Marshal for PolicyCapability<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for PolicyCapability<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
+    fn unmarshal(
+        &[policy_session]: &[EntityHandle<'a>; 1],
         src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[policy_session] = handles else {
-            return Err(UnmarshalError::Handle);
-        };
+    ) -> Result<Self, TpmRc> {
         Ok(Self {
-            policy_session: policy_session.try_into()?,
-            operand_b: Unmarshal::unmarshal(src)?,
-            offset: Unmarshal::unmarshal(src)?,
-            operation: Unmarshal::unmarshal(src)?,
-            capability: Unmarshal::unmarshal(src)?,
-            property: Unmarshal::unmarshal(src)?,
+            policy_session: unmarshal_handle::<1, _>(policy_session)?,
+            operand_b: unmarshal_parameter::<1, _>(src)?,
+            offset: unmarshal_parameter::<2, _>(src)?,
+            operation: unmarshal_parameter::<3, _>(src)?,
+            capability: unmarshal_parameter::<4, _>(src)?,
+            property: unmarshal_parameter::<5, _>(src)?,
         })
     }
 }
@@ -1013,13 +978,14 @@ pub struct PolicyParameters<'a> {
     pub p_hash: Tpm2bDigest<'a>,
 }
 
-impl<'a> Command for PolicyParameters<'a> {
+impl Command for PolicyParameters<'_> {
     const CMD_CODE: TpmCc = TpmCc::PolicyParameters;
-    type Handles = [EntityHandle<'a>; 1];
-    type Response<'r> = ();
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [EntityHandle::Handle(self.policy_session)]
     }
+    type Response<'a> = ();
 }
 impl Marshal for PolicyParameters<'_> {
     const MAX_SIZE: usize = Tpm2bDigest::MAX_SIZE;
@@ -1029,16 +995,13 @@ impl Marshal for PolicyParameters<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for PolicyParameters<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
+    fn unmarshal(
+        &[policy_session]: &[EntityHandle<'a>; 1],
         src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[policy_session] = handles else {
-            return Err(UnmarshalError::Handle);
-        };
+    ) -> Result<Self, TpmRc> {
         Ok(Self {
-            policy_session: policy_session.try_into()?,
-            p_hash: Unmarshal::unmarshal(src)?,
+            policy_session: unmarshal_handle::<1, _>(policy_session)?,
+            p_hash: unmarshal_parameter::<1, _>(src)?,
         })
     }
 }
@@ -1053,13 +1016,14 @@ pub struct PolicyTransportSPDM<'a> {
     pub tpm_key_name: Name<'a>,
 }
 
-impl<'a> Command for PolicyTransportSPDM<'a> {
+impl Command for PolicyTransportSPDM<'_> {
     const CMD_CODE: TpmCc = TpmCc::PolicyTransportSPDM;
-    type Handles = [EntityHandle<'a>; 1];
-    type Response<'r> = ();
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [EntityHandle::Handle(self.policy_session)]
     }
+    type Response<'a> = ();
 }
 impl Marshal for PolicyTransportSPDM<'_> {
     const MAX_SIZE: usize = Name::MAX_SIZE + Name::MAX_SIZE;
@@ -1070,17 +1034,14 @@ impl Marshal for PolicyTransportSPDM<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for PolicyTransportSPDM<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
+    fn unmarshal(
+        &[policy_session]: &[EntityHandle<'a>; 1],
         src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[policy_session] = handles else {
-            return Err(UnmarshalError::Handle);
-        };
+    ) -> Result<Self, TpmRc> {
         Ok(Self {
-            policy_session: policy_session.try_into()?,
-            req_key_name: Unmarshal::unmarshal(src)?,
-            tpm_key_name: Unmarshal::unmarshal(src)?,
+            policy_session: unmarshal_handle::<1, _>(policy_session)?,
+            req_key_name: unmarshal_parameter::<1, _>(src)?,
+            tpm_key_name: unmarshal_parameter::<2, _>(src)?,
         })
     }
 }
