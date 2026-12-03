@@ -103,9 +103,8 @@ impl TpmRc {
     const FMT1_S: u32 = 1 << 11;
     /// Create a Format-One Response Code (bits 6 & 7 must be clear).
     const fn fmt1(e: u8) -> Fmt1 {
-        let x = e as u32;
-        assert!(x & Self::FMT1_E_MASK == x);
-        Fmt1(NonZero::new((x & Self::FMT1_E_MASK) | Self::FMT1).unwrap())
+        assert!(e & (Self::FMT1_E_MASK as u8) == e);
+        Fmt1(NonZero::new(e | (Self::FMT1 as u8)).unwrap())
     }
     /// Returns true if this is a Format-One Response Code.
     pub const fn is_fmt1(self) -> bool {
@@ -113,12 +112,14 @@ impl TpmRc {
         self.get() & MASK == Self::FMT1
     }
     /// Extracts the bare [`Fmt1`] and [`Position`] information.
+    ///
+    /// Unspecified positions (`P=1, N=0` and `S=1, N=0`) are normalized to `None`.
     pub const fn to_fmt1(self) -> Option<(Fmt1, Option<Position>)> {
         if !self.is_fmt1() {
             return None;
         }
-        let fmt1 = (self.get() & Self::FMT1_E_MASK) | Self::FMT1;
-        let pos = match self.get() & (Self::FMT1_P | Self::FMT1_N_MASK) {
+        let fmt1 = ((self.get() & Self::FMT1_E_MASK) | Self::FMT1) as u8;
+        let pos = match (self.get() & (Self::FMT1_P | Self::FMT1_N_MASK)) as u16 {
             0x000 | 0x040 | 0x800 => None,
             pos => Some(Position(NonZero::new(pos).unwrap())),
         };
@@ -347,21 +348,20 @@ impl TpmRc {
 }
 
 /// A Format-One Response Code without any [`Position`] information.
+///
+/// Comparing a [`TpmRc`] with a `Fmt1` via [`PartialEq`] compares only the
+/// base Format-One error code and ignores any [`Position`] bits.
 #[derive(PartialEq, Eq, Clone, Copy)]
-pub struct Fmt1(NonZero<u32>);
+pub struct Fmt1(pub(super) NonZero<u8>);
 
 impl Fmt1 {
-    /// Get the raw non-zero `u32` value.
-    pub const fn get(self) -> u32 {
-        self.0.get()
-    }
     /// Converts to a [`TpmRc`] without [`Position`] information.
     pub const fn to_rc(self) -> TpmRc {
-        TpmRc(self.0)
+        TpmRc(NonZero::new(self.0.get() as u32).unwrap())
     }
     /// Converts to a [`TpmRc`] with the specified [`Position`] information.
     pub const fn with(self, p: Position) -> TpmRc {
-        TpmRc::new(self.0.get() | p.0.get()).unwrap()
+        TpmRc(NonZero::new((self.0.get() as u32) | (p.0.get() as u32)).unwrap())
     }
 }
 
@@ -375,6 +375,7 @@ impl fmt::Debug for Fmt1 {
         fmt::Display::fmt(self, f)
     }
 }
+/// Compares only the base [`Fmt1`] error code, ignoring any [`Position`] bits.
 impl PartialEq<Fmt1> for TpmRc {
     fn eq(&self, other: &Fmt1) -> bool {
         match self.to_fmt1() {
@@ -383,54 +384,53 @@ impl PartialEq<Fmt1> for TpmRc {
         }
     }
 }
+/// Compares only the base [`Fmt1`] error code, ignoring any [`Position`] bits.
 impl PartialEq<TpmRc> for Fmt1 {
     fn eq(&self, other: &TpmRc) -> bool {
         other.eq(self)
     }
 }
 
+/// Position of a handle, session, or parameter in a Format-One [`TpmRc`].
 #[derive(PartialEq, Eq, Clone, Copy)]
-pub struct Position(NonZero<u32>);
+pub struct Position(NonZero<u16>);
 
 impl Position {
     /// Position for a handle (1-based index, 1..=7).
     pub const fn handle(n: u8) -> Self {
         assert!(n >= 1 && n <= 7, "handle index must be 1..=7");
-        let raw_n = (n as u32) << 8;
+        let raw_n = (n as u16) << 8;
         Self(NonZero::new(raw_n).unwrap())
     }
     /// Position for a session (1-based index, 1..=7).
     pub const fn session(n: u8) -> Self {
         assert!(n >= 1 && n <= 7, "session index must be 1..=7");
-        let raw_n = (n as u32) << 8;
-        Self(NonZero::new(raw_n | TpmRc::FMT1_S).unwrap())
+        let raw_n = (n as u16) << 8;
+        Self(NonZero::new(raw_n | (TpmRc::FMT1_S as u16)).unwrap())
     }
     /// Position for a parameter (1-based index, 1..=15).
     pub const fn parameter(n: u8) -> Self {
         assert!(n >= 1 && n <= 15, "parameter index must be 1..=15");
-        let raw_n = (n as u32) << 8;
-        Self(NonZero::new(raw_n | TpmRc::FMT1_P).unwrap())
+        let raw_n = (n as u16) << 8;
+        Self(NonZero::new(raw_n | (TpmRc::FMT1_P as u16)).unwrap())
     }
+    /// Returns the 1-based handle index (`1..=7`) if this is a handle position.
     pub const fn handle_num(self) -> Option<u8> {
-        if self.0.get() & (TpmRc::FMT1_P | TpmRc::FMT1_S) == 0 {
-            let n = (self.0.get() >> 8) as u8;
-            if n < 8 {
-                return Some(n);
-            }
+        if self.0.get() & ((TpmRc::FMT1_P | TpmRc::FMT1_S) as u16) == 0 {
+            return Some((self.0.get() >> 8) as u8);
         }
         None
     }
+    /// Returns the 1-based session index (`1..=7`) if this is a session position.
     pub const fn session_num(self) -> Option<u8> {
-        if self.0.get() & (TpmRc::FMT1_P | TpmRc::FMT1_S) == TpmRc::FMT1_S {
-            let n = (self.0.get() >> 8) as u8;
-            if n >= 8 {
-                return Some(n - 8);
-            }
+        if self.0.get() & ((TpmRc::FMT1_P | TpmRc::FMT1_S) as u16) == (TpmRc::FMT1_S as u16) {
+            return Some(((self.0.get() >> 8) as u8) - 8);
         }
         None
     }
+    /// Returns the 1-based parameter index (`1..=15`) if this is a parameter position.
     pub const fn parameter_num(self) -> Option<u8> {
-        if self.0.get() & TpmRc::FMT1_P == TpmRc::FMT1_P {
+        if self.0.get() & (TpmRc::FMT1_P as u16) == (TpmRc::FMT1_P as u16) {
             return Some((self.0.get() >> 8) as u8);
         }
         None
