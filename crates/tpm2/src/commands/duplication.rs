@@ -2,8 +2,14 @@
 //!
 //! This module implements the "Duplication Commands" commands defined in
 //! **Section 13** of the TPM 2.0 Specification.
-use super::{Command, Response, UnmarshalCommand, UnmarshalResponse};
-use crate::{errors::UnmarshalError, marshal::marshal_helper, *};
+use super::{
+    Command, Response, UnmarshalCommand, UnmarshalResponse, unmarshal_handle, unmarshal_parameter,
+};
+use crate::{
+    errors::{TpmRc, UnmarshalError},
+    marshal::marshal_helper,
+    *,
+};
 
 /// TPM2_Duplicate (Command)
 #[doc(alias = "TPM2_Duplicate")]
@@ -24,13 +30,14 @@ pub struct DuplicateRsp<'a> {
     pub out_sym_seed: Tpm2bEncryptedSecret<'a>,
 }
 
-impl<'a> Command for Duplicate<'a> {
+impl Command for Duplicate<'_> {
     const CMD_CODE: TpmCc = TpmCc::Duplicate;
-    type Handles = [EntityHandle<'a>; 2];
-    type Response<'r> = DuplicateRsp<'r>;
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 2;
+    type HandleArray<T> = [T; 2];
+    fn handles(&self) -> [EntityHandle<'_>; 2] {
         [self.object_handle.into(), self.new_parent_handle.into()]
     }
+    type Response<'a> = DuplicateRsp<'a>;
 }
 impl Marshal for Duplicate<'_> {
     const MAX_SIZE: usize = Tpm2bData::MAX_SIZE + <Option<TpmtSymDefObject>>::MAX_SIZE;
@@ -41,18 +48,15 @@ impl Marshal for Duplicate<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for Duplicate<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
+    fn unmarshal(
+        &[object_handle, new_parent_handle]: &[EntityHandle<'a>; 2],
         src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[object_handle, new_parent_handle] = handles else {
-            return Err(UnmarshalError::Handle);
-        };
+    ) -> Result<Self, TpmRc> {
         Ok(Self {
-            object_handle: object_handle.try_into()?,
-            new_parent_handle: new_parent_handle.try_into()?,
-            encryption_key_in: Unmarshal::unmarshal(src)?,
-            symmetric_alg: Unmarshal::unmarshal(src)?,
+            object_handle: unmarshal_handle::<1, _>(object_handle)?,
+            new_parent_handle: unmarshal_handle::<2, _>(new_parent_handle)?,
+            encryption_key_in: unmarshal_parameter::<1, _>(src)?,
+            symmetric_alg: unmarshal_parameter::<2, _>(src)?,
         })
     }
 }
@@ -72,7 +76,7 @@ impl Marshal for DuplicateRsp<'_> {
     }
 }
 impl<'a> UnmarshalResponse<'a> for DuplicateRsp<'a> {
-    fn unmarshal_response((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+    fn unmarshal((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(Self {
             encryption_key_out: Unmarshal::unmarshal(src)?,
             duplicate: Unmarshal::unmarshal(src)?,
@@ -100,13 +104,14 @@ pub struct RewrapRsp<'a> {
     pub out_sym_seed: Tpm2bEncryptedSecret<'a>,
 }
 
-impl<'a> Command for Rewrap<'a> {
+impl Command for Rewrap<'_> {
     const CMD_CODE: TpmCc = TpmCc::Rewrap;
-    type Handles = [EntityHandle<'a>; 2];
-    type Response<'r> = RewrapRsp<'r>;
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 2;
+    type HandleArray<T> = [T; 2];
+    fn handles(&self) -> [EntityHandle<'_>; 2] {
         [self.old_parent.into(), self.new_parent.into()]
     }
+    type Response<'a> = RewrapRsp<'a>;
 }
 impl Marshal for Rewrap<'_> {
     const MAX_SIZE: usize =
@@ -119,19 +124,16 @@ impl Marshal for Rewrap<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for Rewrap<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
+    fn unmarshal(
+        &[old_parent, new_parent]: &[EntityHandle<'a>; 2],
         src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[old_parent, new_parent] = handles else {
-            return Err(UnmarshalError::Handle);
-        };
+    ) -> Result<Self, TpmRc> {
         Ok(Self {
-            old_parent: old_parent.try_into()?,
-            new_parent: new_parent.try_into()?,
-            in_duplicate: Unmarshal::unmarshal(src)?,
-            name: Unmarshal::unmarshal(src)?,
-            in_sym_seed: Unmarshal::unmarshal(src)?,
+            old_parent: unmarshal_handle::<1, _>(old_parent)?,
+            new_parent: unmarshal_handle::<2, _>(new_parent)?,
+            in_duplicate: unmarshal_parameter::<1, _>(src)?,
+            name: unmarshal_parameter::<2, _>(src)?,
+            in_sym_seed: unmarshal_parameter::<3, _>(src)?,
         })
     }
 }
@@ -149,7 +151,7 @@ impl Marshal for RewrapRsp<'_> {
     }
 }
 impl<'a> UnmarshalResponse<'a> for RewrapRsp<'a> {
-    fn unmarshal_response((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+    fn unmarshal((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(Self {
             out_duplicate: Unmarshal::unmarshal(src)?,
             out_sym_seed: Unmarshal::unmarshal(src)?,
@@ -176,13 +178,14 @@ pub struct ImportRsp<'a> {
     pub out_private: Tpm2bPrivate<'a>,
 }
 
-impl<'a> Command for Import<'a> {
+impl Command for Import<'_> {
     const CMD_CODE: TpmCc = TpmCc::Import;
-    type Handles = [EntityHandle<'a>; 1];
-    type Response<'r> = ImportRsp<'r>;
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [self.parent_handle.into()]
     }
+    type Response<'a> = ImportRsp<'a>;
 }
 impl Marshal for Import<'_> {
     const MAX_SIZE: usize = Tpm2bData::MAX_SIZE
@@ -200,20 +203,17 @@ impl Marshal for Import<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for Import<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
+    fn unmarshal(
+        &[parent_handle]: &[EntityHandle<'a>; 1],
         src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[parent_handle] = handles else {
-            return Err(UnmarshalError::Handle);
-        };
+    ) -> Result<Self, TpmRc> {
         Ok(Self {
-            parent_handle: parent_handle.try_into()?,
-            encryption_key: Unmarshal::unmarshal(src)?,
-            object_public: Unmarshal::unmarshal(src)?,
-            duplicate: Unmarshal::unmarshal(src)?,
-            in_sym_seed: Unmarshal::unmarshal(src)?,
-            symmetric_alg: Unmarshal::unmarshal(src)?,
+            parent_handle: unmarshal_handle::<1, _>(parent_handle)?,
+            encryption_key: unmarshal_parameter::<1, _>(src)?,
+            object_public: unmarshal_parameter::<2, _>(src)?,
+            duplicate: unmarshal_parameter::<3, _>(src)?,
+            in_sym_seed: unmarshal_parameter::<4, _>(src)?,
+            symmetric_alg: unmarshal_parameter::<5, _>(src)?,
         })
     }
 }
@@ -230,7 +230,7 @@ impl Marshal for ImportRsp<'_> {
     }
 }
 impl<'a> UnmarshalResponse<'a> for ImportRsp<'a> {
-    fn unmarshal_response((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+    fn unmarshal((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(Self {
             out_private: Unmarshal::unmarshal(src)?,
         })

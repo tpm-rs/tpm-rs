@@ -2,8 +2,8 @@
 //!
 //! This module implements the "Miscellaneous Management Functions" commands defined in
 //! **Section 26** of the TPM 2.0 Specification.
-use super::{Command, UnmarshalCommand};
-use crate::{errors::UnmarshalError, marshal::marshal_helper, *};
+use super::{Command, UnmarshalCommand, unmarshal_handle, unmarshal_parameter};
+use crate::{errors::TpmRc, marshal::marshal_helper, *};
 
 /// TPM2_PP_Commands (Command)
 #[doc(alias = "TPM2_PP_Commands")]
@@ -17,11 +17,12 @@ pub struct PPCommands {
 
 impl Command for PPCommands {
     const CMD_CODE: TpmCc = TpmCc::PPCommands;
-    type Handles = [EntityHandle<'static>; 1];
-    type Response<'a> = ();
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [EntityHandle::Handle(self.auth)]
     }
+    type Response<'a> = ();
 }
 impl Marshal for PPCommands {
     const MAX_SIZE: usize = TpmlCc::MAX_SIZE + TpmlCc::MAX_SIZE;
@@ -32,17 +33,11 @@ impl Marshal for PPCommands {
     }
 }
 impl<'a> UnmarshalCommand<'a> for PPCommands {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
-        src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[auth] = handles else {
-            return Err(UnmarshalError::Handle);
-        };
+    fn unmarshal(&[auth]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            auth: auth.try_into()?,
-            set_list: Unmarshal::unmarshal(src)?,
-            clear_list: Unmarshal::unmarshal(src)?,
+            auth: unmarshal_handle::<1, _>(auth)?,
+            set_list: unmarshal_parameter::<1, _>(src)?,
+            clear_list: unmarshal_parameter::<2, _>(src)?,
         })
     }
 }
@@ -58,11 +53,12 @@ pub struct SetAlgorithmSet {
 
 impl Command for SetAlgorithmSet {
     const CMD_CODE: TpmCc = TpmCc::SetAlgorithmSet;
-    type Handles = [EntityHandle<'static>; 1];
-    type Response<'a> = ();
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [EntityHandle::Handle(self.auth_handle)]
     }
+    type Response<'a> = ();
 }
 impl Marshal for SetAlgorithmSet {
     const MAX_SIZE: usize = u32::MAX_SIZE;
@@ -72,16 +68,13 @@ impl Marshal for SetAlgorithmSet {
     }
 }
 impl<'a> UnmarshalCommand<'a> for SetAlgorithmSet {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
+    fn unmarshal(
+        &[auth_handle]: &[EntityHandle<'a>; 1],
         src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[auth_handle] = handles else {
-            return Err(UnmarshalError::Handle);
-        };
+    ) -> Result<Self, TpmRc> {
         Ok(Self {
-            auth_handle: auth_handle.try_into()?,
-            algorithm_set: Unmarshal::unmarshal(src)?,
+            auth_handle: unmarshal_handle::<1, _>(auth_handle)?,
+            algorithm_set: unmarshal_parameter::<1, _>(src)?,
         })
     }
 }

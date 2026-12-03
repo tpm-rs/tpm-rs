@@ -26,11 +26,12 @@ impl Connection for ErrorTpm {
 struct TestCommand(u32);
 impl Command for TestCommand {
     const CMD_CODE: TpmCc = TpmCc::NVUndefineSpaceSpecial;
-    type Handles = [EntityHandle<'static>; 0];
-    type Response<'a> = TestCommand;
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 0;
+    type HandleArray<T> = [T; 0];
+    fn handles(&self) -> [EntityHandle<'_>; 0] {
         []
     }
+    type Response<'a> = TestCommand;
 }
 impl Response for TestCommand {
     type Handle = ();
@@ -44,7 +45,7 @@ impl Marshal for TestCommand {
     }
 }
 impl<'a> UnmarshalResponse<'a> for TestCommand {
-    fn unmarshal_response((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+    fn unmarshal((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         let val = u32::unmarshal(src)?;
         Ok(Self(val))
     }
@@ -197,11 +198,12 @@ impl Marshal for TestSessionsCommand {
 }
 impl Command for TestSessionsCommand {
     const CMD_CODE: TpmCc = TpmCc::NVUndefineSpaceSpecial;
-    type Handles = [EntityHandle<'static>; 0];
-    type Response<'a> = ();
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 0;
+    type HandleArray<T> = [T; 0];
+    fn handles(&self) -> [EntityHandle<'_>; 0] {
         []
     }
+    type Response<'a> = ();
 }
 
 #[test]

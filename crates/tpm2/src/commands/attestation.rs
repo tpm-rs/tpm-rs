@@ -2,8 +2,14 @@
 //!
 //! This module implements the "Attestation Commands" commands defined in
 //! **Section 18** of the TPM 2.0 Specification.
-use super::{Command, Response, UnmarshalCommand, UnmarshalResponse};
-use crate::{errors::UnmarshalError, marshal::marshal_helper, *};
+use super::{
+    Command, Response, UnmarshalCommand, UnmarshalResponse, unmarshal_handle, unmarshal_parameter,
+};
+use crate::{
+    errors::{TpmRc, UnmarshalError},
+    marshal::marshal_helper,
+    *,
+};
 
 /// TPM2_Certify (Command)
 #[doc(alias = "TPM2_Certify")]
@@ -23,13 +29,14 @@ pub struct CertifyRsp<'a> {
     pub signature: Option<TpmtSignature<'a>>,
 }
 
-impl<'a> Command for Certify<'a> {
+impl Command for Certify<'_> {
     const CMD_CODE: TpmCc = TpmCc::Certify;
-    type Handles = [EntityHandle<'a>; 2];
-    type Response<'r> = CertifyRsp<'r>;
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 2;
+    type HandleArray<T> = [T; 2];
+    fn handles(&self) -> [EntityHandle<'_>; 2] {
         [self.object_handle.into(), self.sign_handle.into()]
     }
+    type Response<'a> = CertifyRsp<'a>;
 }
 impl Marshal for Certify<'_> {
     const MAX_SIZE: usize = Tpm2bData::MAX_SIZE + <Option<TpmtSigScheme>>::MAX_SIZE;
@@ -40,18 +47,15 @@ impl Marshal for Certify<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for Certify<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
+    fn unmarshal(
+        &[object_handle, sign_handle]: &[EntityHandle<'a>; 2],
         src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[object_handle, sign_handle] = handles else {
-            return Err(UnmarshalError::Handle);
-        };
+    ) -> Result<Self, TpmRc> {
         Ok(Self {
-            object_handle: object_handle.try_into()?,
-            sign_handle: sign_handle.try_into()?,
-            qualifying_data: Unmarshal::unmarshal(src)?,
-            in_scheme: Unmarshal::unmarshal(src)?,
+            object_handle: unmarshal_handle::<1, _>(object_handle)?,
+            sign_handle: unmarshal_handle::<2, _>(sign_handle)?,
+            qualifying_data: unmarshal_parameter::<1, _>(src)?,
+            in_scheme: unmarshal_parameter::<2, _>(src)?,
         })
     }
 }
@@ -69,7 +73,7 @@ impl Marshal for CertifyRsp<'_> {
     }
 }
 impl<'a> UnmarshalResponse<'a> for CertifyRsp<'a> {
-    fn unmarshal_response((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+    fn unmarshal((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(Self {
             certify_info: Unmarshal::unmarshal(src)?,
             signature: Unmarshal::unmarshal(src)?,
@@ -97,13 +101,14 @@ pub struct CertifyCreationRsp<'a> {
     pub signature: Option<TpmtSignature<'a>>,
 }
 
-impl<'a> Command for CertifyCreation<'a> {
+impl Command for CertifyCreation<'_> {
     const CMD_CODE: TpmCc = TpmCc::CertifyCreation;
-    type Handles = [EntityHandle<'a>; 2];
-    type Response<'r> = CertifyCreationRsp<'r>;
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 2;
+    type HandleArray<T> = [T; 2];
+    fn handles(&self) -> [EntityHandle<'_>; 2] {
         [self.sign_handle.into(), self.object_handle.into()]
     }
+    type Response<'a> = CertifyCreationRsp<'a>;
 }
 impl Marshal for CertifyCreation<'_> {
     const MAX_SIZE: usize = Tpm2bData::MAX_SIZE
@@ -119,20 +124,17 @@ impl Marshal for CertifyCreation<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for CertifyCreation<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
+    fn unmarshal(
+        &[sign_handle, object_handle]: &[EntityHandle<'a>; 2],
         src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[sign_handle, object_handle] = handles else {
-            return Err(UnmarshalError::Handle);
-        };
+    ) -> Result<Self, TpmRc> {
         Ok(Self {
-            sign_handle: sign_handle.try_into()?,
-            object_handle: object_handle.try_into()?,
-            qualifying_data: Unmarshal::unmarshal(src)?,
-            creation_hash: Unmarshal::unmarshal(src)?,
-            in_scheme: Unmarshal::unmarshal(src)?,
-            creation_ticket: Unmarshal::unmarshal(src)?,
+            sign_handle: unmarshal_handle::<1, _>(sign_handle)?,
+            object_handle: unmarshal_handle::<2, _>(object_handle)?,
+            qualifying_data: unmarshal_parameter::<1, _>(src)?,
+            creation_hash: unmarshal_parameter::<2, _>(src)?,
+            in_scheme: unmarshal_parameter::<3, _>(src)?,
+            creation_ticket: unmarshal_parameter::<4, _>(src)?,
         })
     }
 }
@@ -150,7 +152,7 @@ impl Marshal for CertifyCreationRsp<'_> {
     }
 }
 impl<'a> UnmarshalResponse<'a> for CertifyCreationRsp<'a> {
-    fn unmarshal_response((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+    fn unmarshal((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(Self {
             certify_info: Unmarshal::unmarshal(src)?,
             signature: Unmarshal::unmarshal(src)?,
@@ -176,13 +178,14 @@ pub struct QuoteRsp<'a> {
     pub signature: Option<TpmtSignature<'a>>,
 }
 
-impl<'a> Command for Quote<'a> {
+impl Command for Quote<'_> {
     const CMD_CODE: TpmCc = TpmCc::Quote;
-    type Handles = [EntityHandle<'a>; 1];
-    type Response<'r> = QuoteRsp<'r>;
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [self.sign_handle.into()]
     }
+    type Response<'a> = QuoteRsp<'a>;
 }
 impl Marshal for Quote<'_> {
     const MAX_SIZE: usize =
@@ -195,18 +198,15 @@ impl Marshal for Quote<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for Quote<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
+    fn unmarshal(
+        &[sign_handle]: &[EntityHandle<'a>; 1],
         src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[sign_handle] = handles else {
-            return Err(UnmarshalError::Handle);
-        };
+    ) -> Result<Self, TpmRc> {
         Ok(Self {
-            sign_handle: sign_handle.try_into()?,
-            qualifying_data: Unmarshal::unmarshal(src)?,
-            in_scheme: Unmarshal::unmarshal(src)?,
-            pcr_select: Unmarshal::unmarshal(src)?,
+            sign_handle: unmarshal_handle::<1, _>(sign_handle)?,
+            qualifying_data: unmarshal_parameter::<1, _>(src)?,
+            in_scheme: unmarshal_parameter::<2, _>(src)?,
+            pcr_select: unmarshal_parameter::<3, _>(src)?,
         })
     }
 }
@@ -224,7 +224,7 @@ impl Marshal for QuoteRsp<'_> {
     }
 }
 impl<'a> UnmarshalResponse<'a> for QuoteRsp<'a> {
-    fn unmarshal_response((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+    fn unmarshal((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(Self {
             quoted: Unmarshal::unmarshal(src)?,
             signature: Unmarshal::unmarshal(src)?,
@@ -251,17 +251,18 @@ pub struct GetSessionAuditDigestRsp<'a> {
     pub signature: Option<TpmtSignature<'a>>,
 }
 
-impl<'a> Command for GetSessionAuditDigest<'a> {
+impl Command for GetSessionAuditDigest<'_> {
     const CMD_CODE: TpmCc = TpmCc::GetSessionAuditDigest;
-    type Handles = [EntityHandle<'a>; 3];
-    type Response<'r> = GetSessionAuditDigestRsp<'r>;
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 3;
+    type HandleArray<T> = [T; 3];
+    fn handles(&self) -> [EntityHandle<'_>; 3] {
         [
             EntityHandle::Handle(self.privacy_admin_handle),
             self.sign_handle.into(),
             EntityHandle::Handle(self.session_handle),
         ]
     }
+    type Response<'a> = GetSessionAuditDigestRsp<'a>;
 }
 impl Marshal for GetSessionAuditDigest<'_> {
     const MAX_SIZE: usize = Tpm2bData::MAX_SIZE + <Option<TpmtSigScheme>>::MAX_SIZE;
@@ -272,19 +273,16 @@ impl Marshal for GetSessionAuditDigest<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for GetSessionAuditDigest<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
+    fn unmarshal(
+        &[privacy_admin_handle, sign_handle, session_handle]: &[EntityHandle<'a>; 3],
         src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[privacy_admin_handle, sign_handle, session_handle] = handles else {
-            return Err(UnmarshalError::Handle);
-        };
+    ) -> Result<Self, TpmRc> {
         Ok(Self {
-            privacy_admin_handle: privacy_admin_handle.try_into()?,
-            sign_handle: sign_handle.try_into()?,
-            session_handle: session_handle.try_into()?,
-            qualifying_data: Unmarshal::unmarshal(src)?,
-            in_scheme: Unmarshal::unmarshal(src)?,
+            privacy_admin_handle: unmarshal_handle::<1, _>(privacy_admin_handle)?,
+            sign_handle: unmarshal_handle::<2, _>(sign_handle)?,
+            session_handle: unmarshal_handle::<3, _>(session_handle)?,
+            qualifying_data: unmarshal_parameter::<1, _>(src)?,
+            in_scheme: unmarshal_parameter::<2, _>(src)?,
         })
     }
 }
@@ -302,7 +300,7 @@ impl Marshal for GetSessionAuditDigestRsp<'_> {
     }
 }
 impl<'a> UnmarshalResponse<'a> for GetSessionAuditDigestRsp<'a> {
-    fn unmarshal_response((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+    fn unmarshal((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(Self {
             audit_info: Unmarshal::unmarshal(src)?,
             signature: Unmarshal::unmarshal(src)?,
@@ -328,16 +326,17 @@ pub struct GetCommandAuditDigestRsp<'a> {
     pub signature: Option<TpmtSignature<'a>>,
 }
 
-impl<'a> Command for GetCommandAuditDigest<'a> {
+impl Command for GetCommandAuditDigest<'_> {
     const CMD_CODE: TpmCc = TpmCc::GetCommandAuditDigest;
-    type Handles = [EntityHandle<'a>; 2];
-    type Response<'r> = GetCommandAuditDigestRsp<'r>;
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 2;
+    type HandleArray<T> = [T; 2];
+    fn handles(&self) -> [EntityHandle<'_>; 2] {
         [
             EntityHandle::Handle(self.privacy_handle),
             self.sign_handle.into(),
         ]
     }
+    type Response<'a> = GetCommandAuditDigestRsp<'a>;
 }
 impl Marshal for GetCommandAuditDigest<'_> {
     const MAX_SIZE: usize = Tpm2bData::MAX_SIZE + <Option<TpmtSigScheme>>::MAX_SIZE;
@@ -348,18 +347,15 @@ impl Marshal for GetCommandAuditDigest<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for GetCommandAuditDigest<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
+    fn unmarshal(
+        &[privacy_handle, sign_handle]: &[EntityHandle<'a>; 2],
         src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[privacy_handle, sign_handle] = handles else {
-            return Err(UnmarshalError::Handle);
-        };
+    ) -> Result<Self, TpmRc> {
         Ok(Self {
-            privacy_handle: privacy_handle.try_into()?,
-            sign_handle: sign_handle.try_into()?,
-            qualifying_data: Unmarshal::unmarshal(src)?,
-            in_scheme: Unmarshal::unmarshal(src)?,
+            privacy_handle: unmarshal_handle::<1, _>(privacy_handle)?,
+            sign_handle: unmarshal_handle::<2, _>(sign_handle)?,
+            qualifying_data: unmarshal_parameter::<1, _>(src)?,
+            in_scheme: unmarshal_parameter::<2, _>(src)?,
         })
     }
 }
@@ -377,7 +373,7 @@ impl Marshal for GetCommandAuditDigestRsp<'_> {
     }
 }
 impl<'a> UnmarshalResponse<'a> for GetCommandAuditDigestRsp<'a> {
-    fn unmarshal_response((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+    fn unmarshal((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(Self {
             audit_info: Unmarshal::unmarshal(src)?,
             signature: Unmarshal::unmarshal(src)?,
@@ -403,16 +399,17 @@ pub struct GetTimeRsp<'a> {
     pub signature: Option<TpmtSignature<'a>>,
 }
 
-impl<'a> Command for GetTime<'a> {
+impl Command for GetTime<'_> {
     const CMD_CODE: TpmCc = TpmCc::GetTime;
-    type Handles = [EntityHandle<'a>; 2];
-    type Response<'r> = GetTimeRsp<'r>;
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 2;
+    type HandleArray<T> = [T; 2];
+    fn handles(&self) -> [EntityHandle<'_>; 2] {
         [
             EntityHandle::Handle(self.privacy_admin_handle),
             self.sign_handle.into(),
         ]
     }
+    type Response<'a> = GetTimeRsp<'a>;
 }
 impl Marshal for GetTime<'_> {
     const MAX_SIZE: usize = Tpm2bData::MAX_SIZE + <Option<TpmtSigScheme>>::MAX_SIZE;
@@ -423,18 +420,15 @@ impl Marshal for GetTime<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for GetTime<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
+    fn unmarshal(
+        &[privacy_admin_handle, sign_handle]: &[EntityHandle<'a>; 2],
         src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[privacy_admin_handle, sign_handle] = handles else {
-            return Err(UnmarshalError::Handle);
-        };
+    ) -> Result<Self, TpmRc> {
         Ok(Self {
-            privacy_admin_handle: privacy_admin_handle.try_into()?,
-            sign_handle: sign_handle.try_into()?,
-            qualifying_data: Unmarshal::unmarshal(src)?,
-            in_scheme: Unmarshal::unmarshal(src)?,
+            privacy_admin_handle: unmarshal_handle::<1, _>(privacy_admin_handle)?,
+            sign_handle: unmarshal_handle::<2, _>(sign_handle)?,
+            qualifying_data: unmarshal_parameter::<1, _>(src)?,
+            in_scheme: unmarshal_parameter::<2, _>(src)?,
         })
     }
 }
@@ -452,7 +446,7 @@ impl Marshal for GetTimeRsp<'_> {
     }
 }
 impl<'a> UnmarshalResponse<'a> for GetTimeRsp<'a> {
-    fn unmarshal_response((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+    fn unmarshal((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(Self {
             time_info: Unmarshal::unmarshal(src)?,
             signature: Unmarshal::unmarshal(src)?,

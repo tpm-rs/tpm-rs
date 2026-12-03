@@ -1,7 +1,7 @@
 #![cfg(feature = "sha256")]
 
 use tpm2::commands::{ContextSave, NVRead, PolicyOR, responses};
-use tpm2::errors::UnmarshalError;
+use tpm2::errors::{Position, TpmRc};
 use tpm2::{
     Command, EntityHandle, Handle, Marshal, Name, NvHandle, Response, SequenceHandle, Tpm2bDigest,
     TpmlDigest, TpmtHa, UnmarshalCommand, UnmarshalResponse,
@@ -34,24 +34,34 @@ fn command_and_response_handles() {
     let mut buf = [0u8; NVRead::MAX_SIZE];
     let n = cmd.marshal(&mut buf);
     let params = &buf[..n];
+    let mut rest = params;
+    assert_eq!(NVRead::unmarshal(&handles, &mut rest), Ok(cmd));
+    assert!(rest.is_empty());
+
+    // Wrong Name form is rejected with the handle's 1-based position.
+    let wrong_form = [EntityHandle::OWNER, EntityHandle::OWNER];
     assert_eq!(
-        NVRead::unmarshal_command(&handles, &mut &params[..]),
-        Ok(cmd)
+        NVRead::unmarshal(&wrong_form, &mut &params[..]),
+        Err(TpmRc::HANDLE.with(Position::handle(2)))
     );
 
-    // Wrong Name form, too few handles, and too many handles are all rejected.
-    let wrong_form = [EntityHandle::OWNER, EntityHandle::OWNER];
-    let too_many = [
-        EntityHandle::OWNER,
-        EntityHandle::from(NV),
-        EntityHandle::NULL,
-    ];
-    assert!(NVRead::unmarshal_command(&wrong_form, &mut &params[..]).is_err());
-    assert!(NVRead::unmarshal_command(&[EntityHandle::OWNER], &mut &params[..]).is_err());
-    assert!(NVRead::unmarshal_command(&too_many, &mut &params[..]).is_err());
+    // Parameter errors report 1-based parameter position; trailing bytes are left in `src`.
+    assert_eq!(
+        NVRead::unmarshal(&handles, &mut &params[..1]),
+        Err(TpmRc::INSUFFICIENT.with(Position::parameter(1)))
+    );
+    assert_eq!(
+        NVRead::unmarshal(&handles, &mut &params[..3]),
+        Err(TpmRc::INSUFFICIENT.with(Position::parameter(2)))
+    );
+    let mut with_trailing = params.to_vec();
+    with_trailing.push(0xAA);
+    let mut rest = with_trailing.as_slice();
+    assert_eq!(NVRead::unmarshal(&handles, &mut rest), Ok(cmd));
+    assert_eq!(rest, &[0xAA]);
 
     let seq = Handle(0x8000_0005);
-    let rsp = responses::HMACStart::unmarshal_response(seq, &mut &[][..]).unwrap();
+    let rsp = responses::HMACStart::unmarshal(seq, &mut &[][..]).unwrap();
     assert_eq!(rsp.sequence_handle, SequenceHandle(seq));
     assert_eq!(rsp.handle(), seq);
 }
@@ -67,10 +77,13 @@ fn context_save_accepts_all_saved_entity_kinds() {
         EntityHandle::Digest(obj, TpmtHa::Sha256(&DIGEST)),
         EntityHandle::Empty(seq),
     ] {
-        let cs = ContextSave::unmarshal_command(&[entity], &mut &[][..]).unwrap();
+        let cs = ContextSave::unmarshal(&[entity], &mut &[][..]).unwrap();
         assert_eq!(cs.save_handle, entity.handle());
         assert_eq!(cs.handles(), [EntityHandle::Handle(entity.handle())]);
     }
+    let mut rest: &[u8] = &[0];
+    assert!(ContextSave::unmarshal(&[EntityHandle::Handle(session)], &mut rest).is_ok());
+    assert_eq!(rest, &[0]);
 }
 
 #[test]
@@ -80,12 +93,12 @@ fn policy_or_requires_at_least_two_digests() {
     let mut buf = [0u8; TpmlDigest::MAX_SIZE];
     let n = one.marshal(&mut buf);
     assert_eq!(
-        PolicyOR::unmarshal_command(&[session], &mut &buf[..n]),
-        Err(UnmarshalError::Size)
+        PolicyOR::unmarshal(&[session], &mut &buf[..n]),
+        Err(TpmRc::SIZE.with(Position::parameter(1)))
     );
     // Handle error takes precedence over parameter validation.
     assert_eq!(
-        PolicyOR::unmarshal_command(&[EntityHandle::from(NV)], &mut &buf[..n]),
-        Err(UnmarshalError::Handle)
+        PolicyOR::unmarshal(&[EntityHandle::from(NV)], &mut &buf[..n]),
+        Err(TpmRc::HANDLE.with(Position::handle(1)))
     );
 }
