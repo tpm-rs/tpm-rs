@@ -36,6 +36,15 @@ fn tpm2b_checks_max_size_before_insufficient() {
 }
 
 #[test]
+fn tpmt_nv_public_2_selector_and_handle_type() {
+    assert_err::<TpmtNvPublic2>(&[0xFF], UnmarshalError::Selector);
+    assert_err::<TpmtNvPublic2>(
+        &[TpmHt::NVIndex as u8, 0x00, 0x00, 0x00, 0x01],
+        UnmarshalError::Value,
+    );
+}
+
+#[test]
 fn unmarshal_error_to_rc_and_position() {
     assert_eq!(size_of::<UnmarshalError>(), 1);
     let p2 = Position::parameter(2);
