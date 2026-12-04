@@ -246,6 +246,64 @@ fn test_hmac_session_empty_name() {
 }
 
 #[test]
+fn test_null_hmac_session() {
+    let mut session: NullHmacSession<TestCrypto> = NullHmacSession::new(
+        SESSION_HANDLE,
+        ALG,
+        Tpm2bNonce::new(&NONCE_CALLER).unwrap(),
+        Tpm2bNonce::new(&NONCE_TPM).unwrap(),
+    );
+    let name = name_bytes(0xAB);
+    let cmd = CommandData {
+        code: CODE,
+        handles: &[EntityHandle::OWNER, nv_index(&name)],
+        params: b"params",
+    };
+    let rsp = ResponseData {
+        code: CODE,
+        params: b"response",
+    };
+
+    let auth = session.auth_command(&cmd).unwrap();
+    assert_eq!(auth.session_handle, SESSION_HANDLE);
+    assert_eq!(auth.session_attributes, TpmaSession::CONTINUE_SESSION);
+    assert!(auth.hmac.as_slice().is_empty());
+    // The nonce still rolls.
+    assert_eq!(auth.nonce.as_slice().len(), ALG.digest_size());
+    assert_ne!(auth.nonce.as_slice(), NONCE_CALLER);
+    let mut nonce_caller = [0u8; 32];
+    nonce_caller.copy_from_slice(auth.nonce.as_slice());
+    assert_eq!(session.nonce_caller().as_slice(), nonce_caller);
+
+    // A non-empty response HMAC (even a correct one for the empty key) is
+    // rejected, and nonceTPM is not updated.
+    let new_nonce_tpm = [0x33; 32];
+    let mut response = tpm_response(&new_nonce_tpm, &RSP_HMAC_EMPTY_KEY);
+    assert_eq!(
+        session.validate_auth_response(&rsp, &response),
+        Err(AuthError::InvalidResponse)
+    );
+    assert_eq!(session.nonce_tpm().as_slice(), NONCE_TPM);
+
+    // A nonce of the wrong length is rejected.
+    response.hmac = Tpm2bData::default();
+    let short_nonce = [0x33; 16];
+    let short = TpmsAuthResponse {
+        nonce: Tpm2bNonce::new(&short_nonce).unwrap(),
+        ..response
+    };
+    assert_eq!(
+        session.validate_auth_response(&rsp, &short),
+        Err(AuthError::InvalidResponse)
+    );
+    assert_eq!(session.nonce_tpm().as_slice(), NONCE_TPM);
+
+    // An empty response HMAC is accepted, and nonceTPM rolls forward.
+    assert_eq!(session.validate_auth_response(&rsp, &response), Ok(()));
+    assert_eq!(session.nonce_tpm().as_slice(), new_nonce_tpm);
+}
+
+#[test]
 fn test_password_auth_command() {
     let mut session = PasswordSession::new("hello").unwrap();
     let name = name_bytes(0xAB);
