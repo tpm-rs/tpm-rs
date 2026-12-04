@@ -1,8 +1,10 @@
 mod common;
 
 use common::{NO_SESSIONS, SESSIONS, TestPlatform, exec_rc, raw_cmd, startup};
-use tpm2::errors::TpmRc;
-use tpm2::{CommandHeader, Connection, Marshal, ResponseHeader, TpmCc, TpmSt, TpmSu};
+use tpm2::errors::{Position, TpmRc};
+use tpm2::{
+    CommandHeader, Connection, Marshal, ResponseHeader, Tpm2bSensitiveData, TpmCc, TpmSt, TpmSu,
+};
 use tpm2_engine::state::State;
 use tpm2_engine::{Engine, MAX_COMMAND_SIZE, MAX_RESPONSE_SIZE, ResponseBufferTooSmall};
 
@@ -117,27 +119,52 @@ fn parameter_validation_errors() {
     let mut platform = TestPlatform::default();
     let mut state = State::default();
     let mut engine = Engine::init(&mut platform, &mut state);
+    let check = |engine: &mut Engine<'_, TestPlatform>, cases: &[(TpmCc, &[u8], TpmRc)]| {
+        for &(code, params, expected) in cases {
+            let size = (CommandHeader::MAX_SIZE + params.len()) as u32;
+            assert_eq!(
+                exec_rc(engine, &raw_cmd(NO_SESSIONS, size, code, params)),
+                expected,
+                "{code:?} params={params:?}"
+            );
+        }
+    };
 
-    assert_eq!(
-        exec_rc(&mut engine, &raw_cmd(NO_SESSIONS, 11, TpmCc::Startup, &[0])),
-        TpmRc::INSUFFICIENT.to_rc()
-    );
-    assert_eq!(
-        exec_rc(
-            &mut engine,
-            &raw_cmd(NO_SESSIONS, 13, TpmCc::Startup, &[0, 0, 0xFF])
-        ),
-        TpmRc::SIZE.to_rc()
+    check(
+        &mut engine,
+        &[
+            (
+                TpmCc::Startup,
+                &[0],
+                TpmRc::INSUFFICIENT.with(Position::parameter(1)),
+            ),
+            (
+                TpmCc::Startup,
+                &[0, 2],
+                TpmRc::VALUE.with(Position::parameter(1)),
+            ),
+            (TpmCc::Startup, &[0, 0, 0xFF], TpmRc::SIZE.to_rc()),
+        ],
     );
 
     startup(&mut engine, TpmSu::Clear).unwrap();
 
-    assert_eq!(
-        exec_rc(
-            &mut engine,
-            &raw_cmd(NO_SESSIONS, 13, TpmCc::GetRandom, &[0, 4, 0])
-        ),
-        TpmRc::SIZE.to_rc()
+    let too_big = ((Tpm2bSensitiveData::CAP + 1) as u16).to_be_bytes();
+    check(
+        &mut engine,
+        &[
+            (TpmCc::GetRandom, &[0, 4, 0], TpmRc::SIZE.to_rc()),
+            (
+                TpmCc::StirRandom,
+                &too_big,
+                TpmRc::SIZE.with(Position::parameter(1)),
+            ),
+            (
+                TpmCc::StirRandom,
+                &[0, 4, 1, 2],
+                TpmRc::INSUFFICIENT.with(Position::parameter(1)),
+            ),
+        ],
     );
 }
 

@@ -20,7 +20,7 @@ pub(crate) fn startup<P: Platform>(
     params: &[u8],
     _rsp_body: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {
-    let cmd = unmarshal_command::<Startup>(params)?;
+    let cmd: Startup = unmarshal_command(&[], params)?;
 
     let prev_orderly = engine.state.nv.persistent.orderly_state;
     let kind = match (prev_orderly, cmd.startup_type) {
@@ -80,7 +80,7 @@ pub(crate) fn shutdown<P: Platform>(
     params: &[u8],
     _rsp_body: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {
-    let cmd = unmarshal_command::<Shutdown>(params)?;
+    let cmd: Shutdown = unmarshal_command(&[], params)?;
     engine.state.nv.persistent.orderly_state = Some(cmd.shutdown_type);
     Ok(0)
 }

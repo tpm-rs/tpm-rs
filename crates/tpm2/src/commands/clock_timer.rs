@@ -2,8 +2,13 @@
 //!
 //! This module implements the "Clocks and Timers" commands defined in
 //! **Section 29** of the TPM 2.0 Specification.
-use super::{Command, Response, UnmarshalCommand, UnmarshalResponse};
-use crate::{errors::UnmarshalError, *};
+use super::{
+    Command, Response, UnmarshalCommand, UnmarshalResponse, unmarshal_handle, unmarshal_parameter,
+};
+use crate::{
+    errors::{TpmRc, UnmarshalError},
+    *,
+};
 
 /// TPM2_ReadClock (Command)
 #[doc(alias = "TPM2_ReadClock")]
@@ -19,11 +24,12 @@ pub struct ReadClockRsp {
 
 impl Command for ReadClock {
     const CMD_CODE: TpmCc = TpmCc::ReadClock;
-    type Handles = [EntityHandle<'static>; 0];
-    type Response<'a> = ReadClockRsp;
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 0;
+    type HandleArray<T> = [T; 0];
+    fn handles(&self) -> [EntityHandle<'_>; 0] {
         []
     }
+    type Response<'a> = ReadClockRsp;
 }
 impl Marshal for ReadClock {
     const MAX_SIZE: usize = 0;
@@ -33,13 +39,7 @@ impl Marshal for ReadClock {
     }
 }
 impl<'a> UnmarshalCommand<'a> for ReadClock {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
-        _: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[] = handles else {
-            return Err(UnmarshalError::Handle);
-        };
+    fn unmarshal(&[]: &[EntityHandle<'a>; 0], _: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self)
     }
 }
@@ -56,7 +56,7 @@ impl Marshal for ReadClockRsp {
     }
 }
 impl<'a> UnmarshalResponse<'a> for ReadClockRsp {
-    fn unmarshal_response((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+    fn unmarshal((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(Self {
             current_time: Unmarshal::unmarshal(src)?,
         })
@@ -74,11 +74,12 @@ pub struct ClockSet {
 
 impl Command for ClockSet {
     const CMD_CODE: TpmCc = TpmCc::ClockSet;
-    type Handles = [EntityHandle<'static>; 1];
-    type Response<'a> = ();
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [EntityHandle::Handle(self.auth)]
     }
+    type Response<'a> = ();
 }
 impl Marshal for ClockSet {
     const MAX_SIZE: usize = u64::MAX_SIZE;
@@ -88,16 +89,10 @@ impl Marshal for ClockSet {
     }
 }
 impl<'a> UnmarshalCommand<'a> for ClockSet {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
-        src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[auth] = handles else {
-            return Err(UnmarshalError::Handle);
-        };
+    fn unmarshal(&[auth]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            auth: auth.try_into()?,
-            new_time: Unmarshal::unmarshal(src)?,
+            auth: unmarshal_handle::<1, _>(auth)?,
+            new_time: unmarshal_parameter::<1, _>(src)?,
         })
     }
 }
@@ -113,11 +108,12 @@ pub struct ClockRateAdjust {
 
 impl Command for ClockRateAdjust {
     const CMD_CODE: TpmCc = TpmCc::ClockRateAdjust;
-    type Handles = [EntityHandle<'static>; 1];
-    type Response<'a> = ();
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [EntityHandle::Handle(self.auth)]
     }
+    type Response<'a> = ();
 }
 impl Marshal for ClockRateAdjust {
     const MAX_SIZE: usize = TpmClockAdjust::MAX_SIZE;
@@ -127,16 +123,10 @@ impl Marshal for ClockRateAdjust {
     }
 }
 impl<'a> UnmarshalCommand<'a> for ClockRateAdjust {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
-        src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[auth] = handles else {
-            return Err(UnmarshalError::Handle);
-        };
+    fn unmarshal(&[auth]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            auth: auth.try_into()?,
-            rate_adjust: Unmarshal::unmarshal(src)?,
+            auth: unmarshal_handle::<1, _>(auth)?,
+            rate_adjust: unmarshal_parameter::<1, _>(src)?,
         })
     }
 }
@@ -152,11 +142,12 @@ pub struct ACTSetTimeout {
 
 impl Command for ACTSetTimeout {
     const CMD_CODE: TpmCc = TpmCc::ACTSetTimeout;
-    type Handles = [EntityHandle<'static>; 1];
-    type Response<'a> = ();
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [EntityHandle::Handle(self.act_handle)]
     }
+    type Response<'a> = ();
 }
 impl Marshal for ACTSetTimeout {
     const MAX_SIZE: usize = u32::MAX_SIZE;
@@ -166,16 +157,10 @@ impl Marshal for ACTSetTimeout {
     }
 }
 impl<'a> UnmarshalCommand<'a> for ACTSetTimeout {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
-        src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[act_handle] = handles else {
-            return Err(UnmarshalError::Handle);
-        };
+    fn unmarshal(&[act_handle]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            act_handle: act_handle.try_into()?,
-            start_timeout: Unmarshal::unmarshal(src)?,
+            act_handle: unmarshal_handle::<1, _>(act_handle)?,
+            start_timeout: unmarshal_parameter::<1, _>(src)?,
         })
     }
 }

@@ -29,9 +29,8 @@
 //!
 //! We do not yet validate handle numeric ranges per spec interface type
 //! (`TPMI_DH_OBJECT`, `TPMI_DH_PCR`, `TPMI_RH_NV_INDEX`, etc.). In the future,
-//! [`UnmarshalCommand::unmarshal_command`] and
-//! [`UnmarshalResponse::unmarshal_response`] will check that handles are in
-//! the correct range.
+//! [`UnmarshalCommand::unmarshal`] and [`UnmarshalResponse::unmarshal`] will
+//! check that handles are in the correct range.
 //!
 //! ### `TPM2B_NAME` ([`Name`](crate::Name))
 //!
@@ -97,37 +96,19 @@
 //! - [`PolicyOR::p_hash_list`] is checked to ensure it has at least 2 digests.
 //!
 #![allow(deprecated)] // So we can define now-deprecated Commands / impls.
-use crate::{EntityHandle, Handle, Marshal, TpmCc, Unmarshal, errors::UnmarshalError};
+use crate::{
+    EntityHandle, Handle, Marshal, TpmCc, Unmarshal,
+    errors::{Position, TpmRc, UnmarshalError},
+};
 
 mod private {
     pub trait Sealed {}
 }
 
-/// Sealed trait for fixed-length [`Command`] handle arrays (`[EntityHandle; 0..=3]`).
-pub trait CommandHandles: Copy + private::Sealed {
-    /// Number of handles in the command's handle area.
-    const NUM_HANDLES: usize;
-    /// Returns the handles as a slice.
-    fn as_slice(&self) -> &[EntityHandle<'_>];
-}
-
-macro_rules! impl_command_handles {
-    ($($n:literal),+) => {$(
-        impl private::Sealed for [EntityHandle<'_>; $n] {}
-        impl CommandHandles for [EntityHandle<'_>; $n] {
-            const NUM_HANDLES: usize = $n;
-            fn as_slice(&self) -> &[EntityHandle<'_>] {
-                self
-            }
-        }
-    )+};
-}
-impl_command_handles!(0, 1, 2, 3);
-
 /// Sealed trait for [`Response`] handle areas (`()` for 0 handles, [`Handle`] for 1).
 ///
 /// The [`Default`] supertrait allows generic callers (such as `tpm2-size-harness`)
-/// to construct a placeholder handle when calling [`UnmarshalResponse::unmarshal_response`].
+/// to construct a placeholder handle when calling [`UnmarshalResponse::unmarshal`].
 pub trait ResponseHandle:
     Copy + Default + Marshal + for<'a> Unmarshal<'a> + private::Sealed
 {
@@ -146,25 +127,51 @@ impl ResponseHandle for Handle {}
 pub trait Command: Marshal {
     /// The [command code](TpmCc) for this command.
     const CMD_CODE: TpmCc;
-    /// The handles in the handle area, with their Names (`[EntityHandle; N]`).
-    type Handles: CommandHandles;
+
+    /// Number of handles in the command's handle area.
+    const NUM_HANDLES: usize;
+    /// [`[T; Self::NUM_HANDLES]`](Self::NUM_HANDLES)
+    ///
+    /// However, this has to be part of the trait definition until
+    /// [`#![feature(min_generic_const_args)]`](https://doc.rust-lang.org/nightly/unstable-book/language-features/min_generic_const_args.html#min_generic_const_args)
+    /// is finalized.
+    type HandleArray<T>: AsRef<[T]>;
+    /// Returns the handles in the handle area.
+    fn handles(&self) -> Self::HandleArray<EntityHandle<'_>>;
+
     /// The corresponding [`Response`] for this command.
     type Response<'a>: UnmarshalResponse<'a>;
-    /// Returns the handles in the handle area.
-    fn handles(&self) -> Self::Handles;
 }
 
 /// Trait for unmarshaling a [`Command`] from its handles and parameter bytes.
 pub trait UnmarshalCommand<'a>: Command + 'a {
     /// Unmarshals the parameters from `src` and combines them with `handles`.
     ///
-    /// Returns [`UnmarshalError`] if `handles.len() != Self::Handles::NUM_HANDLES`
-    /// or if any handle's Name form does not match the command's slot type
-    /// (except [`ContextSave`], which forbids sessions and discards the Name).
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
+    /// On success, `*src` contains any remaining unused bytes. On error,
+    /// returns a [`TpmRc`] with [`Position`] attached for handle or parameter
+    /// errors.
+    fn unmarshal(
+        handles: &Self::HandleArray<EntityHandle<'a>>,
         src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError>;
+    ) -> Result<Self, TpmRc>;
+}
+
+pub(crate) fn unmarshal_handle<
+    'a,
+    const N: u8,
+    T: TryFrom<EntityHandle<'a>, Error = UnmarshalError>,
+>(
+    handle: EntityHandle<'a>,
+) -> Result<T, TpmRc> {
+    let pos = const { Position::handle(N) };
+    T::try_from(handle).map_err(|e| e.with(pos))
+}
+
+pub(crate) fn unmarshal_parameter<'a, const N: u8, T: Unmarshal<'a>>(
+    src: &mut &'a [u8],
+) -> Result<T, TpmRc> {
+    let pos = const { Position::parameter(N) };
+    T::unmarshal(src).map_err(|e| e.with(pos))
 }
 
 /// The response to a [`Command`].
@@ -182,8 +189,7 @@ pub trait Response: Marshal {
 /// Trait for unmarshaling a [`Response`] from its handle and parameter bytes.
 pub trait UnmarshalResponse<'a>: Response + 'a {
     /// Unmarshals the parameters from `src` and combines them with `handle`.
-    fn unmarshal_response(handle: Self::Handle, src: &mut &'a [u8])
-    -> Result<Self, UnmarshalError>;
+    fn unmarshal(handle: Self::Handle, src: &mut &'a [u8]) -> Result<Self, UnmarshalError>;
 }
 
 impl Response for () {
@@ -191,7 +197,7 @@ impl Response for () {
     fn handle(&self) {}
 }
 impl UnmarshalResponse<'_> for () {
-    fn unmarshal_response((): (), _: &mut &[u8]) -> Result<Self, UnmarshalError> {
+    fn unmarshal((): (), _: &mut &[u8]) -> Result<Self, UnmarshalError> {
         Ok(())
     }
 }
