@@ -8,7 +8,8 @@ use std::process::Command;
 use crate::cli::SizeArgs;
 use crate::elf::{diff_symbols, first_nonempty_line, inspect_sections};
 use crate::report::{
-    BaseMeasurement, RowReport, TARGETS, WORKLOADS, Workload, check_fail_on_bytes, render_markdown,
+    BaseMeasurement, RowReport, TARGETS, WORKLOADS, Workload, check_fail_on_bytes, render_json,
+    render_markdown,
 };
 use crate::vcs::{ResolvedTree, ScratchWorkspace};
 
@@ -16,8 +17,15 @@ const MAX_SYMBOL_DIFF_ROWS: usize = 20;
 
 enum BaseState {
     Ready(ResolvedTree),
-    MissingHarness { label: String, reason: String },
-    Unavailable { label: String, reason: String },
+    MissingHarness {
+        label: String,
+        sha: Option<String>,
+        reason: String,
+    },
+    Unavailable {
+        label: String,
+        reason: String,
+    },
 }
 
 impl BaseState {
@@ -27,6 +35,20 @@ impl BaseState {
             Self::MissingHarness { label, .. } | Self::Unavailable { label, .. } => label,
         }
     }
+
+    fn sha(&self) -> Option<String> {
+        let raw = match self {
+            Self::Ready(tree) => tree.sha.as_deref(),
+            Self::MissingHarness { sha, .. } => sha.as_deref(),
+            Self::Unavailable { .. } => None,
+        }?;
+        normalize_hex_sha(raw)
+    }
+}
+
+pub(crate) fn normalize_hex_sha(raw: &str) -> Option<String> {
+    ((7..=40).contains(&raw.len()) && raw.bytes().all(|b| b.is_ascii_hexdigit()))
+        .then(|| raw.to_ascii_lowercase())
 }
 
 pub(crate) fn run_size(opts: &SizeArgs) -> Result<(), String> {
@@ -44,6 +66,7 @@ pub(crate) fn run_size(opts: &SizeArgs) -> Result<(), String> {
                         tree.label
                     ),
                     label: tree.label,
+                    sha: tree.sha,
                 }
             }
         }
@@ -111,6 +134,12 @@ pub(crate) fn run_size(opts: &SizeArgs) -> Result<(), String> {
 
     if let Some(summary_path) = std::env::var_os("GITHUB_STEP_SUMMARY").filter(|v| !v.is_empty()) {
         append_step_summary(Path::new(&summary_path), &markdown)?;
+    }
+
+    if let Some(json_path) = &opts.json_out {
+        let normalized_sha = base_state.sha();
+        let json = render_json(normalized_sha.as_deref(), &rows)?;
+        write_json_report(json_path, &json)?;
     }
 
     if let Some(limit) = opts.fail_on_bytes {
@@ -224,4 +253,17 @@ fn append_step_summary(path: &Path, markdown: &str) -> Result<(), String> {
             path.display()
         )
     })
+}
+
+fn write_json_report(path: &Path, json: &str) -> Result<(), String> {
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        fs::create_dir_all(parent).map_err(|err| {
+            format!(
+                "failed to create directory `{}` for JSON report: {err}",
+                parent.display()
+            )
+        })?;
+    }
+    fs::write(path, json)
+        .map_err(|err| format!("failed to write JSON report `{}`: {err}", path.display()))
 }
