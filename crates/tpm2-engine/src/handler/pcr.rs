@@ -14,7 +14,7 @@ use tpm2::{
     TpmsPcrSelection, TpmtHa,
 };
 
-use crate::{TpmEngine, req_resp::RequestThenResponse};
+use crate::{Engine, req_resp::RequestThenResponse};
 
 /// Number of implemented PCRs (`IMPLEMENTATION_PCR`).
 pub(crate) const IMPLEMENTATION_PCR: u32 = 24;
@@ -129,7 +129,7 @@ fn pcr_storage_size() -> u32 {
 ///   [TpmCc::PCREvent](pcr.rs), or [TpmCc::PCRReset](pcr.rs).
 /// - The PCR values returned are used by external entities to verify platform state or by [TpmCc::PolicyPCR](policy_pcr.rs) to restrict session access.
 pub(crate) fn pcr_read<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;
@@ -209,7 +209,7 @@ pub(crate) fn pcr_read<P: Platform>(
 /// - Can be checked afterwards using [TpmCc::PCRRead](pcr.rs).
 /// - Different from [TpmCc::PCREvent](pcr.rs), which takes raw event data and hashes it internally before extending.
 pub(crate) fn pcr_extend<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;
@@ -268,7 +268,7 @@ pub(crate) fn pcr_extend<P: Platform>(
 /// - Simulates an extend operation on raw data by calculating hashes dynamically and calling the extend process.
 /// - Similar to [TpmCc::PCRExtend](pcr.rs) but takes raw data instead of pre-computed digest values.
 pub(crate) fn pcr_event<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;
@@ -343,7 +343,7 @@ pub(crate) fn pcr_event<P: Platform>(
 /// # Relationships
 /// - Restores the default state of the PCR index that was previously modified by [TpmCc::PCRExtend](pcr.rs) or [TpmCc::PCREvent](pcr.rs).
 pub(crate) fn pcr_reset<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;
@@ -408,7 +408,7 @@ pub(crate) fn pcr_reset<P: Platform>(
 /// - Requires Platform Authorization (`TPM_RH_PLATFORM`).
 /// - The current allocation is reported via [TpmCc::GetCapability](capability.rs).
 pub(crate) fn pcr_allocate<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     mut request: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let handles = request.try_unmarshal_handles::<PCRAllocate>()?;
@@ -497,7 +497,7 @@ pub(crate) fn pcr_allocate<P: Platform>(
 /// # Spec Citation
 /// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 22.7 (TPM2_PCR_SetAuthValue).
 pub(crate) fn pcr_set_auth_value<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;
@@ -548,7 +548,7 @@ pub(crate) fn pcr_set_auth_value<P: Platform>(
 /// # Spec Citation
 /// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 22.6 (TPM2_PCR_SetAuthPolicy).
 pub(crate) fn pcr_set_auth_policy<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;
@@ -594,7 +594,7 @@ pub(crate) fn pcr_set_auth_policy<P: Platform>(
     Ok(())
 }
 
-impl<P: Platform> TpmEngine<P> {
+impl<P: Platform> Engine<'_, P> {
     /// Records that PCR `pcr` changed (`PCRChanged`): increments the PCR update counter unless
     /// the PCR belongs to the TCB group (PCRs 20-22).
     pub(crate) fn pcr_changed(&mut self, pcr: u32) {

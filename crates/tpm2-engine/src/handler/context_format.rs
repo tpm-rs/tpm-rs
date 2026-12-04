@@ -38,7 +38,7 @@
 //!
 //! This module converts between those structures and the state of `tpm-rs` with free functions
 //! ([`object_image`], [`object_from_image`], [`sequence_image`], [`sequence_from_image`],
-//! [`session_image`], [`session_from_image`]) that need no `TpmEngine`. An image is the
+//! [`session_image`], [`session_from_image`]) that need no `Engine`. An image is the
 //! entity as the reference keeps it in memory (its object slot or session), which
 //! `TPM2_ContextSave()` copies unchanged, except that the exported hash states of a sequence have
 //! a zero `HASH_STATE.def` (see below). Every octet the reference does not write is zero: object
@@ -49,8 +49,8 @@
 //! code and data in an exported hash state (`HASH_STATE.def`, `SMAC_STATE.smacMethods`) are
 //! zeroed by the `harness-context-no-pointers.patch` of each reference.
 
+use crate::Engine;
 use crate::Platform;
-use crate::TpmEngine;
 use crate::handler::{SecChannelPolicy, SessionState, TransientObject};
 use crate::hash_state::StreamingHashState;
 use crate::owned::{OwnedAuth, OwnedName, OwnedNonce, OwnedPublic, OwnedSensitiveData};
@@ -841,7 +841,7 @@ fn hmac_key_from_block(block_bytes: &[u8]) -> Option<OwnedSensitiveData> {
     OwnedSensitiveData::new(&key[..len])
 }
 
-impl<P: Platform> TpmEngine<P> {
+impl<P: Platform> Engine<'_, P> {
     // -----------------------------------------------------------------------------------------
     // Protection.
     // -----------------------------------------------------------------------------------------

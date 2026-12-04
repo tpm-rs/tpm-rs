@@ -3,7 +3,7 @@ use crate::engine::{
     CLOCK_ADJUST_COARSE, CLOCK_ADJUST_FINE, CLOCK_ADJUST_LIMIT, CLOCK_ADJUST_MEDIUM, CLOCK_NOMINAL,
 };
 use crate::handle_checks::{Tpmi, check};
-use crate::{TpmEngine, req_resp::RequestThenResponse};
+use crate::{Engine, req_resp::RequestThenResponse};
 #[allow(unused_imports)]
 use tpm2::TpmCc;
 use tpm2::commands::{ClockRateAdjust, ClockSet};
@@ -17,7 +17,7 @@ use tpm2::errors::{Position, TpmRc};
 /// # Spec Citation
 /// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 31.2 (TPM2_ClockSet).
 pub(crate) fn clock_set<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;
@@ -49,7 +49,7 @@ pub(crate) fn clock_set<P: Platform>(
     engine.return_if_nv_is_not_available()?;
 
     // `clock_offset` holds `Clock - Time` in two's complement, so every `newTime` up to
-    // `0xFFFF_0000_0000_0000` is represented exactly (see `TpmEngine::get_clock`).
+    // `0xFFFF_0000_0000_0000` is represented exactly (see `Engine::get_clock`).
     engine.state.nv.orderly.clock_offset =
         cmd.new_time.wrapping_sub(engine.state.tpm_time_ms) as i64;
     // `TimeClockUpdate(newTime)`: persists the clock and SETs `clockSafe` when an
@@ -68,7 +68,7 @@ pub(crate) fn clock_set<P: Platform>(
 /// # Spec Citation
 /// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 31.3 (TPM2_ClockRateAdjust).
 pub(crate) fn clock_rate_adjust<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;

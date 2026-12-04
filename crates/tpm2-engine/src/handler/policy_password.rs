@@ -1,5 +1,5 @@
+use crate::Engine;
 use crate::Platform;
-use crate::TpmEngine;
 use crate::handle_checks::{Tpmi, check};
 use crate::req_resp::RequestThenResponse;
 use tpm2::commands::PolicyPassword;
@@ -20,7 +20,7 @@ use tpm2::{TpmCc, TpmSe};
 /// - Extends the policy digest of an active policy session created via `StartAuthSession`.
 /// - It sets the `is_password_needed` flag and clears `is_auth_value_needed` in the session state.
 pub(crate) fn policy_password<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;

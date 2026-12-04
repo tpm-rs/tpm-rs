@@ -5,17 +5,18 @@ mod common;
 use common::FakePlatform;
 use common::{FakeCrypto, FakeStorage, FakeTimer};
 use hex_literal::hex;
-use tpm2_engine::TpmEngine;
 use tpm2_engine::handler::TransientObject;
+use tpm2_engine::{Engine, MAX_RESPONSE_SIZE, State};
 
 #[test]
-fn get_random_in_place() {
+fn get_random() {
     let mut crypto = FakeCrypto;
     let mut storage = FakeStorage::default();
     let mut timer = FakeTimer;
-    let platform = FakePlatform::new(&mut crypto, &mut timer);
+    let mut platform = FakePlatform::new(&mut crypto, &mut timer);
+    let mut state = State::new(&mut storage);
 
-    let mut tpm = TpmEngine::new(platform, &mut storage).unwrap();
+    let mut tpm = Engine::attach(&mut platform, &mut state);
     tpm.init_storage();
 
     let startup_request = hex!(
@@ -24,8 +25,8 @@ fn get_random_in_place() {
         "00000144" // command code
         "0000" // TPM_SU_CLEAR
     );
-    let mut startup_response = [0u8; 256];
-    tpm.execute_command_separate(&startup_request[..], &mut startup_response[..]);
+    let mut startup_response = [0u8; MAX_RESPONSE_SIZE];
+    tpm.execute_command(&startup_request[..], &mut startup_response);
 
     let request = hex!(
         "8001" // tag
@@ -48,10 +49,9 @@ fn get_random_in_place() {
     .to_vec();
     expected_response.extend((0..12).map(|i| ((drawn + 1 + i) % 256) as u8));
 
-    let mut response = request.to_vec();
-    response.resize(256, 0xFF);
-    let size = tpm.execute_command_in_place(response.as_mut_slice(), request.len());
-    assert_eq!(&response[..size], &expected_response[..]);
+    let mut response = [0xFFu8; MAX_RESPONSE_SIZE];
+    let rsp_slice = tpm.execute_command(&request, &mut response);
+    assert_eq!(rsp_slice, &expected_response[..]);
 }
 
 #[test]
@@ -184,12 +184,13 @@ fn test_drbg_state_persistence_and_reseed_across_shutdown_startup() {
     let mut crypto = StatefulRngCrypto;
     let mut storage = FakeStorage::default();
     let mut timer = FakeTimer;
-    let platform = FakePlatform::new(&mut crypto, &mut timer);
+    let mut platform = FakePlatform::new(&mut crypto, &mut timer);
+    let mut state = State::new(&mut storage);
 
-    let mut tpm = TpmEngine::new(platform, &mut storage).unwrap();
+    let mut tpm = Engine::attach(&mut platform, &mut state);
     STATEFUL_RNG_CALLS.with_borrow_mut(Vec::clear);
     tpm.init_storage();
-    tpm.state.g_nv_ok = true;
+    tpm.state_mut().g_nv_ok = true;
     // Manufacture instantiates the DRBG (from an all-zero state), draws the commit nonce and the
     // hierarchy secrets, and writes the state to NV.
     assert_eq!(
@@ -197,22 +198,22 @@ fn test_drbg_state_persistence_and_reseed_across_shutdown_startup() {
         ["load_state", "startup", "save_state"]
     );
     let manufactured = 1 + tpm2::TpmiAlgHash::MAX_DIGEST_BYTES as u64 + 384;
-    type Engine<'a> =
-        TpmEngine<FakePlatform<'a, StatefulRngCrypto, &'a mut FakeStorage, FakeTimer>>;
-    let nv_state = |tpm: &Engine<'_>| {
+    type StatefulEngine<'a, 'b> =
+        Engine<'a, FakePlatform<'b, StatefulRngCrypto, &'b mut FakeStorage, FakeTimer>>;
+    let nv_state = |tpm: &StatefulEngine<'_, '_>| {
         let mut buf = [0u8; tpm2_engine::DRBG_STATE_SIZE];
-        tpm.state.nv.index.read_nv(36, &mut buf).unwrap();
+        tpm.state().nv.index.read_nv(36, &mut buf).unwrap();
         tpm2_engine::DrbgState::from_bytes(&buf)
     };
     assert_eq!(nv_state(&tpm).reseed_counter, manufactured);
     assert_eq!(nv_state(&tpm).magic, tpm2_engine::DRBG_MAGIC);
-    assert_eq!(tpm.state.nv.orderly.drbg_state, nv_state(&tpm));
+    assert_eq!(tpm.state().nv.orderly.drbg_state, nv_state(&tpm));
 
     // `_TPM_Init` reloads the state; TPM2_Startup reseeds it without writing it to NV.
     tpm.reset();
     let startup_clear = hex!("80010000000c000001440000");
-    let mut resp = [0u8; 256];
-    tpm.execute_command_separate(&startup_clear[..], &mut resp[..]);
+    let mut resp = [0u8; MAX_RESPONSE_SIZE];
+    tpm.execute_command(&startup_clear[..], &mut resp);
     assert_eq!(&resp[6..10], &[0, 0, 0, 0]);
     assert_eq!(
         STATEFUL_RNG_CALLS.with_borrow_mut(std::mem::take),
@@ -222,22 +223,22 @@ fn test_drbg_state_persistence_and_reseed_across_shutdown_startup() {
 
     // An orderly shutdown writes the state to NV.
     let shutdown_state = hex!("80010000000c000001450001");
-    tpm.execute_command_separate(&shutdown_state[..], &mut resp[..]);
+    tpm.execute_command(&shutdown_state[..], &mut resp);
     assert_eq!(&resp[6..10], &[0, 0, 0, 0]);
     let mut saved = [0u8; tpm2_engine::DRBG_STATE_SIZE];
-    tpm.crypto_rng.save_state(&mut saved).unwrap();
+    tpm.state().rng.save_state(&mut saved).unwrap();
     assert_eq!(nv_state(&tpm), tpm2_engine::DrbgState::from_bytes(&saved));
 
     // Values drawn after the write are drawn again after a power cycle.
     let get_random = hex!("80010000000c0000017b0008");
-    tpm.execute_command_separate(&get_random[..], &mut resp[..]);
+    tpm.execute_command(&get_random[..], &mut resp);
     let first = resp[12..20].to_vec();
     tpm.reset();
     let mut reloaded = [0u8; tpm2_engine::DRBG_STATE_SIZE];
-    tpm.crypto_rng.save_state(&mut reloaded).unwrap();
+    tpm.state().rng.save_state(&mut reloaded).unwrap();
     assert_eq!(reloaded, saved);
     let mut again = [0u8; 8];
-    tpm.crypto_rng.fill_bytes(&mut again).unwrap();
+    tpm.state_mut().rng.fill_bytes(&mut again).unwrap();
     assert_eq!(&again[..], &first[..]);
 }
 
@@ -249,13 +250,14 @@ fn test_platform_construction_before_manufacture() {
     let mut crypto = FakeCrypto;
     let mut storage = RamStorageMock::<128>::new();
     let mut timer = SoftwareTimer { tick: 0 };
-    let platform = FakePlatform::new(&mut crypto, &mut timer);
-    let tpm = TpmEngine::new(platform, &mut storage).unwrap();
+    let mut platform = FakePlatform::new(&mut crypto, &mut timer);
+    let mut state = State::new(&mut storage);
+    let tpm = Engine::attach(&mut platform, &mut state);
 
     // Before manufacture there are no Primary Seeds.
-    assert_eq!(tpm.state.nv.persistent.sp_seed_size, 0);
-    assert_eq!(tpm.state.nv.persistent.ep_seed_size, 0);
-    assert_eq!(tpm.state.nv.persistent.pp_seed_size, 0);
+    assert_eq!(tpm.state().nv.persistent.sp_seed_size, 0);
+    assert_eq!(tpm.state().nv.persistent.ep_seed_size, 0);
+    assert_eq!(tpm.state().nv.persistent.pp_seed_size, 0);
 }
 
 /// Manufacture (`init_storage`) draws the three Primary Seeds and the three hierarchy proofs as
@@ -266,8 +268,9 @@ fn manufacture_draws_independent_seeds_and_proofs() {
     let mut crypto = FakeCrypto;
     let mut storage = FakeStorage::default();
     let mut timer = FakeTimer;
-    let platform = FakePlatform::new(&mut crypto, &mut timer);
-    let mut tpm = TpmEngine::new(platform, &mut storage).unwrap();
+    let mut platform = FakePlatform::new(&mut crypto, &mut timer);
+    let mut state = State::new(&mut storage);
+    let mut tpm = Engine::attach(&mut platform, &mut state);
     tpm.init_storage();
 
     // The TPM's DRBG (FakeCrypto's FakeRng) yields 1, 2, 3, ... (mod 256): after the commit
@@ -275,48 +278,48 @@ fn manufacture_draws_independent_seeds_and_proofs() {
     let nonce = tpm2::TpmiAlgHash::MAX_DIGEST_BYTES;
     let expected =
         |k: usize| -> [u8; 64] { core::array::from_fn(|i| (1 + nonce + 64 * k + i) as u8) };
-    assert_eq!(tpm.state.nv.persistent.ep_seed, expected(0));
-    assert_eq!(tpm.state.nv.persistent.sp_seed, expected(1));
-    assert_eq!(tpm.state.nv.persistent.pp_seed, expected(2));
-    assert_eq!(tpm.state.nv.persistent.ph_proof, expected(3));
-    assert_eq!(tpm.state.nv.persistent.sh_proof, expected(4));
-    assert_eq!(tpm.state.nv.persistent.eh_proof, expected(5));
+    assert_eq!(tpm.state().nv.persistent.ep_seed, expected(0));
+    assert_eq!(tpm.state().nv.persistent.sp_seed, expected(1));
+    assert_eq!(tpm.state().nv.persistent.pp_seed, expected(2));
+    assert_eq!(tpm.state().nv.persistent.ph_proof, expected(3));
+    assert_eq!(tpm.state().nv.persistent.sh_proof, expected(4));
+    assert_eq!(tpm.state().nv.persistent.eh_proof, expected(5));
     for size in [
-        tpm.state.nv.persistent.ep_seed_size,
-        tpm.state.nv.persistent.sp_seed_size,
-        tpm.state.nv.persistent.pp_seed_size,
-        tpm.state.nv.persistent.ph_proof_size,
-        tpm.state.nv.persistent.sh_proof_size,
-        tpm.state.nv.persistent.eh_proof_size,
+        tpm.state().nv.persistent.ep_seed_size,
+        tpm.state().nv.persistent.sp_seed_size,
+        tpm.state().nv.persistent.pp_seed_size,
+        tpm.state().nv.persistent.ph_proof_size,
+        tpm.state().nv.persistent.sh_proof_size,
+        tpm.state().nv.persistent.eh_proof_size,
     ] {
         assert_eq!(size, 64);
     }
 
     // `_TPM_Init` reloads them from NV unchanged.
     let (ep, sp, pp) = (
-        tpm.state.nv.persistent.ep_seed,
-        tpm.state.nv.persistent.sp_seed,
-        tpm.state.nv.persistent.pp_seed,
+        tpm.state().nv.persistent.ep_seed,
+        tpm.state().nv.persistent.sp_seed,
+        tpm.state().nv.persistent.pp_seed,
     );
     let (ph, sh, eh) = (
-        tpm.state.nv.persistent.ph_proof,
-        tpm.state.nv.persistent.sh_proof,
-        tpm.state.nv.persistent.eh_proof,
+        tpm.state().nv.persistent.ph_proof,
+        tpm.state().nv.persistent.sh_proof,
+        tpm.state().nv.persistent.eh_proof,
     );
     tpm.reset();
     assert_eq!(
         (
-            tpm.state.nv.persistent.ep_seed,
-            tpm.state.nv.persistent.sp_seed,
-            tpm.state.nv.persistent.pp_seed
+            tpm.state().nv.persistent.ep_seed,
+            tpm.state().nv.persistent.sp_seed,
+            tpm.state().nv.persistent.pp_seed
         ),
         (ep, sp, pp)
     );
     assert_eq!(
         (
-            tpm.state.nv.persistent.ph_proof,
-            tpm.state.nv.persistent.sh_proof,
-            tpm.state.nv.persistent.eh_proof
+            tpm.state().nv.persistent.ph_proof,
+            tpm.state().nv.persistent.sh_proof,
+            tpm.state().nv.persistent.eh_proof
         ),
         (ph, sh, eh)
     );

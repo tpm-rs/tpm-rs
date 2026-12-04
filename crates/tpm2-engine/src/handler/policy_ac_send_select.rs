@@ -2,8 +2,8 @@
 // structure); a TPM may still implement it, as the TCG reference does.
 #![allow(deprecated)]
 
+use crate::Engine;
 use crate::Platform;
-use crate::TpmEngine;
 use crate::handle_checks::{Tpmi, check};
 use crate::req_resp::RequestThenResponse;
 use tpm2::commands::PolicyACSendSelect;
@@ -30,7 +30,7 @@ use tpm2::{TpmCc, TpmSe};
 /// `TPM2_PolicyCpHash`/`NameHash`/`Parameters`/`Template` returns `TPM_RC_CPHASH` (see the
 /// `bug-fix-policy-ac-send-select-name-hash` patch of the differential tests).
 pub(crate) fn policy_ac_send_select<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;

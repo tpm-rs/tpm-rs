@@ -4,12 +4,12 @@ use tpm2::TpmCc;
 use tpm2::commands::StirRandom;
 use tpm2::errors::{Position, TpmRc};
 
-use crate::{InternalError, TpmEngine, req_resp::RequestThenResponse};
+use crate::{Engine, InternalError, req_resp::RequestThenResponse};
 use tpm2::crypto::Rng;
 
 /// Handles `TPM2_GetRandom`.
 pub(crate) fn get_random<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;
@@ -47,7 +47,7 @@ pub(crate) fn get_random<P: Platform>(
 /// Stricter than the TCG reference, which discards errors from stirring: any
 /// [`Rng::stir_bytes`] error enters failure mode.
 pub(crate) fn stir_random<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;
@@ -65,7 +65,8 @@ pub(crate) fn stir_random<P: Platform>(
     // fresh entropy and the derivation of `inData`). Like the reference
     // (`DRBG_Reseed()` failing), a failure is `TPM_RC_NO_RESULT`.
     engine
-        .crypto_rng
+        .state
+        .rng
         .stir_bytes(cmd.in_data.get_buffer())
         .map_err(|_| TpmRc::NO_RESULT)?;
 
@@ -73,7 +74,7 @@ pub(crate) fn stir_random<P: Platform>(
     Ok(())
 }
 
-impl<P: Platform> TpmEngine<P> {
+impl<P: Platform> Engine<'_, P> {
     fn try_get_random(&mut self, buffer: &mut [u8]) -> Result<(), InternalError> {
         self.crypt_random_generate(buffer)
             .map_err(|_| InternalError::HardwareError)

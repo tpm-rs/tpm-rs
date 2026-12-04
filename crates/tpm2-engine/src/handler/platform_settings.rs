@@ -1,5 +1,5 @@
+use crate::Engine;
 use crate::Platform;
-use crate::TpmEngine;
 use crate::handle_checks::{Tpmi, check};
 use crate::req_resp::RequestThenResponse;
 #[allow(unused_imports)]
@@ -26,7 +26,7 @@ use tpm2::errors::{Position, TpmRc};
 /// be cleared. The list is persistent (`NV_SYNC_PERSISTENT(ppList)`), so the command needs
 /// NV (`TPM_RC_NV_UNAVAILABLE`).
 pub(crate) fn pp_commands<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;
@@ -68,7 +68,7 @@ pub(crate) fn pp_commands<P: Platform>(
 /// `TPM2_Startup()` is not restricted (as in the TCG reference). The command needs NV
 /// (`TPM_RC_NV_UNAVAILABLE`).
 pub(crate) fn set_algorithm_set<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;

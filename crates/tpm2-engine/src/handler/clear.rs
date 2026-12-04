@@ -2,7 +2,7 @@ use crate::Platform;
 use crate::handle_checks::{Tpmi, check};
 use crate::secret_sizes::{PRIMARY_SEED_SIZE, PROOF_SIZE};
 use crate::storage::IndexState;
-use crate::{TpmEngine, req_resp::RequestThenResponse};
+use crate::{Engine, req_resp::RequestThenResponse};
 use tpm2::Handle;
 #[allow(unused_imports)]
 use tpm2::TpmCc;
@@ -23,7 +23,7 @@ use tpm2::errors::{Position, TpmRc};
 /// - Authorization must be from either [Handle::RH_LOCKOUT] or [Handle::RH_PLATFORM].
 /// - Can be disabled/enabled via [TpmCc::ClearControl](clear_control.rs).
 pub(crate) fn clear<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;
@@ -154,7 +154,7 @@ pub(crate) fn clear<P: Platform>(
     Ok(())
 }
 
-impl<P: Platform> TpmEngine<P> {
+impl<P: Platform> Engine<'_, P> {
     /// Deletes the NV entities that belong to `hierarchy` (`NvFlushHierarchy` in `NvDynamic.c`).
     ///
     /// - Evict (persistent) objects are deleted when their stored hierarchy equals `hierarchy`.

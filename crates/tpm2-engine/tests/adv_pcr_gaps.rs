@@ -2,31 +2,29 @@ use tpm2::errors::TpmRc;
 use tpm2::{Marshal, Unmarshal};
 mod common;
 
-use common::FakePlatform;
-use common::TestCryptoProvider;
-use common::{FakeStorage, FakeTimer};
+use common::{
+    FakePlatform, FakeStorage, FakeTimer, RealCryptoEngine, RealCryptoPlatform, RealCryptoState,
+};
 use hex_literal::hex;
 use tpm2::Handle;
 use tpm2::commands::{Command, CommandHandles, PCRExtend, PCRRead, Response, UnmarshalResponse};
 use tpm2::{TpmlDigestValues, TpmlPcrSelection, TpmsAuthCommand, TpmtHa};
-use tpm2_engine::TpmEngine;
+use tpm2_engine::{Engine, MAX_RESPONSE_SIZE, State};
 
-fn setup_tpm<'a>(
-    crypto: &'a mut TestCryptoProvider,
-    storage: &'a mut FakeStorage,
-    timer: &'a mut FakeTimer,
-) -> TpmEngine<FakePlatform<'a, TestCryptoProvider, &'a mut FakeStorage, FakeTimer>> {
-    let platform = FakePlatform::new(crypto, timer);
-    let mut tpm = TpmEngine::new(platform, storage).unwrap();
+fn setup_tpm<'a, 'b>(
+    platform: &'a mut RealCryptoPlatform<'b>,
+    state: &'a mut RealCryptoState<'b>,
+) -> RealCryptoEngine<'a, 'b> {
+    let mut tpm = Engine::init(platform, state);
     tpm.init_storage();
-    tpm.state.nv_available = true;
-    tpm.state.locality = 0;
-    tpm.state.g_nv_ok = true;
+    tpm.state_mut().nv_available = true;
+    tpm.state_mut().locality = 0;
+    tpm.state_mut().g_nv_ok = true;
 
     // Startup
     let startup_request = hex!("8001 0000000c 00000144 0000");
-    let mut startup_response = [0u8; 256];
-    tpm.execute_command_separate(&startup_request[..], &mut startup_response[..]);
+    let mut startup_response = [0u8; MAX_RESPONSE_SIZE];
+    tpm.execute_command(&startup_request[..], &mut startup_response);
     tpm
 }
 
@@ -43,7 +41,7 @@ fn pw() -> tpm2::TpmsAuthCommand<'static> {
 }
 
 fn execute_tpm_command<C: Command>(
-    tpm: &mut TpmEngine<FakePlatform<'_, TestCryptoProvider, &'_ mut FakeStorage, FakeTimer>>,
+    tpm: &mut RealCryptoEngine<'_, '_>,
     cmd: &C,
     auths: &[TpmsAuthCommand],
 ) -> Result<C::Response<'static>, u32>
@@ -97,8 +95,10 @@ where
     offset += cmd_len;
     request_buf[2..6].copy_from_slice(&(offset as u32).to_be_bytes());
 
-    let mut response_buf = [0u8; 16384];
-    let resp_size = tpm.execute_command_separate(&request_buf[..offset], &mut response_buf[..]);
+    let mut response_buf = [0u8; MAX_RESPONSE_SIZE];
+    let resp_size = tpm
+        .execute_command(&request_buf[..offset], &mut response_buf)
+        .len();
 
     let rc = u32::from_be_bytes(response_buf[6..10].try_into().unwrap());
     if rc != 0 {
@@ -136,9 +136,11 @@ fn test_pcr_update_counter_wrap_around() {
     let mut crypto = common::test_crypto();
     let mut storage = FakeStorage::default();
     let mut timer = FakeTimer;
-    let mut tpm = setup_tpm(&mut crypto, &mut storage, &mut timer);
+    let mut platform = FakePlatform::new(&mut crypto, &mut timer);
+    let mut state = State::new(&mut storage);
+    let mut tpm = setup_tpm(&mut platform, &mut state);
 
-    tpm.state.pcrs.update_counter = u32::MAX; // set to maximum value AFTER startup
+    tpm.state_mut().pcrs.update_counter = u32::MAX; // set to maximum value AFTER startup
 
     // Read counter
     let read_cmd = PCRRead {

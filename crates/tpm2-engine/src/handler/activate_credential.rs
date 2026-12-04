@@ -1,5 +1,5 @@
+use crate::Engine;
 use crate::Platform;
-use crate::TpmEngine;
 use crate::handle_checks::{Tpmi, check};
 use crate::req_resp::RequestThenResponse;
 use crate::self_test::kdfa_bits;
@@ -30,7 +30,7 @@ use tpm2::{
 ///   or [TpmCc::CreatePrimary](create_primary.rs)
 ///   and loaded via [TpmCc::Load](load.rs).
 pub(crate) fn activate_credential<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;

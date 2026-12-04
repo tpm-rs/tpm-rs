@@ -3,7 +3,7 @@ use crate::handle_checks::{Tpmi, check};
 use crate::owned::{OwnedAuthCommand, OwnedDigest};
 use crate::storage::IndexState;
 use crate::storage::nv_capacity;
-use crate::{TpmEngine, req_resp::RequestThenResponse};
+use crate::{Engine, req_resp::RequestThenResponse};
 use tpm2::Marshal;
 #[allow(unused_imports)]
 use tpm2::TpmCc;
@@ -108,7 +108,7 @@ struct NvIndexHeader {
 /// Used by `TPM2_NV_Write`, `TPM2_NV_Increment`, `TPM2_NV_Extend`, `TPM2_NV_SetBits`, and
 /// `TPM2_NV_WriteLock`. When `auth_handle` is the index itself, the `TPMA_NV_AUTHWRITE` /
 /// `TPMA_NV_POLICYWRITE` checks belong to session authorization (see
-/// [`TpmEngine::nv_check_index_auth_available`]), so nothing else is checked here.
+/// [`Engine::nv_check_index_auth_available`]), so nothing else is checked here.
 ///
 /// # Errors
 /// - `TPM_RC_NV_LOCKED` if the index is write locked.
@@ -180,7 +180,7 @@ fn nv_read_access_checks(auth_handle: u32, nv_index: u32, attributes: TpmaNv) ->
 /// - An NV Index must be defined before any operations like [TpmCc::NVWrite](nv_storage.rs) or [TpmCc::NVRead](nv_storage.rs) can be performed.
 /// - It is removed using [TpmCc::NVUndefineSpace](nv_storage.rs).
 pub(crate) fn nv_define_space<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;
@@ -237,7 +237,7 @@ pub(crate) fn nv_define_space<P: Platform>(
 ///
 /// tpm-rs does not implement external NV Indexes (`TPM_HT_EXTERNAL_NV`; like the handles
 /// of external and permanent NV Indexes, which no command accepts, see
-/// `TpmEngine::check_command_handles`), so a `publicInfo` of any other handle type than
+/// `Engine::check_command_handles`), so a `publicInfo` of any other handle type than
 /// `TPM_HT_NV_INDEX` is rejected with `TPM_RC_HANDLE` + `publicInfo`, as the reference's
 /// `TPM2_NV_DefineSpace2()` does for the handle types it does not support (its `default:`
 /// case). An Index defined by this command is indistinguishable from one defined by
@@ -247,7 +247,7 @@ pub(crate) fn nv_define_space<P: Platform>(
 /// - Read back with [TpmCc::NVReadPublic] or [TpmCc::NVReadPublic2].
 #[cfg(feature = "cc-nv-define-space2")]
 pub(crate) fn nv_define_space2<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;
@@ -304,7 +304,7 @@ pub(crate) fn nv_define_space2<P: Platform>(
 /// # Relationships
 /// - Removes an NV Index created by [TpmCc::NVDefineSpace](nv_storage.rs).
 pub(crate) fn nv_undefine_space<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;
@@ -361,7 +361,7 @@ pub(crate) fn nv_undefine_space<P: Platform>(
 /// # Spec Citation
 /// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 31.14 (TPM2_NV_UndefineSpaceSpecial).
 pub(crate) fn nv_undefine_space_special<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;
@@ -440,7 +440,7 @@ pub(crate) fn nv_undefine_space_special<P: Platform>(
 /// # Relationships
 /// - Used to query metadata for an NV Index defined by [TpmCc::NVDefineSpace](nv_storage.rs).
 pub(crate) fn nv_read_public<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;
@@ -499,11 +499,11 @@ pub(crate) fn nv_read_public<P: Platform>(
 /// consistent whether it is returned from `TPM2_NV_ReadPublic()` or
 /// `TPM2_NV_ReadPublic2()`." tpm-rs only has `TPM_HT_NV_INDEX` Indexes (external and
 /// permanent NV handles are rejected at the handle area, see
-/// `TpmEngine::check_command_handles`), returned as the `nvIndex` member of the union
+/// `Engine::check_command_handles`), returned as the `nvIndex` member of the union
 /// (`handleType` = `TPM_HT_NV_INDEX`).
 #[cfg(feature = "cc-nv-read-public2")]
 pub(crate) fn nv_read_public2<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;
@@ -566,7 +566,7 @@ pub(crate) fn nv_read_public2<P: Platform>(
 /// - Fails if the index is locked via [TpmCc::NVWriteLock](nv_storage.rs).
 /// - Can be read back using [TpmCc::NVRead](nv_storage.rs).
 pub(crate) fn nv_write<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;
@@ -634,7 +634,7 @@ pub(crate) fn nv_write<P: Platform>(
 /// - Uses a signing key (referenced by `sign_handle`) to sign the attestation, similar to [TpmCc::Certify](certify.rs).
 /// - Certifies contents of an NV Index defined by [TpmCc::NVDefineSpace](nv_storage.rs).
 pub(crate) fn nv_certify<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;
@@ -828,7 +828,7 @@ pub(crate) fn nv_certify<P: Platform>(
 /// - Reads from an NV Index defined by [TpmCc::NVDefineSpace](nv_storage.rs) and written to by [TpmCc::NVWrite](nv_storage.rs).
 /// - Fails if the index is locked via [TpmCc::NVReadLock](nv_storage.rs).
 pub(crate) fn nv_read<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;
@@ -902,7 +902,7 @@ pub(crate) fn nv_read<P: Platform>(
 /// # Relationships
 /// - Operates on an NV Index defined by [TpmCc::NVDefineSpace](nv_storage.rs) that has its index type attribute set to counter (`TPM_NT_COUNTER`).
 pub(crate) fn nv_increment<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;
@@ -969,7 +969,7 @@ pub(crate) fn nv_increment<P: Platform>(
 /// # Relationships
 /// - Operates on an NV Index defined by [TpmCc::NVDefineSpace](nv_storage.rs) that has its index type attribute set to extend (`TPM_NT_EXTEND`).
 pub(crate) fn nv_extend<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;
@@ -1045,7 +1045,7 @@ pub(crate) fn nv_extend<P: Platform>(
 /// # Relationships
 /// - Restricts further calls to [TpmCc::NVWrite](nv_storage.rs) or [TpmCc::NVIncrement](nv_storage.rs) on the targeted NV Index.
 pub(crate) fn nv_write_lock<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;
@@ -1103,7 +1103,7 @@ pub(crate) fn nv_write_lock<P: Platform>(
 /// # Description
 /// Sets TPMA_NV_WRITELOCKED for all NV Indexes that have TPMA_NV_GLOBALLOCK SET.
 pub(crate) fn nv_global_write_lock<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;
@@ -1166,7 +1166,7 @@ pub(crate) fn nv_global_write_lock<P: Platform>(
 /// # Relationships
 /// - Restricts further calls to [TpmCc::NVRead](nv_storage.rs) or [TpmCc::NVCertify](nv_storage.rs) on the targeted NV Index.
 pub(crate) fn nv_read_lock<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;
@@ -1230,7 +1230,7 @@ pub(crate) fn nv_read_lock<P: Platform>(
 /// # Relationships
 /// - Operates on an NV Index defined by [TpmCc::NVDefineSpace](nv_storage.rs) that has its index type attribute set to bit field (`TPM_NT_BITS`).
 pub(crate) fn nv_set_bits<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;
@@ -1289,7 +1289,7 @@ pub(crate) fn nv_set_bits<P: Platform>(
 /// # Relationships
 /// - Updates the authorization value (`authValue`) of an NV Index defined by [TpmCc::NVDefineSpace](nv_storage.rs).
 pub(crate) fn nv_change_auth<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;
@@ -1377,7 +1377,7 @@ pub(crate) fn nv_change_auth<P: Platform>(
     Ok(())
 }
 
-impl<P: Platform> TpmEngine<P> {
+impl<P: Platform> Engine<'_, P> {
     /// Reads and parses the header of the NV Index `nv_index`.
     ///
     /// Returns `missing` if the index is not defined.

@@ -7,8 +7,8 @@
 mod common;
 
 use common::{
-    FakeStorage, FakeTimer, RealCryptoEngine, TestCryptoProvider, execute_command, password_auth,
-    setup_real_crypto_tpm,
+    FakePlatform, FakeStorage, FakeTimer, RealCryptoEngine, TestCryptoProvider, execute_command,
+    password_auth, setup_real_crypto_tpm,
 };
 #[allow(deprecated)]
 use tpm2::commands::Sign;
@@ -35,7 +35,7 @@ fn pcr0_selection() -> TpmlPcrSelection {
 
 /// Computes the PolicyPCR `pcrDigest` (SHA-256 over the selected PCR values)
 /// from the current PCR contents.
-fn current_pcr_digest(tpm: &mut RealCryptoEngine<'_>) -> Vec<u8> {
+fn current_pcr_digest(tpm: &mut RealCryptoEngine<'_, '_>) -> Vec<u8> {
     let read = execute_command(
         tpm,
         &PCRRead {
@@ -54,7 +54,7 @@ fn current_pcr_digest(tpm: &mut RealCryptoEngine<'_>) -> Vec<u8> {
 }
 
 /// Starts an unbound, unsalted session of `session_type` and returns its handle.
-fn start_session(tpm: &mut RealCryptoEngine<'_>, session_type: TpmSe) -> Handle {
+fn start_session(tpm: &mut RealCryptoEngine<'_, '_>, session_type: TpmSe) -> Handle {
     let cmd = StartAuthSession {
         tpm_key: None,
         bind: tpm2::EntityHandle::Handle(Handle::RH_NULL),
@@ -69,7 +69,7 @@ fn start_session(tpm: &mut RealCryptoEngine<'_>, session_type: TpmSe) -> Handle 
 }
 
 /// Executes `TPM2_PolicyPCR(pcrDigest, PCR0)` on `session`.
-fn policy_pcr(tpm: &mut RealCryptoEngine<'_>, session: Handle, pcr_digest: &[u8]) {
+fn policy_pcr(tpm: &mut RealCryptoEngine<'_, '_>, session: Handle, pcr_digest: &[u8]) {
     let cmd = PolicyPCR {
         policy_session: session,
         pcr_digest: Tpm2bDigest::from_bytes(pcr_digest).unwrap(),
@@ -80,7 +80,7 @@ fn policy_pcr(tpm: &mut RealCryptoEngine<'_>, session: Handle, pcr_digest: &[u8]
 
 /// Creates an ECDSA signing primary key whose authPolicy is
 /// `PolicyPCR(PCR0 = current value)`, and returns `(key handle, pcrDigest)`.
-fn create_pcr_gated_key(tpm: &mut RealCryptoEngine<'_>) -> (Handle, Vec<u8>) {
+fn create_pcr_gated_key(tpm: &mut RealCryptoEngine<'_, '_>) -> (Handle, Vec<u8>) {
     let pcr_digest = current_pcr_digest(tpm);
 
     // Compute the policy digest with a trial session.
@@ -128,7 +128,7 @@ fn create_pcr_gated_key(tpm: &mut RealCryptoEngine<'_>) -> (Handle, Vec<u8>) {
 
 /// Signs a fixed digest with `key`, authorized by the policy `session`.
 fn sign_with_policy_session(
-    tpm: &mut RealCryptoEngine<'_>,
+    tpm: &mut RealCryptoEngine<'_, '_>,
     key: Handle,
     session: Handle,
 ) -> Result<(), u32> {
@@ -159,9 +159,11 @@ fn test_policy_pcr_counter_overflow_vulnerability() {
     let mut crypto = common::test_crypto();
     let mut storage = FakeStorage::default();
     let mut timer = FakeTimer;
-    let mut tpm = setup_real_crypto_tpm(&mut crypto, &mut storage, &mut timer);
+    let mut platform = FakePlatform::new(&mut crypto, &mut timer);
+    let mut state = tpm2_engine::State::new(&mut storage);
+    let mut tpm = setup_real_crypto_tpm(&mut platform, &mut state);
 
-    tpm.state.pcrs.update_counter = u32::MAX;
+    tpm.state_mut().pcrs.update_counter = u32::MAX;
     let (key, pcr_digest) = create_pcr_gated_key(&mut tpm);
 
     let session = start_session(&mut tpm, TpmSe::Policy);
@@ -179,7 +181,8 @@ fn test_policy_pcr_counter_overflow_vulnerability() {
     )
     .expect("PCR_Extend failed");
     assert_eq!(
-        tpm.state.pcrs.update_counter, 0,
+        tpm.state().pcrs.update_counter,
+        0,
         "pcrUpdateCounter must wrap to 0"
     );
 
@@ -198,15 +201,17 @@ fn test_policy_pcr_counter_bypass_on_max() {
     let mut crypto = common::test_crypto();
     let mut storage = FakeStorage::default();
     let mut timer = FakeTimer;
-    let mut tpm = setup_real_crypto_tpm(&mut crypto, &mut storage, &mut timer);
+    let mut platform = FakePlatform::new(&mut crypto, &mut timer);
+    let mut state = tpm2_engine::State::new(&mut storage);
+    let mut tpm = setup_real_crypto_tpm(&mut platform, &mut state);
 
-    tpm.state.pcrs.update_counter = u32::MAX;
+    tpm.state_mut().pcrs.update_counter = u32::MAX;
     let (key, pcr_digest) = create_pcr_gated_key(&mut tpm);
 
     let session = start_session(&mut tpm, TpmSe::Policy);
     policy_pcr(&mut tpm, session, &pcr_digest);
 
-    tpm.state.pcrs.update_counter = 0;
+    tpm.state_mut().pcrs.update_counter = 0;
 
     assert_eq!(
         sign_with_policy_session(&mut tpm, key, session),
@@ -222,9 +227,11 @@ fn test_policy_pcr_counter_unchanged_succeeds() {
     let mut crypto = common::test_crypto();
     let mut storage = FakeStorage::default();
     let mut timer = FakeTimer;
-    let mut tpm = setup_real_crypto_tpm(&mut crypto, &mut storage, &mut timer);
+    let mut platform = FakePlatform::new(&mut crypto, &mut timer);
+    let mut state = tpm2_engine::State::new(&mut storage);
+    let mut tpm = setup_real_crypto_tpm(&mut platform, &mut state);
 
-    tpm.state.pcrs.update_counter = u32::MAX;
+    tpm.state_mut().pcrs.update_counter = u32::MAX;
     let (key, pcr_digest) = create_pcr_gated_key(&mut tpm);
 
     let session = start_session(&mut tpm, TpmSe::Policy);

@@ -1,5 +1,5 @@
+use crate::Engine;
 use crate::Platform;
-use crate::TpmEngine;
 use crate::handle_checks::{Tpmi, check};
 use crate::handler::SessionState;
 use crate::req_resp::RequestThenResponse;
@@ -32,7 +32,7 @@ use tpm2::{
 ///   and [TpmCc::PolicySigned](policy_signed.rs).
 /// - Policy sessions can be restarted using [TpmCc::PolicyRestart](session.rs).
 pub(crate) fn start_auth_session<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;
@@ -221,7 +221,7 @@ pub(crate) fn start_auth_session<P: Platform>(
 /// # Relationships
 /// - Extends the policy digest of an active policy session created via [TpmCc::StartAuthSession](session.rs).
 pub(crate) fn policy_command_code<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;
@@ -314,7 +314,7 @@ pub(crate) fn policy_command_code<P: Platform>(
 /// # Relationships
 /// - Reads the accumulated policy digest of a session created via [TpmCc::StartAuthSession](session.rs).
 pub(crate) fn policy_get_digest<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;
@@ -363,7 +363,7 @@ pub(crate) fn policy_get_digest<P: Platform>(
 /// - Resets a policy session started by [TpmCc::StartAuthSession](session.rs).
 /// - Allows reusing an existing policy session handle for a fresh policy evaluation.
 pub(crate) fn policy_restart<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;
@@ -425,7 +425,7 @@ pub(crate) fn policy_restart<P: Platform>(
     Ok(())
 }
 
-impl<P: Platform> TpmEngine<P> {
+impl<P: Platform> Engine<'_, P> {
     /// Helper function to parse authorization sessions for start session command.
     fn parse_auth_sessions_for_start_session(
         &self,

@@ -1,5 +1,5 @@
 use crate::Platform;
-use crate::{TpmEngine, req_resp::RequestThenResponse};
+use crate::{Engine, req_resp::RequestThenResponse};
 use tpm2::Handle;
 #[allow(unused_imports)]
 use tpm2::TpmCc;
@@ -43,7 +43,7 @@ pub(crate) const CONTEXT_DATA_CAPACITY: usize = (2 + 64) + (2 + MAX_CONTEXT_SIZE
 /// - Re-establishes a saved session or transient object previously serialized by [TpmCc::ContextSave](context_save.rs).
 /// - Unlike transient objects, persistent objects cannot be saved or loaded using context commands (use [TpmCc::EvictControl](evict_control.rs) instead).
 pub(crate) fn context_load<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;

@@ -322,7 +322,7 @@ pub type TestState = crate::State<TestPlatform>;
 /// platform type; the engine's tests use this one).
 ///
 /// `I` is the [`crate::Platform::IndexState`] of the TPM, which the engine owns
-/// ([`crate::TpmEngine::new`]); typically an NV medium or a mutable reference to one.
+/// ([`crate::Engine::new`]); typically an NV medium or a mutable reference to one.
 #[allow(dead_code)]
 pub struct FakePlatform<'a, C, I, T>
 where

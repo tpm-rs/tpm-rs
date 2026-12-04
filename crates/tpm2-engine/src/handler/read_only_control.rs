@@ -1,6 +1,6 @@
 use crate::Platform;
 use crate::handle_checks::{Tpmi, check};
-use crate::{TpmEngine, req_resp::RequestThenResponse};
+use crate::{Engine, req_resp::RequestThenResponse};
 use tpm2::Handle;
 #[allow(unused_imports)]
 use tpm2::TpmCc;
@@ -24,7 +24,7 @@ use tpm2::errors::{Position, TpmRc};
 /// - [TpmCc::Startup](startup.rs) for TPM Reset or TPM Restart leaves the mode; TPM Resume
 ///   restores the mode saved by [TpmCc::Shutdown](shutdown.rs)`(TPM_SU_STATE)`.
 pub(crate) fn read_only_control<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;

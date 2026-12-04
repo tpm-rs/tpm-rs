@@ -1,5 +1,5 @@
+use crate::Engine;
 use crate::Platform;
-use crate::TpmEngine;
 use crate::handle_checks::{Tpmi, check};
 use crate::req_resp::RequestThenResponse;
 #[allow(unused_imports)]
@@ -23,7 +23,7 @@ use tpm2::{Handle, Tpm2bDigest, Tpm2bTimeout, TpmHt, TpmNt, TpmSe, TpmaNv, TpmtT
 /// - Extends the policy digest of an active policy session created via [TpmCc::StartAuthSession](session.rs).
 /// - Generates a verification ticket (`policy_ticket`) that can be used later to satisfy authorization requirements.
 pub(crate) fn policy_secret<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;
@@ -226,7 +226,7 @@ pub(crate) fn policy_secret<P: Platform>(
     Ok(())
 }
 
-impl<P: Platform> TpmEngine<P> {
+impl<P: Platform> Engine<'_, P> {
     /// Returns the hierarchy an authorization entity belongs to, as C `EntityGetHierarchy`
     /// (Entity.c) does; used to select the proof for `TPM2_PolicySecret` tickets.
     ///

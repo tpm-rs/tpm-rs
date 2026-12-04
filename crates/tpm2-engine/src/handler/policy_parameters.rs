@@ -1,5 +1,5 @@
+use crate::Engine;
 use crate::Platform;
-use crate::TpmEngine;
 use crate::handle_checks::{Tpmi, check};
 use crate::req_resp::RequestThenResponse;
 use tpm2::commands::PolicyParameters;
@@ -21,9 +21,9 @@ use tpm2::{TpmCc, TpmSe};
 /// As in `TPM2_PolicyNameHash` (and the TCG reference), the size is checked first. Unlike
 /// `TPM2_PolicyCpHash`, a repeat of the same value is also `TPM_RC_CPHASH` (the spec
 /// allows none). The pHash, H(commandCode ∥ parameters), is compared when the session
-/// authorizes (see `TpmEngine::check_policy_auth_session`).
+/// authorizes (see `Engine::check_policy_auth_session`).
 pub(crate) fn policy_parameters<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;

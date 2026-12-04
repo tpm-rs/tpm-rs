@@ -23,7 +23,7 @@ use tpm2::platform::SimulatedSecureChannel;
 pub use tpm2_engine::{
     DeserializeError, NO_STREAM, PlatformConnection, SerializeError, SimulatorPlatformSignal,
 };
-use tpm2_engine::{InternalError, TpmEngine};
+use tpm2_engine::{Engine, InternalError, Platform, State};
 use tpm2_platform_linux::{
     LinuxPlatform, LinuxTimer, PlatformCryptoProvider, create_linux_platform,
     platform_crypto_provider,
@@ -115,12 +115,19 @@ pub const NV_STORAGE_SIZE: usize = 2 * tpm2_engine::storage::nv_capacity::NV_MEM
 /// [`create_reference_simulator!`] use `ReferenceCryptoProvider`, whose RNG is the C reference
 /// TPM's DRBG).
 pub struct Simulator<'a, C: Crypto = PlatformCryptoProvider> {
-    context: Box<TpmEngine<LinuxPlatform<'a, C, &'a mut RamStorageMock<NV_STORAGE_SIZE>>>>,
+    platform: LinuxPlatform<'a, C, &'a mut RamStorageMock<NV_STORAGE_SIZE>>,
+    state: Box<State<LinuxPlatform<'a, C, &'a mut RamStorageMock<NV_STORAGE_SIZE>>>>,
     is_power_on: bool,
     is_nv_on: bool,
 }
 
 impl<'a, C: Crypto> Simulator<'a, C> {
+    fn engine(
+        &mut self,
+    ) -> Engine<'_, LinuxPlatform<'a, C, &'a mut RamStorageMock<NV_STORAGE_SIZE>>> {
+        Engine::attach(&mut self.platform, &mut self.state)
+    }
+
     /// A simulator on the crypto backend `crypto` (the TPM's RNG is `C::from_entropy()`),
     /// the NV storage `storage` and the timer `timer`.
     pub fn new(
@@ -147,10 +154,14 @@ impl<'a, C: Crypto> Simulator<'a, C> {
         if let Some(crypto_rng) = crypto_rng {
             platform.set_crypto_rng(crypto_rng);
         }
-        let mut context = Box::new(TpmEngine::new(platform, storage)?);
-        context.init_storage();
+        let mut state = Box::new(State::new(storage));
+        state.rng = platform
+            .crypto_rng()
+            .map_err(|_| InternalError::HardwareError)?;
+        Engine::attach(&mut platform, &mut state).init_storage();
         Ok(Self {
-            context,
+            platform,
+            state,
             is_power_on: false,
             is_nv_on: false,
         })
@@ -165,17 +176,14 @@ impl<'a, C: Crypto> Simulator<'a, C> {
     /// If the power-on, NV enable or `TPM2_Startup` fails.
     #[cfg(feature = "reference-rng")]
     fn restart_with(&mut self, timer: LinuxTimer, crypto_rng: <C as Random>::Rng) {
-        let platform = &mut self.context.platform;
-        *platform.timer = timer;
-        platform.set_crypto_rng(crypto_rng);
-        *self.context.state.nv.index = RamStorageMock::new();
+        *self.platform.timer = timer;
+        self.platform.set_crypto_rng(crypto_rng);
+        *self.state.nv.index = RamStorageMock::new();
         // The firmware of a new simulator.
-        platform.info.firmware = tpm2_platform_linux::DEFAULT_FIRMWARE;
-        // What `TpmEngine::new` + `Simulator::new` do.
-        self.context.state.reinitialize();
-        self.context.crypto_rng = tpm2_engine::Platform::crypto_rng(&mut self.context.platform)
-            .expect("the TPM's RNG was set");
-        self.context.init_storage();
+        self.platform.info.firmware = tpm2_platform_linux::DEFAULT_FIRMWARE;
+        self.state.reinitialize();
+        self.state.rng = self.platform.crypto_rng().expect("the TPM's RNG was set");
+        self.engine().init_storage();
         self.is_power_on = false;
         self.is_nv_on = false;
         power_on_start_up(self);
@@ -198,7 +206,7 @@ impl<'a, C: Crypto> Simulator<'a, C> {
     ) -> anyhow::Result<bool> {
         match command {
             TPM_SIGNAL_HASH_START => {
-                self.context.hash_start();
+                self.engine().hash_start();
                 stream.write_all(&0u32.to_be_bytes())?;
             }
             TPM_SIGNAL_HASH_DATA => {
@@ -211,11 +219,11 @@ impl<'a, C: Crypto> Simulator<'a, C> {
                 }
                 let mut input_buffer = vec![0u8; length];
                 stream.read_exact(&mut input_buffer)?;
-                self.context.hash_data(&input_buffer);
+                self.engine().hash_data(&input_buffer);
                 stream.write_all(&0u32.to_be_bytes())?;
             }
             TPM_SIGNAL_HASH_END => {
-                self.context.hash_end();
+                self.engine().hash_end();
                 stream.write_all(&0u32.to_be_bytes())?;
             }
             TPM_SEND_COMMAND => {
@@ -246,11 +254,14 @@ impl<'a, C: Crypto> Simulator<'a, C> {
                 }
 
                 // Execute command
-                self.context.set_locality(loc_buf[0]);
-                let mut output_buffer = vec![0u8; tpm2_engine::MAX_RESPONSE_SIZE.max(4096)];
-                let written = self
-                    .context
-                    .execute_command_separate(&input_buffer[..], &mut output_buffer[..]);
+                let mut output_buffer = [0u8; tpm2_engine::MAX_RESPONSE_SIZE];
+                let written = {
+                    let mut engine = self.engine();
+                    engine.set_locality(loc_buf[0]);
+                    engine
+                        .execute_command(&input_buffer[..], &mut output_buffer)
+                        .len()
+                };
 
                 let cmd_code = if input_buffer.len() >= 10 {
                     u32::from_be_bytes(input_buffer[6..10].try_into().unwrap())
@@ -362,7 +373,7 @@ impl<'a, C: Crypto> Simulator<'a, C> {
                 let mut payload = [0u8; 4];
                 stream.read_exact(&mut payload)?;
                 let act_handle = u32::from_be_bytes(payload);
-                let signaled = self.is_power_on && self.context.act_signaled(act_handle);
+                let signaled = self.is_power_on && self.engine().act_signaled(act_handle);
                 stream.write_all(&u32::from(signaled).to_be_bytes())?;
                 stream.write_all(&0u32.to_be_bytes())?;
             }
@@ -373,12 +384,12 @@ impl<'a, C: Crypto> Simulator<'a, C> {
                 if !self.is_power_on {
                     self.is_power_on = true;
                     // `_TPM_Init` after a power loss: `NvPowerOn()` re-enables NV
-                    // (`_plat__NVEnable()`), which `Context::reset` does.
+                    // (`_plat__NVEnable()`), which `Engine::init` does.
                     self.is_nv_on = true;
-                    self.context.state.power_was_lost = true;
+                    self.state.power_was_lost = true;
                     // `_plat__Signal_PowerOn()` resets the timer (`_plat__TimerReset()`).
-                    self.context.platform_timer_reset();
-                    self.context.reset();
+                    self.engine().platform_timer_reset();
+                    let _ = Engine::init(&mut self.platform, &mut self.state);
                 }
                 stream.write_all(&0u32.to_be_bytes())?;
             }
@@ -391,11 +402,11 @@ impl<'a, C: Crypto> Simulator<'a, C> {
                     // `_TPM_Init` without a new power loss: NV availability is unchanged,
                     // unless no `TPM2_Startup` has completed since the last power loss
                     // (`g_powerWasLost` is sticky until then, and `NvPowerOn()` re-enables NV).
-                    self.context.reset();
-                    if self.context.state.power_was_lost {
+                    let mut engine = Engine::init(&mut self.platform, &mut self.state);
+                    if engine.state().power_was_lost {
                         self.is_nv_on = true;
                     }
-                    self.context.set_nv_available(self.is_nv_on);
+                    engine.set_nv_available(self.is_nv_on);
                 }
                 stream.write_all(&0u32.to_be_bytes())?;
             }
@@ -403,7 +414,7 @@ impl<'a, C: Crypto> Simulator<'a, C> {
                 if self.is_power_on {
                     self.is_nv_on = true;
                     // Matches `_plat__SetNvAvail()`: NV becomes available to the TPM again.
-                    self.context.set_nv_available(true);
+                    self.engine().set_nv_available(true);
                 }
                 stream.write_all(&0u32.to_be_bytes())?;
             }
@@ -413,7 +424,7 @@ impl<'a, C: Crypto> Simulator<'a, C> {
                 // ignored while the power is off (`_rpc__Signal_NvOff()`).
                 if self.is_power_on {
                     self.is_nv_on = false;
-                    self.context.set_nv_available(false);
+                    self.engine().set_nv_available(false);
                 }
                 stream.write_all(&0u32.to_be_bytes())?;
             }
@@ -423,7 +434,7 @@ impl<'a, C: Crypto> Simulator<'a, C> {
             SimulatorPlatformSignal::PhysicalPresenceOn
             | SimulatorPlatformSignal::PhysicalPresenceOff => {
                 if self.is_power_on {
-                    self.context
+                    self.engine()
                         .set_physical_presence(code == SimulatorPlatformSignal::PhysicalPresenceOn);
                 }
                 stream.write_all(&0u32.to_be_bytes())?;
@@ -433,9 +444,7 @@ impl<'a, C: Crypto> Simulator<'a, C> {
                 // another hash (and so another Firmware Secret), whatever the power state.
                 let mut payload = [0u8; 4];
                 stream.read_exact(&mut payload)?;
-                self.context
-                    .platform
-                    .set_firmware_hash(u32::from_be_bytes(payload));
+                self.platform.set_firmware_hash(u32::from_be_bytes(payload));
                 stream.write_all(&0u32.to_be_bytes())?;
             }
             SimulatorPlatformSignal::SetFirmwareSvn => {
@@ -443,8 +452,7 @@ impl<'a, C: Crypto> Simulator<'a, C> {
                 // with another SVN (capped at the maximum SVN), whatever the power state.
                 let mut payload = [0u8; 4];
                 stream.read_exact(&mut payload)?;
-                self.context
-                    .platform
+                self.platform
                     .set_firmware_svn(u32::from_be_bytes(payload) as u16);
                 stream.write_all(&0u32.to_be_bytes())?;
             }
@@ -492,14 +500,14 @@ impl<'a, C: Crypto> Simulator<'a, C> {
     /// If the platform does not implement `Platform::serialize`.
     pub fn serialize_state(&self) -> Result<Vec<u8>, SerializeError> {
         let mut out = vec![0u8; SERIALIZED_STATE_CAPACITY];
-        let len = self.context.serialize_state(&mut out)?;
+        let len = self.platform.serialize(&self.state, &mut out)?;
         out.truncate(len);
         Ok(out)
     }
 
     /// Restores the runtime state of the TPM from `data`, written by
     /// [`Self::serialize_state`] of this or another simulator, or by another
-    /// TPM in the platform's format (`TpmEngine::deserialize_state`, which then
+    /// TPM in the platform's format (`Engine::deserialize_state`, which then
     /// syncs the NV data).
     ///
     /// # Errors
@@ -509,7 +517,7 @@ impl<'a, C: Crypto> Simulator<'a, C> {
     /// # Panics
     /// If the platform does not implement `Platform::deserialize`.
     pub fn deserialize_state(&mut self, data: &[u8]) -> Result<(), DeserializeError> {
-        self.context.deserialize_state(data)
+        self.engine().deserialize_state(data)
     }
 
     /// Whether the simulated TPM is powered on (the MSSIM `PowerOn`/`PowerOff` signals); a
@@ -679,7 +687,7 @@ impl Simulator<'_, ReferenceCryptoProvider> {
     /// Returns `false` (and does nothing) if the simulator runs on the wall
     /// clock, i.e. was not created by [`create_reference_simulator!`].
     pub fn advance_clock(&mut self, ms: u64) -> bool {
-        self.context.platform.timer.advance(ms)
+        self.platform.timer.advance(ms)
     }
 
     /// Returns the simulator to exactly the state

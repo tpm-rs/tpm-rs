@@ -9,7 +9,8 @@
 mod common;
 
 use common::{
-    FakeStorage, FakeTimer, RealCryptoEngine, execute_command, password_auth, setup_real_crypto_tpm,
+    FakePlatform, FakeStorage, FakeTimer, RealCryptoEngine, execute_command, password_auth,
+    setup_real_crypto_tpm,
 };
 use tpm2::commands::CreatePrimary;
 use tpm2::{
@@ -22,20 +23,27 @@ macro_rules! setup {
         let mut crypto = common::test_crypto();
         let mut storage = FakeStorage::default();
         let mut timer = FakeTimer;
-        let mut $tpm = setup_real_crypto_tpm(&mut crypto, &mut storage, &mut timer);
+        let mut platform = FakePlatform::new(&mut crypto, &mut timer);
+        let mut state = tpm2_engine::State::new(&mut storage);
+        let mut $tpm = setup_real_crypto_tpm(&mut platform, &mut state);
     };
 }
 
 /// Executes the raw command `cmd` (its `commandSize` is patched) and returns the response,
 /// asserting `TPM_RC_SUCCESS`.
-fn run(tpm: &mut RealCryptoEngine<'_>, cmd: &[u8]) -> Vec<u8> {
+fn run(tpm: &mut RealCryptoEngine<'_, '_>, cmd: &[u8]) -> Vec<u8> {
     let mut cmd = cmd.to_vec();
     let size = cmd.len() as u32;
     cmd[2..6].copy_from_slice(&size.to_be_bytes());
-    let mut rsp = [0u8; 8192];
-    let len = tpm.execute_command_separate(&cmd, &mut rsp);
-    assert_eq!(rsp[6..10], [0, 0, 0, 0], "command {:02x?}", &cmd[6..10]);
-    rsp[..len].to_vec()
+    let mut rsp = [0u8; tpm2_engine::MAX_RESPONSE_SIZE];
+    let rsp_slice = tpm.execute_command(&cmd, &mut rsp);
+    assert_eq!(
+        rsp_slice[6..10],
+        [0, 0, 0, 0],
+        "command {:02x?}",
+        &cmd[6..10]
+    );
+    rsp_slice.to_vec()
 }
 
 /// A raw command without sessions: the header (size patched by [`run`]) and `body`.
@@ -51,7 +59,7 @@ fn handle_of(rsp: &[u8]) -> u32 {
 }
 
 /// `TPM_PT_MAX_OBJECT_CONTEXT` and `TPM_PT_MAX_SESSION_CONTEXT`.
-fn max_context_sizes(tpm: &mut RealCryptoEngine<'_>) -> (usize, usize) {
+fn max_context_sizes(tpm: &mut RealCryptoEngine<'_, '_>) -> (usize, usize) {
     let mut body = Vec::new();
     body.extend_from_slice(&6u32.to_be_bytes()); // TPM_CAP_TPM_PROPERTIES
     body.extend_from_slice(&0x121u32.to_be_bytes()); // TPM_PT_MAX_OBJECT_CONTEXT
@@ -70,27 +78,27 @@ fn max_context_sizes(tpm: &mut RealCryptoEngine<'_>) -> (usize, usize) {
 }
 
 /// Saves `handle` and returns the `TPMS_CONTEXT`.
-fn context_save(tpm: &mut RealCryptoEngine<'_>, handle: u32) -> Vec<u8> {
+fn context_save(tpm: &mut RealCryptoEngine<'_, '_>, handle: u32) -> Vec<u8> {
     run(tpm, &command(0x162, &handle.to_be_bytes()))[10..].to_vec()
 }
 
 /// Loads `context` followed by `padding` zero octets; returns the response code.
-fn context_load(tpm: &mut RealCryptoEngine<'_>, context: &[u8], padding: usize) -> u32 {
+fn context_load(tpm: &mut RealCryptoEngine<'_, '_>, context: &[u8], padding: usize) -> u32 {
     let mut cmd = command(0x161, context);
     cmd.resize(cmd.len() + padding, 0);
     let size = cmd.len() as u32;
     cmd[2..6].copy_from_slice(&size.to_be_bytes());
-    let mut rsp = [0u8; 8192];
-    tpm.execute_command_separate(&cmd, &mut rsp);
-    u32::from_be_bytes(rsp[6..10].try_into().unwrap())
+    let mut rsp = [0u8; tpm2_engine::MAX_RESPONSE_SIZE];
+    let rsp_slice = tpm.execute_command(&cmd, &mut rsp);
+    u32::from_be_bytes(rsp_slice[6..10].try_into().unwrap())
 }
 
-fn flush(tpm: &mut RealCryptoEngine<'_>, handle: u32) {
+fn flush(tpm: &mut RealCryptoEngine<'_, '_>, handle: u32) {
     run(tpm, &command(0x165, &handle.to_be_bytes()));
 }
 
 /// A fixedTPM NIST P-256 storage primary key under the owner hierarchy.
-fn storage_primary(tpm: &mut RealCryptoEngine<'_>) -> u32 {
+fn storage_primary(tpm: &mut RealCryptoEngine<'_, '_>) -> u32 {
     let create = CreatePrimary {
         primary_handle: Handle::RH_OWNER,
         in_public: Tpm2b(TpmtPublic {
@@ -125,7 +133,7 @@ fn storage_primary(tpm: &mut RealCryptoEngine<'_>) -> u32 {
 /// Checks the size of `context` against `max`, and that the context loads when it is padded to
 /// `max` octets: always with `fixed-size-context` (no padding is needed), otherwise only if it
 /// already has that size (trailing octets are `TPM_RC_SIZE`).
-fn check_context(tpm: &mut RealCryptoEngine<'_>, context: &[u8], max: usize) -> u32 {
+fn check_context(tpm: &mut RealCryptoEngine<'_, '_>, context: &[u8], max: usize) -> u32 {
     assert!(context.len() <= max, "{} > {max}", context.len());
     if cfg!(feature = "fixed-size-context") {
         assert_eq!(context.len(), max);

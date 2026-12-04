@@ -3,7 +3,7 @@ mod common;
 use common::FakePlatform;
 use common::{FakeCrypto, FakeStorage, FakeTimer};
 use hex_literal::hex;
-use tpm2_engine::TpmEngine;
+use tpm2_engine::{Engine, MAX_RESPONSE_SIZE, State};
 
 use tpm2::{PublicParmsAndId, Tpm2bAuth, Tpm2bDigest, TpmaObject, TpmiAlgHash, TpmtPublic};
 use tpm2_engine::handler::TransientObject;
@@ -24,19 +24,19 @@ fn with_pw_session(request: &[u8], num_handles: usize) -> Vec<u8> {
     out
 }
 
-fn setup_tpm_with_fake_platform<'a>(
-    crypto: &'a mut FakeCrypto,
-    storage: &'a mut FakeStorage,
-    timer: &'a mut FakeTimer,
-) -> TpmEngine<FakePlatform<'a, FakeCrypto, &'a mut FakeStorage, FakeTimer>> {
-    let platform = FakePlatform::new(crypto, timer);
-    let mut tpm = TpmEngine::new(platform, storage).unwrap();
+type FakeTestPlatform<'a> = FakePlatform<'a, FakeCrypto, &'a mut FakeStorage, FakeTimer>;
+
+fn setup_tpm_with_fake_platform<'a, 'b>(
+    platform: &'a mut FakeTestPlatform<'b>,
+    state: &'a mut State<FakeTestPlatform<'b>>,
+) -> Engine<'a, FakeTestPlatform<'b>> {
+    let mut tpm = Engine::init(platform, state);
     tpm.init_storage();
 
     // Startup first
     let startup_request = hex!("8001 0000000c 00000144 0000");
-    let mut startup_response = [0u8; 256];
-    tpm.execute_command_separate(&startup_request[..], &mut startup_response[..]);
+    let mut startup_response = [0u8; MAX_RESPONSE_SIZE];
+    tpm.execute_command(&startup_request[..], &mut startup_response);
     tpm
 }
 
@@ -45,7 +45,9 @@ fn test_adv_mac_unsupported_hash() {
     let mut crypto = FakeCrypto;
     let mut storage = FakeStorage::default();
     let mut timer = FakeTimer;
-    let mut tpm = setup_tpm_with_fake_platform(&mut crypto, &mut storage, &mut timer);
+    let mut platform = FakePlatform::new(&mut crypto, &mut timer);
+    let mut state = State::new(&mut storage);
+    let mut tpm = setup_tpm_with_fake_platform(&mut platform, &mut state);
     let key_handle = 0x80000001;
 
     let public = TpmtPublic {
@@ -70,7 +72,7 @@ fn test_adv_mac_unsupported_hash() {
         hierarchy: 0x40000001,
         st_clear: false,
     };
-    tpm.state.transient_objects[0] = Some(obj);
+    tpm.state_mut().transient_objects[0] = Some(obj);
 
     let request = hex!(
         "8001"
@@ -81,8 +83,8 @@ fn test_adv_mac_unsupported_hash() {
         "0012"            // SM3256 (unsupported by fake crypto)
     );
 
-    let mut response = [0u8; 256];
-    let _size = tpm.execute_command_separate(&with_pw_session(&request, 1)[..], &mut response[..]);
+    let mut response = [0u8; MAX_RESPONSE_SIZE];
+    let _rsp = tpm.execute_command(&with_pw_session(&request, 1)[..], &mut response);
     let error_code = u32::from_be_bytes([response[6], response[7], response[8], response[9]]);
 
     // `TPM2_HMAC`'s `hashAlg` is a `TPMI_ALG_HASH+` (TPM_RC_HASH); with CMAC the TPM implements
@@ -104,7 +106,9 @@ fn test_ecdh_zgen_scheme_error() {
     let mut crypto = FakeCrypto;
     let mut storage = FakeStorage::default();
     let mut timer = FakeTimer;
-    let mut tpm = setup_tpm_with_fake_platform(&mut crypto, &mut storage, &mut timer);
+    let mut platform = FakePlatform::new(&mut crypto, &mut timer);
+    let mut state = State::new(&mut storage);
+    let mut tpm = setup_tpm_with_fake_platform(&mut platform, &mut state);
     let key_handle = 0x80000001;
 
     // Key with ECDSA scheme (invalid for ECDH_ZGen)
@@ -141,7 +145,7 @@ fn test_ecdh_zgen_scheme_error() {
         hierarchy: 0x40000001,
         st_clear: false,
     };
-    tpm.state.transient_objects[0] = Some(obj);
+    tpm.state_mut().transient_objects[0] = Some(obj);
 
     let request = hex!(
         "8001"
@@ -155,8 +159,8 @@ fn test_ecdh_zgen_scheme_error() {
         "f8f0b6850f0925254ff63a19a01125a88994fc866060354d9305a711686d7177"
     );
 
-    let mut response = [0u8; 256];
-    tpm.execute_command_separate(&with_pw_session(&request, 1)[..], &mut response[..]);
+    let mut response = [0u8; MAX_RESPONSE_SIZE];
+    tpm.execute_command(&with_pw_session(&request, 1)[..], &mut response);
     let error_code = u32::from_be_bytes([response[6], response[7], response[8], response[9]]);
 
     assert_eq!(
@@ -172,7 +176,9 @@ fn test_ecdh_zgen_public_only_key_error() {
     let mut crypto = FakeCrypto;
     let mut storage = FakeStorage::default();
     let mut timer = FakeTimer;
-    let mut tpm = setup_tpm_with_fake_platform(&mut crypto, &mut storage, &mut timer);
+    let mut platform = FakePlatform::new(&mut crypto, &mut timer);
+    let mut state = State::new(&mut storage);
+    let mut tpm = setup_tpm_with_fake_platform(&mut platform, &mut state);
     let key_handle = 0x80000001;
 
     // ECC key but private_len = 0
@@ -209,7 +215,7 @@ fn test_ecdh_zgen_public_only_key_error() {
         hierarchy: 0x40000001,
         st_clear: false,
     };
-    tpm.state.transient_objects[0] = Some(obj);
+    tpm.state_mut().transient_objects[0] = Some(obj);
 
     let request = hex!(
         "8001"
@@ -223,8 +229,8 @@ fn test_ecdh_zgen_public_only_key_error() {
         "f8f0b6850f0925254ff63a19a01125a88994fc866060354d9305a711686d7177"
     );
 
-    let mut response = [0u8; 256];
-    tpm.execute_command_separate(&with_pw_session(&request, 1)[..], &mut response[..]);
+    let mut response = [0u8; MAX_RESPONSE_SIZE];
+    tpm.execute_command(&with_pw_session(&request, 1)[..], &mut response);
     let error_code = u32::from_be_bytes([response[6], response[7], response[8], response[9]]);
 
     assert_eq!(

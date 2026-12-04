@@ -1,6 +1,6 @@
 use crate::Platform;
 use crate::handle_checks::{Tpmi, check};
-use crate::{TpmEngine, req_resp::RequestThenResponse};
+use crate::{Engine, req_resp::RequestThenResponse};
 use tpm2::Handle;
 #[allow(unused_imports)]
 use tpm2::TpmCc;
@@ -15,7 +15,7 @@ use tpm2::errors::{Position, TpmRc};
 /// # Spec Citation
 /// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 24.2 (TPM2_HierarchyControl).
 pub(crate) fn hierarchy_control<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;

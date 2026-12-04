@@ -1,6 +1,6 @@
 use crate::Platform;
 use crate::handle_checks::{Tpmi, check};
-use crate::{TpmEngine, req_resp::RequestThenResponse};
+use crate::{Engine, req_resp::RequestThenResponse};
 use tpm2::commands::{DictionaryAttackLockReset, DictionaryAttackParameters};
 use tpm2::errors::{Position, TpmRc};
 
@@ -13,7 +13,7 @@ use tpm2::errors::{Position, TpmRc};
 /// # Spec Citation
 /// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 25.2 (TPM2_DictionaryAttackLockReset).
 pub(crate) fn dictionary_attack_lock_reset<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;
@@ -60,7 +60,7 @@ pub(crate) fn dictionary_attack_lock_reset<P: Platform>(
 /// # Spec Citation
 /// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 25.3 (TPM2_DictionaryAttackParameters).
 pub(crate) fn dictionary_attack_parameters<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;

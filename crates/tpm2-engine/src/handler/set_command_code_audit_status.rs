@@ -1,6 +1,6 @@
 use crate::Platform;
 use crate::handle_checks::{Tpmi, check};
-use crate::{TpmEngine, owned::OwnedDigest, req_resp::RequestThenResponse};
+use crate::{Engine, owned::OwnedDigest, req_resp::RequestThenResponse};
 #[allow(unused_imports)]
 use tpm2::TpmCc;
 use tpm2::commands::SetCommandCodeAuditStatus;
@@ -38,7 +38,7 @@ use tpm2::{Alg, TpmiAlgHash};
 /// - The engine extends the command audit digest for every audited command
 ///   ([`crate::command_audit`]).
 pub(crate) fn set_command_code_audit_status<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;

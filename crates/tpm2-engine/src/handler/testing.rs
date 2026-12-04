@@ -1,5 +1,5 @@
 use crate::Platform;
-use crate::{TpmEngine, req_resp::RequestThenResponse};
+use crate::{Engine, req_resp::RequestThenResponse};
 use tpm2::Alg;
 #[allow(unused_imports)]
 use tpm2::TpmCc;
@@ -9,7 +9,7 @@ use tpm2::errors::{Position, TpmRc};
 
 /// Handles the [TpmCc::SelfTest] command.
 pub(crate) fn self_test<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;
@@ -32,7 +32,7 @@ pub(crate) fn self_test<P: Platform>(
 }
 /// Handles the [TpmCc::IncrementalSelfTest] command.
 pub(crate) fn incremental_self_test<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;
@@ -66,7 +66,7 @@ pub(crate) fn incremental_self_test<P: Platform>(
     // The `toDoList`: every algorithm that still needs a test, in ascending order.
     let mut untested = [Alg::NULL; crate::self_test::MAX_ALG_LIST_SIZE];
     let mut count = 0;
-    for alg in engine.self_test.load().iter() {
+    for alg in engine.state.self_test.load().iter() {
         if count == untested.len() {
             break;
         }
@@ -82,7 +82,7 @@ pub(crate) fn incremental_self_test<P: Platform>(
 }
 /// Handles the [TpmCc::GetTestResult] command.
 pub(crate) fn get_test_result<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;
@@ -104,7 +104,7 @@ pub(crate) fn get_test_result<P: Platform>(
     // fixed by `bug-fix-get-test-result-needs-test.patch`.) There is no manufacturer-specific
     // information outside Failure mode, which the engine handles before the command.
     let rsp = responses::GetTestResult {
-        test_result: if engine.self_test.all_tested() {
+        test_result: if engine.state.self_test.all_tested() {
             Ok(())
         } else {
             Err(TpmRc::NEEDS_TEST)

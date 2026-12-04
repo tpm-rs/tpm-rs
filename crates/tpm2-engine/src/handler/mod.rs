@@ -4,7 +4,7 @@
 //!
 //! ## Role and Scope
 //!
-//! Each handler is a free function dispatched from [dispatch](../dispatch.rs) taking `&mut TpmEngine<P>`. The handler infrastructure is responsible for:
+//! Each handler is a free function dispatched from [dispatch](../dispatch.rs) taking `&mut Engine<'_, P>`. The handler infrastructure is responsible for:
 //! - **Parameter Extraction**: Unmarshaling command-specific input arguments from the [RequestThenResponse](../req_resp.rs#L7-L9) buffer.
 //! - **Core Action**: Implementing the specific logical steps, algorithm validations, and cryptographic transformations required for the command.
 //! - **Response Assembly**: Marshaling command-specific output arguments back to the [Response](../req_resp.rs#L111-L113) buffer.
@@ -12,9 +12,9 @@
 //! ## Encapsulation Boundaries
 //!
 //! - **No Direct Session Management**: Handlers do not directly handle session HMAC validation, session parameter encryption, or session parameter decryption.
-//!   These tasks are performed by the outer [TpmEngine](../engine.rs) before and after dispatching to the handler.
+//!   These tasks are performed by the outer [Engine](../engine.rs) before and after dispatching to the handler.
 //! - **State Mutations via Engine**: Handlers do not directly mutate internal global state tables. Instead, they interact with the TPM state via safe methods
-//!   on the mutable [TpmEngine](../engine.rs) reference (`self`).
+//!   on the mutable [Engine](../engine.rs) reference (`self`).
 //!
 //! ## Handlers with Cryptographic Payload Responsibilities
 //!
@@ -137,6 +137,7 @@ pub(crate) mod testing;
 pub(crate) mod unseal;
 pub(crate) mod vendor;
 
+use crate::Engine;
 use crate::Platform;
 use crate::owned::{
     AuthCommandLike, OwnedAuth, OwnedAuthCommand, OwnedDigest, OwnedName, OwnedNonce, OwnedPublic,
@@ -144,7 +145,6 @@ use crate::owned::{
 };
 use crate::req_resp::RequestThenResponse;
 use crate::self_test::kdfa_bits;
-use crate::{State, TpmEngine};
 use tpm2::crypto::{
     CipherInput, Crypto, CryptoError, Direction, RsaPrivateKey, RsaPublicKey, SymmetricKey,
 };
@@ -177,7 +177,7 @@ impl WriteResponseHandle for Handle {
 
 /// The common header fields of an attestation structure (`TPMS_ATTEST`), as filled in by
 /// `FillInAttestInfo()` in the reference implementation. Produced by
-/// [`TpmEngine::compute_attest_fields`].
+/// [`Engine::compute_attest_fields`].
 pub struct AttestHeader<'c> {
     /// `TPMS_ATTEST.qualifiedSigner`.
     pub qualified_signer: tpm2::Name<'c>,
@@ -639,17 +639,7 @@ pub(crate) const TICKET_DIGEST_SIZE: usize = 64;
 /// A ticket digest: an HMAC with [`context_integrity_hash_alg`].
 pub(crate) type TicketDigest = crate::owned::OwnedTpm2b<TICKET_DIGEST_SIZE>;
 
-impl<P: Platform> TpmEngine<P> {
-    #[inline]
-    pub fn state(&self) -> &State<P> {
-        &self.state
-    }
-
-    #[inline]
-    pub fn state_mut(&mut self) -> &mut State<P> {
-        &mut self.state
-    }
-
+impl<P: Platform> Engine<'_, P> {
     /// Verifies that `auth_handle` is either `TPM_RH_OWNER` or `TPM_RH_PLATFORM` and that the
     /// command carried an authorization session for it.
     ///
@@ -1254,7 +1244,7 @@ impl<P: Platform> TpmEngine<P> {
     /// the base hierarchies owner, endorsement and platform select their proofs and anything else
     /// the null hierarchy's; a firmware-limited or SVN-limited hierarchy selects the proof derived
     /// from its base hierarchy's proof and its additional secret
-    /// (`TpmEngine::hierarchy_proof`).
+    /// (`Engine::hierarchy_proof`).
     ///
     /// Fails with `TPM_RC_FAILURE` if the proof is not provisioned (see `provisioned_secret`),
     /// and with `TPM_RC_FW_LIMITED`/`TPM_RC_SVN_LIMITED` if the additional secret of a limited
@@ -1440,7 +1430,7 @@ mod tests {
     }
 
     type TestEngine<'a> =
-        crate::TpmEngine<FakePlatform<'a, FakeCrypto, &'a mut FakeStorage, FakeTimer>>;
+        crate::Engine<'a, FakePlatform<'a, FakeCrypto, &'a mut FakeStorage, FakeTimer>>;
 
     /// Where the response handle area starts (after the 10-byte response header).
     const RESPONSE_OFFSET: usize = 10;
@@ -1450,8 +1440,9 @@ mod tests {
         let mut crypto = FakeCrypto;
         let mut storage = FakeStorage::default();
         let mut timer = FakeTimer;
-        let platform = FakePlatform::new(&mut crypto, &mut timer);
-        let mut engine = crate::TpmEngine::new(platform, &mut storage).unwrap();
+        let mut platform = FakePlatform::new(&mut crypto, &mut timer);
+        let mut state = crate::State::new(&mut storage);
+        let engine = crate::Engine::init(&mut platform, &mut state);
         engine.state.in_shadow_execution = in_shadow_execution;
         f(&engine)
     }

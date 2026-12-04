@@ -7,7 +7,7 @@ use super::ecc_key_exchange::MAX_COORDINATE_SIZE;
 use crate::Platform;
 use crate::handle_checks::{Tpmi, check};
 use crate::owned::OwnedPublicParmsAndId;
-use crate::{TpmEngine, req_resp::RequestThenResponse};
+use crate::{Engine, req_resp::RequestThenResponse};
 #[allow(unused_imports)]
 use tpm2::TpmCc;
 use tpm2::errors::{Position, TpmRc};
@@ -56,7 +56,7 @@ fn kdf2_hash(scheme: Option<TpmtKdfScheme>) -> Result<TpmiAlgHash, TpmRc> {
 /// Encryption and Decryption".
 #[cfg(feature = "cc-ecc-encrypt")]
 pub(crate) fn ecc_encrypt<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     use super::ecc_key_exchange::{pad_point, response_point};
@@ -144,7 +144,7 @@ pub(crate) fn ecc_encrypt<P: Platform>(
 /// Encryption and Decryption".
 #[cfg(feature = "cc-ecc-decrypt")]
 pub(crate) fn ecc_decrypt<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     use super::ecc_key_exchange::{pad_point, pad_scalar};
@@ -240,7 +240,7 @@ pub(crate) fn ecc_decrypt<P: Platform>(
     Ok(())
 }
 
-impl<P: Platform> TpmEngine<P> {
+impl<P: Platform> Engine<'_, P> {
     /// KDF2 (ISO/IEC 18033-2, the references' `CryptMGF_KDF()` with the counter starting at 1):
     /// fills `mask` with `H(z || 1) || H(z || 2) || ...`.
     fn kdf2(&self, hash: TpmiAlgHash, z: &[u8], mask: &mut [u8]) -> Result<(), TpmRc> {

@@ -1,5 +1,5 @@
+use crate::Engine;
 use crate::Platform;
-use crate::TpmEngine;
 use crate::handle_checks::{Tpmi, check};
 use crate::req_resp::RequestThenResponse;
 use tpm2::commands::{GetCapability, PolicyCapability};
@@ -49,7 +49,7 @@ type PropertyData = ([u8; MAX_PROPERTY_SIZE], usize);
 /// beyond the property is `TPM_RC_VALUE` (offset) and an *operandB* longer than the rest of
 /// the property `TPM_RC_SIZE` (operandB).
 pub(crate) fn policy_capability<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;
@@ -163,7 +163,7 @@ pub(crate) fn policy_capability<P: Platform>(
     engine.write_response_none(response, &session_responses[..num_sessions])
 }
 
-impl<P: Platform> TpmEngine<P> {
+impl<P: Platform> Engine<'_, P> {
     /// Returns the marshaled property structure of `property` of `capability`, or `None` if
     /// the property does not exist.
     ///

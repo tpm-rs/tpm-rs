@@ -6,7 +6,7 @@ use common::FakePlatform;
 use common::{FakeCrypto, FakeStorage, FakeTimer};
 use tpm2::Handle;
 use tpm2::commands::HierarchyChangeAuth;
-use tpm2_engine::TpmEngine;
+use tpm2_engine::{Engine, MAX_RESPONSE_SIZE, State};
 
 #[test]
 fn test_no_direct_nv_write() {
@@ -14,16 +14,18 @@ fn test_no_direct_nv_write() {
     let mut storage = FakeStorage::default();
     storage.fail_on_write = true; // MUST NOT write to NV directly
     let mut timer = FakeTimer;
-    let platform = FakePlatform::new(&mut crypto, &mut timer);
-    let mut tpm = TpmEngine::new(platform, &mut storage).unwrap();
+    let mut platform = FakePlatform::new(&mut crypto, &mut timer);
+    let mut state = State::new(&mut storage);
+    let mut tpm = Engine::init(&mut platform, &mut state);
     tpm.init_storage();
-    tpm.state.nv_available = true;
-    tpm.state.initialized = true;
+    tpm.state_mut().nv_available = true;
+    tpm.state_mut().initialized = true;
     // As if `TPM2_Startup` had started the time epoch of this power on.
-    tpm.state.timer_stopped = false;
-    tpm.state.locality = 0;
+    tpm.state_mut().timer_stopped = false;
+    tpm.state_mut().locality = 0;
 
-    tpm.state.nv.clear.platform_auth = tpm2::Tpm2bAuth::from_bytes(&[1, 2, 3]).unwrap().into();
+    tpm.state_mut().nv.clear.platform_auth =
+        tpm2::Tpm2bAuth::from_bytes(&[1, 2, 3]).unwrap().into();
 
     let request_auth = tpm2::TpmsAuthCommand {
         session_handle: tpm2::Handle::RS_PW,
@@ -53,8 +55,8 @@ fn test_no_direct_nv_write() {
     req_buf[len_offset..len_offset + 4].copy_from_slice(&total_len.to_be_bytes());
     req_buf[auth_len_offset..auth_len_offset + 4].copy_from_slice(&auth_len.to_be_bytes());
 
-    let mut response = [0u8; 1024];
-    let _ = tpm.execute_command_separate(&req_buf[..offset], &mut response[..]);
+    let mut response = [0u8; MAX_RESPONSE_SIZE];
+    let _ = tpm.execute_command(&req_buf[..offset], &mut response);
     let rc = u32::from_be_bytes(response[6..10].try_into().unwrap());
     assert_eq!(rc, 0); // Success
 }
@@ -106,16 +108,18 @@ fn test_no_nv_writes_stress() {
         writes: 0,
     };
     let mut timer = FakeTimer;
-    let platform = FakePlatform::new(&mut crypto, &mut timer);
-    let mut tpm = TpmEngine::new(platform, &mut storage).unwrap();
+    let mut platform = FakePlatform::new(&mut crypto, &mut timer);
+    let mut state = State::new(&mut storage);
+    let mut tpm = Engine::init(&mut platform, &mut state);
     tpm.init_storage();
-    tpm.state.nv_available = true;
-    tpm.state.initialized = true;
+    tpm.state_mut().nv_available = true;
+    tpm.state_mut().initialized = true;
     // As if `TPM2_Startup` had started the time epoch of this power on.
-    tpm.state.timer_stopped = false;
-    tpm.state.locality = 0;
+    tpm.state_mut().timer_stopped = false;
+    tpm.state_mut().locality = 0;
 
-    tpm.state.nv.persistent.owner_auth = tpm2::Tpm2bAuth::from_bytes(&[1, 2, 3]).unwrap().into();
+    tpm.state_mut().nv.persistent.owner_auth =
+        tpm2::Tpm2bAuth::from_bytes(&[1, 2, 3]).unwrap().into();
 
     let request_auth = tpm2::TpmsAuthCommand {
         session_handle: tpm2::Handle::RS_PW,
@@ -145,8 +149,8 @@ fn test_no_nv_writes_stress() {
     req_buf[len_offset..len_offset + 4].copy_from_slice(&total_len.to_be_bytes());
     req_buf[auth_len_offset..auth_len_offset + 4].copy_from_slice(&auth_len.to_be_bytes());
 
-    let mut response = [0u8; 1024];
-    let _ = tpm.execute_command_separate(&req_buf[..offset], &mut response[..]);
+    let mut response = [0u8; MAX_RESPONSE_SIZE];
+    let _ = tpm.execute_command(&req_buf[..offset], &mut response);
     let rc = u32::from_be_bytes(response[6..10].try_into().unwrap());
     assert_eq!(rc, 0);
     // Since the storage was created (manufacture included): two writes of the table of contents

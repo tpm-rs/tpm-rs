@@ -1,4 +1,4 @@
-//! The platform a [`TpmEngine`](crate::TpmEngine) runs on.
+//! The platform a [`Engine`](crate::Engine) runs on.
 //!
 //! Everything the engine needs from its environment is behind the [`Platform`] trait: the
 //! cryptography backend (and the TPM's random number generator, [`Platform::crypto_rng`]),
@@ -12,7 +12,7 @@
 //! live in [`tpm2::platform`].
 //!
 //! Every platform crate defines its own platform type implementing [`Platform`] (e.g.
-//! `tpm2_platform_linux::LinuxPlatform`) and builds a [`TpmEngine`](crate::TpmEngine) over it.
+//! `tpm2_platform_linux::LinuxPlatform`) and builds a [`Engine`](crate::Engine) over it.
 
 use crate::state::Nv;
 use crate::state::State;
@@ -132,10 +132,10 @@ pub trait Platform: Sized {
     fn timer(&self) -> &Self::Timer;
 
     /// Creates the TPM's random number generator (its DRBG, kept as
-    /// [`TpmEngine::crypto_rng`](crate::TpmEngine::crypto_rng)), from which the engine draws
+    /// [`Engine::crypto_rng`](crate::Engine::crypto_rng)), from which the engine draws
     /// every random value: seeds, proofs, nonces, `TPM2_GetRandom`, keys, secrets and the
     /// randomness of the randomized key operations. The engine calls it once, in
-    /// [`TpmEngine::new`](crate::TpmEngine::new), and drives the generator's lifecycle through
+    /// [`Engine::new`](crate::Engine::new), and drives the generator's lifecycle through
     /// the hooks of [`Rng`] ([`Rng::init`] at `_TPM_Init` and manufacture, [`Rng::self_test`],
     /// [`Rng::startup`] at `TPM2_Startup`, and [`Rng::save_state`]/[`Rng::load_state`] at the
     /// NV points of the references' `go.drbgState`).
@@ -152,6 +152,16 @@ pub trait Platform: Sized {
     /// [`Rng::load_state`]: tpm2::crypto::Rng::load_state
     fn crypto_rng(&mut self) -> Result<<Self::Crypto as Random>::Rng, CryptoError> {
         Ok(<Self::Crypto as Random>::Rng::default())
+    }
+
+    /// Reseeds the engine's non-deterministic RNG during `TPM2_Startup`.
+    ///
+    /// Platforms backed by a system RNG can return `Ok(())`; platforms using a
+    /// fail-closed software DRBG should seed `rng` from hardware entropy via a
+    /// backend-specific method here.
+    fn reseed(&mut self, rng: &mut <Self::Crypto as Random>::Rng) -> Result<(), CryptoError> {
+        let _ = rng;
+        Ok(())
     }
 
     /// Writes the Firmware Secret of the running firmware into `out` and returns its length (at
@@ -216,7 +226,7 @@ pub trait Platform: Sized {
 
     /// Reads the NV data from external storage into `nv`.
     ///
-    /// Called at `_TPM_Init` ([`crate::TpmEngine::reset`]), before the engine reloads its
+    /// Called at `_TPM_Init` ([`crate::Engine::reset`]), before the engine reloads its
     /// NV-synced state ([`crate::PersistentState`], [`crate::OrderlyState`] and the state saved
     /// by `TPM2_Shutdown(TPM_SU_STATE)`) from [`Nv::index`]. A platform whose
     /// [`Platform::IndexState`] is the NV medium itself (the default) has nothing to do.
@@ -227,7 +237,7 @@ pub trait Platform: Sized {
     /// Syncs the NV data in `nv` back to external storage.
     ///
     /// Called after every command, `_TPM_Init` and manufacture
-    /// ([`crate::TpmEngine::init_storage`]), once the engine has written its NV-synced state
+    /// ([`crate::Engine::init_storage`]), once the engine has written its NV-synced state
     /// to [`Nv::index`]. A platform whose [`Platform::IndexState`] is the NV medium itself
     /// (the default) has nothing to do.
     fn store_nv(&mut self, nv: &Nv<Self>) {

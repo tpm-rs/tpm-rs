@@ -1,5 +1,5 @@
+use crate::Engine;
 use crate::Platform;
-use crate::TpmEngine;
 use crate::handle_checks::{Tpmi, check};
 use crate::req_resp::RequestThenResponse;
 use tpm2::Handle;
@@ -21,7 +21,7 @@ use tpm2::errors::{Position, TpmRc};
 ///   or [TpmCc::Clear](clear.rs)).
 /// - The new authorization value is saved persistently on the TPM.
 pub(crate) fn hierarchy_change_auth<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     mut request: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let handles = request.try_unmarshal_handles::<HierarchyChangeAuth>()?;

@@ -1,7 +1,7 @@
 use crate::Platform;
 use crate::handle_checks::{Tpmi, check};
 use crate::handler::MAX_PRIVATE_KEY_SIZE;
-use crate::{TpmEngine, req_resp::RequestThenResponse};
+use crate::{Engine, req_resp::RequestThenResponse};
 use tpm2::Handle;
 use tpm2::Marshal;
 #[allow(unused_imports)]
@@ -28,7 +28,7 @@ use tpm2::{Tpm2bDigest, TpmaLocality, TpmsCreationData, TpmtTkCreation};
 /// - The output `out_private` and `out_public` can be loaded into the TPM using [TpmCc::Load](load.rs).
 /// - The creation ticket and creation hash can be certified using [TpmCc::CertifyCreation](certify.rs).
 pub(crate) fn create<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;

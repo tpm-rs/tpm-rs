@@ -12,7 +12,7 @@ use common::FakePlatform;
 use common::{FakeCrypto, FakeRng, FakeStorage, FakeTimer};
 use std::cell::Cell;
 use tpm2::crypto::{CryptoError, Rng};
-use tpm2_engine::TpmEngine;
+use tpm2_engine::{Engine, MAX_RESPONSE_SIZE, State};
 
 /// Builds a `TPM_ST_SESSIONS` command authorized with one empty password session per handle.
 fn pw_command(cc: u32, handles: &[u32], params: &[u8]) -> Vec<u8> {
@@ -50,13 +50,13 @@ fn plain_command(cc: u32, params: &[u8]) -> Vec<u8> {
 
 /// Executes `cmd` and returns the response code.
 fn run<C: tpm2::crypto::Crypto>(
-    tpm: &mut TpmEngine<FakePlatform<'_, C, &'_ mut FakeStorage, FakeTimer>>,
+    tpm: &mut Engine<'_, FakePlatform<'_, C, &'_ mut FakeStorage, FakeTimer>>,
     cmd: &[u8],
 ) -> u32 {
-    let mut rsp = [0u8; 4096];
-    let n = tpm.execute_command_separate(cmd, &mut rsp);
-    assert!(n >= 10);
-    u32::from_be_bytes(rsp[6..10].try_into().unwrap())
+    let mut rsp = [0u8; MAX_RESPONSE_SIZE];
+    let rsp_slice = tpm.execute_command(cmd, &mut rsp);
+    assert!(rsp_slice.len() >= 10);
+    u32::from_be_bytes(rsp_slice[6..10].try_into().unwrap())
 }
 
 const TPM_CC_STARTUP: u32 = 0x144;
@@ -69,7 +69,7 @@ const TPM_RH_PLATFORM: u32 = 0x4000_000C;
 
 /// Powers on (`_TPM_Init`) with `gs` and runs `TPM2_Startup(CLEAR)`.
 fn power_on_startup<C: tpm2::crypto::Crypto>(
-    tpm: &mut TpmEngine<FakePlatform<'_, C, &'_ mut FakeStorage, FakeTimer>>,
+    tpm: &mut Engine<'_, FakePlatform<'_, C, &'_ mut FakeStorage, FakeTimer>>,
 ) {
     tpm.reset();
     assert_eq!(run(tpm, &plain_command(TPM_CC_STARTUP, &[0, 0])), 0);
@@ -84,14 +84,15 @@ fn tpm2_startup_missing_nv_loads_for_orderly_counters_and_lockout() {
     let mut crypto = FakeCrypto;
     let mut storage = FakeStorage::default();
     let mut timer = FakeTimer::new();
-    let platform = FakePlatform::new(&mut crypto, &mut timer);
-    let mut tpm = TpmEngine::new(platform, &mut storage).unwrap();
+    let mut platform = FakePlatform::new(&mut crypto, &mut timer);
+    let mut state = State::new(&mut storage);
+    let mut tpm = Engine::attach(&mut platform, &mut state);
 
     tpm.init_storage();
     power_on_startup(&mut tpm);
     power_on_startup(&mut tpm);
-    let reset_count = tpm.state.nv.persistent.reset_count;
-    let total_reset_count = tpm.state.nv.persistent.total_reset_count;
+    let reset_count = tpm.state().nv.persistent.reset_count;
+    let total_reset_count = tpm.state().nv.persistent.total_reset_count;
     assert!(reset_count >= 2);
 
     // DictionaryAttackParameters(maxTries = 7, recoveryTime = 0, lockoutRecovery = 55).
@@ -104,38 +105,42 @@ fn tpm2_startup_missing_nv_loads_for_orderly_counters_and_lockout() {
 
     // Model a lockoutAuth failure and the disableClear state, persisted by the next
     // ClearControl (which itself must persist disableClear).
-    tpm.state.nv.persistent.lockout_auth_enabled = false;
+    tpm.state_mut().nv.persistent.lockout_auth_enabled = false;
     let cmd = pw_command(TPM_CC_CLEAR_CONTROL, &[TPM_RH_PLATFORM], &[1]);
     assert_eq!(run(&mut tpm, &cmd), 0);
     // Shutdown(CLEAR) so that the next boot is orderly.
     assert_eq!(run(&mut tpm, &plain_command(TPM_CC_SHUTDOWN, &[0, 0])), 0);
 
     // Real reboot: RAM is lost, only NV survives.
-    tpm.state.reinitialize();
+    tpm.state_mut().reinitialize();
     tpm.reset();
-    assert_eq!(tpm.state.nv.persistent.max_tries, 7);
-    assert_eq!(tpm.state.nv.persistent.recovery_time, 0);
-    assert_eq!(tpm.state.nv.persistent.lockout_recovery, 55);
+    assert_eq!(tpm.state().nv.persistent.max_tries, 7);
+    assert_eq!(tpm.state().nv.persistent.recovery_time, 0);
+    assert_eq!(tpm.state().nv.persistent.lockout_recovery, 55);
     assert!(
-        tpm.state.nv.persistent.disable_clear,
+        tpm.state().nv.persistent.disable_clear,
         "disableClear not reloaded from NV"
     );
     assert!(
-        !tpm.state.nv.persistent.lockout_auth_enabled,
+        !tpm.state().nv.persistent.lockout_auth_enabled,
         "lockOutAuthEnabled not reloaded from NV (lockoutRecovery bypass)"
     );
-    assert_eq!(tpm.state.nv.persistent.reset_count, reset_count);
-    assert_eq!(tpm.state.nv.persistent.total_reset_count, total_reset_count);
+    assert_eq!(tpm.state().nv.persistent.reset_count, reset_count);
     assert_eq!(
-        tpm.state.nv.persistent.orderly_state, 0x0000,
+        tpm.state().nv.persistent.total_reset_count,
+        total_reset_count
+    );
+    assert_eq!(
+        tpm.state().nv.persistent.orderly_state,
+        0x0000,
         "orderly state not reloaded"
     );
-    assert!(tpm.state.g_nv_ok);
+    assert!(tpm.state().g_nv_ok);
 
     // lockoutRecovery != 0, so Startup must not re-enable lockoutAuth.
     assert_eq!(run(&mut tpm, &plain_command(TPM_CC_STARTUP, &[0, 0])), 0);
-    assert!(!tpm.state.nv.persistent.lockout_auth_enabled);
-    assert_eq!(tpm.state.nv.persistent.reset_count, reset_count + 1);
+    assert!(!tpm.state().nv.persistent.lockout_auth_enabled);
+    assert_eq!(tpm.state().nv.persistent.reset_count, reset_count + 1);
 }
 
 std::thread_local! {
@@ -182,8 +187,9 @@ fn tpm2_getrandom_stirrandom_unmarshal_panic_and_size_bugs() {
     let mut storage = FakeStorage::default();
     let mut timer = FakeTimer::new();
     RNG_FAILS.set(false);
-    let platform = FakePlatform::new(&mut crypto, &mut timer);
-    let mut tpm = TpmEngine::new(platform, &mut storage).unwrap();
+    let mut platform = FakePlatform::new(&mut crypto, &mut timer);
+    let mut state = State::new(&mut storage);
+    let mut tpm = Engine::attach(&mut platform, &mut state);
     tpm.init_storage();
     power_on_startup(&mut tpm);
 
@@ -205,27 +211,28 @@ fn rng_failure_at_manufacture_leaves_seeds_and_proofs_unprovisioned() {
     let mut storage = FakeStorage::default();
     let mut timer = FakeTimer::new();
     RNG_FAILS.set(true);
-    let platform = FakePlatform::new(&mut crypto, &mut timer);
-    let mut tpm = TpmEngine::new(platform, &mut storage).unwrap();
+    let mut platform = FakePlatform::new(&mut crypto, &mut timer);
+    let mut state = State::new(&mut storage);
+    let mut tpm = Engine::attach(&mut platform, &mut state);
     tpm.init_storage();
     for size in [
-        tpm.state.nv.persistent.ep_seed_size,
-        tpm.state.nv.persistent.sp_seed_size,
-        tpm.state.nv.persistent.pp_seed_size,
-        tpm.state.nv.persistent.ph_proof_size,
-        tpm.state.nv.persistent.sh_proof_size,
-        tpm.state.nv.persistent.eh_proof_size,
+        tpm.state().nv.persistent.ep_seed_size,
+        tpm.state().nv.persistent.sp_seed_size,
+        tpm.state().nv.persistent.pp_seed_size,
+        tpm.state().nv.persistent.ph_proof_size,
+        tpm.state().nv.persistent.sh_proof_size,
+        tpm.state().nv.persistent.eh_proof_size,
     ] {
         assert_eq!(size, 0);
     }
     assert_eq!(
         [
-            tpm.state.nv.persistent.ep_seed,
-            tpm.state.nv.persistent.sp_seed,
-            tpm.state.nv.persistent.pp_seed,
-            tpm.state.nv.persistent.ph_proof,
-            tpm.state.nv.persistent.sh_proof,
-            tpm.state.nv.persistent.eh_proof
+            tpm.state().nv.persistent.ep_seed,
+            tpm.state().nv.persistent.sp_seed,
+            tpm.state().nv.persistent.pp_seed,
+            tpm.state().nv.persistent.ph_proof,
+            tpm.state().nv.persistent.sh_proof,
+            tpm.state().nv.persistent.eh_proof
         ],
         [[0u8; 64]; 6]
     );

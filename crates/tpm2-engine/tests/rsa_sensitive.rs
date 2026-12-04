@@ -10,7 +10,7 @@
 mod common;
 
 use common::{
-    FakeStorage, FakeTimer, RealCryptoEngine, TestCryptoProvider, execute_command,
+    FakePlatform, FakeStorage, FakeTimer, RealCryptoEngine, TestCryptoProvider, execute_command,
     marshal_to_slice, password_auth, setup_real_crypto_tpm,
 };
 use num_bigint::BigUint;
@@ -31,12 +31,14 @@ macro_rules! setup {
         let mut crypto = common::test_crypto();
         let mut storage = FakeStorage::default();
         let mut timer = FakeTimer;
-        let mut $tpm = setup_real_crypto_tpm(&mut crypto, &mut storage, &mut timer);
+        let mut platform = FakePlatform::new(&mut crypto, &mut timer);
+        let mut state = tpm2_engine::State::new(&mut storage);
+        let mut $tpm = setup_real_crypto_tpm(&mut platform, &mut state);
     };
 }
 
 /// A fixedTPM NIST P-256 storage primary key (SHA-256, AES-128-CFB) under the owner hierarchy.
-fn storage_primary(tpm: &mut RealCryptoEngine<'_>) -> Handle {
+fn storage_primary(tpm: &mut RealCryptoEngine<'_, '_>) -> Handle {
     let create = CreatePrimary {
         primary_handle: Handle::RH_OWNER,
         in_public: Tpm2b(TpmtPublic {
@@ -68,8 +70,8 @@ fn storage_primary(tpm: &mut RealCryptoEngine<'_>) -> Handle {
 }
 
 /// The `seedValue` of the loaded object `handle` (white-box).
-fn seed_of(tpm: &RealCryptoEngine<'_>, handle: Handle) -> Vec<u8> {
-    tpm.state
+fn seed_of(tpm: &RealCryptoEngine<'_, '_>, handle: Handle) -> Vec<u8> {
+    tpm.state()
         .transient_objects
         .iter()
         .flatten()
@@ -82,7 +84,7 @@ fn seed_of(tpm: &RealCryptoEngine<'_>, handle: Handle) -> Vec<u8> {
 /// Creates an RSA-1024 RSASSA-SHA256 signing key (fixedTPM and fixedParent CLEAR) under
 /// `parent`.
 fn create_rsa_key(
-    tpm: &mut RealCryptoEngine<'_>,
+    tpm: &mut RealCryptoEngine<'_, '_>,
     parent: Handle,
 ) -> (Tpm2bPrivate<'static>, Tpm2bPublic<'static>) {
     let cmd = Create {
@@ -233,7 +235,7 @@ fn rsa_value(sensitive: &[u8]) -> Vec<u8> {
 }
 
 fn load(
-    tpm: &mut RealCryptoEngine<'_>,
+    tpm: &mut RealCryptoEngine<'_, '_>,
     parent: Handle,
     private: Tpm2bPrivate<'static>,
     public: Tpm2bPublic<'static>,
@@ -254,7 +256,7 @@ fn load(
 }
 
 #[allow(deprecated)] // `TPM2_Sign` is deprecated upstream.
-fn sign_and_flush(tpm: &mut RealCryptoEngine<'_>, key: Handle) {
+fn sign_and_flush(tpm: &mut RealCryptoEngine<'_, '_>, key: Handle) {
     let cmd = Sign {
         key_handle: tpm2::ObjectHandle {
             handle: key,

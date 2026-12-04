@@ -1,5 +1,5 @@
+use crate::Engine;
 use crate::Platform;
-use crate::TpmEngine;
 use crate::handle_checks::{Tpmi, check};
 use crate::req_resp::RequestThenResponse;
 use tpm2::commands::PolicyLocality;
@@ -18,7 +18,7 @@ use tpm2::{TpmCc, TpmSe};
 /// - Extends the policy digest of an active policy session created via [TpmCc::StartAuthSession](session.rs).
 /// - Restricts the authorization session so that commands authorized with it will fail if their locality does not match the enabled localities.
 pub(crate) fn policy_locality<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;

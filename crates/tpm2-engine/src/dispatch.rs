@@ -3,15 +3,15 @@
 //! Buffer sizes are computed from the headers, handle areas, and parameter
 //! areas of the implemented commands (session areas are not yet supported).
 
+use crate::Engine;
 use crate::Platform;
-use crate::TpmEngine;
 use crate::handler;
 use crate::req_resp::RequestThenResponse;
 use tpm2::TpmCc;
 use tpm2::errors::TpmRc;
 
 pub(crate) type Handler<P> =
-    fn(&mut TpmEngine<P>, RequestThenResponse<'_, '_>) -> Result<(), TpmRc>;
+    fn(&mut Engine<'_, P>, RequestThenResponse<'_, '_>) -> Result<(), TpmRc>;
 
 /// Resolves a command code to its handler, or `None` if unimplemented.
 pub(crate) fn handler<P: Platform>(code: TpmCc) -> Option<Handler<P>> {

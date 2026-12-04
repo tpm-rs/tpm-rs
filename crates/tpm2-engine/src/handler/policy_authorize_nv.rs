@@ -1,7 +1,7 @@
 use crate::Platform;
 use crate::handle_checks::{Tpmi, check};
 use crate::storage::IndexState;
-use crate::{TpmEngine, req_resp::RequestThenResponse};
+use crate::{Engine, req_resp::RequestThenResponse};
 use tpm2::TpmiAlgHash;
 use tpm2::commands::PolicyAuthorizeNV;
 use tpm2::errors::{Position, TpmRc};
@@ -22,7 +22,7 @@ use tpm2::{TpmCc, TpmSe};
 /// - The NV Index (`nv_index`) must have been defined (via [TpmCc::NvDefineSpace](nv_storage.rs)),
 ///   written to (via [TpmCc::NvWrite](nv_storage.rs)), and must not be locked (via [TpmCc::NvReadLock](nv_storage.rs)).
 pub(crate) fn policy_authorize_nv<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;

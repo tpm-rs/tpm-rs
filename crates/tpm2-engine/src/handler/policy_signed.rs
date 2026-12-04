@@ -1,5 +1,5 @@
+use crate::Engine;
 use crate::Platform;
-use crate::TpmEngine;
 use crate::handle_checks::{Tpmi, check};
 use crate::req_resp::RequestThenResponse;
 #[allow(unused_imports)]
@@ -23,7 +23,7 @@ use tpm2::{Tpm2bDigest, Tpm2bTimeout, TpmSe, TpmtSignature, TpmtTkAuth};
 /// - Extends the policy digest of an active policy session created via [TpmCc::StartAuthSession](session.rs).
 /// - Generates a verification ticket (`policy_ticket`) that can be used later to satisfy authorization requirements.
 pub(crate) fn policy_signed<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;
@@ -484,7 +484,7 @@ pub(crate) fn policy_signed<P: Platform>(
     Ok(())
 }
 
-impl<P: Platform> TpmEngine<P> {
+impl<P: Platform> Engine<'_, P> {
     /// Verifies the `auth` signature of `TPM2_PolicySigned()` with an ML-DSA or HashML-DSA
     /// `authObject`. A pure ML-DSA key signs *toBeSigned* itself rather than a digest of it,
     /// with an empty context (`TPM2_PolicySigned()` defines none; the version 185 reference's

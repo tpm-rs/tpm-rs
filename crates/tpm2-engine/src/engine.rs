@@ -1,6 +1,6 @@
 //! TPM 2.0 Command Execution Engine.
 //!
-//! This module implements [TpmEngine], the central coordinator and orchestrator for processing
+//! This module implements [Engine], the central coordinator and orchestrator for processing
 //! incoming TPM 2.0 command packets and generating response packets.
 //!
 //! ## Overall Module Structure & Major Parts
@@ -8,13 +8,13 @@
 //! The module is organized around three primary components:
 //!
 //! 1. **Context & State Management**:
-//!    - **[TpmEngine]**: The root orchestrator that owns its [`Platform`] (the platform dependencies: crypto, timer, RNG, firmware) and the [State]. It implements [`tpm2::Connection`].
+//!    - **[Engine]**: The root orchestrator that owns its [`Platform`] (the platform dependencies: crypto, timer, RNG, firmware) and the [State]. It implements [`tpm2::Connection`].
 //!    - **[State]**: Holds the volatile state of the TPM (e.g., loaded transient keys, active authorization/policy sessions, PCR tables, and execution flags) and, in [`State::nv`](crate::Nv), its non-volatile state with the NV data structure ([`crate::Nv::index`]).
 //!
 //! 2. **Execution Gateway & Routing**:
-//!    - **[TpmEngine::execute_command]**: The primary entry point. Decodes the command tag to determine if the command has authorization sessions (tag `0x8002`) or is session-less (tag `0x8001`).
-//!    - **[TpmEngine::execute_with_sessions]**: The security layer. It parses session fields, decrypts incoming parameters using session keys, verifies session HMACs, dispatches execution to a shadow session-less buffer, computes response HMACs, and encrypts outgoing parameters.
-//!    - **[TpmEngine::execute_without_sessions]**: The command dispatch router. It wraps input/output buffers in a [RequestResponseCursor](req_resp.rs) and routes the request via [dispatch](dispatch.rs) to the appropriate command handler function.
+//!    - **[Engine::execute_command]**: The primary entry point. Decodes the command tag to determine if the command has authorization sessions (tag `0x8002`) or is session-less (tag `0x8001`).
+//!    - **[Engine::execute_with_sessions]**: The security layer. It parses session fields, decrypts incoming parameters using session keys, verifies session HMACs, dispatches execution to a shadow session-less buffer, computes response HMACs, and encrypts outgoing parameters.
+//!    - **[Engine::execute_without_sessions]**: The command dispatch router. It wraps input/output buffers in a [RequestResponseCursor](req_resp.rs) and routes the request via [dispatch](dispatch.rs) to the appropriate command handler function.
 //!
 //! 3. **Protocol Invariant Helpers**:
 //!    - **Session Parsing/Verification**: Internal helpers that validate handles, compute KDFa session keys, verify session HMACs, and manage the dictionary attack (DA) protection state.
@@ -24,7 +24,7 @@
 //!
 //! ```mermaid
 //! graph TD
-//!     Host[Host System] -->|Command Slices| Engine[TpmEngine]
+//!     Host[Host System] -->|Command Slices| Engine[Engine]
 //!     Engine -->|1. Parse Tag/Header| Dec[tag == 0x8002?]
 //!     Dec -->|Yes| SessionL[execute_with_sessions]
 //!     Dec -->|No| DirectL[execute_without_sessions]
@@ -45,7 +45,6 @@
 //! - **Part 1, Section 11 (Session Cryptography)**: Enforces parameter encryption/decryption and HMAC computations using key derivation functions (KDFa).
 //! - **Part 2: Structures**: Implements the memory structure layout and constraints for handles, session states, and `TPMS_CLOCK_INFO`.
 
-use crate::InternalError;
 use crate::Platform;
 use crate::handler::{SessionState, TransientObject};
 use crate::owned::{
@@ -72,65 +71,44 @@ const CFB_MODE: TpmiAlgSymMode = TpmiAlgSymMode::Cipher(TpmiAlgCipherMode::Cfb);
 
 /// The object that processes incoming TPM requests and produces the corresponding TPM response.
 ///
-/// A `TpmEngine` owns everything a TPM needs: the platform dependencies ([`Platform`]: crypto,
+/// A `Engine` owns everything a TPM needs: the platform dependencies ([`Platform`]: crypto,
 /// timer, RNG, firmware) and the TPM state ([`State`], with its
 /// NV data). Commands are sent to it as marshaled byte buffers, either with the inherent
 /// `execute_command*` methods or through its [`tpm2::Connection`] implementation.
 ///
-/// A new engine starts with a default (unmanufactured) state. A typical lifecycle is
-/// [`TpmEngine::init_storage`] once at manufacture, [`TpmEngine::reset`] on every `_TPM_Init`
-/// (power on), and then `TPM2_Startup`.
-#[non_exhaustive]
-pub struct TpmEngine<P: Platform> {
-    /// The platform dependencies (crypto, timer, RNG, firmware, ...).
-    pub platform: P,
-    /// The volatile and non-volatile TPM state, including the NV data ([`crate::Nv::index`]).
-    pub state: State<P>,
-    /// The algorithm self-test state (`g_toTest`, and whether a self test failed, i.e. Failure
-    /// mode), which TPM 2.0 Part 1 ("Command Dispatch") considers "different from the command
-    /// execution state": see [`crate::self_test`].
-    pub self_test: crate::self_test::SelfTestState,
-    /// The TPM's random number generator, its DRBG (`C::Rng`, created by
-    /// [`Platform::crypto_rng`] in [`TpmEngine::new`]), from which every random value is drawn
-    /// (seeds, proofs, nonces, `TPM2_GetRandom`, IVs, TPM-generated keys and secrets, and the
-    /// randomness of the randomized key operations: RSA padding, signature nonces), in the
-    /// order of the reference implementation (see the `rng` module). `TPM2_StirRandom` stirs it.
-    /// It is not part of the [`State`] and is not serialized; its persistent state
-    /// ([`tpm2::crypto::Rng::save_state`]) is kept in NV as the reference's `go.drbgState`
-    /// ([`crate::OrderlyState::drbg_state`]).
-    pub crypto_rng: <P::Crypto as tpm2::crypto::backend::Random>::Rng,
+/// TPM 2.0 command execution engine bound to a [`Platform`] and [`State`].
+///
+/// Construct with [`Engine::init`] on `_TPM_Init` (or [`Engine::attach`] to bind to an
+/// already-initialized [`State`]), then run commands via [`Engine::execute_command`] or
+/// [`tpm2::Connection`].
+pub struct Engine<'a, P: Platform> {
+    pub(crate) platform: &'a mut P,
+    pub(crate) state: &'a mut State<P>,
 }
 
-/// Error returned by the [`tpm2::Connection`] implementation of [`TpmEngine`] when the response
-/// buffer cannot even hold a response header.
+/// Error returned by [`tpm2::Connection::transact`] when the caller's response buffer
+/// is smaller than [`MAX_RESPONSE_SIZE`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ResponseBufferTooSmall;
 
 impl core::fmt::Display for ResponseBufferTooSmall {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        write!(
-            f,
-            "response buffer is smaller than a response header ({} bytes)",
-            ResponseHeader::MAX_SIZE
-        )
+        write!(f, "response buffer is too small")
     }
 }
 
 impl core::error::Error for ResponseBufferTooSmall {}
 
-/// A [`TpmEngine`] is a TPM that is reached directly, without any transport: each transaction
+/// An [`Engine`] is a TPM that is reached directly, without any transport: each transaction
 /// executes the command in-process at the engine's current locality.
-impl<P: Platform> tpm2::Connection for TpmEngine<P> {
+impl<P: Platform> tpm2::Connection for Engine<'_, P> {
     type Error = ResponseBufferTooSmall;
 
     fn transact<'r>(&mut self, cmd: &[u8], rsp: &'r mut [u8]) -> Result<&'r mut [u8], Self::Error> {
-        // Every response (including an error response) starts with a full header, so a buffer
-        // that cannot hold one cannot receive any response at all.
-        if rsp.len() < ResponseHeader::MAX_SIZE {
-            return Err(ResponseBufferTooSmall);
-        }
-        let written = self.execute_command_separate(cmd, rsp);
-        Ok(&mut rsp[..written])
+        let rsp = rsp
+            .first_chunk_mut::<MAX_RESPONSE_SIZE>()
+            .ok_or(ResponseBufferTooSmall)?;
+        Ok(self.execute_command(cmd, rsp))
     }
 }
 
@@ -151,7 +129,7 @@ pub const MAX_CONTEXT_GAP: u64 = ContextSlot::MAX as u64 + 1;
 /// Maximum number of active hash/HMAC sequences in RAM.
 pub const MAX_ACTIVE_SEQUENCES: usize = 3;
 
-/// Largest command accepted by `TpmEngine::execute_command` (`MAX_COMMAND_SIZE`; the value
+/// Largest command accepted by `Engine::execute_command` (`MAX_COMMAND_SIZE`; the value
 /// reported for `TPM_PT_MAX_COMMAND_SIZE`). Larger commands fail with `TPM_RC_COMMAND_SIZE`.
 ///
 /// The size is implementation-defined (TPM 2.0 Part 2, `TPM_PT_MAX_COMMAND_SIZE`: "the maximum
@@ -474,7 +452,7 @@ struct ParsedCommand<'cmd> {
     handle_auths: [OwnedAuth; 3],
 }
 
-/// Inputs to [`TpmEngine::check_policy_auth_session`] describing one policy session that is
+/// Inputs to [`Engine::check_policy_auth_session`] describing one policy session that is
 /// used to authorize one handle of the current command.
 struct PolicyAuthCheck<'a> {
     /// Handle of the policy session (`0x03xxxxxx`).
@@ -633,7 +611,7 @@ impl<P: Platform> State<P> {
         self.exclusive_audit_session = None;
         self.in_shadow_execution = false;
         // *Time* and the platform clock-rate adjustment are kept: only a power on resets them
-        // (`_plat__TimerReset()`, [`TpmEngine::platform_timer_reset`]).
+        // (`_plat__TimerReset()`, [`Engine::platform_timer_reset`]).
         // The persistent command audit state is reloaded from NV by `restore_hierarchy_auths`;
         // these manufacture defaults only remain if NV holds no audit record.
         self.nv.persistent.audit_hash_alg =
@@ -927,7 +905,45 @@ impl<P: Platform> State<P> {
     }
 }
 
-impl<P: Platform> TpmEngine<P> {
+impl<'a, P: Platform> Engine<'a, P> {
+    /// Initializes an [`Engine`] for a `_TPM_Init` indication.
+    ///
+    /// Clears failure state and resets volatile state while preserving non-volatile state
+    /// ([`State::nv`]), reloading persistent NV state from [`Platform::load_nv`].
+    #[doc(alias = "_TPM_Init")]
+    pub fn init(platform: &'a mut P, state: &'a mut State<P>) -> Self {
+        let mut engine = Self { platform, state };
+        engine.reset();
+        engine
+    }
+
+    /// Binds an [`Engine`] to an existing `(platform, state)` without running `_TPM_Init`.
+    pub fn attach(platform: &'a mut P, state: &'a mut State<P>) -> Self {
+        Self { platform, state }
+    }
+
+    /// Returns a shared reference to the engine's [`Platform`].
+    pub fn platform(&self) -> &P {
+        self.platform
+    }
+
+    /// Returns a mutable reference to the engine's [`Platform`].
+    pub fn platform_mut(&mut self) -> &mut P {
+        self.platform
+    }
+
+    /// Returns a shared reference to the engine's [`State`].
+    pub fn state(&self) -> &State<P> {
+        self.state
+    }
+
+    /// Returns a mutable reference to the engine's [`State`].
+    pub fn state_mut(&mut self) -> &mut State<P> {
+        self.state
+    }
+}
+
+impl<P: Platform> Engine<'_, P> {
     /// Returns the current adjusted clock value in milliseconds (`go.clock`).
     pub fn get_clock(&self) -> u64 {
         // `clock_offset` is the two's-complement difference `Clock - Time`, so wrapping arithmetic
@@ -1258,20 +1274,6 @@ impl<P: Platform> TpmEngine<P> {
         self.platform.store_nv(&self.state.nv);
     }
 
-    /// Creates a new [`TpmEngine`] over `platform` with the state of a new (unmanufactured)
-    /// TPM ([`State::new`]) whose NV data is held in `index` (e.g. the platform's NV medium).
-    pub fn new(mut platform: P, index: P::IndexState) -> Result<Self, InternalError> {
-        let crypto_rng = platform
-            .crypto_rng()
-            .map_err(|_| InternalError::HardwareError)?;
-        Ok(Self {
-            platform,
-            state: State::new(index),
-            self_test: Default::default(),
-            crypto_rng,
-        })
-    }
-
     /// Sets the locality of the following commands (`_plat__LocalityGet`).
     ///
     /// TPM 2.0 Part 1, "Locality": "Locality 5 through 31 cannot be selected." The
@@ -1305,7 +1307,7 @@ impl<P: Platform> TpmEngine<P> {
         self.state.reset_in_place();
         // `CryptInitializeToTest()` (`CryptInit()`): every algorithm needs its test again, and
         // Failure mode ends; then `CryptRandInit()` runs the DRBG self test.
-        self.self_test.initialize();
+        self.state.self_test.initialize();
         self.crypt_rand_self_test();
         // The platform reads the NV data from external storage before the NV-synced state is
         // reloaded from it.
@@ -1553,27 +1555,22 @@ impl<P: Platform> TpmEngine<P> {
         true
     }
 
-    /// Process a TPM request and writes the response in a separate buffer. Returns the number of
-    /// bytes written to the response buffer.
-    pub fn execute_command_separate(&mut self, request: &[u8], response: &mut [u8]) -> usize {
-        match self.execute_command(request, response) {
+    /// Executes a marshaled TPM command in `cmd`, writes the response into the
+    /// start of `rsp`, and returns the populated `&mut rsp[..len]` slice.
+    ///
+    /// TPM errors are serialized as a 10-byte [`ResponseHeader`]; the NV data is then
+    /// synced to external storage ([`Platform::store_nv`]).
+    #[doc(alias = "ExecuteCommand")]
+    pub fn execute_command<'r>(
+        &mut self,
+        cmd: &[u8],
+        rsp: &'r mut [u8; MAX_RESPONSE_SIZE],
+    ) -> &'r mut [u8] {
+        let len = match self.try_execute_command(cmd, rsp) {
             Ok(size) => size,
-            Err(err) => self.fill_error(response, err),
-        }
-    }
-
-    /// Process a TPM request and write the response back into the same buffer. Returns the number
-    /// of bytes written to the response buffer.
-    pub fn execute_command_in_place(&mut self, in_out: &mut [u8], request_size: usize) -> usize {
-        let mut tmp_request = [0u8; MAX_COMMAND_SIZE];
-        if request_size > tmp_request.len() {
-            return self.fill_error(in_out, TpmRc::SIZE.to_rc());
-        }
-        tmp_request[..request_size].copy_from_slice(&in_out[..request_size]);
-        match self.execute_command(&tmp_request[..request_size], in_out) {
-            Ok(size) => size,
-            Err(err) => self.fill_error(in_out, err),
-        }
+            Err(err) => self.fill_error(rsp, err),
+        };
+        &mut rsp[..len]
     }
 
     fn fill_error(&mut self, response: &mut [u8], error: TpmRc) -> usize {
@@ -1914,7 +1911,7 @@ impl<P: Platform> TpmEngine<P> {
     /// the platform's serialization ([`Platform::serialize`]) and returns the number of octets
     /// written.
     pub fn serialize_state(&self, out: &mut [u8]) -> Result<usize, crate::SerializeError> {
-        self.platform.serialize(&self.state, out)
+        self.platform.serialize(self.state, out)
     }
 
     /// Restores the runtime state of the TPM ([`State`] with its NV data) from `data`, written
@@ -1922,7 +1919,7 @@ impl<P: Platform> TpmEngine<P> {
     /// deserialization ([`Platform::deserialize`]); the NV data is then synced
     /// ([`Platform::store_nv`]).
     pub fn deserialize_state(&mut self, data: &[u8]) -> Result<(), crate::DeserializeError> {
-        self.platform.deserialize(data, &mut self.state)?;
+        self.platform.deserialize(data, self.state)?;
         self.platform.store_nv(&self.state.nv);
         Ok(())
     }
@@ -1930,7 +1927,7 @@ impl<P: Platform> TpmEngine<P> {
     /// Processes the TPM command `cmd_buf` and writes its response to `resp_buf`, returning the
     /// size of the response, or the response code of a command that fails before its response
     /// is written. The NV data is then synced to external storage ([`Platform::store_nv`]).
-    pub fn execute_command(&mut self, cmd_buf: &[u8], resp_buf: &mut [u8]) -> Result<usize, TpmRc> {
+    fn try_execute_command(&mut self, cmd_buf: &[u8], resp_buf: &mut [u8]) -> Result<usize, TpmRc> {
         let result = self.dispatch_command(cmd_buf, resp_buf);
         self.platform.store_nv(&self.state.nv);
         result
@@ -1946,11 +1943,11 @@ impl<P: Platform> TpmEngine<P> {
         // `TPM_RC_FAILURE` in response to any command except `TPM2_GetTestResult()` or
         // `TPM2_GetCapability()`." A self test that fails during a command puts the TPM into
         // Failure mode and fails the command (`TPM_RC_FAILURE`), whatever it would have returned.
-        if self.self_test.failed() {
+        if self.state.self_test.failed() {
             return self.execute_in_failure_mode(cmd_buf, resp_buf);
         }
         let result = self.execute_command_tested(cmd_buf, resp_buf);
-        if self.self_test.failed() {
+        if self.state.self_test.failed() {
             return Err(TpmRc::FAILURE);
         }
         result
@@ -1985,7 +1982,7 @@ impl<P: Platform> TpmEngine<P> {
         }
         let code = be32(6);
         if code == TpmCc::GetTestResult.code() && cmd_buf.len() == GET_TEST_RESULT_SIZE {
-            let (location, failure_code) = self.self_test.failure();
+            let (location, failure_code) = self.state.self_test.failure();
             let mut body = [0u8; 2 + 12 + 4];
             body[..2].copy_from_slice(&12u16.to_be_bytes());
             // The failure location (8 octets, high half first) and the failure code; the final
@@ -2190,7 +2187,7 @@ impl<P: Platform> TpmEngine<P> {
         //    first saves the orderly-Index RAM to its NV copy (`NvUpdateIndexOrderlyData()`),
         //    unless the command put the TPM into Failure mode.
         if self.state.update_nv != UT_NONE {
-            if self.state.update_nv & UT_ORDERLY == UT_ORDERLY && !self.self_test.failed() {
+            if self.state.update_nv & UT_ORDERLY == UT_ORDERLY && !self.state.self_test.failed() {
                 let _ = crate::storage::orderly_ram::save(&mut self.state.nv.index);
             }
             self.state.update_nv = UT_NONE;
@@ -4181,8 +4178,8 @@ impl<P: Platform> TpmEngine<P> {
             } else {
                 None
             };
-            if let Some(session_state) = self.state.session_mut(session_handle) {
-                if let Some(audit_cp_hash) = audit_cp_hash {
+            let new_audit_digest = if let Some(audit_cp_hash) = audit_cp_hash {
+                if let Some(session_state) = self.state.session(session_handle) {
                     let mut extend_buf = [0u8; 192];
                     let d_len = session_state.audit_digest_len;
                     if let Some(ref d) = session_state.audit_digest {
@@ -4197,13 +4194,22 @@ impl<P: Platform> TpmEngine<P> {
 
                     let mut new_digest = [0u8; 64];
                     let new_digest_len = compute_hash(
-                        &crate::self_test::Tested::<P::Crypto>::new(&self.self_test),
+                        &crate::self_test::Tested::<P::Crypto>::new(&self.state.self_test),
                         auth_hash,
                         &extend_buf[..d_len + cp_len + rp_hash_len],
                         &mut new_digest,
                     )?;
                     let mut d_array = [0u8; 64];
                     d_array[..new_digest_len].copy_from_slice(&new_digest[..new_digest_len]);
+                    Some((d_array, new_digest_len))
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            if let Some(session_state) = self.state.session_mut(session_handle) {
+                if let Some((d_array, new_digest_len)) = new_audit_digest {
                     session_state.audit_digest = Some(d_array);
                     session_state.audit_digest_len = new_digest_len;
                 }
@@ -4586,8 +4592,8 @@ impl<P: Platform> TpmEngine<P> {
             } else {
                 None
             };
-            if let Some(session_state) = self.state.session_mut(session_handle) {
-                if let Some(audit_cp_hash) = audit_cp_hash {
+            let new_audit_digest = if let Some(audit_cp_hash) = audit_cp_hash {
+                if let Some(session_state) = self.state.session(session_handle) {
                     let mut extend_buf = [0u8; 192];
                     let d_len = session_state.audit_digest_len;
                     if let Some(ref d) = session_state.audit_digest {
@@ -4602,13 +4608,22 @@ impl<P: Platform> TpmEngine<P> {
 
                     let mut new_digest = [0u8; 64];
                     let new_digest_len = compute_hash(
-                        &crate::self_test::Tested::<P::Crypto>::new(&self.self_test),
+                        &crate::self_test::Tested::<P::Crypto>::new(&self.state.self_test),
                         auth_hash,
                         &extend_buf[..d_len + cp_len + rp_hash_len],
                         &mut new_digest,
                     )?;
                     let mut d_array = [0u8; 64];
                     d_array[..new_digest_len].copy_from_slice(&new_digest[..new_digest_len]);
+                    Some((d_array, new_digest_len))
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            if let Some(session_state) = self.state.session_mut(session_handle) {
+                if let Some((d_array, new_digest_len)) = new_audit_digest {
                     session_state.audit_digest = Some(d_array);
                     session_state.audit_digest_len = new_digest_len;
                 }
@@ -4836,7 +4851,7 @@ impl<P: Platform> TpmEngine<P> {
             // A firmware-limited or SVN-limited hierarchy (a `TPMI_RH_HIERARCHY` and
             // `TPMI_DH_PARENT` value) is present only if it is available: its base hierarchy is
             // enabled and the firmware provides its additional secret (`EntityGetLoadStatus` →
-            // `ValidateHierarchy`, [`TpmEngine::validate_hierarchy`]).
+            // `ValidateHierarchy`, [`Engine::validate_hierarchy`]).
             if crate::hierarchy::is_limited(handle) {
                 self.validate_hierarchy(handle).map_err(|rc| rc.with(pos))?;
             }
@@ -4939,7 +4954,7 @@ impl<P: Platform> TpmEngine<P> {
                         return Err(reference_h(h_idx));
                     }
                 } else if mso == 0x02 || mso == 0x03 {
-                    check_session_handle_status(&self.state, handle, h_idx, mso == 0x03)?;
+                    check_session_handle_status(self.state, handle, h_idx, mso == 0x03)?;
                 } else {
                     return Err(TpmRc::VALUE.with(pos));
                 }
@@ -4948,13 +4963,13 @@ impl<P: Platform> TpmEngine<P> {
                 if handle >> 24 != 0x02 {
                     return Err(TpmRc::VALUE.with(pos));
                 }
-                check_session_handle_status(&self.state, handle, h_idx, false)?;
+                check_session_handle_status(self.state, handle, h_idx, false)?;
             } else if expects_policy_session_handle(cc, h_idx) {
                 // `TPMI_SH_POLICY`: any other handle type is `TPM_RC_VALUE` at its position.
                 if handle >> 24 != 0x03 {
                     return Err(TpmRc::VALUE.with(pos));
                 }
-                check_session_handle_status(&self.state, handle, h_idx, true)?;
+                check_session_handle_status(self.state, handle, h_idx, true)?;
             } else if matches!(
                 (cc, h_idx),
                 (TpmCc::PCRExtend, 0)
@@ -5461,7 +5476,7 @@ pub fn get_command_attribute(cc: TpmCc) -> tpm2::TpmaCc {
     }
     // Vendor commands (`TPMA_CC_INITIALIZER(..., v = 1, ...)`): `commandIndex` is the low 16
     // bits of the command code and `V` is SET (the platform's vendor commands add their own
-    // attributes, see `TpmEngine::command_attributes`).
+    // attributes, see `Engine::command_attributes`).
     if cc.is_vendor() {
         attr |= tpm2::TpmaCc::V;
     }
@@ -5484,7 +5499,7 @@ pub(crate) const fn is_vendor_permanent_auth(handle: u32) -> bool {
 /// `TPM_RC_AUTH_CONTEXT`.
 ///
 /// The platform's vendor commands have no sessions either (see
-/// [`crate::platform::VendorCommand`]); [`TpmEngine::is_platform_vendor_command`] covers them.
+/// [`crate::platform::VendorCommand`]); [`Engine::is_platform_vendor_command`] covers them.
 pub(crate) fn is_session_allowed(cc: TpmCc) -> bool {
     !matches!(
         cc,
@@ -5677,7 +5692,7 @@ pub(crate) const MAX_VENDOR_COMMANDS: usize =
 /// The commands a TPM implements: the library commands and its vendor commands, the
 /// engine's (`TPM2_Vendor_TCG_Test`) and the platform's
 /// ([`Platform::vendor_commands`]) in ascending command-code order
-/// ([`TpmEngine::implemented_commands`]).
+/// ([`Engine::implemented_commands`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ImplementedCommands {
     vendor: [TpmCc; MAX_VENDOR_COMMANDS],
@@ -5753,7 +5768,7 @@ impl ImplementedCommands {
     }
 }
 
-impl<P: Platform> TpmEngine<P> {
+impl<P: Platform> Engine<'_, P> {
     /// The commands this TPM implements, with the platform's vendor commands.
     pub fn implemented_commands(&self) -> ImplementedCommands {
         ImplementedCommands::new(self.platform.vendor_commands())
@@ -5974,7 +5989,7 @@ fn compute_nv_name<C: Crypto>(
     OwnedName::from_bytes(&name_bytes[..offset + digest_slice.len()]).map_err(|_| TpmRc::FAILURE)
 }
 
-fn handle_name<P: Platform>(ctx: &mut TpmEngine<P>, handle: u32) -> OwnedName {
+fn handle_name<P: Platform>(ctx: &mut Engine<'_, P>, handle: u32) -> OwnedName {
     if ctx.state.find_active_sequence(handle).is_some() {
         return OwnedName::default();
     }
@@ -6211,7 +6226,7 @@ fn reference_h(h_idx: usize) -> TpmRc {
 }
 
 /// The sessions of a command's session area with the `decrypt`, `encrypt` and `audit` roles
-/// (indexes into the session area), collected by `TpmEngine::validate_session`.
+/// (indexes into the session area), collected by `Engine::validate_session`.
 #[derive(Clone, Copy, Debug, Default)]
 struct SessionRoles {
     /// The session with the `decrypt` attribute.

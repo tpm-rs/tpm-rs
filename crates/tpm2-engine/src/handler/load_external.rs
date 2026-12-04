@@ -1,5 +1,5 @@
+use crate::Engine;
 use crate::Platform;
-use crate::TpmEngine;
 use crate::handler::MAX_PRIVATE_KEY_SIZE;
 use crate::handler::TransientObject;
 use crate::handler::rsa_sensitive::{RSA_PRIVATE_SIZE, split_sensitive_value};
@@ -30,7 +30,7 @@ use tpm2::{
 /// - If only the public portion is loaded, the resulting transient object can be used for signature verification (via [TpmCc::VerifySignature](crypt_ops.rs)).
 /// - If both public and private portions are loaded, it must be associated with the Null hierarchy (`TPM_RH_NULL`).
 pub(crate) fn load_external<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;
@@ -88,7 +88,7 @@ pub(crate) fn load_external<P: Platform>(
         )?;
     } else {
         // ObjectLoad: public-only and NULL-nameAlg objects still get `SchemeChecks`.
-        TpmEngine::<P>::scheme_checks(&public_struct, None)
+        Engine::<'_, P>::scheme_checks(&public_struct, None)
             .map_err(|e| e.with_position(Position::parameter(2)))?;
     }
     engine.validate_public_parameters(&public_struct, false)?;
@@ -160,11 +160,11 @@ pub(crate) fn load_external<P: Platform>(
     Ok(())
 }
 
-impl<P: Platform> TpmEngine<P> {
+impl<P: Platform> Engine<'_, P> {
     /// Validates the request hierarchy rules and checks attribute constraints on loaded private
     /// parts (C `TPM2_LoadExternal`):
     ///
-    /// 1. The hierarchy must be available (`HierarchyIsEnabled`, [`TpmEngine::validate_hierarchy`]:
+    /// 1. The hierarchy must be available (`HierarchyIsEnabled`, [`Engine::validate_hierarchy`]:
     ///    its base hierarchy enabled, and the additional secret of a firmware-limited or
     ///    SVN-limited hierarchy available), else `TPM_RC_HIERARCHY` + `hierarchy`.
     /// 2. An object with a sensitive area can only be loaded in `TPM_RH_NULL`
@@ -177,7 +177,7 @@ impl<P: Platform> TpmEngine<P> {
     ///    public-only object (they validate the attributes only with a sensitive area), which the
     ///    differential tests fix (`bug-fix-svn-fw-limited-load-external.patch`).
     ///
-    /// [`TpmEngine::validate_hierarchy`]: crate::TpmEngine
+    /// [`Engine::validate_hierarchy`]: crate::Engine
     fn validate_load_external_hierarchy(
         &self,
         hierarchy: u32,

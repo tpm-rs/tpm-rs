@@ -11,7 +11,7 @@ use common::{FakeCrypto, FakeTimer};
 use tpm2::{TpmCap, TpmPt};
 use tpm2_engine::storage::IndexState;
 use tpm2_engine::storage::ram_storage_mock::RamStorageMock;
-use tpm2_engine::{Firmware, Nv, Platform, PlatformInfo, State, TpmEngine};
+use tpm2_engine::{Engine, Firmware, MAX_RESPONSE_SIZE, Nv, Platform, PlatformInfo, State};
 
 /// The size of the NV memory of the test platforms.
 const NV_SIZE: usize = 2 * tpm2_engine::storage::nv_capacity::NV_MEMORY_SIZE as usize;
@@ -70,38 +70,46 @@ impl Platform for CountingPlatform {
     }
 }
 
-/// A new engine over `platform` with a fresh NV medium, manufactured.
-fn manufactured(platform: CountingPlatform) -> Box<TpmEngine<CountingPlatform>> {
-    let mut tpm = Box::new(TpmEngine::new(platform, Ram::new()).unwrap());
+/// Attaches an engine to `platform` and `state`, and manufactures it.
+fn manufactured<'a>(
+    platform: &'a mut CountingPlatform,
+    state: &'a mut State<CountingPlatform>,
+) -> Engine<'a, CountingPlatform> {
+    let mut tpm = Engine::attach(platform, state);
     tpm.init_storage();
     tpm
 }
 
 /// Powers `tpm` on (`_TPM_Init`) and runs `TPM2_Startup(TPM_SU_CLEAR)`.
-fn power_on_start_up<P: Platform>(tpm: &mut TpmEngine<P>) {
+fn power_on_start_up<P: Platform>(tpm: &mut Engine<'_, P>) {
     tpm.reset();
     tpm.set_nv_available(true);
     let startup = [0x80, 0x01, 0, 0, 0, 0x0c, 0, 0, 0x01, 0x44, 0, 0];
-    let mut rsp = [0u8; 64];
-    let len = tpm.execute_command_separate(&startup, &mut rsp);
-    assert_eq!(&rsp[6..10], &[0, 0, 0, 0], "TPM2_Startup failed");
-    assert_eq!(len, 10);
+    let mut rsp = [0u8; MAX_RESPONSE_SIZE];
+    let rsp_slice = tpm.execute_command(&startup, &mut rsp);
+    assert_eq!(&rsp_slice[6..10], &[0, 0, 0, 0], "TPM2_Startup failed");
+    assert_eq!(rsp_slice.len(), 10);
 }
 
 /// The vendor and firmware properties of `TPM2_GetCapability(TPM_CAP_TPM_PROPERTIES)`, from
 /// `TPM_PT_MANUFACTURER` to `TPM_PT_FIRMWARE_VERSION_2`.
-fn vendor_properties<P: Platform>(tpm: &mut TpmEngine<P>) -> Vec<(TpmPt, u32)> {
+fn vendor_properties<P: Platform>(tpm: &mut Engine<'_, P>) -> Vec<(TpmPt, u32)> {
     let mut cmd = vec![0x80, 0x01, 0, 0, 0, 22, 0, 0, 0x01, 0x7A];
     cmd.extend_from_slice(&(TpmCap::TPMProperties as u32).to_be_bytes());
     cmd.extend_from_slice(&TpmPt::MANUFACTURER.0.to_be_bytes());
     cmd.extend_from_slice(&8u32.to_be_bytes());
-    let mut rsp = [0u8; 1024];
-    let len = tpm.execute_command_separate(&cmd, &mut rsp);
-    assert_eq!(&rsp[6..10], &[0, 0, 0, 0], "TPM2_GetCapability failed");
+    let mut rsp = [0u8; MAX_RESPONSE_SIZE];
+    let rsp_slice = tpm.execute_command(&cmd, &mut rsp);
+    let len = rsp_slice.len();
+    assert_eq!(
+        &rsp_slice[6..10],
+        &[0, 0, 0, 0],
+        "TPM2_GetCapability failed"
+    );
     // moreData (1), capability (4), count (4), then (property, value) pairs.
-    let count = u32::from_be_bytes(rsp[15..19].try_into().unwrap()) as usize;
+    let count = u32::from_be_bytes(rsp_slice[15..19].try_into().unwrap()) as usize;
     assert_eq!(len, 19 + 8 * count);
-    rsp[19..len]
+    rsp_slice[19..len]
         .chunks(8)
         .map(|p| {
             (
@@ -139,12 +147,13 @@ fn default_platform_reports_default_info() {
 
     let (mut crypto, mut timer) = (FakeCrypto, FakeTimer);
     let mut storage = Box::new(Ram::new());
-    let platform = FakePlatform::new(&mut crypto, &mut timer);
-    let mut tpm = Box::new(TpmEngine::new(platform, &mut *storage).unwrap());
+    let mut platform = FakePlatform::new(&mut crypto, &mut timer);
+    let mut state = Box::new(State::new(&mut *storage));
+    let mut tpm = Engine::attach(&mut platform, &mut *state);
     tpm.init_storage();
-    power_on_start_up(&mut *tpm);
+    power_on_start_up(&mut tpm);
     assert_eq!(
-        vendor_properties(&mut *tpm),
+        vendor_properties(&mut tpm),
         expected_properties(&PlatformInfo::DEFAULT)
     );
 
@@ -157,8 +166,8 @@ fn default_platform_reports_default_info() {
         ],
         ..PlatformInfo::DEFAULT
     };
-    tpm.platform = tpm.platform.with_info(info);
-    assert_eq!(vendor_properties(&mut *tpm), expected_properties(&info));
+    tpm.platform_mut().info = info;
+    assert_eq!(vendor_properties(&mut tpm), expected_properties(&info));
 }
 
 /// A custom platform's `PlatformInfo` is reported by `TPM2_GetCapability`, and its firmware version
@@ -176,36 +185,40 @@ fn custom_platform_info_is_reported() {
         },
     };
     assert_eq!(info.firmware.attest_version(), 0x0102_0304_0506_0708);
-    let mut tpm = manufactured(CountingPlatform::new(info));
-    power_on_start_up(&mut *tpm);
-    assert_eq!(vendor_properties(&mut *tpm), expected_properties(&info));
+    let mut platform = CountingPlatform::new(info);
+    let mut state = Box::new(State::new(Ram::new()));
+    let mut tpm = manufactured(&mut platform, &mut state);
+    power_on_start_up(&mut tpm);
+    assert_eq!(vendor_properties(&mut tpm), expected_properties(&info));
 }
 
 /// The engine reads the NV data from external storage once per `_TPM_Init` and syncs it back
 /// after manufacture, `_TPM_Init` and every command (also a failing one).
 #[test]
 fn nv_hooks_are_called_at_init_and_after_every_command() {
-    let mut tpm = manufactured(CountingPlatform::new(PlatformInfo::DEFAULT));
-    assert_eq!((tpm.platform.loads, tpm.platform.stores), (0, 1));
+    let mut platform = CountingPlatform::new(PlatformInfo::DEFAULT);
+    let mut state = Box::new(State::new(Ram::new()));
+    let mut tpm = manufactured(&mut platform, &mut state);
+    assert_eq!((tpm.platform().loads, tpm.platform().stores), (0, 1));
 
     tpm.reset();
     tpm.set_nv_available(true);
-    assert_eq!((tpm.platform.loads, tpm.platform.stores), (1, 2));
+    assert_eq!((tpm.platform().loads, tpm.platform().stores), (1, 2));
 
     let startup = [0x80, 0x01, 0, 0, 0, 0x0c, 0, 0, 0x01, 0x44, 0, 0];
-    let mut rsp = [0u8; 64];
-    tpm.execute_command_separate(&startup, &mut rsp);
+    let mut rsp = [0u8; MAX_RESPONSE_SIZE];
+    tpm.execute_command(&startup, &mut rsp);
     assert_eq!(&rsp[6..10], &[0, 0, 0, 0]);
-    assert_eq!((tpm.platform.loads, tpm.platform.stores), (1, 3));
+    assert_eq!((tpm.platform().loads, tpm.platform().stores), (1, 3));
 
     // A second TPM2_Startup fails (TPM_RC_INITIALIZE) and still syncs.
-    tpm.execute_command_separate(&startup, &mut rsp);
+    tpm.execute_command(&startup, &mut rsp);
     assert_ne!(&rsp[6..10], &[0, 0, 0, 0]);
-    assert_eq!((tpm.platform.loads, tpm.platform.stores), (1, 4));
+    assert_eq!((tpm.platform().loads, tpm.platform().stores), (1, 4));
 
     // A malformed command too.
-    tpm.execute_command_separate(&[0x80], &mut rsp);
-    assert_eq!((tpm.platform.loads, tpm.platform.stores), (1, 5));
+    tpm.execute_command(&[0x80], &mut rsp);
+    assert_eq!((tpm.platform().loads, tpm.platform().stores), (1, 5));
 }
 
 /// A platform that keeps the NV data externally gets every NV write in `store_nv`, and the NV
@@ -213,54 +226,61 @@ fn nv_hooks_are_called_at_init_and_after_every_command() {
 /// medium that loads the external copy of another TPM continues with its Primary Seeds.
 #[test]
 fn load_nv_supplies_and_store_nv_receives_the_nv_data() {
-    let mut first = CountingPlatform::new(PlatformInfo::DEFAULT);
-    first.external = Some(Box::new(Ram::new()));
-    let mut first = manufactured(first);
-    power_on_start_up(&mut *first);
-    let external = first.platform.external.take().unwrap();
-    assert_eq!(external.as_slice(), first.state.nv.index.as_slice());
-    let seed = first.state.nv.persistent.sp_seed;
+    let mut first_platform = CountingPlatform::new(PlatformInfo::DEFAULT);
+    first_platform.external = Some(Box::new(Ram::new()));
+    let mut first_state = Box::new(State::new(Ram::new()));
+    let mut first = manufactured(&mut first_platform, &mut first_state);
+    power_on_start_up(&mut first);
+    let external = first.platform_mut().external.take().unwrap();
+    assert_eq!(external.as_slice(), first.state().nv.index.as_slice());
+    let seed = first.state().nv.persistent.sp_seed;
     assert_ne!(seed, [0; 64]);
 
-    let mut second = CountingPlatform::new(PlatformInfo::DEFAULT);
-    second.external = Some(external);
-    let mut second = Box::new(TpmEngine::new(second, Ram::new()).unwrap());
-    assert_eq!(second.state.nv.persistent.sp_seed_size, 0);
-    power_on_start_up(&mut *second);
-    assert_eq!(second.state.nv.persistent.sp_seed, seed);
-    assert_eq!(second.state.nv.persistent.sp_seed_size, PRIMARY_SEED_SIZE);
+    let mut second_platform = CountingPlatform::new(PlatformInfo::DEFAULT);
+    second_platform.external = Some(external);
+    let mut second_state = Box::new(State::new(Ram::new()));
+    let mut second = Engine::attach(&mut second_platform, &mut second_state);
+    assert_eq!(second.state().nv.persistent.sp_seed_size, 0);
+    power_on_start_up(&mut second);
+    assert_eq!(second.state().nv.persistent.sp_seed, seed);
+    assert_eq!(second.state().nv.persistent.sp_seed_size, PRIMARY_SEED_SIZE);
     assert_eq!(
-        second.state.nv.index.as_slice(),
-        second.platform.external.as_ref().unwrap().as_slice()
+        second.state().nv.index.as_slice(),
+        second.platform().external.as_ref().unwrap().as_slice()
     );
 }
 
 /// `State::reinitialize` returns every value to that of a new TPM but keeps the NV data.
 #[test]
 fn reinitialize_keeps_only_the_nv_data() {
-    let mut tpm = manufactured(CountingPlatform::new(PlatformInfo::DEFAULT));
-    power_on_start_up(&mut *tpm);
-    let nv = tpm.state.nv.index.as_slice().to_vec();
-    assert!(tpm.state.initialized);
-    assert_eq!(tpm.state.nv.persistent.sp_seed_size, PRIMARY_SEED_SIZE);
-    tpm.state.locality = 3;
-    tpm.state.nv.reset.restart_count = 9;
-    tpm.state.nv.clear.sh_enable = false;
-    tpm.state.nv.orderly.clock_safe = false;
+    let mut platform = CountingPlatform::new(PlatformInfo::DEFAULT);
+    let mut state = Box::new(State::new(Ram::new()));
+    let mut tpm = manufactured(&mut platform, &mut state);
+    power_on_start_up(&mut tpm);
+    let nv = tpm.state().nv.index.as_slice().to_vec();
+    assert!(tpm.state().initialized);
+    assert_eq!(tpm.state().nv.persistent.sp_seed_size, PRIMARY_SEED_SIZE);
+    tpm.state_mut().locality = 3;
+    tpm.state_mut().nv.reset.restart_count = 9;
+    tpm.state_mut().nv.clear.sh_enable = false;
+    tpm.state_mut().nv.orderly.clock_safe = false;
 
-    tpm.state.reinitialize();
+    tpm.state_mut().reinitialize();
     let new = Box::new(State::<CountingPlatform>::new(Ram::new()));
-    assert!(!tpm.state.initialized);
-    assert_eq!(tpm.state.locality, new.locality);
-    assert_eq!(tpm.state.nv.persistent.sp_seed_size, 0);
-    assert_eq!(tpm.state.nv.reset.restart_count, new.nv.reset.restart_count);
-    assert_eq!(tpm.state.nv.clear.sh_enable, new.nv.clear.sh_enable);
-    assert_eq!(tpm.state.nv.orderly.clock_safe, new.nv.orderly.clock_safe);
-    assert_eq!(tpm.state.nv.index.as_slice(), &nv[..]);
+    assert!(!tpm.state().initialized);
+    assert_eq!(tpm.state().locality, new.locality);
+    assert_eq!(tpm.state().nv.persistent.sp_seed_size, 0);
+    assert_eq!(
+        tpm.state().nv.reset.restart_count,
+        new.nv.reset.restart_count
+    );
+    assert_eq!(tpm.state().nv.clear.sh_enable, new.nv.clear.sh_enable);
+    assert_eq!(tpm.state().nv.orderly.clock_safe, new.nv.orderly.clock_safe);
+    assert_eq!(tpm.state().nv.index.as_slice(), &nv[..]);
 
     // The NV data still holds the manufactured TPM: `_TPM_Init` reloads its seeds.
-    power_on_start_up(&mut *tpm);
-    assert_eq!(tpm.state.nv.persistent.sp_seed_size, PRIMARY_SEED_SIZE);
+    power_on_start_up(&mut tpm);
+    assert_eq!(tpm.state().nv.persistent.sp_seed_size, PRIMARY_SEED_SIZE);
 }
 
 /// A state over an owned NV medium has a `Default` (a new TPM with an empty medium), and every

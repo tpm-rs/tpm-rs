@@ -1,6 +1,6 @@
 use crate::Platform;
 use crate::handle_checks::{Tpmi, check};
-use crate::{TpmEngine, owned::OwnedName, req_resp::RequestThenResponse};
+use crate::{Engine, owned::OwnedName, req_resp::RequestThenResponse};
 use tpm2::Marshal;
 #[allow(unused_imports)]
 use tpm2::TpmCc;
@@ -24,7 +24,7 @@ use tpm2::{Name, TpmsAttest, TpmsCertifyInfo, TpmsCreationInfo, TpmtSigScheme, T
 ///   or [TpmCc::CreatePrimary](create_primary.rs) and loaded.
 /// - The signing key (`sign_handle`) is used to sign the resulting attestation block.
 pub(crate) fn certify<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;
@@ -140,7 +140,7 @@ pub(crate) fn certify<P: Platform>(
 /// - Consumes a creation ticket produced during object creation by [TpmCc::Create](create.rs)
 ///   or [TpmCc::CreatePrimary](create_primary.rs).
 pub(crate) fn certify_creation<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;
@@ -259,7 +259,7 @@ pub(crate) fn certify_creation<P: Platform>(
     Ok(())
 }
 
-impl<P: Platform> TpmEngine<P> {
+impl<P: Platform> Engine<'_, P> {
     /// Computes the creation ticket digest (an HMAC with `CONTEXT_INTEGRITY_HASH_ALG`).
     pub fn compute_creation_ticket(
         &self,

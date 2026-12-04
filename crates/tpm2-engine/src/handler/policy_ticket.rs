@@ -1,5 +1,5 @@
+use crate::Engine;
 use crate::Platform;
-use crate::TpmEngine;
 use crate::handle_checks::{Tpmi, check};
 use crate::req_resp::RequestThenResponse;
 #[allow(unused_imports)]
@@ -22,7 +22,7 @@ use tpm2::errors::{Position, TpmRc};
 /// - Extends the policy digest of an active policy session created via [TpmCc::StartAuthSession](session.rs).
 /// - Validates authorization tickets returned by [TpmCc::PolicySigned](policy_signed.rs) or [TpmCc::PolicySecret](policy_secret.rs).
 pub(crate) fn policy_ticket<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;

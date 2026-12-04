@@ -3,7 +3,7 @@ mod common;
 use common::FakePlatform;
 use common::{FakeStorage, FakeTimer};
 use hex_literal::hex;
-use tpm2_engine::TpmEngine;
+use tpm2_engine::{Engine, MAX_RESPONSE_SIZE, State};
 
 #[test]
 fn test_get_command_audit_digest_with_zeroed_audit_hash_alg() {
@@ -17,17 +17,18 @@ fn test_get_command_audit_digest_with_zeroed_audit_hash_alg() {
     let mut crypto = FakeCrypto;
     let mut storage = FakeStorage::default();
     let mut timer = FakeTimer;
-    let platform = FakePlatform::new(&mut crypto, &mut timer);
+    let mut platform = FakePlatform::new(&mut crypto, &mut timer);
+    let mut state = State::new(&mut storage);
 
-    let mut tpm = TpmEngine::new(platform, &mut storage).unwrap();
-    tpm.state.init_zeroed();
+    let mut tpm = Engine::init(&mut platform, &mut state);
+    tpm.state_mut().init_zeroed();
     // Intentionally test with audit_hash_alg = 0
-    tpm.state.nv.persistent.audit_hash_alg = 0;
+    tpm.state_mut().nv.persistent.audit_hash_alg = 0;
     tpm.init_storage();
 
     let startup_request = hex!("8001 0000000c 00000144 0000");
-    let mut response = [0u8; 1024];
-    tpm.execute_command_separate(&startup_request[..], &mut response[..]);
+    let mut response = [0u8; MAX_RESPONSE_SIZE];
+    tpm.execute_command(&startup_request[..], &mut response);
 
     let key_handle = 0x80000001;
     let public = TpmtPublic {
@@ -63,7 +64,7 @@ fn test_get_command_audit_digest_with_zeroed_audit_hash_alg() {
         hierarchy: 0x40000001,
         st_clear: false,
     };
-    tpm.state.transient_objects[0] = Some(obj);
+    tpm.state_mut().transient_objects[0] = Some(obj);
 
     let mut req = Vec::new();
     req.extend_from_slice(&hex!("8002"));
@@ -80,8 +81,8 @@ fn test_get_command_audit_digest_with_zeroed_audit_hash_alg() {
     let req_len = req.len() as u32;
     req[2..6].copy_from_slice(&req_len.to_be_bytes());
 
-    let mut response_buf = [0u8; 16384];
-    tpm.execute_command_separate(&req[..], &mut response_buf[..]);
+    let mut response_buf = [0u8; MAX_RESPONSE_SIZE];
+    tpm.execute_command(&req[..], &mut response_buf);
 
     let rc = u32::from_be_bytes(response_buf[6..10].try_into().unwrap());
     assert_eq!(
@@ -115,11 +116,11 @@ fn set_command_code_audit_status_cmd(
 
 /// Executes `request` and returns the response code.
 fn execute_rc(
-    tpm: &mut TpmEngine<FakePlatform<'_, common::FakeCrypto, &'_ mut FakeStorage, FakeTimer>>,
+    tpm: &mut Engine<'_, FakePlatform<'_, common::FakeCrypto, &'_ mut FakeStorage, FakeTimer>>,
     request: &[u8],
 ) -> u32 {
-    let mut response = [0u8; 4096];
-    tpm.execute_command_separate(request, &mut response);
+    let mut response = [0u8; MAX_RESPONSE_SIZE];
+    tpm.execute_command(request, &mut response);
     u32::from_be_bytes(response[6..10].try_into().unwrap())
 }
 
@@ -140,37 +141,38 @@ fn command_audit_state_persists_across_tpm_init() {
     let mut crypto = common::FakeCrypto;
     let mut storage = FakeStorage::default();
     let mut timer = FakeTimer;
-    let platform = FakePlatform::new(&mut crypto, &mut timer);
-    let mut tpm = TpmEngine::new(platform, &mut storage).unwrap();
-    tpm.state.init_zeroed();
+    let mut platform = FakePlatform::new(&mut crypto, &mut timer);
+    let mut state = State::new(&mut storage);
+    let mut tpm = Engine::init(&mut platform, &mut state);
+    tpm.state_mut().init_zeroed();
     tpm.init_storage();
     let startup = hex!("8001 0000000c 00000144 0000");
     assert_eq!(execute_rc(&mut tpm, &startup), 0);
 
     // Manufacture default.
     let audited: Vec<TpmCc> = tpm
-        .state
+        .state()
         .nv
         .persistent
         .audit_commands
         .iter(&tpm2_engine::ImplementedCommands::BUILTIN)
         .collect();
     assert_eq!(audited, [TpmCc::SetCommandCodeAuditStatus]);
-    assert_eq!(tpm.state.nv.persistent.audit_counter, 0);
+    assert_eq!(tpm.state().nv.persistent.audit_counter, 0);
 
     // Add TPM2_GetRandom; the command itself is audited and starts a log.
     let cmd = set_command_code_audit_status_cmd(0x0010, &[0x17B], &[]);
     assert_eq!(execute_rc(&mut tpm, &cmd), 0);
     assert!(
-        tpm.state
+        tpm.state()
             .nv
             .persistent
             .audit_commands
             .is_audited(TpmCc::GetRandom, &tpm2_engine::ImplementedCommands::BUILTIN)
     );
-    assert_eq!(tpm.state.nv.persistent.audit_counter, 1);
+    assert_eq!(tpm.state().nv.persistent.audit_counter, 1);
     assert_eq!(
-        usize::from(tpm.state.nv.reset.command_audit_digest.get_size()),
+        usize::from(tpm.state().nv.reset.command_audit_digest.get_size()),
         // The manufacture default is the context integrity hash.
         if cfg!(feature = "context-hash-sha256") {
             32
@@ -182,32 +184,32 @@ fn command_audit_state_persists_across_tpm_init() {
     // Change the algorithm: the digest is cleared and the counter unchanged.
     let cmd = set_command_code_audit_status_cmd(OTHER_AUDIT_ALG.0, &[], &[]);
     assert_eq!(execute_rc(&mut tpm, &cmd), 0);
-    assert_eq!(tpm.state.nv.persistent.audit_hash_alg, OTHER_AUDIT_ALG.0);
-    assert_eq!(tpm.state.nv.reset.command_audit_digest.get_size(), 0);
-    assert_eq!(tpm.state.nv.persistent.audit_counter, 1);
+    assert_eq!(tpm.state().nv.persistent.audit_hash_alg, OTHER_AUDIT_ALG.0);
+    assert_eq!(tpm.state().nv.reset.command_audit_digest.get_size(), 0);
+    assert_eq!(tpm.state().nv.persistent.audit_counter, 1);
 
     // An audited command starts a log of the other algorithm.
     let get_random = hex!("8001 0000000c 0000017b 0008");
     assert_eq!(execute_rc(&mut tpm, &get_random), 0);
-    assert_eq!(tpm.state.nv.persistent.audit_counter, 2);
+    assert_eq!(tpm.state().nv.persistent.audit_counter, 2);
     assert_eq!(
-        tpm.state.nv.reset.command_audit_digest.get_size(),
+        tpm.state().nv.reset.command_audit_digest.get_size(),
         OTHER_AUDIT_ALG.1
     );
 
     // `_TPM_Init` without an orderly shutdown, then TPM Reset.
     tpm.reset();
     assert!(
-        tpm.state
+        tpm.state()
             .nv
             .persistent
             .audit_commands
             .is_audited(TpmCc::GetRandom, &tpm2_engine::ImplementedCommands::BUILTIN)
     );
-    assert_eq!(tpm.state.nv.persistent.audit_hash_alg, OTHER_AUDIT_ALG.0);
-    assert_eq!(tpm.state.nv.persistent.audit_counter, 2);
+    assert_eq!(tpm.state().nv.persistent.audit_hash_alg, OTHER_AUDIT_ALG.0);
+    assert_eq!(tpm.state().nv.persistent.audit_counter, 2);
     assert_eq!(execute_rc(&mut tpm, &startup), 0);
-    assert_eq!(tpm.state.nv.reset.command_audit_digest.get_size(), 0);
+    assert_eq!(tpm.state().nv.reset.command_audit_digest.get_size(), 0);
 }
 
 /// An algorithm change combined with a command list is `TPM_RC_VALUE + P1` and changes
@@ -219,9 +221,10 @@ fn rejected_commands_leave_command_audit_state_unchanged() {
     let mut crypto = common::FakeCrypto;
     let mut storage = FakeStorage::default();
     let mut timer = FakeTimer;
-    let platform = FakePlatform::new(&mut crypto, &mut timer);
-    let mut tpm = TpmEngine::new(platform, &mut storage).unwrap();
-    tpm.state.init_zeroed();
+    let mut platform = FakePlatform::new(&mut crypto, &mut timer);
+    let mut state = State::new(&mut storage);
+    let mut tpm = Engine::init(&mut platform, &mut state);
+    tpm.state_mut().init_zeroed();
     tpm.init_storage();
     let startup = hex!("8001 0000000c 00000144 0000");
     assert_eq!(execute_rc(&mut tpm, &startup), 0);
@@ -229,7 +232,7 @@ fn rejected_commands_leave_command_audit_state_unchanged() {
     let cmd = set_command_code_audit_status_cmd(OTHER_AUDIT_ALG.0, &[0x17B], &[]);
     assert_eq!(execute_rc(&mut tpm, &cmd), 0x1C4);
     assert!(
-        !tpm.state
+        !tpm.state()
             .nv
             .persistent
             .audit_commands
@@ -244,17 +247,17 @@ fn rejected_commands_leave_command_audit_state_unchanged() {
     } else {
         0x000C
     };
-    assert_eq!(tpm.state.nv.persistent.audit_hash_alg, default_alg);
-    assert_eq!(tpm.state.nv.persistent.audit_counter, 0);
-    assert_eq!(tpm.state.nv.reset.command_audit_digest.get_size(), 0);
+    assert_eq!(tpm.state().nv.persistent.audit_hash_alg, default_alg);
+    assert_eq!(tpm.state().nv.persistent.audit_counter, 0);
+    assert_eq!(tpm.state().nv.reset.command_audit_digest.get_size(), 0);
 
     // GetRandom with an oversized request still succeeds (it is clamped), so use a malformed
     // one: a trailing byte is TPM_RC_SIZE and must not be audited.
     let cmd = set_command_code_audit_status_cmd(0x0010, &[0x17B], &[]);
     assert_eq!(execute_rc(&mut tpm, &cmd), 0);
-    let digest = tpm.state.nv.reset.command_audit_digest;
+    let digest = tpm.state().nv.reset.command_audit_digest;
     let bad_get_random = hex!("8001 0000000d 0000017b 0008 00");
     assert_ne!(execute_rc(&mut tpm, &bad_get_random), 0);
-    assert_eq!(tpm.state.nv.reset.command_audit_digest, digest);
-    assert_eq!(tpm.state.nv.persistent.audit_counter, 1);
+    assert_eq!(tpm.state().nv.reset.command_audit_digest, digest);
+    assert_eq!(tpm.state().nv.persistent.audit_counter, 1);
 }

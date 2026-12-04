@@ -1,6 +1,6 @@
 use crate::Platform;
 use crate::handle_checks::{Tpmi, check};
-use crate::{TpmEngine, owned::OwnedPublicParmsAndId, req_resp::RequestThenResponse};
+use crate::{Engine, owned::OwnedPublicParmsAndId, req_resp::RequestThenResponse};
 #[allow(unused_imports)]
 use tpm2::TpmCc;
 use tpm2::commands::ECDHKeyGen;
@@ -17,7 +17,7 @@ use tpm2::{Tpm2bEccParameter, TpmsEccPoint};
 /// # Spec Citation
 /// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 15.6 (TPM2_ECDH_KeyGen).
 pub(crate) fn ecdh_keygen<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;

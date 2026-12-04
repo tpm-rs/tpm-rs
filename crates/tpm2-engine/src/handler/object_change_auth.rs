@@ -11,7 +11,7 @@ use tpm2::{
 
 use crate::handle_checks::{Tpmi, check};
 use crate::handler::rsa_sensitive::RSA_PRIVATE_SIZE;
-use crate::{TpmEngine, req_resp::RequestThenResponse};
+use crate::{Engine, req_resp::RequestThenResponse};
 
 /// Handles the [TpmCc::ObjectChangeAuth] (`0x14C`) command.
 ///
@@ -31,7 +31,7 @@ use crate::{TpmEngine, req_resp::RequestThenResponse};
 /// - The output `out_private` must be loaded using [TpmCc::Load](load.rs)
 ///   for the new authorization value to take effect.
 pub(crate) fn object_change_auth<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;

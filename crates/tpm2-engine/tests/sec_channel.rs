@@ -7,7 +7,8 @@
 mod common;
 
 use common::{
-    FakeStorage, FakeTimer, RealCryptoEngine, execute_command, password_auth, setup_real_crypto_tpm,
+    FakePlatform, FakeStorage, FakeTimer, RealCryptoEngine, execute_command, password_auth,
+    setup_real_crypto_tpm,
 };
 use tpm2::commands::{
     CreatePrimary, FlushContext, GetCapability, PolicyGetDigest, PolicyTransportSPDM,
@@ -39,7 +40,7 @@ impl SecureChannel for ResponderOnly {
 }
 
 /// Starts an unsalted, unbound SHA-256 session of `session_type`.
-fn start_session(tpm: &mut RealCryptoEngine<'_>, session_type: TpmSe) -> Handle {
+fn start_session(tpm: &mut RealCryptoEngine<'_, '_>, session_type: TpmSe) -> Handle {
     execute_command(
         tpm,
         &StartAuthSession {
@@ -59,7 +60,7 @@ fn start_session(tpm: &mut RealCryptoEngine<'_>, session_type: TpmSe) -> Handle 
 
 /// TPM2_PolicyTransportSPDM(`req`, `tpm`) on `session`.
 fn policy_transport_spdm(
-    tpm: &mut RealCryptoEngine<'_>,
+    tpm: &mut RealCryptoEngine<'_, '_>,
     session: Handle,
     req: Name<'static>,
     tpm_key: Name<'static>,
@@ -80,7 +81,7 @@ fn policy_transport_spdm(
 /// TPM2_CreatePrimary(TPM_RH_OWNER) with a policy session asserting the same; returns the
 /// response code.
 fn create_primary_with_policy(
-    tpm: &mut RealCryptoEngine<'_>,
+    tpm: &mut RealCryptoEngine<'_, '_>,
     req: Name<'static>,
     tpm_key: Name<'static>,
 ) -> Result<(), u32> {
@@ -142,7 +143,7 @@ fn create_primary_with_policy(
 }
 
 /// TPM2_FlushContext(`handle`).
-fn flush(tpm: &mut RealCryptoEngine<'_>, handle: Handle) {
+fn flush(tpm: &mut RealCryptoEngine<'_, '_>, handle: Handle) {
     execute_command(
         tpm,
         &FlushContext {
@@ -155,7 +156,7 @@ fn flush(tpm: &mut RealCryptoEngine<'_>, handle: Handle) {
 
 /// The capability data of TPM2_GetCapability(`capability`, 0, 1), or the response code.
 fn capability(
-    tpm: &mut RealCryptoEngine<'_>,
+    tpm: &mut RealCryptoEngine<'_, '_>,
     capability: TpmCap,
 ) -> Result<TpmsCapabilityData<'static>, u32> {
     execute_command(
@@ -181,9 +182,11 @@ fn capability(
 fn no_secure_channel_is_channel_error() {
     let (mut crypto, mut storage, mut timer) =
         (common::test_crypto(), FakeStorage::default(), FakeTimer);
+    let mut platform = FakePlatform::new(&mut crypto, &mut timer);
+    let mut state = tpm2_engine::State::new(&mut storage);
     // `setup_real_crypto_tpm` builds the platform without a secure transport layer.
-    let mut tpm = setup_real_crypto_tpm(&mut crypto, &mut storage, &mut timer);
-    assert!(tpm.platform.secure_channel.is_none());
+    let mut tpm = setup_real_crypto_tpm(&mut platform, &mut state);
+    assert!(tpm.platform().secure_channel.is_none());
     assert_eq!(
         capability(&mut tpm, TpmCap::PubKeys).map(|_| ()),
         Err(TpmRc::VALUE.with(Position::parameter(2)).get())
@@ -210,8 +213,10 @@ fn responder_only_session_has_no_requester_key() {
     static CHANNEL: ResponderOnly = ResponderOnly;
     let (mut crypto, mut storage, mut timer) =
         (common::test_crypto(), FakeStorage::default(), FakeTimer);
-    let mut tpm = setup_real_crypto_tpm(&mut crypto, &mut storage, &mut timer);
-    tpm.platform.secure_channel = Some(&CHANNEL);
+    let mut platform = FakePlatform::new(&mut crypto, &mut timer);
+    let mut state = tpm2_engine::State::new(&mut storage);
+    let mut tpm = setup_real_crypto_tpm(&mut platform, &mut state);
+    tpm.platform_mut().secure_channel = Some(&CHANNEL);
     let tpm_key_name = match capability(&mut tpm, TpmCap::SpdmSessionInfo) {
         Ok(TpmsCapabilityData::SpdmSessionInfo(list)) => {
             let [info] = list.spdm_session_info() else {

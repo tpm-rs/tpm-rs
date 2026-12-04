@@ -10,11 +10,11 @@
 //! same.
 //!
 //! The ML-KEM Labeled KEM of restricted decryption keys (Part 1, "ML-KEM Labeled KEM") is
-//! [`TpmEngine::mlkem_secret_encrypt`] / [`TpmEngine::mlkem_secret_decrypt`].
+//! [`Engine::mlkem_secret_encrypt`] / [`Engine::mlkem_secret_decrypt`].
 
 #![cfg_attr(not(any(feature = "mlkem", feature = "mldsa")), allow(dead_code))]
 
-use crate::{Platform, TpmEngine};
+use crate::{Engine, Platform};
 use tpm2::crypto::{Crypto, CryptoError};
 #[cfg(feature = "mldsa")]
 use tpm2::crypto::{MldsaPrivateKey, MldsaPublicKey};
@@ -303,7 +303,7 @@ fn crypto_rc(error: CryptoError) -> TpmRc {
     }
 }
 
-impl<P: Platform> TpmEngine<P> {
+impl<P: Platform> Engine<'_, P> {
     /// The encapsulation key of the ML-KEM key with private seed `seed`
     /// (`CryptoMlkem_Internal_GenerateKeyFromSeed()`), written to the start of `out`. Returns
     /// its length.
@@ -519,7 +519,7 @@ impl<P: Platform> TpmEngine<P> {
     }
 }
 
-impl<P: Platform> TpmEngine<P> {
+impl<P: Platform> Engine<'_, P> {
     /// The self test of `CryptoMlkem_GenerateKey()`/`CryptoMldsa_GenerateKey()` before the key
     /// of `parms_and_id` is generated (nothing for the other types).
     pub(crate) fn pqc_key_generation_self_test(

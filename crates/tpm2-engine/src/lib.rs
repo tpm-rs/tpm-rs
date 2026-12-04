@@ -52,9 +52,9 @@ mod rsa_keygen;
 mod sec_channel;
 mod secret_sizes;
 pub use engine::{
-    ActiveSequence, DRBG_MAGIC, DRBG_STATE_SIZE, DrbgState, ImplementedCommands,
+    ActiveSequence, DRBG_MAGIC, DRBG_STATE_SIZE, DrbgState, Engine, ImplementedCommands,
     MAX_ACTIVE_SEQUENCES, MAX_COMMAND_SIZE, MAX_LOADED_OBJECTS, MAX_LOADED_SESSIONS,
-    MAX_RESPONSE_SIZE, ResponseBufferTooSmall, SequenceType, SignatureSequence, TpmEngine,
+    MAX_RESPONSE_SIZE, ResponseBufferTooSmall, SequenceType, SignatureSequence,
     command_handles_count, command_returns_handle, get_command_attribute, handle_requires_auth,
 };
 pub use error::InternalError;

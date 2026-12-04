@@ -11,7 +11,7 @@ use tpm2::errors::{Position, TpmRc};
 use tpm2::{Alg, Tpm2bIv, Tpm2bMaxBuffer, TpmaObject, TpmiAlgCipherMode, TpmiAlgSymMode};
 
 use crate::handle_checks::{Tpmi, check};
-use crate::{TpmEngine, req_resp::RequestThenResponse};
+use crate::{Engine, req_resp::RequestThenResponse};
 
 /// Maps the result of a crypto operation that reports a semantic failure as `Ok(None)` (an
 /// invalid input such as a point at infinity, a bad ciphertext / padding, or an inconsistent key)
@@ -52,7 +52,7 @@ pub(super) fn crypto_check(result: Result<bool, CryptoError>, rc: TpmRc) -> Resu
 /// - For a similar command with different parameter layout, see [TpmCc::EncryptDecrypt2](encrypt_decrypt.rs).
 #[allow(deprecated)] // `TPM2_EncryptDecrypt` is deprecated, but this TPM still implements it.
 pub(crate) fn encrypt_decrypt<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;
@@ -102,7 +102,7 @@ pub(crate) fn encrypt_decrypt<P: Platform>(
 /// - Behaves identically to [TpmCc::EncryptDecrypt](encrypt_decrypt.rs) in cryptographic actions.
 /// - Designed to allow parameter decryption of the data buffer in cases where the client wants to hide the plaintext message over the bus.
 pub(crate) fn encrypt_decrypt_2<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;
@@ -135,7 +135,7 @@ pub(crate) fn encrypt_decrypt_2<P: Platform>(
     Ok(())
 }
 
-impl<P: Platform> TpmEngine<P> {
+impl<P: Platform> Engine<'_, P> {
     /// Shared implementation of [TpmCc::EncryptDecrypt] and [TpmCc::EncryptDecrypt2].
     ///
     /// Returns the response parameters in the `TPM2_EncryptDecrypt2` response layout, which is

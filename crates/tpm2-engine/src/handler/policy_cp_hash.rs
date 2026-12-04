@@ -1,6 +1,6 @@
 use crate::Platform;
 use crate::handle_checks::{Tpmi, check};
-use crate::{TpmEngine, req_resp::RequestThenResponse};
+use crate::{Engine, req_resp::RequestThenResponse};
 use tpm2::commands::PolicyCpHash;
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{TpmCc, TpmSe};
@@ -19,7 +19,7 @@ use tpm2::{TpmCc, TpmSe};
 /// - Extends the policy digest of an active policy session created via [TpmCc::StartAuthSession](session.rs).
 /// - Fails if the session is already bound to an entity or has a different policy hash or name hash defined.
 pub(crate) fn policy_cp_hash<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;

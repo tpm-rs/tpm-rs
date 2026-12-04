@@ -42,13 +42,13 @@ pub struct State<P: Platform> {
     /// Flag indicating if Dictionary Attack (DA) mitigation logic is currently active.
     pub da_used: bool,
     /// Power was lost and no `TPM2_Startup` has completed since (`g_powerWasLost` of the TCG
-    /// reference): kept across `_TPM_Init` ([`crate::TpmEngine::reset`]), set by the platform on
+    /// reference): kept across `_TPM_Init` ([`crate::Engine::reset`]), set by the platform on
     /// power on and cleared by a successful `TPM2_Startup`. While it is set, `_TPM_Init`
     /// re-enables NV (`NvPowerOn()`).
     pub power_was_lost: bool,
     /// The platform timer was reset by a power on since the last time epoch was started
     /// (`s_timerStopped` of the TCG reference platform, set by `_plat__TimerReset()`): kept across
-    /// `_TPM_Init` ([`crate::TpmEngine::reset`]) and consumed by the time update of the next
+    /// `_TPM_Init` ([`crate::Engine::reset`]) and consumed by the time update of the next
     /// `TPM2_Startup`, which then starts a new time epoch (`TimeUpdate()`:
     /// `if(_plat__TimerWasStopped()) { TimeNewEpoch(); }`).
     pub timer_stopped: bool,
@@ -123,6 +123,13 @@ pub struct State<P: Platform> {
     /// All non-volatile state: the values that are kept in NV storage, grouped by when they
     /// are written to NV and read back ([`Nv`]).
     pub nv: Nv<P>,
+    /// The algorithm self-test state (`g_toTest`, and whether a self test failed, i.e. Failure
+    /// mode), which TPM 2.0 Part 1 ("Command Dispatch") considers "different from the command
+    /// execution state": see [`crate::self_test`].
+    pub self_test: crate::self_test::SelfTestState,
+    /// Non-deterministic TPM RNG (not the deterministic `TPM2_CreatePrimary`
+    /// DRBG, which is created per command via [`Rng::from_seed`](tpm2::crypto::Rng::from_seed)).
+    pub rng: <P::Crypto as tpm2::crypto::backend::Random>::Rng,
 }
 
 /// Non-volatile state, the values of [`State`] that are kept in NV storage.
@@ -389,6 +396,8 @@ impl<P: Platform> State<P> {
             act: crate::act::ActState::default(),
             physical_presence: false,
             nv: Nv::new(index),
+            self_test: crate::self_test::SelfTestState::default(),
+            rng: Default::default(),
         }
     }
 
@@ -440,6 +449,8 @@ impl<P: Platform> State<P> {
         self.nv.orderly = OrderlyState::default();
         self.nv.reset = ResetState::default();
         self.nv.clear = ClearState::default();
+        self.self_test = crate::self_test::SelfTestState::default();
+        self.rng = Default::default();
     }
 }
 

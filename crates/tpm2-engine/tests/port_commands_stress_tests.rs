@@ -3,9 +3,10 @@ use common::marshal_to_slice;
 use tpm2::{Marshal, Unmarshal};
 mod common;
 
-use common::FakePlatform;
-use common::TestCryptoProvider;
-use common::{FakeStorage, FakeTimer};
+use common::{
+    FakePlatform, FakeStorage, FakeTimer, RealCryptoEngine, RealCryptoPlatform, RealCryptoState,
+    TestCryptoProvider,
+};
 use hex_literal::hex;
 use tpm2::commands::{Command, CommandHandles, Response, UnmarshalResponse};
 use tpm2::crypto::backend::Random;
@@ -20,29 +21,27 @@ use tpm2::{
     TpmiAlgSymMode, TpmsAuthCommand, TpmsRsaParms, TpmtPublic, TpmtSymDefObject,
 };
 use tpm2::{Handle, TpmCc, TpmSe};
-use tpm2_engine::TpmEngine;
 use tpm2_engine::handler::TransientObject;
+use tpm2_engine::{Engine, MAX_RESPONSE_SIZE, State};
 
 fn leak_bytes(bytes: &[u8]) -> &'static [u8] {
     std::vec::Vec::leak(bytes.to_vec())
 }
 
-fn setup_tpm<'a>(
-    crypto: &'a mut TestCryptoProvider,
-    storage: &'a mut FakeStorage,
-    timer: &'a mut FakeTimer,
-) -> TpmEngine<FakePlatform<'a, TestCryptoProvider, &'a mut FakeStorage, FakeTimer>> {
-    let platform = FakePlatform::new(crypto, timer);
-    let mut tpm = TpmEngine::new(platform, storage).unwrap();
+fn setup_tpm<'a, 'b>(
+    platform: &'a mut RealCryptoPlatform<'b>,
+    state: &'a mut RealCryptoState<'b>,
+) -> RealCryptoEngine<'a, 'b> {
+    let mut tpm = Engine::init(platform, state);
     tpm.init_storage();
-    tpm.state.nv_available = true;
-    tpm.state.locality = 0;
-    tpm.state.g_nv_ok = true;
+    tpm.state_mut().nv_available = true;
+    tpm.state_mut().locality = 0;
+    tpm.state_mut().g_nv_ok = true;
 
     // Startup
     let startup_request = hex!("8001 0000000c 00000144 0000");
-    let mut startup_response = [0u8; 256];
-    tpm.execute_command_separate(&startup_request[..], &mut startup_response[..]);
+    let mut startup_response = [0u8; MAX_RESPONSE_SIZE];
+    tpm.execute_command(&startup_request[..], &mut startup_response);
     tpm
 }
 
@@ -58,7 +57,7 @@ const DUP_POLICY_DIGEST: [u8; 32] =
 /// This is a separate, non-generic function so that the generic bounds of
 /// [`execute_tpm_command`] do not interfere with resolving the bounds for these commands.
 fn start_duplicate_policy_session(
-    tpm: &mut TpmEngine<FakePlatform<'_, TestCryptoProvider, &'_ mut FakeStorage, FakeTimer>>,
+    tpm: &mut RealCryptoEngine<'_, '_>,
     auth_hash: TpmiAlgHash,
 ) -> Result<TpmsAuthCommand<'static>, u32> {
     use tpm2::commands::{PolicyCommandCode, StartAuthSession};
@@ -96,7 +95,7 @@ fn start_duplicate_policy_session(
 /// `TPM_RC_AUTH_MISSING` otherwise): empty password sessions for USER/ADMIN handles, and for
 /// `TPM2_Duplicate` a policy session that satisfied `PolicyCommandCode(TPM_CC_Duplicate)`.
 fn execute_tpm_command<C: Command>(
-    tpm: &mut TpmEngine<FakePlatform<'_, TestCryptoProvider, &'_ mut FakeStorage, FakeTimer>>,
+    tpm: &mut RealCryptoEngine<'_, '_>,
     cmd: &C,
     auths: &[TpmsAuthCommand],
 ) -> Result<C::Response<'static>, u32>
@@ -117,7 +116,7 @@ where
             // The policy session's hash must be the object's nameAlg (objectHandle comes first).
             let object_handle = cmd.handles().as_slice()[0].handle().0;
             let auth_hash = tpm
-                .state
+                .state()
                 .transient_objects
                 .iter()
                 .flatten()
@@ -136,7 +135,7 @@ where
 }
 
 fn execute_tpm_command_raw<C: Command>(
-    tpm: &mut TpmEngine<FakePlatform<'_, TestCryptoProvider, &'_ mut FakeStorage, FakeTimer>>,
+    tpm: &mut RealCryptoEngine<'_, '_>,
     cmd: &C,
     auths: &[TpmsAuthCommand],
 ) -> Result<C::Response<'static>, u32>
@@ -185,8 +184,10 @@ where
     offset += cmd_len;
     request_buf[2..6].copy_from_slice(&(offset as u32).to_be_bytes());
 
-    let mut response_buf = [0u8; 16384];
-    let resp_size = tpm.execute_command_separate(&request_buf[..offset], &mut response_buf[..]);
+    let mut response_buf = [0u8; MAX_RESPONSE_SIZE];
+    let resp_size = tpm
+        .execute_command(&request_buf[..offset], &mut response_buf)
+        .len();
 
     let rc = u32::from_be_bytes(response_buf[6..10].try_into().unwrap());
     if rc != 0 {
@@ -340,7 +341,9 @@ fn test_duplicate_unsupported_curve() {
     let mut crypto = common::test_crypto();
     let mut storage = FakeStorage::default();
     let mut timer = FakeTimer;
-    let mut tpm = setup_tpm(&mut crypto, &mut storage, &mut timer);
+    let mut platform = FakePlatform::new(&mut crypto, &mut timer);
+    let mut state = State::new(&mut storage);
+    let mut tpm = setup_tpm(&mut platform, &mut state);
 
     // 1. Create parent key with an unsupported curve (e.g. 999)
     let mut parent = create_transient_ecc_key(
@@ -356,14 +359,14 @@ fn test_duplicate_unsupported_curve() {
     // Update name
     parent.name = compute_key_name(&parent.public.as_tpmt());
     parent.qualified_name = parent.name;
-    tpm.state.transient_objects[0] = Some(parent);
+    tpm.state_mut().transient_objects[0] = Some(parent);
 
     // 2. Create target signing key
     let target = create_transient_key(
         0x80000002,
         TpmaObject::SIGN_ENCRYPT | TpmaObject::USER_WITH_AUTH,
     );
-    tpm.state.transient_objects[1] = Some(target.clone());
+    tpm.state_mut().transient_objects[1] = Some(target.clone());
 
     // 3. Execute Duplicate on target under parent -> should fail with Value error (132)
     use tpm2::commands::Duplicate;
@@ -390,7 +393,9 @@ fn test_make_credential_panic_vulnerability_oversized_ecc_point() {
     let mut crypto = common::test_crypto();
     let mut storage = FakeStorage::default();
     let mut timer = FakeTimer;
-    let mut tpm = setup_tpm(&mut crypto, &mut storage, &mut timer);
+    let mut platform = FakePlatform::new(&mut crypto, &mut timer);
+    let mut state = State::new(&mut storage);
+    let mut tpm = setup_tpm(&mut platform, &mut state);
 
     // 1. Create a protector ECC key at 0x80000001
     let mut protector = create_transient_ecc_key(
@@ -413,7 +418,7 @@ fn test_make_credential_panic_vulnerability_oversized_ecc_point() {
     {
         point.x = tpm2_engine::owned::OwnedTpm2b::new(&[0u8; 33]).unwrap();
     }
-    tpm.state.transient_objects[0] = Some(protector);
+    tpm.state_mut().transient_objects[0] = Some(protector);
 
     // 2. MakeCredential
     use tpm2::commands::MakeCredential;
@@ -438,7 +443,9 @@ fn test_cpc_2_14_01_01_create_sym_under_null_parent() {
     let mut crypto = common::test_crypto();
     let mut storage = FakeStorage::default();
     let mut timer = FakeTimer;
-    let mut tpm = setup_tpm(&mut crypto, &mut storage, &mut timer);
+    let mut platform = FakePlatform::new(&mut crypto, &mut timer);
+    let mut state = State::new(&mut storage);
+    let mut tpm = setup_tpm(&mut platform, &mut state);
 
     // 1. Create parent RSA key with symmetric: Null
     let mut parent = create_transient_key(
@@ -452,7 +459,7 @@ fn test_cpc_2_14_01_01_create_sym_under_null_parent() {
     }
     parent.name = compute_key_name(&parent.public.as_tpmt());
     parent.qualified_name = parent.name;
-    tpm.state.transient_objects[0] = Some(parent);
+    tpm.state_mut().transient_objects[0] = Some(parent);
 
     // 2. Execute Create for a SymCipher object with SHA1 name_alg
     use tpm2::commands::Create;

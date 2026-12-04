@@ -25,7 +25,7 @@
 
 use crate::Platform;
 use crate::State;
-use crate::engine::{ImplementedCommands, TpmEngine, command_resp_handles_size};
+use crate::engine::{Engine, ImplementedCommands, command_resp_handles_size};
 use crate::owned::OwnedDigest;
 #[cfg(test)]
 use crate::storage::nv::{AUDIT_EXT_LEN, AUDIT_EXT_MARKER};
@@ -223,7 +223,7 @@ pub(crate) fn decode_audit_ext<P: Platform>(global_state: &mut State<P>, src: &[
     true
 }
 
-impl<P: Platform> TpmEngine<P> {
+impl<P: Platform> Engine<'_, P> {
     /// Prepares the command audit of `cc` before the command is executed (`CheckCommandAudit()`,
     /// called from `ParseSessionBuffer()` / `CheckAuthNoSession()` once authorization has
     /// succeeded and before any parameter decryption).

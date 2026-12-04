@@ -15,7 +15,7 @@ use tpm2::TpmCc;
 use tpm2::commands::{VendorTcgTest, responses};
 use tpm2::errors::TpmRc;
 
-use crate::{TpmEngine, req_resp::RequestThenResponse};
+use crate::{Engine, req_resp::RequestThenResponse};
 
 /// Handles the [TpmCc::VendorTcgTest] (`0x20000000`) command.
 ///
@@ -27,7 +27,7 @@ use crate::{TpmEngine, req_resp::RequestThenResponse};
 /// TCG TPM 2.0 Library Specification, Part 3: Commands, "Vendor Specific",
 /// TPM2_Vendor_TCG_Test.
 pub(crate) fn vendor_tcg_test<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;
@@ -45,7 +45,7 @@ pub(crate) fn vendor_tcg_test<P: Platform>(
     engine.write_response_message(response, &rsp, &session_responses[..num_sessions])
 }
 
-impl<P: Platform> TpmEngine<P> {
+impl<P: Platform> Engine<'_, P> {
     /// Handles a vendor command of the platform ([`Platform::vendor_commands`]): its whole
     /// parameter area goes to [`Platform::execute_vendor_command`], whose response parameters
     /// become the response (the command has no handles and no sessions).

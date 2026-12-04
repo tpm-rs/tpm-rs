@@ -1,5 +1,5 @@
+use crate::Engine;
 use crate::Platform;
-use crate::TpmEngine;
 use crate::handle_checks::{Tpmi, check};
 use crate::req_resp::RequestThenResponse;
 use tpm2::Marshal;
@@ -22,7 +22,7 @@ use tpm2::{TpmCc, TpmSe};
 /// - Extends the policy digest of an active policy session created via [TpmCc::StartAuthSession](session.rs).
 /// - For non-trial sessions, it locks the PCR state using the PCR update counter; if the PCRs are modified afterwards, authorization will fail.
 pub(crate) fn policy_pcr<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;

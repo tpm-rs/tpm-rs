@@ -9,35 +9,35 @@ use common::{FakeStorage, FakeTimer};
 use tpm2::commands::{Command, FlushContext};
 use tpm2::{Handle, Marshal};
 use tpm2::{TpmiAlgHash, TpmsAuthCommand};
-use tpm2_engine::TpmEngine;
 use tpm2_engine::handler::SessionState;
+use tpm2_engine::{Engine, MAX_RESPONSE_SIZE, State};
 
 struct StressTestCrypto;
 
 // The provider CSPRNG fills every buffer with `0xaa` bytes.
 impl_fake_crypto!(common, StressTestCrypto, common::ConstRng<0xaa>);
 
-fn setup_tpm<'a>(
-    crypto: &'a mut StressTestCrypto,
-    storage: &'a mut FakeStorage,
-    timer: &'a mut FakeTimer,
-) -> TpmEngine<FakePlatform<'a, StressTestCrypto, &'a mut FakeStorage, FakeTimer>> {
-    let platform = FakePlatform::new(crypto, timer);
-    let mut tpm = TpmEngine::new(platform, storage).unwrap();
+type StressPlatform<'a> = FakePlatform<'a, StressTestCrypto, &'a mut FakeStorage, FakeTimer>;
+
+fn setup_tpm<'a, 'b>(
+    platform: &'a mut StressPlatform<'b>,
+    state: &'a mut State<StressPlatform<'b>>,
+) -> Engine<'a, StressPlatform<'b>> {
+    let mut tpm = Engine::init(platform, state);
     tpm.init_storage();
-    tpm.state.nv_available = true;
-    tpm.state.locality = 0;
-    tpm.state.g_nv_ok = true;
+    tpm.state_mut().nv_available = true;
+    tpm.state_mut().locality = 0;
+    tpm.state_mut().g_nv_ok = true;
 
     // Startup
     let startup_request = hex_literal::hex!("8001 0000000c 00000144 0000");
-    let mut startup_response = [0u8; 256];
-    tpm.execute_command_separate(&startup_request[..], &mut startup_response[..]);
+    let mut startup_response = [0u8; MAX_RESPONSE_SIZE];
+    tpm.execute_command(&startup_request[..], &mut startup_response);
     tpm
 }
 
 fn execute_tpm_command_with_auths<C: Command>(
-    tpm: &mut TpmEngine<FakePlatform<'_, StressTestCrypto, &'_ mut FakeStorage, FakeTimer>>,
+    tpm: &mut Engine<'_, StressPlatform<'_>>,
     cmd: &C,
     auths: &[TpmsAuthCommand],
 ) -> Result<(), u32>
@@ -84,10 +84,10 @@ where
 
     request_buf[2..6].copy_from_slice(&(offset as u32).to_be_bytes());
 
-    let mut response_buf = [0u8; 16384];
-    tpm.execute_command_separate(&request_buf[..offset], &mut response_buf[..]);
+    let mut response_buf = [0u8; MAX_RESPONSE_SIZE];
+    let rsp_slice = tpm.execute_command(&request_buf[..offset], &mut response_buf);
 
-    let rc = u32::from_be_bytes(response_buf[6..10].try_into().unwrap());
+    let rc = u32::from_be_bytes(rsp_slice[6..10].try_into().unwrap());
     if rc != 0 {
         return Err(rc);
     }
@@ -101,7 +101,9 @@ fn test_flush_exclusive_audit_session_clears_exclusivity() {
     let mut crypto = StressTestCrypto;
     let mut storage = FakeStorage::default();
     let mut timer = FakeTimer;
-    let mut tpm = setup_tpm(&mut crypto, &mut storage, &mut timer);
+    let mut platform = FakePlatform::new(&mut crypto, &mut timer);
+    let mut state = State::new(&mut storage);
+    let mut tpm = setup_tpm(&mut platform, &mut state);
 
     let session_handle = 0x02000001;
 
@@ -127,7 +129,7 @@ fn test_flush_exclusive_audit_session_clears_exclusivity() {
         command_code: 0,
         start_time: 0,
         timeout: 0,
-        epoch: tpm.state.nv.persistent.time_epoch,
+        epoch: tpm.state().nv.persistent.time_epoch,
         is_auth_value_needed: false,
         is_password_needed: false,
         pcr_counter: None,
@@ -139,8 +141,8 @@ fn test_flush_exclusive_audit_session_clears_exclusivity() {
         is_lockout_bound: false,
         sec_channel: Default::default(),
     };
-    tpm.state.add_session(s).unwrap();
-    tpm.state.exclusive_audit_session = Some(session_handle);
+    tpm.state_mut().add_session(s).unwrap();
+    tpm.state_mut().exclusive_audit_session = Some(session_handle);
 
     let flush_cmd = FlushContext {
         flush_handle: Handle(session_handle),
@@ -149,7 +151,8 @@ fn test_flush_exclusive_audit_session_clears_exclusivity() {
     execute_tpm_command_with_auths(&mut tpm, &flush_cmd, &[]).expect("Flush failed");
 
     assert_eq!(
-        tpm.state.exclusive_audit_session, None,
+        tpm.state().exclusive_audit_session,
+        None,
         "Exclusivity state should be cleared after flushing the session."
     );
 }

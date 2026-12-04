@@ -22,8 +22,8 @@
 mod common;
 
 use common::{
-    FakeStorage, FakeTimer, RealCryptoEngine, TestCryptoProvider, execute_command, password_auth,
-    setup_real_crypto_tpm,
+    FakePlatform, FakeStorage, FakeTimer, RealCryptoEngine, TestCryptoProvider, execute_command,
+    password_auth, setup_real_crypto_tpm,
 };
 use tpm2::commands::{ContextLoad, ContextSave, CreatePrimary, FlushContext};
 use tpm2::crypto::{CipherInput, Direction, HmacContext, SymmetricKey};
@@ -47,7 +47,7 @@ const FINGERPRINT_SIZE: usize = 8;
 
 /// Creates an ECDSA primary key under the owner hierarchy, saves its context
 /// and flushes it. Returns the saved context.
-fn save_object_context(tpm: &mut RealCryptoEngine<'_>) -> TpmsContext<'static> {
+fn save_object_context(tpm: &mut RealCryptoEngine<'_, '_>) -> TpmsContext<'static> {
     let create = CreatePrimary {
         primary_handle: Handle::RH_OWNER,
         in_sensitive: tpm2::Tpm2b(TpmsSensitiveCreate {
@@ -89,7 +89,7 @@ fn save_object_context(tpm: &mut RealCryptoEngine<'_>) -> TpmsContext<'static> {
     save.context
 }
 
-fn flush(tpm: &mut RealCryptoEngine<'_>, handle: Handle) {
+fn flush(tpm: &mut RealCryptoEngine<'_, '_>, handle: Handle) {
     execute_command(
         tpm,
         &FlushContext {
@@ -100,7 +100,7 @@ fn flush(tpm: &mut RealCryptoEngine<'_>, handle: Handle) {
     .expect("FlushContext failed");
 }
 
-fn load(tpm: &mut RealCryptoEngine<'_>, context: TpmsContext<'static>) -> Result<Handle, u32> {
+fn load(tpm: &mut RealCryptoEngine<'_, '_>, context: TpmsContext<'static>) -> Result<Handle, u32> {
     execute_command(tpm, &ContextLoad { context }, &[]).map(|rsp| rsp.loaded_handle)
 }
 
@@ -116,7 +116,9 @@ macro_rules! setup {
         let mut crypto = common::test_crypto();
         let mut storage = FakeStorage::default();
         let mut timer = FakeTimer;
-        let mut $tpm = setup_real_crypto_tpm(&mut crypto, &mut storage, &mut timer);
+        let mut platform = FakePlatform::new(&mut crypto, &mut timer);
+        let mut state = tpm2_engine::State::new(&mut storage);
+        let mut $tpm = setup_real_crypto_tpm(&mut platform, &mut state);
     };
 }
 
@@ -202,11 +204,11 @@ fn context_load_malformed_object_behind_valid_integrity_is_integrity_error() {
     let context = save_object_context(&mut tpm);
     let blob = context.context_blob.get_buffer();
     let mut plaintext = blob[ENC_OFFSET..].to_vec();
-    context_cfb(&tpm.state, &context, &mut plaintext, false);
+    context_cfb(tpm.state(), &context, &mut plaintext, false);
     // `OBJECT.publicArea.type` (after the fingerprint and the 4-octet attributes).
     plaintext[FINGERPRINT_SIZE + 4..FINGERPRINT_SIZE + 6].copy_from_slice(&0x4242u16.to_le_bytes());
-    context_cfb(&tpm.state, &context, &mut plaintext, true);
-    let forged = forge_blob(&tpm.state, &context, &plaintext);
+    context_cfb(tpm.state(), &context, &mut plaintext, true);
+    let forged = forge_blob(tpm.state(), &context, &plaintext);
     assert_eq!(
         load(&mut tpm, with_blob(context, forged)),
         Err(TpmRc::INTEGRITY
@@ -224,16 +226,16 @@ fn context_load_fingerprint_mismatch_is_failure() {
     let context = save_object_context(&mut tpm);
     let blob = context.context_blob.get_buffer();
     let mut plaintext = blob[ENC_OFFSET..].to_vec();
-    context_cfb(&tpm.state, &context, &mut plaintext, false);
+    context_cfb(tpm.state(), &context, &mut plaintext, false);
     assert_eq!(
         plaintext[..FINGERPRINT_SIZE],
         context.sequence.to_le_bytes(),
         "ContextSave must prepend the (little-endian) sequence fingerprint"
     );
     plaintext[FINGERPRINT_SIZE - 1] ^= 0x01;
-    context_cfb(&tpm.state, &context, &mut plaintext, true);
+    context_cfb(tpm.state(), &context, &mut plaintext, true);
 
-    let forged = forge_blob(&tpm.state, &context, &plaintext);
+    let forged = forge_blob(tpm.state(), &context, &plaintext);
     assert_eq!(
         load(&mut tpm, with_blob(context, forged)),
         Err(TpmRc::FAILURE.get())
@@ -247,7 +249,7 @@ fn context_load_forged_unmodified_blob_loads() {
     setup!(tpm);
     let context = save_object_context(&mut tpm);
     let blob = context.context_blob.get_buffer().to_vec();
-    let forged = forge_blob(&tpm.state, &context, &blob[ENC_OFFSET..]);
+    let forged = forge_blob(tpm.state(), &context, &blob[ENC_OFFSET..]);
     assert_eq!(forged, blob);
     load(&mut tpm, with_blob(context, forged)).expect("ContextLoad failed");
 }

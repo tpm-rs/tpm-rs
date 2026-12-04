@@ -11,13 +11,13 @@
 //! authorization checks." `TPM2_PP_Commands()` "cannot be removed from the list".
 //!
 //! Physical Presence itself is a platform input ([`State::physical_presence`], set by
-//! [`TpmEngine::set_physical_presence`], the `PhysicalPresenceOn`/`Off` platform signals of the
+//! [`Engine::set_physical_presence`], the `PhysicalPresenceOn`/`Off` platform signals of the
 //! simulator).
 //!
 //! [`State::physical_presence`]: crate::State::physical_presence
 
 use crate::Platform;
-use crate::engine::{TpmEngine, is_command_supported};
+use crate::engine::{Engine, is_command_supported};
 use crate::storage::IndexState;
 use tpm2::TpmCc;
 
@@ -131,7 +131,7 @@ impl PpList {
 /// `gp.algorithmSet` ([`crate::storage::nv::NvPlatformSettingsRecord`]).
 pub(crate) use crate::storage::nv::PLATFORM_SETTINGS_HANDLE;
 
-impl<P: Platform> TpmEngine<P> {
+impl<P: Platform> Engine<'_, P> {
     /// Sets whether Physical Presence is asserted (C `_plat__Signal_PhysicalPresenceOn()` /
     /// `_plat__Signal_PhysicalPresenceOff()`). The platform keeps it across `_TPM_Init`.
     pub fn set_physical_presence(&mut self, asserted: bool) {

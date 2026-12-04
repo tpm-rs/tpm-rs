@@ -1,6 +1,6 @@
 use crate::Platform;
 use crate::handle_checks::{Tpmi, check};
-use crate::{TpmEngine, req_resp::RequestThenResponse};
+use crate::{Engine, req_resp::RequestThenResponse};
 use tpm2::commands::PolicyDuplicationSelect;
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{TpmCc, TpmSe};
@@ -18,7 +18,7 @@ use tpm2::{TpmCc, TpmSe};
 /// - Used in conjunction with [TpmCc::Duplicate](duplicate.rs) to restrict which key can be duplicated to which new parent.
 /// - Extends the policy digest of an active policy session created via [TpmCc::StartAuthSession](session.rs).
 pub(crate) fn policy_duplication_select<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;

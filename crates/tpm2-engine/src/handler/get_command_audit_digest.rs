@@ -6,14 +6,14 @@ use tpm2::commands::responses;
 use tpm2::errors::{Position, TpmRc};
 
 use crate::handle_checks::{Tpmi, check};
-use crate::{TpmEngine, owned::OwnedDigest, req_resp::RequestThenResponse};
+use crate::{Engine, owned::OwnedDigest, req_resp::RequestThenResponse};
 use tpm2::commands::GetCommandAuditDigest;
 use tpm2::{Alg, Handle, TpmGenerated};
 use tpm2::{TpmsAttest, TpmsCommandAuditInfo, TpmuAttest};
 
 /// Handles the [TpmCc::GetCommandAuditDigest] (`0x133`) command.
 pub(crate) fn get_command_audit_digest<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;

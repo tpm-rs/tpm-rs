@@ -284,9 +284,9 @@ pub const DEFAULT_INFO: PlatformInfo = PlatformInfo {
 /// [`LinuxPlatform::set_firmware_svn`]).
 ///
 /// `I` is the TPM's NV data structure ([`Platform::IndexState`], e.g. a mutable reference to
-/// an NV medium), which is given to [`tpm2_engine::TpmEngine::new`] together with the
-/// platform. The NV data is the medium itself, so the NV hooks ([`Platform::load_nv`],
-/// [`Platform::store_nv`]) have nothing to do.
+/// an NV medium), which is held in [`tpm2_engine::State`] and passed to [`tpm2_engine::Engine`]
+/// together with the platform. The NV data is the medium itself, so the NV hooks
+/// ([`Platform::load_nv`], [`Platform::store_nv`]) have nothing to do.
 pub struct LinuxPlatform<'a, C: Crypto, I: IndexState> {
     /// The crypto backend ([`Platform::Crypto`]); the reference only selects and borrows it.
     pub crypto: &'a mut C,
@@ -352,7 +352,7 @@ impl<'a, C: Crypto, I: IndexState> LinuxPlatform<'a, C, I> {
     }
 
     /// Makes `rng` the random number generator that the next [`Platform::crypto_rng`] returns
-    /// (the TPM's DRBG, which [`tpm2_engine::TpmEngine::new`] asks for; e.g. a `ReferenceRng`
+    /// (the TPM's DRBG, which [`tpm2_engine::Engine`] asks for; e.g. a `ReferenceRng`
     /// of `ReferenceCryptoProvider`, the `reference-rng` feature, that reproduces a C reference
     /// TPM process). Later calls of [`Platform::crypto_rng`] return new generators of the
     /// backend ([`Random::from_entropy`]) again.

@@ -3,16 +3,17 @@ mod common;
 use common::FakePlatform;
 use common::{FakeCrypto, FakeStorage, FakeTimer};
 use hex_literal::hex;
-use tpm2_engine::TpmEngine;
+use tpm2_engine::{Engine, MAX_RESPONSE_SIZE, State};
 
 #[test]
 fn test_clear_overflow() {
     let mut crypto = FakeCrypto;
     let mut storage = FakeStorage::default();
     let mut timer = FakeTimer;
-    let platform = FakePlatform::new(&mut crypto, &mut timer);
+    let mut platform = FakePlatform::new(&mut crypto, &mut timer);
+    let mut state = State::new(&mut storage);
 
-    let mut tpm = TpmEngine::new(platform, &mut storage).unwrap();
+    let mut tpm = Engine::init(&mut platform, &mut state);
     tpm.init_storage();
 
     // Startup
@@ -22,11 +23,11 @@ fn test_clear_overflow() {
         "00000144" // command code
         "0000" // TPM_SU_CLEAR
     );
-    let mut startup_response = [0u8; 256];
-    tpm.execute_command_separate(&startup_request[..], &mut startup_response[..]);
+    let mut startup_response = [0u8; MAX_RESPONSE_SIZE];
+    tpm.execute_command(&startup_request[..], &mut startup_response);
 
     // Set clear_count to MAX
-    tpm.state.nv.reset.clear_count = u32::MAX;
+    tpm.state_mut().nv.reset.clear_count = u32::MAX;
 
     // Clear command: authHandle=0x4000000A (TPM_RH_LOCKOUT), authorized with an empty password
     // session (C `CheckAuthNoSession()` returns TPM_RC_AUTH_MISSING without one).
@@ -41,8 +42,8 @@ fn test_clear_overflow() {
         "01" // continueSession
         "0000" // empty password
     );
-    let mut clear_response = [0u8; 256];
-    tpm.execute_command_separate(&clear_request[..], &mut clear_response[..]);
+    let mut clear_response = [0u8; MAX_RESPONSE_SIZE];
+    tpm.execute_command(&clear_request[..], &mut clear_response);
 
     // Should not panic, should return Success
     assert_eq!(&clear_response[6..10], &[0, 0, 0, 0]);

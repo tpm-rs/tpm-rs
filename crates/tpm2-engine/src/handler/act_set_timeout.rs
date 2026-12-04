@@ -1,5 +1,5 @@
+use crate::Engine;
 use crate::Platform;
-use crate::TpmEngine;
 use crate::act::act_index;
 use crate::handle_checks::{Tpmi, check};
 use crate::req_resp::RequestThenResponse;
@@ -35,7 +35,7 @@ const SU_DA_USED_VALUE: u16 = 0xFFFE;
 ///   `TPM2_Shutdown(TPM_SU_STATE)` saves its timeout unhalved) and "*preserveSignaled* will
 ///   be CLEAR".
 pub(crate) fn act_set_timeout<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     mut request: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let handles = request.try_unmarshal_handles::<ACTSetTimeout>()?;

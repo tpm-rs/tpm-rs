@@ -1,5 +1,5 @@
+use crate::Engine;
 use crate::Platform;
-use crate::TpmEngine;
 use crate::handle_checks::{Tpmi, check};
 use crate::req_resp::RequestThenResponse;
 use tpm2::Handle;
@@ -24,7 +24,7 @@ use tpm2::errors::{Position, TpmRc};
 /// - The modified policy is saved persistently across power cycles and resets (except for platform policy
 ///   which resets to empty upon cold boot).
 pub(crate) fn set_primary_policy<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     mut request: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let handles = request.try_unmarshal_handles::<SetPrimaryPolicy>()?;

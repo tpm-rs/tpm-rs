@@ -10,21 +10,21 @@
 //! the commands need from it:
 //!
 //! * `TPM2_GetCapability(TPM_CAP_PUB_KEYS)` lists the TPM SPDM authentication public keys
-//!   ([`TpmEngine::tpm_spdm_public_key`]);
+//!   ([`Engine::tpm_spdm_public_key`]);
 //! * `TPM2_GetCapability(TPM_CAP_SPDM_SESSION_INFO)` reports the requester and TPM key Names of
-//!   the SPDM session protecting the command ([`TpmEngine::spdm_session_names`]);
-//! * `TPM2_PolicyTransportSPDM()` records *scKeyNameHash* ([`TpmEngine::sc_key_name_hash`]),
+//!   the SPDM session protecting the command ([`Engine::spdm_session_names`]);
+//! * `TPM2_PolicyTransportSPDM()` records *scKeyNameHash* ([`Engine::sc_key_name_hash`]),
 //!   and the use of the policy session for authorization checks the channel
-//!   ([`TpmEngine::check_sec_channel_policy`]: `TPM_RC_CHANNEL`, `TPM_RC_CHANNEL_KEY`).
+//!   ([`Engine::check_sec_channel_policy`]: `TPM_RC_CHANNEL`, `TPM_RC_CHANNEL_KEY`).
 
 use crate::Platform;
-use crate::engine::TpmEngine;
+use crate::engine::Engine;
 use crate::handler::SecChannelPolicy;
 use crate::owned::OwnedName;
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{Marshal, TpmiAlgHash, TpmtPublic};
 
-impl<P: Platform> TpmEngine<P> {
+impl<P: Platform> Engine<'_, P> {
     /// The public area of the TPM SPDM authentication key `TPM_PUB_KEY_TPM_SPDM_00 + index`
     /// (TPM 2.0 Part 2, `TPM_PUB_KEY`), or `None` if the platform has no such key.
     pub(crate) fn tpm_spdm_public_key(&self, index: u8) -> Option<TpmtPublic<'_>> {

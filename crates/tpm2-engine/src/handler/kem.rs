@@ -6,8 +6,8 @@
 //! requires the *kdf* of an ECC key to be `TPM_ALG_NULL` (as the TCG reference does, which also
 //! implements only ML-KEM in these commands), so an ECC key is never a KEM key here.
 
+use crate::Engine;
 use crate::Platform;
-use crate::TpmEngine;
 use crate::handle_checks::{Tpmi, check};
 use crate::req_resp::RequestThenResponse;
 use tpm2::Tpm2bSharedSecret;
@@ -22,7 +22,7 @@ use tpm2::errors::{Position, TpmRc};
 /// the *objectAttributes* of the key."
 #[cfg(feature = "cc-encapsulate")]
 pub(crate) fn encapsulate<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;
@@ -60,7 +60,7 @@ pub(crate) fn encapsulate<P: Platform>(
 /// *restricted* CLEAR and *decrypt* SET (`TPM_RC_ATTRIBUTES`)."
 #[cfg(feature = "cc-decapsulate")]
 pub(crate) fn decapsulate<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;

@@ -2,9 +2,9 @@
 //!
 //! Every random value the engine and the command handlers produce (seeds, proofs, nonces,
 //! `TPM2_GetRandom`, IVs, keys, secrets, and the randomness of the randomized key operations)
-//! is drawn from one generator, the TPM's DRBG [`TpmEngine::crypto_rng`] (a `C::Rng` created by
+//! is drawn from one generator, the TPM's DRBG [`Engine::crypto_rng`] (a `C::Rng` created by
 //! [`Platform::crypto_rng`](crate::Platform::crypto_rng)), in the order and with the sizes of
-//! the C reference TPMs: raw bytes through [`TpmEngine::crypt_random_generate`]
+//! the C reference TPMs: raw bytes through [`Engine::crypt_random_generate`]
 //! (`CryptRandomGenerate()`), and the algorithms that consume random numbers (the RSA encodings
 //! of the `tpm2::crypto` dispatch functions, the key generations and ECC signatures of
 //! [`crate::asymmetric`]) with the reference's draws on [`Rng::fill_bytes`]; for the backend's
@@ -21,7 +21,7 @@
 //! leaves the slot unused.
 
 use crate::Platform;
-use crate::engine::{DRBG_STATE_SIZE, DrbgState, TpmEngine};
+use crate::engine::{DRBG_STATE_SIZE, DrbgState, Engine};
 use crate::storage::IndexState;
 use tpm2::crypto::{Rng, backend::Random};
 use tpm2::errors::TpmRc;
@@ -31,17 +31,17 @@ const fn state_size<P: Platform>() -> usize {
     <<P::Crypto as Random>::Rng as Rng>::STATE_SIZE
 }
 
-impl<P: Platform> TpmEngine<P> {
+impl<P: Platform> Engine<'_, P> {
     /// `CryptRandomGenerate()`: fills `out` from the TPM's DRBG.
     pub(crate) fn crypt_random_generate(&mut self, out: &mut [u8]) -> Result<(), TpmRc> {
-        self.crypto_rng.fill_bytes(out).map_err(|_| TpmRc::FAILURE)
+        self.state.rng.fill_bytes(out).map_err(|_| TpmRc::FAILURE)
     }
 
     /// `CryptRandInit()` (part of `CryptInit()`, run at manufacture and on every `_TPM_Init`):
     /// (re)initializes the DRBG's entropy source (`_plat__GetEntropy(NULL, 0)`).
     pub(crate) fn crypt_rand_init(&mut self) {
         // The reference ignores the result; a failing source fails later draws instead.
-        let _ = self.crypto_rng.init();
+        let _ = self.state.rng.init();
     }
 
     /// The DRBG self test of `CryptRandInit()`/`CryptoRand_LibInit()` (`CryptInit()`, after
@@ -49,15 +49,18 @@ impl<P: Platform> TpmEngine<P> {
     /// its self-test flags itself). A failed test puts the TPM into Failure mode (`g_inFailureMode
     /// = (CryptInit() == FALSE)`, without a failure location).
     pub(crate) fn crypt_rand_self_test(&mut self) {
-        if !self.crypto_rng.self_test().unwrap_or(false) {
-            self.self_test.set_failed(true);
+        if !self.state.rng.self_test().unwrap_or(false) {
+            self.state.self_test.set_failed(true);
         }
     }
 
     /// `CryptRandStartup()` with `_DRBG_STATE_SAVE`: reseeds the DRBG restored from NV with
     /// fresh entropy, or instantiates it if NV held no instantiated DRBG ([`Rng::startup`]).
     pub(crate) fn crypt_rand_startup(&mut self) -> Result<(), TpmRc> {
-        self.crypto_rng.startup().map_err(|_| TpmRc::FAILURE)
+        self.platform
+            .reseed(&mut self.state.rng)
+            .map_err(|_| TpmRc::FAILURE)?;
+        self.state.rng.startup().map_err(|_| TpmRc::FAILURE)
     }
 
     /// Writes the DRBG state to NV (`go.drbgState` is written with `ORDERLY_DATA` at
@@ -69,7 +72,8 @@ impl<P: Platform> TpmEngine<P> {
             return Ok(());
         }
         let mut buf = [0u8; DRBG_STATE_SIZE];
-        self.crypto_rng
+        self.state
+            .rng
             .save_state(&mut buf[..state_size::<P>()])
             .map_err(|_| TpmRc::FAILURE)?;
         self.state.nv.orderly.drbg_state = DrbgState::from_bytes(&buf);
@@ -96,7 +100,7 @@ impl<P: Platform> TpmEngine<P> {
             .is_ok()
         {
             self.state.nv.orderly.drbg_state = DrbgState::from_bytes(&buf);
-            let _ = self.crypto_rng.load_state(&buf[..state_size::<P>()]);
+            let _ = self.state.rng.load_state(&buf[..state_size::<P>()]);
         }
     }
 
@@ -109,7 +113,8 @@ impl<P: Platform> TpmEngine<P> {
         if state_size::<P>() != 0 {
             self.state.nv.orderly.drbg_state = DrbgState::default();
             let _ = self
-                .crypto_rng
+                .state
+                .rng
                 .load_state(&[0u8; DRBG_STATE_SIZE][..state_size::<P>()]);
         }
         self.crypt_rand_startup()?;

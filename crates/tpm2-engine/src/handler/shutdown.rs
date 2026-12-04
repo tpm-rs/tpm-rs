@@ -1,5 +1,5 @@
 use crate::Platform;
-use crate::{TpmEngine, req_resp::RequestThenResponse};
+use crate::{Engine, req_resp::RequestThenResponse};
 #[allow(unused_imports)]
 use tpm2::TpmCc;
 use tpm2::commands::Shutdown;
@@ -28,7 +28,7 @@ const STARTUP_LOCALITY_3: u16 = 0x4000;
 /// - If `shutdown_type` is `SU_STATE`, the TPM saves volatile states (like loaded session contexts)
 ///   so that they can be restored upon the next startup with `SU_STATE`.
 pub(crate) fn shutdown<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;

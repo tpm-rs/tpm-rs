@@ -1,5 +1,5 @@
+use crate::Engine;
 use crate::Platform;
-use crate::TpmEngine;
 use crate::handle_checks::{Tpmi, check};
 use crate::req_resp::RequestThenResponse;
 use tpm2::commands::PolicyPhysicalPresence;
@@ -17,9 +17,9 @@ use tpm2::{TpmCc, TpmSe};
 /// policyDigest_new ≔ H_policyAlg(policyDigest_old ∥ TPM_CC_PolicyPhysicalPresence)".
 ///
 /// The check itself happens when the session authorizes (`TPM_RC_PP`, see
-/// `TpmEngine::check_policy_auth_session`).
+/// `Engine::check_policy_auth_session`).
 pub(crate) fn policy_physical_presence<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;

@@ -2,7 +2,7 @@ use super::TransientObject;
 use crate::Platform;
 use crate::handle_checks::{Tpmi, check};
 use crate::handler::MAX_PRIVATE_KEY_SIZE;
-use crate::{TpmEngine, req_resp::RequestThenResponse};
+use crate::{Engine, req_resp::RequestThenResponse};
 use tpm2::Handle;
 use tpm2::Marshal;
 #[allow(unused_imports)]
@@ -28,7 +28,7 @@ use tpm2::{Name, Tpm2bDigest, TpmaLocality, TpmsCreationData, TpmtTkCreation};
 /// - If the primary seed is changed (e.g. by running [TpmCc::Clear](clear.rs)),
 ///   subsequent calls to [TpmCc::CreatePrimary] with the same template will produce a different key.
 pub(crate) fn create_primary<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;
@@ -100,7 +100,7 @@ pub(crate) fn create_primary<P: Platform>(
         )?
     };
     let (stored_seed, stored_seed_len) = TransientObject::seed_from_bytes(
-        TpmEngine::<P>::object_seed_value(&_in_public_struct.as_tpmt(), &obj_seed[..obj_seed_len]),
+        Engine::<'_, P>::object_seed_value(&_in_public_struct.as_tpmt(), &obj_seed[..obj_seed_len]),
     );
 
     let mut pub_buf = [0u8; tpm2::TpmtPublic::MAX_SIZE];
@@ -193,7 +193,7 @@ pub(crate) fn create_primary<P: Platform>(
     Ok(())
 }
 
-impl<P: Platform> TpmEngine<P> {
+impl<P: Platform> Engine<'_, P> {
     /// Resolves the Primary Seed of `primary_handle` (the reference's `HierarchyGetPrimarySeed`):
     /// the PPS, SPS, EPS or null seed, or for a firmware-limited or SVN-limited hierarchy the
     /// seed derived from its base hierarchy's seed and its additional secret

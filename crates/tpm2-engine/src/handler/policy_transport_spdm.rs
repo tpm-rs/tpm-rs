@@ -1,6 +1,6 @@
 use crate::Platform;
 use crate::handle_checks::{Tpmi, check};
-use crate::{TpmEngine, req_resp::RequestThenResponse};
+use crate::{Engine, req_resp::RequestThenResponse};
 use tpm2::commands::PolicyTransportSPDM;
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{TpmCc, TpmSe, TpmiAlgHash};
@@ -43,7 +43,7 @@ fn check_key_name(name: &[u8], pos: Position) -> Result<(), TpmRc> {
 /// - Extends the policy digest of a policy or trial session created via `StartAuthSession`.
 /// - The TPM SPDM key Names can be computed from `TPM2_GetCapability(TPM_CAP_PUB_KEYS)`.
 pub(crate) fn policy_transport_spdm<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;

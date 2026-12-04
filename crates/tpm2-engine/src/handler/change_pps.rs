@@ -1,5 +1,5 @@
+use crate::Engine;
 use crate::Platform;
-use crate::TpmEngine;
 use crate::handle_checks::{Tpmi, check};
 use crate::req_resp::RequestThenResponse;
 use crate::secret_sizes::{PRIMARY_SEED_SIZE, PROOF_SIZE};
@@ -19,7 +19,7 @@ use tpm2::errors::{Position, TpmRc};
 /// # Spec Citation
 /// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 24.2 (TPM2_ChangePPS).
 pub(crate) fn change_pps<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;

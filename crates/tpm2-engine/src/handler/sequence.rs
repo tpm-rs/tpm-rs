@@ -1,6 +1,6 @@
 use crate::Platform;
 use crate::handle_checks::{Tpmi, check};
-use crate::{TpmEngine, req_resp::RequestThenResponse};
+use crate::{Engine, req_resp::RequestThenResponse};
 use tpm2::Handle;
 #[allow(unused_imports)]
 use tpm2::TpmCc;
@@ -29,7 +29,7 @@ use tpm2::{Tpm2bDigest, TpmiAlgHash, TpmlDigestValues, TpmtHa};
 /// - The returned validation ticket is used to prove to the TPM that a digest was computed by the TPM itself
 ///   (e.g., when signing a user-provided digest using [TpmCc::Sign](crypt_ops.rs) with a restricted key).
 pub(crate) fn hash<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;
@@ -97,7 +97,7 @@ pub(crate) fn hash<P: Platform>(
 /// - Use [TpmCc::SequenceUpdate](sequence.rs) to feed data to the sequence.
 /// - Use [TpmCc::SequenceComplete](sequence.rs) or [TpmCc::EventSequenceComplete](sequence.rs) to finish it.
 pub(crate) fn hash_sequence_start<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;
@@ -150,7 +150,7 @@ pub(crate) fn hash_sequence_start<P: Platform>(
 /// - Updates a sequence started by [TpmCc::HashSequenceStart](sequence.rs)
 ///   or [TpmCc::MACStart](sequence.rs).
 pub(crate) fn sequence_update<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;
@@ -228,7 +228,7 @@ pub(crate) fn sequence_update<P: Platform>(
 ///   or [TpmCc::MACStart](sequence.rs).
 /// - Returns a validation ticket if a hash sequence is completed, similar to [TpmCc::Hash](sequence.rs).
 pub(crate) fn sequence_complete<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;
@@ -365,7 +365,7 @@ pub(crate) fn sequence_complete<P: Platform>(
 /// - Completes an event sequence started by [TpmCc::HashSequenceStart](sequence.rs) with a null hash algorithm.
 /// - Extends the target PCR, similar to [TpmCc::PCRExtend](pcr.rs) or [TpmCc::PCREvent](pcr.rs).
 pub(crate) fn event_sequence_complete<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;
@@ -470,7 +470,7 @@ pub(crate) fn event_sequence_complete<P: Platform>(
 /// - Use [TpmCc::SequenceComplete](sequence.rs) to finish it and retrieve the HMAC.
 #[cfg(not(feature = "cmac"))]
 pub(crate) fn mac_start<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;
@@ -585,7 +585,7 @@ pub(crate) fn mac_start<P: Platform>(
     Ok(())
 }
 
-impl<P: Platform> TpmEngine<P> {
+impl<P: Platform> Engine<'_, P> {
     pub(crate) fn compute_hmac(
         &self,
         hash_alg: TpmiAlgHash,

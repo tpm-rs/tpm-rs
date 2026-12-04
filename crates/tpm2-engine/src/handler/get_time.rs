@@ -1,5 +1,5 @@
+use crate::Engine;
 use crate::Platform;
-use crate::TpmEngine;
 use crate::handle_checks::{Tpmi, check};
 use crate::{
     handler::TransientObject,
@@ -52,7 +52,7 @@ fn is_implemented_sign_hash(hash_alg: TpmiAlgHash) -> bool {
 /// - Requires authorization from the privacy administrator: `privacy_admin_handle` is a
 ///   `TPMI_RH_ENDORSEMENT` and therefore must be `TPM_RH_ENDORSEMENT`.
 pub(crate) fn get_time<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;
@@ -142,7 +142,7 @@ pub(crate) fn get_time<P: Platform>(
     Ok(())
 }
 
-impl<P: Platform> TpmEngine<P> {
+impl<P: Platform> Engine<'_, P> {
     /// Validates the signing key and selects the signing scheme for an attestation command,
     /// mirroring `IsSigningObject()` (`Attest_spt.c`) followed by `CryptSelectSignScheme()`
     /// (`CryptUtil.c`).

@@ -26,7 +26,7 @@ use super::encrypt_decrypt::crypto_len;
 use crate::Platform;
 use crate::ecc_curves::{CurveParams, curve_params};
 use crate::handle_checks::{Tpmi, check};
-use crate::{TpmEngine, req_resp::RequestThenResponse};
+use crate::{Engine, req_resp::RequestThenResponse};
 #[allow(unused_imports)]
 use tpm2::TpmCc;
 use tpm2::errors::{Position, TpmRc};
@@ -156,7 +156,7 @@ fn times_cofactor(params: &CurveParams, t: &[u8], out: &mut [u8]) {
 /// - Shares the commit counter and the commit array with [TpmCc::Commit](commit.rs).
 #[cfg(feature = "cc-ec-ephemeral")]
 pub(crate) fn ec_ephemeral<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     use tpm2::commands::{ECEphemeral, responses};
@@ -230,7 +230,7 @@ pub(crate) fn ec_ephemeral<P: Platform>(
 /// Exchange".
 #[cfg(feature = "cc-zgen-2phase")]
 pub(crate) fn zgen_2phase<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     use crate::owned::OwnedPublicParmsAndId;
@@ -360,7 +360,7 @@ pub(crate) fn zgen_2phase<P: Platform>(
     Ok(())
 }
 
-impl<P: Platform> TpmEngine<P> {
+impl<P: Platform> Engine<'_, P> {
     /// `out := [scalar]point`; returns `false` if the product is the point at infinity (or the
     /// scalar is zero).
     fn ecc_multiply(

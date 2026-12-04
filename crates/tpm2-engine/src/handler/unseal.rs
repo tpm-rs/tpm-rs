@@ -8,7 +8,7 @@ use tpm2::{Tpm2bSensitiveData, TpmaObject};
 
 use crate::handle_checks::{Tpmi, check};
 use crate::owned::OwnedPublicParmsAndId;
-use crate::{TpmEngine, req_resp::RequestThenResponse};
+use crate::{Engine, req_resp::RequestThenResponse};
 
 /// Handles the [TpmCc::Unseal] (`0x15E`) command.
 ///
@@ -24,7 +24,7 @@ use crate::{TpmEngine, req_resp::RequestThenResponse};
 ///   or [TpmCc::CreatePrimary](create_primary.rs).
 /// - The target object (`item_handle`) must have been loaded into the TPM volatile memory (typically via [TpmCc::Load](load.rs)).
 pub(crate) fn unseal<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;

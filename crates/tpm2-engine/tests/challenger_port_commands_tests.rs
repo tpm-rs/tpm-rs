@@ -15,8 +15,8 @@ use tpm2::{
     TpmtSymDefObject,
 };
 use tpm2::{Handle, Marshal};
-use tpm2_engine::TpmEngine;
 use tpm2_engine::handler::TransientObject;
+use tpm2_engine::{Engine, MAX_RESPONSE_SIZE, State};
 
 use hex_literal::hex;
 
@@ -25,27 +25,27 @@ struct StressTestCrypto;
 // The provider CSPRNG fills every buffer with `0xaa` bytes.
 impl_fake_crypto!(common, StressTestCrypto, common::ConstRng<0xaa>);
 
-fn setup_tpm<'a>(
-    crypto: &'a mut StressTestCrypto,
-    storage: &'a mut FakeStorage,
-    timer: &'a mut FakeTimer,
-) -> TpmEngine<FakePlatform<'a, StressTestCrypto, &'a mut FakeStorage, FakeTimer>> {
-    let platform = FakePlatform::new(crypto, timer);
-    let mut tpm = TpmEngine::new(platform, storage).unwrap();
+type StressPlatform<'a> = FakePlatform<'a, StressTestCrypto, &'a mut FakeStorage, FakeTimer>;
+
+fn setup_tpm<'a, 'b>(
+    platform: &'a mut StressPlatform<'b>,
+    state: &'a mut State<StressPlatform<'b>>,
+) -> Engine<'a, StressPlatform<'b>> {
+    let mut tpm = Engine::init(platform, state);
     tpm.init_storage();
-    tpm.state.nv_available = true;
-    tpm.state.locality = 0;
-    tpm.state.g_nv_ok = true;
+    tpm.state_mut().nv_available = true;
+    tpm.state_mut().locality = 0;
+    tpm.state_mut().g_nv_ok = true;
 
     // Startup
     let startup_request = hex!("8001 0000000c 00000144 0000");
-    let mut startup_response = [0u8; 256];
-    tpm.execute_command_separate(&startup_request[..], &mut startup_response[..]);
+    let mut startup_response = [0u8; MAX_RESPONSE_SIZE];
+    tpm.execute_command(&startup_request[..], &mut startup_response);
     tpm
 }
 
 fn execute_tpm_command_with_auths<C: Command>(
-    tpm: &mut TpmEngine<FakePlatform<'_, StressTestCrypto, &'_ mut FakeStorage, FakeTimer>>,
+    tpm: &mut Engine<'_, StressPlatform<'_>>,
     cmd: &C,
     auths: &[TpmsAuthCommand],
 ) -> Result<C::Response<'static>, u32>
@@ -58,7 +58,7 @@ where
 /// Like [`execute_tpm_command_with_auths`], but `patch` may modify the marshaled parameter area
 /// before the command is sent (e.g. to send a value the `tpm2` types cannot represent).
 fn execute_tpm_command_with_patched_parameters<C: Command>(
-    tpm: &mut TpmEngine<FakePlatform<'_, StressTestCrypto, &'_ mut FakeStorage, FakeTimer>>,
+    tpm: &mut Engine<'_, StressPlatform<'_>>,
     cmd: &C,
     auths: &[TpmsAuthCommand],
     patch: impl FnOnce(&mut [u8]),
@@ -118,8 +118,10 @@ where
     // Fill in total Size
     request_buf[2..6].copy_from_slice(&(offset as u32).to_be_bytes());
 
-    let mut response_buf = [0u8; 16384];
-    let resp_size = tpm.execute_command_separate(&request_buf[..offset], &mut response_buf[..]);
+    let mut response_buf = [0u8; MAX_RESPONSE_SIZE];
+    let resp_size = tpm
+        .execute_command(&request_buf[..offset], &mut response_buf)
+        .len();
     let rc = u32::from_be_bytes(response_buf[6..10].try_into().unwrap());
     if rc != 0 {
         return Err(rc);
@@ -173,7 +175,9 @@ fn test_duplicate_import_load_roundtrip() {
     let mut crypto = StressTestCrypto;
     let mut storage = FakeStorage::default();
     let mut timer = FakeTimer;
-    let mut tpm = setup_tpm(&mut crypto, &mut storage, &mut timer);
+    let mut platform = FakePlatform::new(&mut crypto, &mut timer);
+    let mut state = State::new(&mut storage);
+    let mut tpm = setup_tpm(&mut platform, &mut state);
 
     // 1. Setup target object (the key to duplicate)
     let target_handle = 0x80000001;
@@ -219,7 +223,7 @@ fn test_duplicate_import_load_roundtrip() {
         hierarchy: 0x40000001,
         st_clear: false,
     };
-    tpm.state.transient_objects[0] = Some(target_obj.clone());
+    tpm.state_mut().transient_objects[0] = Some(target_obj.clone());
 
     // 2. Setup parent key P
     let parent_handle = 0x80000002;
@@ -262,7 +266,7 @@ fn test_duplicate_import_load_roundtrip() {
         hierarchy: 0x40000001,
         st_clear: false,
     };
-    tpm.state.transient_objects[1] = Some(parent_obj);
+    tpm.state_mut().transient_objects[1] = Some(parent_obj);
 
     let obj_handle = |h: u32| ObjectHandle {
         handle: Handle(h),
@@ -287,20 +291,20 @@ fn test_duplicate_import_load_roundtrip() {
     assert_eq!(res.err(), Some(TpmRc::REFERENCE_H0.get()));
 
     // B. Target object has fixedParent attribute -> returns TpmRc::ATTRIBUTES.with(Position::handle(1))
-    tpm.state.transient_objects[0]
+    tpm.state_mut().transient_objects[0]
         .as_mut()
         .unwrap()
         .public
         .object_attributes
         .insert(TpmaObject::FIXED_PARENT);
-    let dup_auth = dup_policy_auth(&mut tpm.state);
+    let dup_auth = dup_policy_auth(tpm.state_mut());
     let res = execute_tpm_command_with_auths(&mut tpm, &dup_cmd, &[dup_auth]);
     assert_eq!(
         res.err(),
         Some(TpmRc::ATTRIBUTES.with(Position::handle(1)).get())
     );
     // restore FIXED_PARENT
-    tpm.state.transient_objects[0]
+    tpm.state_mut().transient_objects[0]
         .as_mut()
         .unwrap()
         .public
@@ -343,15 +347,15 @@ fn test_duplicate_import_load_roundtrip() {
         hierarchy: 0x40000001,
         st_clear: false,
     };
-    tpm.state.transient_objects[2] = Some(bad_parent_obj);
+    tpm.state_mut().transient_objects[2] = Some(bad_parent_obj);
     let dup_cmd_bad_type = tpm2::commands::Duplicate {
         new_parent_handle: Some(obj_handle(0x80000000)),
         ..dup_cmd
     };
-    let dup_auth = dup_policy_auth(&mut tpm.state);
+    let dup_auth = dup_policy_auth(tpm.state_mut());
     let res = execute_tpm_command_with_auths(&mut tpm, &dup_cmd_bad_type, &[dup_auth]);
     assert_eq!(res.err(), Some(TpmRc::TYPE.with(Position::handle(2)).get()));
-    tpm.state.transient_objects[2] = None;
+    tpm.state_mut().transient_objects[2] = None;
 
     // 4. Success Duplicate with inner wrapper (AES-128 CFB)
     let sym_alg = TpmtSymDefObject {
@@ -364,7 +368,7 @@ fn test_duplicate_import_load_roundtrip() {
         encryption_key_in: Tpm2bData::default(), // TPM should generate one
         symmetric_alg: Some(sym_alg),
     };
-    let dup_auth = dup_policy_auth(&mut tpm.state);
+    let dup_auth = dup_policy_auth(tpm.state_mut());
     let dup_resp = execute_tpm_command_with_auths(&mut tpm, &dup_cmd_sym, &[dup_auth])
         .expect("Duplicate failed");
     assert!(dup_resp.encryption_key_out.get_size() > 0);
@@ -469,7 +473,7 @@ fn test_duplicate_import_load_roundtrip() {
 
     // B. Parent key does not have DECRYPT and RESTRICTED -> returns TpmRc::TYPE.with(Position::handle(1))
     // Modify parent's attributes to remove RESTRICTED
-    tpm.state.transient_objects[1]
+    tpm.state_mut().transient_objects[1]
         .as_mut()
         .unwrap()
         .public
@@ -478,7 +482,7 @@ fn test_duplicate_import_load_roundtrip() {
     let res = execute_tpm_command_with_auths(&mut tpm, &load_cmd, &[common::password_auth(b"")]);
     assert_eq!(res.err(), Some(TpmRc::TYPE.with(Position::handle(1)).get()));
     // restore attributes
-    tpm.state.transient_objects[1]
+    tpm.state_mut().transient_objects[1]
         .as_mut()
         .unwrap()
         .public
@@ -539,7 +543,7 @@ fn test_duplicate_import_load_roundtrip() {
 
     // Verify loaded object is now in transient storage and matches target
     let loaded_obj = tpm
-        .state
+        .state()
         .transient_objects
         .iter()
         .flatten()

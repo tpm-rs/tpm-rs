@@ -12,7 +12,7 @@ use crate::Platform;
 use crate::handle_checks::{Tpmi, check};
 use crate::handler::crypt_ops::{SignPositions, SignatureBuffers, select_sign_scheme};
 use crate::owned::OwnedPublicParmsAndId;
-use crate::{TpmEngine, req_resp::RequestThenResponse};
+use crate::{Engine, req_resp::RequestThenResponse};
 #[allow(unused_imports)]
 use tpm2::TpmCc;
 use tpm2::commands::responses;
@@ -126,7 +126,7 @@ pub(crate) fn verified_ticket_hierarchy(obj: &TransientObject) -> Option<u32> {
 /// - The `validation` ticket comes from [TpmCc::Hash](sequence.rs) or
 ///   [TpmCc::SequenceComplete](sequence.rs).
 pub(crate) fn sign_digest<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;
@@ -248,7 +248,7 @@ pub(crate) fn sign_digest<P: Platform>(
 /// - Verifies like [TpmCc::VerifySignature](crypt_ops.rs) (`validate_signature`).
 /// - The ticket is accepted by [TpmCc::PolicyAuthorize](policy_authorize.rs).
 pub(crate) fn verify_digest_signature<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;
@@ -367,7 +367,7 @@ pub(crate) fn verify_digest_signature<P: Platform>(
     Ok(())
 }
 
-impl<P: Platform> TpmEngine<P> {
+impl<P: Platform> Engine<'_, P> {
     /// TPM2_SignDigest with an ML-DSA or HashML-DSA key `obj` (after the *sign*/*x509sign*
     /// checks). Writes the signature into `buf`.
     ///

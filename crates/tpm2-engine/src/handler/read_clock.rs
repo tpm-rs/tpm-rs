@@ -4,7 +4,7 @@ use tpm2::TpmCc;
 use tpm2::commands::responses;
 use tpm2::errors::TpmRc;
 
-use crate::{TpmEngine, req_resp::RequestThenResponse};
+use crate::{Engine, req_resp::RequestThenResponse};
 use tpm2::commands::ReadClock;
 
 /// Handles the [tpm2::TpmCc::ReadClock] (`0x00000181`) command.
@@ -16,7 +16,7 @@ use tpm2::commands::ReadClock;
 /// # Spec Citation
 /// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 31.1 (TPM2_ReadClock).
 pub(crate) fn read_clock<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;

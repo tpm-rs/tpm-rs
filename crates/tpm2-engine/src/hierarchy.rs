@@ -19,18 +19,18 @@
 //! | `TPM_RH_SVN_NULL_BASE + SVN`        | `TPM_RH_NULL`        | Firmware SVN Secret of SVN   |
 //!
 //! A limited hierarchy is available while its base hierarchy is enabled and (SVN-limited) its
-//! SVN is not larger than the firmware's current SVN ([`TpmEngine::validate_hierarchy`]); its
+//! SVN is not larger than the firmware's current SVN ([`Engine::validate_hierarchy`]); its
 //! authorization is that of its base hierarchy (Part 1, "Primary Seed Authorizations"); its seed
 //! and proof are derived with Part 1, Equation "seed-proof-limited-hierarchy"
-//! ([`TpmEngine::hierarchy_primary_seed`], [`TpmEngine::hierarchy_proof`]).
+//! ([`Engine::hierarchy_primary_seed`], [`Engine::hierarchy_proof`]).
 //!
 //! The firmware secrets come from the platform ([`Platform::firmware_secret`],
 //! [`Platform::firmware_svn_secret`]) and the current SVN from its
 //! [`Firmware`](crate::Firmware); a platform
 //! without them does not support limited hierarchies (`TPM_RC_FW_LIMITED`/`TPM_RC_SVN_LIMITED`).
 
+use crate::Engine;
 use crate::Platform;
-use crate::TpmEngine;
 use crate::handler::{context_integrity_hash_alg, provisioned_secret};
 use crate::self_test::kdfa_bits;
 use tpm2::Handle;
@@ -150,7 +150,7 @@ impl core::fmt::Debug for HierarchySecret {
     }
 }
 
-impl<P: Platform> TpmEngine<P> {
+impl<P: Platform> Engine<'_, P> {
     /// Whether the base hierarchy `base` is enabled (`TPM_RH_NULL` always is); `None` if `base`
     /// is not a base hierarchy.
     pub(crate) fn base_hierarchy_enabled(&self, base: u32) -> Option<bool> {
@@ -195,7 +195,7 @@ impl<P: Platform> TpmEngine<P> {
         }
     }
 
-    /// Whether the hierarchy `handle` is available ([`TpmEngine::validate_hierarchy`] succeeds;
+    /// Whether the hierarchy `handle` is available ([`Engine::validate_hierarchy`] succeeds;
     /// the reference's `HierarchyIsEnabled`).
     pub(crate) fn hierarchy_is_enabled(&self, handle: u32) -> bool {
         self.validate_hierarchy(handle).is_ok()
@@ -237,7 +237,7 @@ impl<P: Platform> TpmEngine<P> {
     /// PPS, SPS, EPS of the base hierarchy (any other base selects the null seed), mixed with the
     /// additional secret of a limited hierarchy.
     ///
-    /// Fails like [`TpmEngine::hierarchy_proof`].
+    /// Fails like [`Engine::hierarchy_proof`].
     pub(crate) fn hierarchy_primary_seed(&self, handle: u32) -> Result<HierarchySecret, TpmRc> {
         let (base, modifier) = decompose(handle);
         let gs = &self.state;

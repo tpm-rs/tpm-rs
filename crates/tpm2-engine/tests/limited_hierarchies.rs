@@ -6,7 +6,7 @@
 mod common;
 
 use common::{
-    FakeStorage, FakeTimer, TestCryptoProvider, execute_command, password_auth,
+    FakePlatform, FakeStorage, FakeTimer, TestCryptoProvider, execute_command, password_auth,
     setup_real_crypto_tpm,
 };
 use tpm2::commands::{CreatePrimary, GetCapability, Hash};
@@ -59,7 +59,7 @@ fn hashcheck_ticket(proof: &[u8], digest: &[u8]) -> Vec<u8> {
 /// `TPM2_Hash("data", SHA-256, hierarchy)`: the digest and the ticket's digest, or the response
 /// code.
 fn hash_ticket(
-    tpm: &mut common::RealCryptoEngine<'_>,
+    tpm: &mut common::RealCryptoEngine<'_, '_>,
     hierarchy: Handle,
 ) -> Result<(Vec<u8>, Vec<u8>), u32> {
     let cmd = Hash {
@@ -100,7 +100,7 @@ fn signing_template() -> TpmtPublic<'static> {
 
 /// `TPM2_CreatePrimary(hierarchy)`; the response code on failure.
 fn create_primary(
-    tpm: &mut common::RealCryptoEngine<'_>,
+    tpm: &mut common::RealCryptoEngine<'_, '_>,
     hierarchy: Handle,
 ) -> Result<Handle, u32> {
     let cmd = CreatePrimary {
@@ -114,7 +114,7 @@ fn create_primary(
 }
 
 /// The permanent handles of `TPM_CAP_HANDLES` from `from`.
-fn permanent_handles(tpm: &mut common::RealCryptoEngine<'_>, from: u32) -> Vec<u32> {
+fn permanent_handles(tpm: &mut common::RealCryptoEngine<'_, '_>, from: u32) -> Vec<u32> {
     let cmd = GetCapability {
         capability: TpmCap::Handles,
         property: from,
@@ -127,7 +127,7 @@ fn permanent_handles(tpm: &mut common::RealCryptoEngine<'_>, from: u32) -> Vec<u
 }
 
 /// `TPM_PT_FIRMWARE_SVN` and `TPM_PT_FIRMWARE_MAX_SVN`.
-fn firmware_svn_properties(tpm: &mut common::RealCryptoEngine<'_>) -> (u32, u32) {
+fn firmware_svn_properties(tpm: &mut common::RealCryptoEngine<'_, '_>) -> (u32, u32) {
     let cmd = GetCapability {
         capability: TpmCap::TPMProperties,
         property: TpmPt::FIRMWARE_SVN.0,
@@ -156,20 +156,24 @@ fn firmware_svn_properties(tpm: &mut common::RealCryptoEngine<'_>) -> (u32, u32)
 fn limited_proofs_are_derived_from_the_base_proofs() {
     let (mut crypto, mut storage, mut timer) =
         (common::test_crypto(), FakeStorage::default(), FakeTimer);
-    let mut tpm = setup_real_crypto_tpm(&mut crypto, &mut storage, &mut timer);
-    tpm.platform.set_firmware(Firmware {
+    let mut platform = FakePlatform::new(&mut crypto, &mut timer);
+    let mut state = tpm2_engine::State::new(&mut storage);
+    let mut tpm = setup_real_crypto_tpm(&mut platform, &mut state);
+    tpm.platform_mut().set_firmware(Firmware {
         hash: 0x1122_3344,
         svn: 10,
         max_svn: 255,
         ..Firmware::DEFAULT
     });
 
-    let sh_proof =
-        tpm.state.nv.persistent.sh_proof[..tpm.state.nv.persistent.sh_proof_size as usize].to_vec();
-    let eh_proof =
-        tpm.state.nv.persistent.eh_proof[..tpm.state.nv.persistent.eh_proof_size as usize].to_vec();
+    let sh_proof = tpm.state().nv.persistent.sh_proof
+        [..tpm.state().nv.persistent.sh_proof_size as usize]
+        .to_vec();
+    let eh_proof = tpm.state().nv.persistent.eh_proof
+        [..tpm.state().nv.persistent.eh_proof_size as usize]
+        .to_vec();
     let null_proof =
-        tpm.state.nv.reset.null_proof[..tpm.state.nv.reset.null_proof_size as usize].to_vec();
+        tpm.state().nv.reset.null_proof[..tpm.state().nv.reset.null_proof_size as usize].to_vec();
     let fw_secret: Vec<u8> = (0..64).map(|i| [0x44, 0x33, 0x22, 0x11][i % 4]).collect();
     let svn_secret = |svn: u16| -> Vec<u8> { (0..64).map(|i| svn.to_le_bytes()[i % 2]).collect() };
 
@@ -204,8 +208,10 @@ fn limited_proofs_are_derived_from_the_base_proofs() {
 fn limited_hierarchies_need_a_platform_firmware() {
     let (mut crypto, mut storage, mut timer) =
         (common::test_crypto(), FakeStorage::default(), FakeTimer);
-    let mut tpm = setup_real_crypto_tpm(&mut crypto, &mut storage, &mut timer);
-    assert!(!tpm.platform.limited_hierarchies);
+    let mut platform = FakePlatform::new(&mut crypto, &mut timer);
+    let mut state = tpm2_engine::State::new(&mut storage);
+    let mut tpm = setup_real_crypto_tpm(&mut platform, &mut state);
+    assert!(!tpm.platform().limited_hierarchies);
 
     assert_eq!(
         create_primary(&mut tpm, Handle::RH_FW_OWNER),
@@ -238,8 +244,10 @@ fn limited_hierarchies_need_a_platform_firmware() {
 fn svn_limit_follows_the_platform_firmware() {
     let (mut crypto, mut storage, mut timer) =
         (common::test_crypto(), FakeStorage::default(), FakeTimer);
-    let mut tpm = setup_real_crypto_tpm(&mut crypto, &mut storage, &mut timer);
-    tpm.platform.set_firmware(Firmware {
+    let mut platform = FakePlatform::new(&mut crypto, &mut timer);
+    let mut state = tpm2_engine::State::new(&mut storage);
+    let mut tpm = setup_real_crypto_tpm(&mut platform, &mut state);
+    tpm.platform_mut().set_firmware(Firmware {
         svn: REFERENCE_FIRMWARE_SVN,
         max_svn: REFERENCE_FIRMWARE_MAX_SVN,
         ..Firmware::DEFAULT
@@ -270,14 +278,14 @@ fn svn_limit_follows_the_platform_firmware() {
         Err(TpmRc::SVN_LIMITED.with(Position::handle(1)).get())
     );
     // A firmware update: the platform changes its SVN.
-    tpm.platform.info.firmware.svn = 11;
+    tpm.platform_mut().info.firmware.svn = 11;
     let handle = create_primary(&mut tpm, svn(11)).unwrap();
     let flush = tpm2::commands::FlushContext {
         flush_handle: handle,
     };
     execute_command(&mut tpm, &flush, &[]).unwrap();
     assert_eq!(firmware_svn_properties(&mut tpm), (11, 255));
-    tpm.platform.info.firmware.svn = 3;
+    tpm.platform_mut().info.firmware.svn = 3;
     assert_eq!(
         create_primary(&mut tpm, svn(4)),
         Err(TpmRc::SVN_LIMITED.with(Position::handle(1)).get())

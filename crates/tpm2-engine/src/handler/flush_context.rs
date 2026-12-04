@@ -1,5 +1,5 @@
 use crate::Platform;
-use crate::{TpmEngine, req_resp::RequestThenResponse};
+use crate::{Engine, req_resp::RequestThenResponse};
 #[allow(unused_imports)]
 use tpm2::TpmCc;
 use tpm2::TpmHt;
@@ -19,7 +19,7 @@ use tpm2::errors::{Position, TpmRc};
 /// - Can close sessions created via [TpmCc::StartAuthSession](session.rs).
 /// - Does not affect persistent objects (which are managed via [TpmCc::EvictControl](evict_control.rs)).
 pub(crate) fn flush_context<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;

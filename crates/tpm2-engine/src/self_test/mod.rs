@@ -22,11 +22,11 @@
 //! - a hash or HMAC computation starts with an untested hash algorithm, a KDFa derivation starts,
 //!   a symmetric encryption or decryption uses an untested block cipher, or an ECC point
 //!   multiplication runs ([`Tested`], the hooked crypto backend of the engine, see
-//!   [`crate::engine::TpmEngine::crypto`]);
+//!   [`crate::engine::Engine::crypto`]);
 //! - an RSA encryption, decryption, signature or signature verification uses an untested scheme,
 //!   an ECC key is generated, an ECDSA signature is computed, or an ML-KEM or ML-DSA key is
 //!   generated or used (explicit
-//!   [`crate::engine::TpmEngine::self_test`] calls at the counterparts of the reference's
+//!   [`crate::engine::Engine::self_test`] calls at the counterparts of the reference's
 //!   `CryptRsaEncrypt()`, `CryptRsaDecrypt()`, `CryptRsaSign()`, `CryptRsaValidateSignature()`,
 //!   `CryptEccGenerateKey()` and `CryptEccSign()`), and for the hashes that the reference's RSA
 //!   encodings compute;
@@ -50,7 +50,7 @@ use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 use tpm2::errors::TpmRc;
 use tpm2::{Alg, TpmiAlgHash};
 
-use crate::engine::TpmEngine;
+use crate::engine::Engine;
 
 /// `TPM_ALG_FIRST`: the first algorithm ID that is tested (`TPM_ALG_RSA`).
 pub const ALG_FIRST: u16 = 0x0001;
@@ -298,20 +298,20 @@ impl SelfTestState {
     }
 }
 
-impl<P: Platform> TpmEngine<P> {
+impl<P: Platform> Engine<'_, P> {
     /// The crypto backend with the on-demand self tests of the algorithms it is used with
     /// ([`Tested`]). Every cryptographic operation of the engine and the command handlers uses
     /// it.
     pub fn crypto(&self) -> Tested<'_, P::Crypto> {
-        Tested::new(&self.self_test)
+        Tested::new(&self.state.self_test)
     }
 
     /// The runner of the algorithm self tests, with the TPM's DRBG for the tests that draw random
     /// values.
     pub(crate) fn self_tester(&mut self) -> SelfTester<'_, P::Crypto> {
         SelfTester {
-            crypto: Tested::new(&self.self_test),
-            rng: Some(&mut self.crypto_rng),
+            crypto: Tested::new(&self.state.self_test),
+            rng: Some(&mut self.state.rng),
         }
     }
 
@@ -364,7 +364,7 @@ impl<P: Platform> TpmEngine<P> {
     /// hashes computed inside the RSA encodings). Fails with `TPM_RC_FAILURE` (Failure mode) if
     /// the test fails.
     pub(crate) fn do_self_test(&mut self, alg: Alg) -> Result<(), TpmRc> {
-        if self.self_test.needs_test(alg.id()) {
+        if self.state.self_test.needs_test(alg.id()) {
             self.self_tester().do_self_test(alg.id())?;
         }
         Ok(())

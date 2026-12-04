@@ -4,7 +4,7 @@ use crate::Platform;
 use crate::handle_checks::{Tpmi, check};
 use crate::handler::MAX_PRIVATE_KEY_SIZE;
 use crate::self_test::kdfa_bits;
-use crate::{TpmEngine, req_resp::RequestThenResponse};
+use crate::{Engine, req_resp::RequestThenResponse};
 use tpm2::Alg;
 use tpm2::Handle;
 use tpm2::Marshal;
@@ -40,7 +40,7 @@ use tpm2::{
 /// - Returns a loaded transient handle that can be used directly in signing or cryptographic operations.
 #[allow(deprecated)] // `TPM2_CreateLoaded` is deprecated, but this TPM still implements it.
 pub(crate) fn create_loaded<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;
@@ -201,7 +201,7 @@ pub(crate) fn create_loaded<P: Platform>(
     engine.store_transient_object(
         index,
         handle,
-        TpmEngine::<P>::object_seed_value(&in_public_struct.as_tpmt(), &obj_seed[..obj_seed_len]),
+        Engine::<'_, P>::object_seed_value(&in_public_struct.as_tpmt(), &obj_seed[..obj_seed_len]),
         object_name,
         crate::util::adjust_auth_size(
             in_sensitive_struct.user_auth.get_buffer(),
@@ -218,7 +218,7 @@ pub(crate) fn create_loaded<P: Platform>(
     Ok(())
 }
 
-impl<P: Platform> TpmEngine<P> {
+impl<P: Platform> Engine<'_, P> {
     /// Helper function to unmarshal command parameters and sensitive structure from request.
     ///
     /// Returns the (range-checked) `parentHandle`, the unmarshaled `inSensitive` and the

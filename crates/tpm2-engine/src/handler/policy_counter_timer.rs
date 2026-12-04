@@ -1,7 +1,7 @@
 use crate::Platform;
 use tpm2::Marshal;
 
-use crate::TpmEngine;
+use crate::Engine;
 use crate::handle_checks::{Tpmi, check};
 use crate::req_resp::RequestThenResponse;
 use tpm2::commands::PolicyCounterTimer;
@@ -17,7 +17,7 @@ use tpm2::{TpmCc, TpmEo, TpmSe};
 /// # Spec Citation
 /// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 23.10 (TPM2_PolicyCounterTimer).
 pub(crate) fn policy_counter_timer<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;

@@ -1,5 +1,5 @@
+use crate::Engine;
 use crate::Platform;
-use crate::TpmEngine;
 use crate::handle_checks::{Tpmi, check};
 use crate::req_resp::RequestThenResponse;
 #[allow(unused_imports)]
@@ -25,7 +25,7 @@ use tpm2::{Handle, TpmSe, TpmiAlgHash};
 ///   typically obtained from [TpmCc::VerifySignature](crypt_ops.rs).
 /// - The `approved_policy` parameter must match the current value of the policy session digest.
 pub(crate) fn policy_authorize<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;

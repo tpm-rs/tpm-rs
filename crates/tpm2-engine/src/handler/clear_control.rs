@@ -1,6 +1,6 @@
 use crate::Platform;
 use crate::handle_checks::{Tpmi, check};
-use crate::{TpmEngine, req_resp::RequestThenResponse};
+use crate::{Engine, req_resp::RequestThenResponse};
 use tpm2::Handle;
 #[allow(unused_imports)]
 use tpm2::TpmCc;
@@ -19,7 +19,7 @@ use tpm2::errors::{Position, TpmRc};
 /// - Authorization can be [Handle::RH_LOCKOUT] (which can only disable Clear) or [Handle::RH_PLATFORM] (which can enable or disable Clear).
 /// - Controls whether [TpmCc::Clear](clear.rs) is allowed to execute.
 pub(crate) fn clear_control<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;

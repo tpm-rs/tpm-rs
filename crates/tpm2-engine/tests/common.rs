@@ -770,30 +770,34 @@ where
     len
 }
 
-/// A [`tpm2_engine::TpmEngine`] backed by the real test crypto backend and the
-/// fake storage/timer/RNG.
-pub type RealCryptoEngine<'a> =
-    tpm2_engine::TpmEngine<FakePlatform<'a, TestCryptoProvider, &'a mut FakeStorage, FakeTimer>>;
+/// The [`FakePlatform`] backed by the real test crypto backend and the fake storage/timer.
+pub type RealCryptoPlatform<'a> =
+    FakePlatform<'a, TestCryptoProvider, &'a mut FakeStorage, FakeTimer>;
 
-/// Builds a [`RealCryptoEngine`] plus its [`tpm2_engine::State`] and runs
+/// The [`tpm2_engine::State`] for [`RealCryptoPlatform`].
+pub type RealCryptoState<'a> = tpm2_engine::State<RealCryptoPlatform<'a>>;
+
+/// An [`tpm2_engine::Engine`] backed by the real test crypto backend and the
+/// fake storage/timer/RNG.
+pub type RealCryptoEngine<'a, 'b> = tpm2_engine::Engine<'a, RealCryptoPlatform<'b>>;
+
+/// Builds a [`RealCryptoEngine`] from `platform` and `state` and runs
 /// `TPM2_Startup(TPM_SU_CLEAR)`, so white-box tests can drive real commands
 /// while still being able to inspect and modify the internal state.
-pub fn setup_real_crypto_tpm<'a>(
-    crypto: &'a mut TestCryptoProvider,
-    storage: &'a mut FakeStorage,
-    timer: &'a mut FakeTimer,
-) -> RealCryptoEngine<'a> {
-    let platform = FakePlatform::new(crypto, timer);
-    let mut tpm = tpm2_engine::TpmEngine::new(platform, storage).unwrap();
+pub fn setup_real_crypto_tpm<'a, 'b>(
+    platform: &'a mut RealCryptoPlatform<'b>,
+    state: &'a mut RealCryptoState<'b>,
+) -> RealCryptoEngine<'a, 'b> {
+    let mut tpm = tpm2_engine::Engine::init(platform, state);
     tpm.init_storage();
-    tpm.state.nv_available = true;
-    tpm.state.locality = 0;
-    tpm.state.g_nv_ok = true;
+    tpm.state_mut().nv_available = true;
+    tpm.state_mut().locality = 0;
+    tpm.state_mut().g_nv_ok = true;
 
     let startup = [0x80, 0x01, 0, 0, 0, 0x0c, 0, 0, 0x01, 0x44, 0, 0];
-    let mut rsp = [0u8; 256];
-    tpm.execute_command_separate(&startup, &mut rsp);
-    assert_eq!(&rsp[6..10], &[0, 0, 0, 0], "TPM2_Startup failed");
+    let mut rsp = [0u8; tpm2_engine::MAX_RESPONSE_SIZE];
+    let rsp_slice = tpm.execute_command(&startup, &mut rsp);
+    assert_eq!(&rsp_slice[6..10], &[0, 0, 0, 0], "TPM2_Startup failed");
     tpm
 }
 
@@ -820,8 +824,8 @@ fn marshal_auth_area(auths: &[tpm2::TpmsAuthCommand]) -> Vec<u8> {
 /// response handles (e.g. `rsp.object_handle`).
 ///
 /// Returns the raw response code on failure.
-pub fn execute_command<C: tpm2::commands::Command>(
-    tpm: &mut RealCryptoEngine<'_>,
+pub fn execute_command<C: tpm2::commands::Command, P: tpm2_engine::Platform>(
+    tpm: &mut tpm2_engine::Engine<'_, P>,
     cmd: &C,
     auths: &[tpm2::TpmsAuthCommand],
 ) -> Result<C::Response<'static>, u32>
@@ -856,18 +860,18 @@ where
     let size = req.len() as u32;
     req[2..6].copy_from_slice(&size.to_be_bytes());
 
-    let mut rsp = [0u8; 8192];
-    let rsp_len = tpm.execute_command_separate(&req, &mut rsp);
-    let rc = u32::from_be_bytes(rsp[6..10].try_into().unwrap());
+    let mut rsp = [0u8; tpm2_engine::MAX_RESPONSE_SIZE];
+    let rsp_slice = tpm.execute_command(&req, &mut rsp);
+    let rc = u32::from_be_bytes(rsp_slice[6..10].try_into().unwrap());
     if rc != 0 {
         return Err(rc);
     }
-    let body: &'static [u8] = Vec::leak(rsp[10..rsp_len].to_vec());
+    let body: &'static [u8] = Vec::leak(rsp_slice[10..].to_vec());
     let mut slice = body;
     let resp_handle =
         <<C::Response<'static> as Response>::Handle as Unmarshal>::unmarshal(&mut slice)
             .expect("response handle");
-    if rsp[0..2] == 0x8002u16.to_be_bytes() {
+    if rsp_slice[0..2] == 0x8002u16.to_be_bytes() {
         let _param_size = u32::unmarshal(&mut slice).expect("parameterSize");
     }
     let resp = <C::Response<'static>>::unmarshal_response(resp_handle, &mut slice)
@@ -909,8 +913,8 @@ pub type TestState = tpm2_engine::State<TestPlatform>;
 /// A test platform that borrows its components (every platform crate defines its own
 /// platform type; the engine's tests use this one).
 ///
-/// `I` is the [`tpm2_engine::Platform::IndexState`] of the TPM, which the engine owns
-/// ([`tpm2_engine::TpmEngine::new`]); typically an NV medium or a mutable reference to one.
+/// `I` is the [`tpm2_engine::Platform::IndexState`] of the TPM, held in [`tpm2_engine::State`]
+/// and borrowed by [`tpm2_engine::Engine`]; typically an NV medium or a mutable reference to one.
 #[allow(dead_code)]
 pub struct FakePlatform<'a, C, I, T>
 where
@@ -934,8 +938,8 @@ where
     /// Immutable platform information ([`tpm2_engine::Platform::info`]); [`tpm2_engine::PlatformInfo::DEFAULT`] by default
     /// ([`FakePlatform::new`]).
     pub info: tpm2_engine::PlatformInfo,
-    /// The TPM's random number generator that [`tpm2_engine::Platform::crypto_rng`] hands to the
-    /// next [`tpm2_engine::TpmEngine::new`] ([`FakePlatform::with_crypto_rng`]); `None` (the
+    /// The TPM's random number generator that [`tpm2_engine::Platform::crypto_rng`] returns
+    /// ([`FakePlatform::with_crypto_rng`]); `None` (the
     /// default) is a new generator of the backend ([`tpm2::crypto::Random::from_entropy`]).
     pub crypto_rng: Option<<C as tpm2::crypto::backend::Random>::Rng>,
     /// The type of the TPM's NV data structure ([`tpm2_engine::Platform::IndexState`]).

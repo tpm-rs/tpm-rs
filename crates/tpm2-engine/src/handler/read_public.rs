@@ -1,6 +1,6 @@
 use crate::Platform;
 use crate::handle_checks::{Tpmi, check};
-use crate::{TpmEngine, req_resp::RequestThenResponse};
+use crate::{Engine, req_resp::RequestThenResponse};
 #[allow(unused_imports)]
 use tpm2::TpmCc;
 use tpm2::commands::ReadPublic;
@@ -20,7 +20,7 @@ use tpm2::errors::{Position, TpmRc};
 /// - Can be used on objects created by [TpmCc::CreatePrimary](create_primary.rs)
 ///   or loaded by [TpmCc::Load](load.rs) / [TpmCc::LoadExternal](load_external.rs).
 pub(crate) fn read_public<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;

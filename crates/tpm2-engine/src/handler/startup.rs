@@ -1,7 +1,7 @@
 use crate::Platform;
 use crate::secret_sizes::{PRIMARY_SEED_SIZE, PROOF_SIZE};
 use crate::storage::IndexState;
-use crate::{TpmEngine, req_resp::RequestThenResponse};
+use crate::{Engine, req_resp::RequestThenResponse};
 #[allow(unused_imports)]
 use tpm2::TpmCc;
 use tpm2::errors::{Position, TpmRc};
@@ -35,7 +35,7 @@ fn is_orderly(value: u16) -> bool {
 
 /// Handles `TPM2_Startup` (implicitly locality 0 until locality tracking is added).
 pub(crate) fn startup<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     // A second TPM2_Startup is rejected before its parameters are examined (`ExecCommand.c`).
@@ -209,7 +209,7 @@ pub(crate) fn startup<P: Platform>(
     Ok(())
 }
 
-impl<P: Platform> TpmEngine<P> {
+impl<P: Platform> Engine<'_, P> {
     pub(crate) fn nv_sync_persistent_reset_count(&mut self) -> Result<(), TpmRc> {
         self.state
             .nv

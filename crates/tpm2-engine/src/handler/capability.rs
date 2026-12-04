@@ -1,6 +1,6 @@
 use crate::Platform;
 use crate::storage::IndexState;
-use crate::{TpmEngine, req_resp::RequestThenResponse};
+use crate::{Engine, req_resp::RequestThenResponse};
 #[allow(unused_imports)]
 use tpm2::TpmCc;
 use tpm2::commands::responses;
@@ -447,7 +447,7 @@ pub(crate) fn is_unmarshalable_capability(capability: u32) -> bool {
 /// - Can be used to list handles of objects loaded by [TpmCc::Load](load.rs)
 ///   or active sessions created by [TpmCc::StartAuthSession](session.rs).
 pub(crate) fn get_capability<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;
@@ -499,7 +499,7 @@ pub(crate) fn get_capability<P: Platform>(
 /// - Call this command to test parameters before trying to create objects with [TpmCc::Create](create.rs)
 ///   or [TpmCc::CreatePrimary](create_primary.rs).
 pub(crate) fn test_parms<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;
@@ -640,7 +640,7 @@ pub(crate) fn test_parms<P: Platform>(
 /// # Spec Citation
 /// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 15.4 (TPM2_ECC_Parameters).
 pub(crate) fn ecc_parameters<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;
@@ -686,7 +686,7 @@ pub(crate) fn ecc_parameters<P: Platform>(
     Ok(())
 }
 
-impl<P: Platform> TpmEngine<P> {
+impl<P: Platform> Engine<'_, P> {
     /// Computes the capability data `TPM2_GetCapability(cmd.capability, cmd.property,
     /// cmd.propertyCount)` reports and its `moreData`, and passes them to `f` (the data may
     /// borrow from the TPM state). Errors about `property` are reported at `property_pos`

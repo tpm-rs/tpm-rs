@@ -1,5 +1,5 @@
+use crate::Engine;
 use crate::Platform;
-use crate::TpmEngine;
 use crate::handle_checks::{Tpmi, check};
 use crate::handler::TransientObject;
 use crate::owned::OwnedAuthCommand;
@@ -28,7 +28,7 @@ use tpm2::{Handle, TpmHt};
 /// - Persistent objects do not require context reloading and can be referenced directly by their persistent handle.
 /// - Authorization must be provided by either the Owner hierarchy ([Handle::RH_OWNER]) or Platform hierarchy ([Handle::RH_PLATFORM]).
 pub(crate) fn evict_control<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;
@@ -87,7 +87,7 @@ pub(crate) fn evict_control<P: Platform>(
         let is_st_clear = obj.public.object_attributes.contains(TpmaObject::ST_CLEAR);
 
         // 2. Validate transient object hierarchy rules and attributes consistency
-        TpmEngine::<P>::validate_transient_object_hierarchy_attributes(
+        Engine::<'_, P>::validate_transient_object_hierarchy_attributes(
             auth_handle,
             obj.hierarchy,
             persistent_handle,
@@ -120,7 +120,7 @@ pub(crate) fn evict_control<P: Platform>(
         engine.return_if_nv_is_not_available()?;
         engine.nv_clear_orderly()?;
         let storage = &mut engine.state.nv.index;
-        TpmEngine::<P>::persist_transient_object(persistent_handle, &obj, storage)?;
+        Engine::<'_, P>::persist_transient_object(persistent_handle, &obj, storage)?;
     } else {
         // 4. Evict persistent object from storage
         // C ObjectLoadEvict exempts EvictControl from the ehEnable check, so read the
@@ -129,7 +129,7 @@ pub(crate) fn evict_control<P: Platform>(
         let obj = engine
             .read_persistent_object(object_handle)
             .map_err(|_| TpmRc::HANDLE.with(Position::handle(2)))?;
-        TpmEngine::<P>::validate_persistent_object_eviction(
+        Engine::<'_, P>::validate_persistent_object_eviction(
             auth_handle,
             obj.hierarchy,
             object_handle,
@@ -154,7 +154,7 @@ pub(crate) fn evict_control<P: Platform>(
     Ok(())
 }
 
-impl<P: Platform> TpmEngine<P> {
+impl<P: Platform> Engine<'_, P> {
     /// Verifies password auth credentials against the target provision authority.
     fn validate_evict_control_auth(
         &mut self,

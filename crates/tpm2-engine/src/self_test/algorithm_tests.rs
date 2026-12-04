@@ -7,7 +7,7 @@
 //! tested, and that the RSA and ECC signature tests clear `TPM_ALG_NULL`/`TPM_ALG_ECDH` without
 //! testing them), is that of the reference, because it is visible in the `toDoList` of
 //! `TPM2_IncrementalSelfTest`. The tests that draw random values draw exactly the values the
-//! reference draws, from the TPM's DRBG ([`crate::TpmEngine::crypto_rng`]; the RSAES/OAEP/PSS
+//! reference draws, from the TPM's DRBG ([`crate::Engine::crypto_rng`]; the RSAES/OAEP/PSS
 //! encodings of the dispatch functions, and the ECDSA and EC-Schnorr signatures of
 //! [`crate::asymmetric`]).
 //!

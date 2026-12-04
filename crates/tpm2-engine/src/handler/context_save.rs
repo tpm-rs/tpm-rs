@@ -1,5 +1,5 @@
 use crate::{
-    Platform, TpmEngine,
+    Engine, Platform,
     handle_checks::{Tpmi, check},
     req_resp::RequestThenResponse,
 };
@@ -23,7 +23,7 @@ use tpm2::{Handle, TpmHt};
 /// - If the saved entity is a session, it remains active but its slot in volatile memory is freed.
 /// - For transient objects, saving a context does not flush it; a separate call to [TpmCc::FlushContext](flush_context.rs) is needed to remove it from RAM.
 pub(crate) fn context_save<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;

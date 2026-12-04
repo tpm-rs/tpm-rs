@@ -7,7 +7,7 @@
 mod common;
 
 use common::{
-    FakeStorage, FakeTimer, TestCryptoProvider, execute_command, password_auth,
+    FakePlatform, FakeStorage, FakeTimer, TestCryptoProvider, execute_command, password_auth,
     setup_real_crypto_tpm,
 };
 use tpm2::commands::{ContextSave, CreatePrimary};
@@ -28,7 +28,9 @@ fn test_context_save_kdfa_bug() {
     let mut crypto = common::test_crypto();
     let mut storage = FakeStorage::default();
     let mut timer = FakeTimer;
-    let mut tpm = setup_real_crypto_tpm(&mut crypto, &mut storage, &mut timer);
+    let mut platform = FakePlatform::new(&mut crypto, &mut timer);
+    let mut state = tpm2_engine::State::new(&mut storage);
+    let mut tpm = setup_real_crypto_tpm(&mut platform, &mut state);
 
     let in_sensitive = tpm2::Tpm2b(TpmsSensitiveCreate {
         user_auth: Tpm2bAuth::from_bytes(b"pass").unwrap(),
@@ -85,7 +87,8 @@ fn test_context_save_kdfa_bug() {
     // encContext: every byte after the integrity value.
     let enc_context = unmarshal_blob;
 
-    let proof = &tpm.state.nv.persistent.sh_proof[..tpm.state.nv.persistent.sh_proof_size as usize];
+    let proof =
+        &tpm.state().nv.persistent.sh_proof[..tpm.state().nv.persistent.sh_proof_size as usize];
     // CONTEXT_INTEGRITY_HASH_ALG: the strongest implemented hash (Part 1, "Context Integrity
     // Protection"), or SHA-256 with `context-hash-sha256`.
     let mut hmac = tpm2::crypto::HmacContext::<TestCryptoProvider>::new(
@@ -93,7 +96,7 @@ fn test_context_save_kdfa_bug() {
         proof,
     )
     .unwrap();
-    hmac.update(&tpm.state.nv.persistent.total_reset_count.to_be_bytes())
+    hmac.update(&tpm.state().nv.persistent.total_reset_count.to_be_bytes())
         .unwrap();
     hmac.update(&context.sequence.to_be_bytes()).unwrap();
     hmac.update(&context.saved_handle.0.to_be_bytes()).unwrap();

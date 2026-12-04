@@ -7,16 +7,15 @@ mod common;
 use common::FakePlatform;
 use common::{FakeCrypto, FakeRng, FakeStorage, FakeTimer};
 use tpm2::errors::TpmRc;
-use tpm2_engine::TpmEngine;
+use tpm2_engine::{Engine, MAX_RESPONSE_SIZE, State};
 
 /// Executes `request` and returns the response.
 fn execute(
-    tpm: &mut TpmEngine<FakePlatform<'_, FakeCrypto, &'_ mut FakeStorage, FakeTimer>>,
+    tpm: &mut Engine<'_, FakePlatform<'_, FakeCrypto, &'_ mut FakeStorage, FakeTimer>>,
     request: &[u8],
 ) -> Vec<u8> {
-    let mut response = [0u8; 1024];
-    let len = tpm.execute_command_separate(request, &mut response);
-    response[..len].to_vec()
+    let mut response = [0u8; MAX_RESPONSE_SIZE];
+    tpm.execute_command(request, &mut response).to_vec()
 }
 
 /// The response code of `response`.
@@ -31,8 +30,9 @@ fn failed_self_test_enters_failure_mode_until_tpm_init() {
     let mut crypto = FakeCrypto;
     let mut storage = FakeStorage::default();
     let mut timer = FakeTimer;
-    let platform = FakePlatform::new(&mut crypto, &mut timer);
-    let mut tpm = TpmEngine::new(platform, &mut storage).unwrap();
+    let mut platform = FakePlatform::new(&mut crypto, &mut timer);
+    let mut state = State::new(&mut storage);
+    let mut tpm = Engine::attach(&mut platform, &mut state);
     tpm.init_storage();
     tpm.reset();
     let startup = [0x80, 0x01, 0, 0, 0, 0x0c, 0, 0, 0x01, 0x44, 0, 0];
@@ -42,7 +42,7 @@ fn failed_self_test_enters_failure_mode_until_tpm_init() {
     let response = execute(&mut tpm, &get_test_result);
     assert_eq!(&response[6..], &[0, 0, 0, 0, 0, 0, 0, 0, 0x01, 0x53]);
 
-    tpm.self_test.fail();
+    tpm.state_mut().self_test.fail();
 
     // `TPM2_GetTestResult`: `outData` = failure location (0) and `FATAL_ERROR_SELF_TEST`;
     // `testResult` = `TPM_RC_FAILURE`.
@@ -68,8 +68,8 @@ fn failed_self_test_enters_failure_mode_until_tpm_init() {
 
     // `_TPM_Init` ends Failure mode and every algorithm needs its test again.
     tpm.reset();
-    assert!(!tpm.self_test.failed());
-    assert!(!tpm.self_test.all_tested());
+    assert!(!tpm.state().self_test.failed());
+    assert!(!tpm.state().self_test.all_tested());
 }
 
 /// `TPM2_GetTestResult` in Failure mode reports the failure information of the failure
@@ -81,15 +81,18 @@ fn failure_information_is_reported_by_get_test_result() {
     let mut crypto = FakeCrypto;
     let mut storage = FakeStorage::default();
     let mut timer = FakeTimer;
-    let platform = FakePlatform::new(&mut crypto, &mut timer);
-    let mut tpm = TpmEngine::new(platform, &mut storage).unwrap();
+    let mut platform = FakePlatform::new(&mut crypto, &mut timer);
+    let mut state = State::new(&mut storage);
+    let mut tpm = Engine::attach(&mut platform, &mut state);
     tpm.init_storage();
     tpm.reset();
     let startup = [0x80, 0x01, 0, 0, 0, 0x0c, 0, 0, 0x01, 0x44, 0, 0];
     assert_eq!(rc(&execute(&mut tpm, &startup)), 0);
     let get_test_result = [0x80, 0x01, 0, 0, 0, 0x0a, 0, 0, 0x01, 0x7c];
     for (code, test_result) in [(8u32, TpmRc::NV_UNINITIALIZED), (5, TpmRc::FAILURE)] {
-        tpm.self_test.fail_with(0x0123_4567_89AB_CDEF, code);
+        tpm.state_mut()
+            .self_test
+            .fail_with(0x0123_4567_89AB_CDEF, code);
         let response = execute(&mut tpm, &get_test_result);
         assert_eq!(rc(&response), 0);
         let mut expected = vec![0, 12];
@@ -99,8 +102,8 @@ fn failure_information_is_reported_by_get_test_result() {
         assert_eq!(&response[10..], &expected[..]);
     }
     tpm.reset();
-    assert!(!tpm.self_test.failed());
-    assert_eq!(tpm.self_test.failure(), (0x0123_4567_89AB_CDEF, 5));
+    assert!(!tpm.state().self_test.failed());
+    assert_eq!(tpm.state().self_test.failure(), (0x0123_4567_89AB_CDEF, 5));
 }
 
 std::thread_local! {
@@ -158,8 +161,9 @@ fn tpm_init_runs_the_drbg_self_test() {
     let mut crypto = LifecycleCrypto;
     let mut storage = FakeStorage::default();
     let mut timer = FakeTimer;
-    let platform = FakePlatform::new(&mut crypto, &mut timer);
-    let mut tpm = TpmEngine::new(platform, &mut storage).unwrap();
+    let mut platform = FakePlatform::new(&mut crypto, &mut timer);
+    let mut state = State::new(&mut storage);
+    let mut tpm = Engine::attach(&mut platform, &mut state);
     RNG_CALLS.with_borrow_mut(Vec::clear);
     RNG_SELF_TEST_PASSES.set(true);
     tpm.init_storage();
@@ -174,14 +178,14 @@ fn tpm_init_runs_the_drbg_self_test() {
         RNG_CALLS.with_borrow_mut(std::mem::take),
         ["init", "self_test"]
     );
-    assert!(tpm.self_test.failed());
+    assert!(tpm.state().self_test.failed());
 
     RNG_SELF_TEST_PASSES.set(true);
     tpm.reset();
-    assert!(!tpm.self_test.failed());
+    assert!(!tpm.state().self_test.failed());
     let startup = [0x80, 0x01, 0, 0, 0, 0x0c, 0, 0, 0x01, 0x44, 0, 0];
-    let mut response = [0u8; 64];
-    tpm.execute_command_separate(&startup, &mut response);
+    let mut response = [0u8; MAX_RESPONSE_SIZE];
+    tpm.execute_command(&startup, &mut response);
     assert_eq!(&response[6..10], &[0, 0, 0, 0]);
     assert_eq!(
         RNG_CALLS.with_borrow_mut(std::mem::take),

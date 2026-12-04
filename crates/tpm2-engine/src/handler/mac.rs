@@ -8,7 +8,7 @@ use crate::Platform;
 use crate::cmac::CmacState;
 use crate::handle_checks::{Tpmi, check};
 use crate::owned::{OwnedPublicParmsAndId, OwnedSensitiveData};
-use crate::{TpmEngine, req_resp::RequestThenResponse};
+use crate::{Engine, req_resp::RequestThenResponse};
 use tpm2::commands::responses;
 use tpm2::commands::{MAC, MACStart};
 use tpm2::errors::{Position, TpmRc};
@@ -17,7 +17,7 @@ use tpm2::{
     TpmtKeyedHashScheme,
 };
 
-/// The MAC algorithm selected for a key ([`TpmEngine::select_mac`]).
+/// The MAC algorithm selected for a key ([`Engine::select_mac`]).
 #[derive(Clone, Copy)]
 enum SelectedMac {
     /// An HMAC with this hash (KEYEDHASH key).
@@ -36,7 +36,7 @@ enum SelectedMac {
 /// # Spec Citation
 /// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 15.6 (TPM2_MAC).
 pub(crate) fn mac_with_scheme<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;
@@ -50,7 +50,7 @@ pub(crate) fn mac_with_scheme<P: Platform>(
     }
 
     let (mac, key_obj) = engine.select_mac(handle.0, cmd.in_scheme, Position::parameter(2))?;
-    TpmEngine::<P>::check_mac_key(&key_obj)?;
+    Engine::<'_, P>::check_mac_key(&key_obj)?;
 
     let key = &key_obj.private[..key_obj.private_len];
     let mut out = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
@@ -91,7 +91,7 @@ pub(crate) fn mac_with_scheme<P: Platform>(
 /// # Spec Citation
 /// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 17.3 (TPM2_MAC_Start).
 pub(crate) fn mac_start_with_scheme<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;
@@ -105,7 +105,7 @@ pub(crate) fn mac_start_with_scheme<P: Platform>(
     }
 
     let (mac, key_obj) = engine.select_mac(key_handle.0, cmd.in_scheme, Position::parameter(2))?;
-    TpmEngine::<P>::check_mac_key(&key_obj)?;
+    Engine::<'_, P>::check_mac_key(&key_obj)?;
 
     // `ObjectCreateHMACSequence()`: the sequence slot (`TPM_RC_OBJECT_MEMORY`), then the MAC.
     let (index, handle) = engine.state.find_empty_sequence_slot()?;
@@ -135,7 +135,7 @@ pub(crate) fn mac_start_with_scheme<P: Platform>(
     Ok(())
 }
 
-impl<P: Platform> TpmEngine<P> {
+impl<P: Platform> Engine<'_, P> {
     /// `CryptSelectMac()`: the MAC algorithm of the key `key_handle` (already checked to be a
     /// loaded object) for `in_scheme`, together with the key's attributes.
     ///

@@ -1,5 +1,5 @@
+use crate::Engine;
 use crate::Platform;
-use crate::TpmEngine;
 use crate::handle_checks::{Tpmi, check};
 use crate::owned::OwnedPublicParmsAndId;
 use crate::req_resp::RequestThenResponse;
@@ -31,7 +31,7 @@ use tpm2::{
 /// - The target object (`object_handle`) to duplicate must be transient and must NOT have the `fixedParent` or `fixedTPM` attributes set.
 /// - The output `duplicate` private blob and `out_sym_seed` are designed to be imported into the new parent key's TPM using [TpmCc::Import](import.rs).
 pub(crate) fn duplicate<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;

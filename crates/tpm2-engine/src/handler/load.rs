@@ -1,5 +1,5 @@
+use crate::Engine;
 use crate::Platform;
-use crate::TpmEngine;
 use crate::handle_checks::{Tpmi, check};
 use crate::handler::MAX_PRIVATE_KEY_SIZE;
 use crate::req_resp::RequestThenResponse;
@@ -31,7 +31,7 @@ use tpm2::{Tpm2bPrivate, TpmaObject, TpmiAlgHash, TpmtSensitive};
 /// - The parent key (`parent_handle`) must be loaded in the TPM (e.g. via [TpmCc::CreatePrimary](create_primary.rs) or a prior [TpmCc::Load]).
 /// - Returns a transient handle that can be passed to cryptographic commands like [TpmCc::Sign](crypt_ops.rs).
 pub(crate) fn load<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;
@@ -168,7 +168,7 @@ pub(crate) fn load<P: Platform>(
     Ok(())
 }
 
-impl<P: Platform> TpmEngine<P> {
+impl<P: Platform> Engine<'_, P> {
     /// Decrypts the sensitive area of the private blob using storage seed, verifies integrity HMAC.
     fn decrypt_and_verify_private_area<'c>(
         &self,

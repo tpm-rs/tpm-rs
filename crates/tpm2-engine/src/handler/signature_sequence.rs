@@ -20,8 +20,8 @@ use crate::handler::sign_digest::{
     verified_ticket_hierarchy,
 };
 use crate::owned::{OwnedPublicParmsAndId, OwnedSensitiveData};
+use crate::{Engine, req_resp::RequestThenResponse};
 use crate::{SequenceType, SignatureSequence};
-use crate::{TpmEngine, req_resp::RequestThenResponse};
 use tpm2::Handle;
 #[allow(unused_imports)]
 use tpm2::TpmCc;
@@ -66,7 +66,7 @@ enum SequenceKind {
 ///   for any other key but SM2 (whose *context* is `ID_A`), a non-empty *context*.
 /// - `TPM_RC_OBJECT_MEMORY`: no free sequence slot.
 pub(crate) fn sign_sequence_start<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;
@@ -136,7 +136,7 @@ pub(crate) fn sign_sequence_start<P: Platform>(
 ///   `TPM_RC_SVN_LIMITED`).
 /// - `TPM_RC_OBJECT_MEMORY`: no free sequence slot.
 pub(crate) fn verify_sequence_start<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;
@@ -223,7 +223,7 @@ pub(crate) fn verify_sequence_start<P: Platform>(
 /// After these checks the sequence is consumed (flushed) whether or not a signature is
 /// produced, as in the TCG reference.
 pub(crate) fn sign_sequence_complete<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;
@@ -359,7 +359,7 @@ pub(crate) fn sign_sequence_complete<P: Platform>(
 /// - `TPM_RC_SCHEME` (`signature`): *signature* is not of the sequence's scheme and hash.
 /// - `TPM_RC_SIGNATURE` (`signature`): the signature is not genuine.
 pub(crate) fn verify_sequence_complete<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;
@@ -467,7 +467,7 @@ pub(crate) fn verify_sequence_complete<P: Platform>(
     Ok(())
 }
 
-impl<P: Platform> TpmEngine<P> {
+impl<P: Platform> Engine<'_, P> {
     /// Allocates the sequence object of a `TPM2_*SequenceStart` (`TPM_RC_OBJECT_MEMORY` if no
     /// slot is free), runs the self tests of the hashes it uses and, for a verification sequence
     /// with a ticket, starts the running ticket HMAC keyed with `ticket_key` (the hierarchy

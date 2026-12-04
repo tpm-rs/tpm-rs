@@ -1,7 +1,7 @@
 use crate::Platform;
 use crate::handle_checks::{Tpmi, check};
 use crate::storage::IndexState;
-use crate::{TpmEngine, req_resp::RequestThenResponse};
+use crate::{Engine, req_resp::RequestThenResponse};
 use tpm2::TpmaNv;
 use tpm2::commands::PolicyNV;
 use tpm2::errors::{Position, TpmRc};
@@ -20,7 +20,7 @@ use tpm2::{Handle, TpmCc, TpmEo, TpmSe};
 /// - Operates on an NV Index defined by [TpmCc::NvDefineSpace](nv_storage.rs) and written to by [TpmCc::NvWrite](nv_storage.rs).
 /// - Extends the policy digest of an active policy session created via [TpmCc::StartAuthSession](session.rs).
 pub(crate) fn policy_nv<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;

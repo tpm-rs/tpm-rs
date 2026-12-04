@@ -2,7 +2,7 @@ use super::encrypt_decrypt::{crypto_check, crypto_len};
 use crate::Platform;
 use crate::handle_checks::{Tpmi, check};
 use crate::handler::MAX_PRIVATE_KEY_SIZE;
-use crate::{TpmEngine, req_resp::RequestThenResponse};
+use crate::{Engine, req_resp::RequestThenResponse};
 use tpm2::Handle;
 #[allow(unused_imports)]
 use tpm2::TpmCc;
@@ -25,7 +25,7 @@ use tpm2::{Tpm2bEccParameter, TpmEccCurve, TpmaObject, TpmsEccPoint};
 ///   or [TpmCc::CreatePrimary](create_primary.rs).
 /// - The outputs and the returned `counter` are subsequently used in [TpmCc::Sign] to construct the signature.
 pub(crate) fn commit<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;
@@ -123,7 +123,7 @@ pub(crate) fn commit<P: Platform>(
     Ok(())
 }
 
-impl<P: Platform> TpmEngine<P> {
+impl<P: Platform> Engine<'_, P> {
     /// Resolves the signing object and validates it for `TPM2_Commit` (`Commit.c`).
     ///
     /// Mirrors the C reference order:

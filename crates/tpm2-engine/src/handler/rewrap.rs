@@ -1,6 +1,6 @@
 use super::encrypt_decrypt::{crypto_check, crypto_len};
+use crate::Engine;
 use crate::Platform;
-use crate::TpmEngine;
 use crate::handle_checks::{Tpmi, check};
 use crate::handler::TransientObject;
 use crate::owned::OwnedPublicParmsAndId;
@@ -79,7 +79,7 @@ fn outer_sym_alg(obj: &TransientObject) -> tpm2::AlgSym {
 /// # Spec Citation
 /// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 13.2 (TPM2_Rewrap).
 pub(crate) fn rewrap<P: Platform>(
-    engine: &mut TpmEngine<P>,
+    engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
     let mut request = request_response;
@@ -251,7 +251,7 @@ pub(crate) fn rewrap<P: Platform>(
     Ok(())
 }
 
-impl<P: Platform> TpmEngine<P> {
+impl<P: Platform> Engine<'_, P> {
     /// Resolves a Rewrap parent handle (transient or persistent) and checks that it is a
     /// storage key (`TPM_RC_TYPE + RC_Hn` otherwise, including for sequence objects).
     fn resolve_storage_parent(&mut self, handle: u32, index: u8) -> Result<TransientObject, TpmRc> {
@@ -402,7 +402,7 @@ impl<P: Platform> TpmEngine<P> {
                     .ok_or(TpmRc::VALUE.to_rc())?;
                 let mut plaintext = [0u8; 512];
                 let decrypted = crate::rsa::rsa_decrypt::<P::Crypto>(
-                    &mut self.crypto_rng,
+                    &mut self.state.rng,
                     &key,
                     Alg::OAEP,
                     Alg::from(hash),
@@ -499,7 +499,7 @@ impl<P: Platform> TpmEngine<P> {
                 let encrypted =
                     match crate::handler::rsa_public_key::<P::Crypto>(parms, unique.get_buffer()) {
                         Ok(Some(key)) => crate::rsa::rsa_encrypt::<P::Crypto>(
-                            &mut self.crypto_rng,
+                            &mut self.state.rng,
                             &key,
                             Alg::OAEP,
                             Alg::from(name_alg),
