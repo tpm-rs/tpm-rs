@@ -1,24 +1,16 @@
 //! TPM 2.0 Clocks and Timers Commands
 //!
-//! This module implements the "Clocks and Timers" and "Authenticated Countdown Timer"
-//! commands defined in **Section 29** and **Section 33** of the TPM 2.0 Specification.
-//!
-//! These commands provide:
-//! - Reading the current clock/timer value ([`ReadClock`])
-//! - Advancing or adjusting the clock and timer values
-//!
-//! Each command includes its request (handles first, then parameters), its
-//! response, and the [`Command`] / [`Response`] / [`UnmarshalCommand`] / [`UnmarshalResponse`] trait
-//! implementations.
+//! This module implements the "Clocks and Timers" commands defined in
+//! **Section 29** of the TPM 2.0 Specification.
 use super::{Command, Response, UnmarshalCommand, UnmarshalResponse};
 use crate::{errors::UnmarshalError, *};
 
-/// [TPM2.0 1.83] 29.1 TPM2_ReadClock (Command)
+/// TPM2_ReadClock (Command)
 #[doc(alias = "TPM2_ReadClock")]
 #[doc(alias = "ReadClock_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
 pub struct ReadClock;
-/// [TPM2.0 1.83] 29.1 TPM2_ReadClock (Response)
+/// TPM2_ReadClock (Response)
 #[doc(alias = "ReadClock_Out")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct ReadClockRsp {
@@ -71,7 +63,7 @@ impl<'a> UnmarshalResponse<'a> for ReadClockRsp {
     }
 }
 
-/// [TPM2.0 1.83] 29.2 TPM2_ClockSet (Command)
+/// TPM2_ClockSet (Command)
 #[doc(alias = "TPM2_ClockSet")]
 #[doc(alias = "ClockSet_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
@@ -110,7 +102,7 @@ impl<'a> UnmarshalCommand<'a> for ClockSet {
     }
 }
 
-/// [TPM2.0 1.83] 29.3 TPM2_ClockRateAdjust (Command)
+/// TPM2_ClockRateAdjust (Command)
 #[doc(alias = "TPM2_ClockRateAdjust")]
 #[doc(alias = "ClockRateAdjust_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
@@ -149,7 +141,7 @@ impl<'a> UnmarshalCommand<'a> for ClockRateAdjust {
     }
 }
 
-/// [TPM2.0 1.83] 33.2 TPM2_ACT_SetTimeout (Command)
+/// TPM2_ACT_SetTimeout (Command)
 #[doc(alias = "TPM2_ACT_SetTimeout")]
 #[doc(alias = "ACT_SetTimeout_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]

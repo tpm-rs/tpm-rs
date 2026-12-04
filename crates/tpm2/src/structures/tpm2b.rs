@@ -321,7 +321,7 @@ pub type Tpm2bNonce<'a> = Tpm2bDigest<'a>;
 #[doc(alias = "TPM2B_OPERAND")]
 pub type Tpm2bOperand<'a> = Tpm2bDigest<'a>;
 
-/// `TPM2B_AUTH` type alias defined in TPM 2.0 Part 2: Structures, Section 10.4.7 (Table 80).
+/// `TPM2B_AUTH` type alias defined in TPM 2.0 Part 2: Structures, Section 10.4.4 (Table 77).
 ///
 /// Type alias for `Tpm2bDigest` representing an authorization value.
 #[doc(alias = "TPM2B_AUTH")]
@@ -330,9 +330,10 @@ pub type Tpm2bAuth<'a> = Tpm2bDigest<'a>;
 // ---------------------------------------------------------------------------
 // Tpm2bTimeout
 // ---------------------------------------------------------------------------
-/// `TPM2B_TIMEOUT` structure defined in TPM 2.0 Part 2: Structures, Section 10.4.8 (Table 81).
+/// `TPM2B_TIMEOUT` structure defined in TPM 2.0 Part 2: Structures, Section 10.2.10 (Table 95).
 ///
-/// An 8-byte buffer containing a TPM-specific value used to limit the lifetime of an authorization ticket.
+/// A sized buffer (up to 8 bytes) used to provide the timeout value for an authorization ticket
+/// (such as tickets created by `TPM2_PolicySigned` or `TPM2_PolicySecret`).
 #[doc(alias = "TPM2B_TIMEOUT")]
 pub type Tpm2bTimeout<'a> = Tpm2bSized<'a, limits::Timeout>;
 impl_marshal!(Tpm2bTimeout<'_>);
@@ -340,9 +341,10 @@ impl_marshal!(Tpm2bTimeout<'_>);
 // ---------------------------------------------------------------------------
 // Tpm2bData
 // ---------------------------------------------------------------------------
-/// `TPM2B_DATA` structure defined in TPM 2.0 Part 2: Structures, Section 10.4.3 (Table 76).
+/// `TPM2B_DATA` structure defined in TPM 2.0 Part 2: Structures, Section 10.2.3 (Table 88).
 ///
-/// A buffer holding data that may be associated with a digest or attestation (sized up to `sizeof(TPMT_HA)`).
+/// A sized buffer used for general data parameters (such as key parameters or nonce values)
+/// up to the size of a digest.
 #[doc(alias = "TPM2B_DATA")]
 pub type Tpm2bData<'a> = Tpm2bSized<'a, limits::Data>;
 impl_marshal!(Tpm2bData<'_>);
@@ -350,9 +352,9 @@ impl_marshal!(Tpm2bData<'_>);
 // ---------------------------------------------------------------------------
 // Tpm2bEvent
 // ---------------------------------------------------------------------------
-/// `TPM2B_EVENT` structure defined in TPM 2.0 Part 2: Structures, Section 10.4.9 (Table 82).
+/// `TPM2B_EVENT` structure defined in TPM 2.0 Part 2: Structures, Section 10.2.7 (Table 92).
 ///
-/// A sized buffer (up to 1024 bytes) holding event data passed to `TPM2_PCR_Event`.
+/// A sized buffer holding event data passed into `TPM2_PCR_Event` or `TPM2_EventSequenceComplete`.
 #[doc(alias = "TPM2B_EVENT")]
 pub type Tpm2bEvent<'a> = Tpm2bSized<'a, limits::Event>;
 impl_marshal!(Tpm2bEvent<'_>);
@@ -360,7 +362,7 @@ impl_marshal!(Tpm2bEvent<'_>);
 // ---------------------------------------------------------------------------
 // Tpm2bMaxBuffer
 // ---------------------------------------------------------------------------
-/// `TPM2B_MAX_BUFFER` structure defined in TPM 2.0 Part 2: Structures, Section 10.4.10 (Table 83).
+/// `TPM2B_MAX_BUFFER` structure defined in TPM 2.0 Part 2: Structures, Section 10.2.8 (Table 93).
 ///
 /// A sized buffer holding up to [`limits::MAX_2B_BUFFER_SIZE`] bytes, used for
 /// bulk data transfer in hash, sequence, and encryption commands.
@@ -371,7 +373,7 @@ impl_marshal!(Tpm2bMaxBuffer<'_>);
 // ---------------------------------------------------------------------------
 // Tpm2bMaxNvBuffer
 // ---------------------------------------------------------------------------
-/// `TPM2B_MAX_NV_BUFFER` structure defined in TPM 2.0 Part 2: Structures, Section 10.4.11 (Table 84).
+/// `TPM2B_MAX_NV_BUFFER` structure defined in TPM 2.0 Part 2: Structures, Section 10.2.9 (Table 94).
 ///
 /// A sized buffer holding up to [`limits::MAX_NV_BUFFER_SIZE`] bytes, used for
 /// NV index read and write operations.
@@ -382,9 +384,10 @@ impl_marshal!(Tpm2bMaxNvBuffer<'_>);
 // ---------------------------------------------------------------------------
 // Tpm2bIv
 // ---------------------------------------------------------------------------
-/// `TPM2B_IV` structure defined in TPM 2.0 Part 2: Structures, Section 10.4.12 (Table 85).
+/// `TPM2B_IV` structure defined in TPM 2.0 Part 2: Structures, Section 10.2.11 (Table 96).
 ///
-/// A sized buffer holding a symmetric cipher initialization vector (up to `MAX_SYM_BLOCK_SIZE`, 16 bytes).
+/// A sized buffer holding an initialization vector (IV) for symmetric block ciphers, sized to the
+/// largest block size of any implemented symmetric cipher on the TPM.
 #[doc(alias = "TPM2B_IV")]
 pub type Tpm2bIv<'a> = Tpm2bSized<'a, limits::Iv>;
 impl_marshal!(Tpm2bIv<'_>);
@@ -392,9 +395,10 @@ impl_marshal!(Tpm2bIv<'_>);
 // ---------------------------------------------------------------------------
 // Tpm2bAttest
 // ---------------------------------------------------------------------------
-/// `TPM2B_ATTEST` structure defined in TPM 2.0 Part 2: Structures, Section 10.4.23 (Table 143).
+/// `TPM2B_ATTEST` structure defined in TPM 2.0 Part 2: Structures, Section 10.4.24 (Table 143).
 ///
-/// A sized buffer wrapping a marshaled `TPMS_ATTEST` structure, signed by the TPM during attestation commands.
+/// A sized buffer holding a marshaled `TPMS_ATTEST` structure. This buffer is generated and signed
+/// by the TPM during attestation commands (`TPM2_Certify`, `TPM2_Quote`, `TPM2_GetTime`, etc.).
 #[doc(alias = "TPM2B_ATTEST")]
 pub type Tpm2bAttest<'a> = Tpm2b<TpmsAttest<'a>>;
 impl_marshal!(Tpm2bAttest<'_>);
@@ -412,9 +416,9 @@ impl_marshal!(Tpm2bSetCapabilityData<'_>);
 // ---------------------------------------------------------------------------
 // Tpm2bSymKey
 // ---------------------------------------------------------------------------
-/// `TPM2B_SYM_KEY` structure defined in TPM 2.0 Part 2: Structures, Section 11.1.5 (Table 152).
+/// `TPM2B_SYM_KEY` structure defined in TPM 2.0 Part 2: Structures, Section 11.1.6 (Table 153).
 ///
-/// A sized buffer holding a symmetric key (up to `MAX_SYM_KEY_BYTES`, 32 bytes).
+/// A sized buffer holding a symmetric encryption key value (up to `TPM2_MAX_SYM_KEY_BYTES`).
 #[doc(alias = "TPM2B_SYM_KEY")]
 pub type Tpm2bSymKey<'a> = Tpm2bSized<'a, limits::SymKey>;
 impl_marshal!(Tpm2bSymKey<'_>);
@@ -424,7 +428,8 @@ impl_marshal!(Tpm2bSymKey<'_>);
 // ---------------------------------------------------------------------------
 /// `TPM2B_LABEL` structure defined in TPM 2.0 Part 2: Structures, Section 11.1.8 (Table 155).
 ///
-/// A sized buffer holding a KDF label or context string (up to `LABEL_MAX_BUFFER`, 32 bytes).
+/// A sized buffer holding a label or context string used in key derivation functions (KDF)
+/// or protocol parameter generation.
 #[doc(alias = "TPM2B_LABEL")]
 pub type Tpm2bLabel<'a> = Tpm2bSized<'a, limits::Label>;
 impl_marshal!(Tpm2bLabel<'_>);
@@ -432,9 +437,10 @@ impl_marshal!(Tpm2bLabel<'_>);
 // ---------------------------------------------------------------------------
 // Tpm2bSensitiveData
 // ---------------------------------------------------------------------------
-/// `TPM2B_SENSITIVE_DATA` structure defined in TPM 2.0 Part 2: Structures, Section 11.1.13 (Table 160).
+/// `TPM2B_SENSITIVE_DATA` structure defined in TPM 2.0 Part 2: Structures, Section 10.2.17 (Table 160).
 ///
-/// A sized buffer holding sealed data or sensitive key material inside `TPMS_SENSITIVE_CREATE` or `TPMT_SENSITIVE`.
+/// A sized buffer holding sensitive data (such as a symmetric key or private data) for object creation
+/// or unsealing operations.
 #[doc(alias = "TPM2B_SENSITIVE_DATA")]
 pub type Tpm2bSensitiveData<'a> = Tpm2bSized<'a, limits::SensitiveData>;
 impl_marshal!(Tpm2bSensitiveData<'_>);
@@ -442,7 +448,7 @@ impl_marshal!(Tpm2bSensitiveData<'_>);
 // ---------------------------------------------------------------------------
 // Tpm2bSensitiveCreate
 // ---------------------------------------------------------------------------
-/// `TPM2B_SENSITIVE_CREATE` structure defined in TPM 2.0 Part 2: Structures, Section 11.1.14 (Table 162).
+/// `TPM2B_SENSITIVE_CREATE` structure defined in TPM 2.0 Part 2: Structures, Section 12.2.2 (Table 161).
 ///
 /// A sized buffer wrapping `TPMS_SENSITIVE_CREATE`, containing the user authorization value and sensitive data
 /// passed to `TPM2_Create` or `TPM2_CreatePrimary`.
@@ -453,7 +459,7 @@ impl_marshal!(Tpm2bSensitiveCreate<'_>);
 // ---------------------------------------------------------------------------
 // Tpm2bPublicKeyRsa
 // ---------------------------------------------------------------------------
-/// `TPM2B_PUBLIC_KEY_RSA` structure defined in TPM 2.0 Part 2: Structures, Section 11.2.4.5 (Table 184).
+/// `TPM2B_PUBLIC_KEY_RSA` structure defined in TPM 2.0 Part 2: Structures, Section 11.2.1.5 (Table 183).
 ///
 /// A sized buffer holding the modulus of an RSA public key, up to
 /// [`TpmiRsaKeyBits::MAX_PUB_KEY_BYTES`] bytes.
@@ -464,11 +470,10 @@ impl_marshal!(Tpm2bPublicKeyRsa<'_>);
 // ---------------------------------------------------------------------------
 // Tpm2bPrivateKeyRsa
 // ---------------------------------------------------------------------------
-/// `TPM2B_PRIVATE_KEY_RSA` structure defined in TPM 2.0 Part 2: Structures, Section 11.2.4.6 (Table 185).
+/// `TPM2B_PRIVATE_KEY_RSA` structure defined in TPM 2.0 Part 2: Structures, Section 11.2.1.6 (Table 187).
 ///
-/// A sized buffer holding an RSA private prime factor (P or Q), or the five CRT components
-/// of a key with a *fixedTPM* parent, up to [`limits::RSA_PRIVATE_SIZE`] bytes (five times
-/// [`TpmiRsaKeyBits::MAX_PRIV_KEY_BYTES`]).
+/// A sized buffer holding an RSA private prime factor (P or Q), up to
+/// [`TpmiRsaKeyBits::MAX_PRIV_KEY_BYTES`] bytes.
 #[doc(alias = "TPM2B_PRIVATE_KEY_RSA")]
 pub type Tpm2bPrivateKeyRsa<'a> = Tpm2bSized<'a, limits::PrivateKeyRsa>;
 impl_marshal!(Tpm2bPrivateKeyRsa<'_>);
@@ -476,9 +481,9 @@ impl_marshal!(Tpm2bPrivateKeyRsa<'_>);
 // ---------------------------------------------------------------------------
 // Tpm2bEccParameter
 // ---------------------------------------------------------------------------
-/// `TPM2B_ECC_PARAMETER` structure defined in TPM 2.0 Part 2: Structures, Section 11.2.5.1 (Table 188).
+/// `TPM2B_ECC_PARAMETER` structure defined in TPM 2.0 Part 2: Structures, Section 11.2.2.1 (Table 188).
 ///
-/// A sized buffer holding an ECC curve coordinate (X or Y) or private scalar (up to `MAX_ECC_KEY_BYTES`, 128 bytes).
+/// A sized buffer holding a single ECC coordinate or parameter value (X or Y coordinate).
 #[doc(alias = "TPM2B_ECC_PARAMETER")]
 pub type Tpm2bEccParameter<'a> = Tpm2bSized<'a, limits::EccParameter>;
 impl_marshal!(Tpm2bEccParameter<'_>);
@@ -486,9 +491,9 @@ impl_marshal!(Tpm2bEccParameter<'_>);
 // ---------------------------------------------------------------------------
 // Tpm2bEccPoint
 // ---------------------------------------------------------------------------
-/// `TPM2B_ECC_POINT` structure defined in TPM 2.0 Part 2: Structures, Section 11.2.5.3 (Table 190).
+/// `TPM2B_ECC_POINT` structure defined in TPM 2.0 Part 2: Structures, Section 11.2.2.2 (Table 190).
 ///
-/// A sized buffer wrapping `TPMS_ECC_POINT` (X and Y coordinates), used in ECC commands such as `TPM2_ECDH_ZGen` and `TPM2_Commit`.
+/// A sized buffer wrapping a `TPMS_ECC_POINT` structure, containing affine X and Y coordinates for an ECC point.
 #[doc(alias = "TPM2B_ECC_POINT")]
 pub type Tpm2bEccPoint<'a> = Tpm2b<TpmsEccPoint<'a>>;
 impl_marshal!(Tpm2bEccPoint<'_>);
@@ -496,10 +501,10 @@ impl_marshal!(Tpm2bEccPoint<'_>);
 // ---------------------------------------------------------------------------
 // Tpm2bSignatureEddsa
 // ---------------------------------------------------------------------------
-/// `TPM2B_SIGNATURE_EDDSA` structure defined in TPM 2.0 Part 2: Structures, Section 11.3.2 (Table 198).
+/// `TPM2B_SIGNATURE_EDDSA` structure defined in TPM 2.0 Part 2: Structures
 ///
 /// A sized buffer holding an EdDSA or HashEdDSA signature (`R || S`), up to
-/// `2 * TpmEccCurve::MAX_ECC_KEY_BYTES` bytes (`0` without the `eddsa` Cargo feature).
+/// `2 * TpmEccCurve::MAX_ECC_KEY_BYTES` bytes.
 #[doc(alias = "TPM2B_SIGNATURE_EDDSA")]
 pub type Tpm2bSignatureEddsa<'a> = Tpm2bSized<'a, limits::SignatureEddsa>;
 impl_marshal!(Tpm2bSignatureEddsa<'_>);
@@ -507,10 +512,10 @@ impl_marshal!(Tpm2bSignatureEddsa<'_>);
 // ---------------------------------------------------------------------------
 // Tpm2bPublicKeyMlkem
 // ---------------------------------------------------------------------------
-/// `TPM2B_PUBLIC_KEY_MLKEM` structure defined in TPM 2.0 Part 2: Structures, Section 11.2.5.2.
+/// `TPM2B_PUBLIC_KEY_MLKEM` structure defined in TPM 2.0 Part 2: Structures
 ///
-/// A sized buffer holding an ML-KEM encapsulation (public) key (up to
-/// [`TpmiMlkemParms::MAX_PUB_KEY_BYTES`] bytes, `0` without the `mlkem` Cargo feature).
+/// A sized buffer holding an encoded ML-KEM encapsulation key, up to
+/// [`TpmiMlkemParms::MAX_PUB_KEY_BYTES`] bytes.
 #[doc(alias = "TPM2B_PUBLIC_KEY_MLKEM")]
 pub type Tpm2bPublicKeyMlkem<'a> = Tpm2bSized<'a, limits::PublicKeyMlkem>;
 impl_marshal!(Tpm2bPublicKeyMlkem<'_>);
@@ -518,10 +523,10 @@ impl_marshal!(Tpm2bPublicKeyMlkem<'_>);
 // ---------------------------------------------------------------------------
 // Tpm2bPrivateKeyMlkem
 // ---------------------------------------------------------------------------
-/// `TPM2B_PRIVATE_KEY_MLKEM` structure defined in TPM 2.0 Part 2: Structures, Section 11.2.5.3.
+/// `TPM2B_PRIVATE_KEY_MLKEM` structure defined in TPM 2.0 Part 2: Structures
 ///
-/// A sized buffer holding an ML-KEM decapsulation seed (`d || z`, up to 64 bytes, `0` without the
-/// `mlkem` Cargo feature). A valid seed has exactly 64 bytes.
+/// A sized buffer holding the 64-byte `(d || z)` seed of an ML-KEM decapsulation key. The size
+/// must be exactly 64 bytes.
 #[doc(alias = "TPM2B_PRIVATE_KEY_MLKEM")]
 pub type Tpm2bPrivateKeyMlkem<'a> = Tpm2bSized<'a, limits::PrivateKeyMlkem>;
 impl_marshal!(Tpm2bPrivateKeyMlkem<'_>);
@@ -529,10 +534,10 @@ impl_marshal!(Tpm2bPrivateKeyMlkem<'_>);
 // ---------------------------------------------------------------------------
 // Tpm2bPublicKeyMldsa
 // ---------------------------------------------------------------------------
-/// `TPM2B_PUBLIC_KEY_MLDSA` structure defined in TPM 2.0 Part 2: Structures, Section 11.2.6.3.
+/// `TPM2B_PUBLIC_KEY_MLDSA` structure defined in TPM 2.0 Part 2: Structures
 ///
-/// A sized buffer holding an ML-DSA verification (public) key (up to
-/// [`TpmiMldsaParms::MAX_PUB_KEY_BYTES`] bytes, `0` without the `mldsa` Cargo feature).
+/// A sized buffer holding an encoded ML-DSA public key, up to
+/// [`TpmiMldsaParms::MAX_PUB_KEY_BYTES`] bytes.
 #[doc(alias = "TPM2B_PUBLIC_KEY_MLDSA")]
 pub type Tpm2bPublicKeyMldsa<'a> = Tpm2bSized<'a, limits::PublicKeyMldsa>;
 impl_marshal!(Tpm2bPublicKeyMldsa<'_>);
@@ -540,10 +545,10 @@ impl_marshal!(Tpm2bPublicKeyMldsa<'_>);
 // ---------------------------------------------------------------------------
 // Tpm2bPrivateKeyMldsa
 // ---------------------------------------------------------------------------
-/// `TPM2B_PRIVATE_KEY_MLDSA` structure defined in TPM 2.0 Part 2: Structures, Section 11.2.6.4.
+/// `TPM2B_PRIVATE_KEY_MLDSA` structure defined in TPM 2.0 Part 2: Structures
 ///
-/// A sized buffer holding an ML-DSA signing seed (`xi`, up to 32 bytes, `0` without the `mldsa`
-/// Cargo feature). A valid seed has exactly 32 bytes.
+/// A sized buffer holding the 32-byte private seed (`xi`) of an ML-DSA key. The size must be
+/// exactly 32 bytes.
 #[doc(alias = "TPM2B_PRIVATE_KEY_MLDSA")]
 pub type Tpm2bPrivateKeyMldsa<'a> = Tpm2bSized<'a, limits::PrivateKeyMldsa>;
 impl_marshal!(Tpm2bPrivateKeyMldsa<'_>);
@@ -551,10 +556,10 @@ impl_marshal!(Tpm2bPrivateKeyMldsa<'_>);
 // ---------------------------------------------------------------------------
 // Tpm2bSignatureMldsa
 // ---------------------------------------------------------------------------
-/// `TPM2B_SIGNATURE_MLDSA` structure defined in TPM 2.0 Part 2: Structures, Section 11.2.6.5.
+/// `TPM2B_SIGNATURE_MLDSA` structure defined in TPM 2.0 Part 2: Structures
 ///
-/// A sized buffer holding an ML-DSA signature (up to
-/// [`TpmiMldsaParms::MAX_SIG_BYTES`] bytes, `0` without the `mldsa` Cargo feature).
+/// A sized buffer holding an ML-DSA signature, up to
+/// [`TpmiMldsaParms::MAX_SIG_BYTES`] bytes.
 #[doc(alias = "TPM2B_SIGNATURE_MLDSA")]
 pub type Tpm2bSignatureMldsa<'a> = Tpm2bSized<'a, limits::SignatureMldsa>;
 impl_marshal!(Tpm2bSignatureMldsa<'_>);
@@ -562,10 +567,10 @@ impl_marshal!(Tpm2bSignatureMldsa<'_>);
 // ---------------------------------------------------------------------------
 // Tpm2bEncryptedSecret
 // ---------------------------------------------------------------------------
-/// `TPM2B_ENCRYPTED_SECRET` structure defined in TPM 2.0 Part 2: Structures, Section 11.4 (Table 202).
+/// `TPM2B_ENCRYPTED_SECRET` structure defined in TPM 2.0 Part 2: Structures, Section 11.2.4 (Table 197).
 ///
-/// A sized buffer holding an encrypted seed value (`sizeof(TPMU_ENCRYPTED_SECRET)`) used in
-/// `TPM2_Import`, `TPM2_ActivateCredential`, and `TPM2_StartAuthSession`.
+/// A sized buffer holding an encrypted secret value used for salted auth sessions in `TPM2_StartAuthSession`
+/// or key duplication (`TPM2_Duplicate`).
 #[doc(alias = "TPM2B_ENCRYPTED_SECRET")]
 pub type Tpm2bEncryptedSecret<'a> = Tpm2bSized<'a, limits::EncryptedSecret>;
 impl_marshal!(Tpm2bEncryptedSecret<'_>);
@@ -583,10 +588,9 @@ impl_marshal!(Tpm2bSharedSecret<'_>);
 // ---------------------------------------------------------------------------
 // Tpm2bKemCiphertext
 // ---------------------------------------------------------------------------
-/// `TPM2B_KEM_CIPHERTEXT` structure defined in TPM 2.0 Part 2: Structures, Section 10.4.11.
+/// `TPM2B_KEM_CIPHERTEXT` structure defined in TPM 2.0 Part 2: Structures
 ///
-/// A sized buffer holding the ciphertext from a Key Encapsulation Mechanism, returned by
-/// `TPM2_Encapsulate` or passed to `TPM2_Decapsulate` (`sizeof(TPMU_KEM_CIPHERTEXT)`).
+/// A sized buffer holding a KEM ciphertext returned by `TPM2_Encapsulate` or passed to `TPM2_Decapsulate`.
 #[doc(alias = "TPM2B_KEM_CIPHERTEXT")]
 pub type Tpm2bKemCiphertext<'a> = Tpm2bSized<'a, limits::KemCiphertext>;
 impl_marshal!(Tpm2bKemCiphertext<'_>);
@@ -594,10 +598,9 @@ impl_marshal!(Tpm2bKemCiphertext<'_>);
 // ---------------------------------------------------------------------------
 // Tpm2bSignatureCtx
 // ---------------------------------------------------------------------------
-/// `TPM2B_SIGNATURE_CTX` structure defined in TPM 2.0 Part 2: Structures, Section 11.3.6.
+/// `TPM2B_SIGNATURE_CTX` structure defined in TPM 2.0 Part 2: Structures
 ///
-/// A sized buffer holding an algorithm-specific context string for signing and verification
-/// commands (`sizeof(TPMU_SIGNATURE_CTX)`).
+/// A sized buffer (up to 255 bytes) holding an algorithm-specific context string for signing and verification commands.
 #[doc(alias = "TPM2B_SIGNATURE_CTX")]
 pub type Tpm2bSignatureCtx<'a> = Tpm2bSized<'a, limits::SignatureCtx>;
 impl_marshal!(Tpm2bSignatureCtx<'_>);
@@ -619,8 +622,8 @@ impl_marshal!(Tpm2bSignatureHint<'_>);
 // ---------------------------------------------------------------------------
 /// `TPM2B_PUBLIC` structure defined in TPM 2.0 Part 2: Structures, Section 12.2.4 (Table 212).
 ///
-/// A sized buffer wrapping `TPMT_PUBLIC`, defining the public area of a TPM object (type, name algorithm,
-/// attributes, policy, parameters, and unique identifier).
+/// A sized buffer wrapping `TPMT_PUBLIC`, defining the public area of a TPM object (key type, attributes,
+/// auth policy, parameters, and public key data).
 #[doc(alias = "TPM2B_PUBLIC")]
 pub type Tpm2bPublic<'a> = Tpm2b<TpmtPublic<'a>>;
 impl_marshal!(Tpm2bPublic<'_>);
@@ -747,8 +750,8 @@ impl Tpm2bTemplate<'static> {
 // ---------------------------------------------------------------------------
 /// `TPM2B_SENSITIVE` structure defined in TPM 2.0 Part 2: Structures, Section 12.2.5 (Table 217).
 ///
-/// A sized buffer wrapping `TPMT_SENSITIVE`, containing the plaintext sensitive area of an object
-/// (used in `TPM2_LoadExternal` and `TPM2_Import`).
+/// A sized buffer wrapping `TPMT_SENSITIVE`, defining the sensitive/private area of an object
+/// (containing the authorization value, seed, and private key material).
 #[doc(alias = "TPM2B_SENSITIVE")]
 pub type Tpm2bSensitive<'a> = Tpm2b<TpmtSensitive<'a>>;
 impl_marshal!(Tpm2bSensitive<'_>);
@@ -854,9 +857,9 @@ impl_marshal!(Tpm2bContextSensitive<'_>);
 // ---------------------------------------------------------------------------
 // Tpm2bNvPublic2
 // ---------------------------------------------------------------------------
-/// `TPM2B_NV_PUBLIC_2` structure defined in TPM 2.0 Part 2: Structures, Section 13.7 (Table 232).
+/// `TPM2B_NV_PUBLIC_2` structure defined in TPM 2.0 Part 2: Structures
 ///
-/// A sized buffer wrapping [`TpmtNvPublic2`], defining the public parameters of an NV Index
+/// A sized buffer wrapping `TPMT_NV_PUBLIC_2`, defining the public parameters of an NV Index
 /// (including expanded NV attributes) in `TPM2_NV_DefineSpace2` and `TPM2_NV_ReadPublic2`.
 #[doc(alias = "TPM2B_NV_PUBLIC_2")]
 pub type Tpm2bNvPublic2<'a> = Tpm2b<TpmtNvPublic2<'a>>;
@@ -867,7 +870,7 @@ impl_marshal!(Tpm2bNvPublic2<'_>);
 // ---------------------------------------------------------------------------
 /// `TPM2B_CONTEXT_DATA` structure defined in TPM 2.0 Part 2: Structures, Section 14.3 (Table 235).
 ///
-/// A sized buffer holding integrity values and encrypted data for a saved context
+/// A sized buffer wrapping `TPMS_CONTEXT_DATA`, holding integrity values and encrypted data for a saved context
 /// in `TPM2_ContextSave` and `TPM2_ContextLoad`.
 #[doc(alias = "TPM2B_CONTEXT_DATA")]
 pub type Tpm2bContextData<'a> = Tpm2bSized<'a, limits::Context>;

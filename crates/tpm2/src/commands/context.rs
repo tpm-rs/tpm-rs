@@ -2,16 +2,10 @@
 //!
 //! This module implements the "Context Management" commands defined in
 //! **Section 28** of the TPM 2.0 Specification.
-//!
-//! These commands provide a mechanism for managing internal TPM session resources
-//! by swapping objects, sessions, and sequence contexts in and out of the TPM memory.
-//!
-//! Each command includes its corresponding request parameters, handle list,
-//! response parameters, and [`Command`] trait implementation.
 use super::{Command, Response, UnmarshalCommand, UnmarshalResponse};
 use crate::{errors::UnmarshalError, *};
 
-/// [TPM2.0 1.83] 28.2 TPM2_ContextSave (Command)
+/// TPM2_ContextSave (Command)
 #[doc(alias = "TPM2_ContextSave")]
 #[doc(alias = "ContextSave_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
@@ -24,7 +18,7 @@ pub struct ContextSave {
     /// discards the Name.
     pub save_handle: Handle,
 }
-/// [TPM2.0 1.83] 28.2 TPM2_ContextSave (Response)
+/// TPM2_ContextSave (Response)
 #[doc(alias = "ContextSave_Out")]
 #[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
 pub struct ContextSaveRsp<'a> {
@@ -79,14 +73,14 @@ impl<'a> UnmarshalResponse<'a> for ContextSaveRsp<'a> {
     }
 }
 
-/// [TPM2.0 1.83] 28.3 TPM2_ContextLoad (Command)
+/// TPM2_ContextLoad (Command)
 #[doc(alias = "TPM2_ContextLoad")]
 #[doc(alias = "ContextLoad_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
 pub struct ContextLoad<'a> {
     pub context: TpmsContext<'a>,
 }
-/// [TPM2.0 1.83] 28.3 TPM2_ContextLoad (Response)
+/// TPM2_ContextLoad (Response)
 #[doc(alias = "ContextLoad_Out")]
 #[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
 pub struct ContextLoadRsp {
@@ -141,20 +135,11 @@ impl<'a> UnmarshalResponse<'a> for ContextLoadRsp {
     }
 }
 
-/// [TPM2.0 1.83] 28.4 TPM2_FlushContext (Command)
-///
-/// Causes all context associated with a loaded object, sequence object, or
-/// authorization session to be removed from TPM memory.
-///
-/// Per TPM 2.0 Part 3, Section 28.4 Note, `flush_handle` is transmitted in the
-/// **command parameter area** (`cHandles = 0`) rather than the command handle area so
-/// the TPM does not perform standard handle-area entity presence validation when
-/// flushing a saved session context that is not currently resident in TPM RAM.
+/// TPM2_FlushContext (Command)
 #[doc(alias = "TPM2_FlushContext")]
 #[doc(alias = "FlushContext_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
 pub struct FlushContext {
-    /// The handle of the transient object, sequence object, or authorization session to flush (`TPMI_DH_CONTEXT`).
     pub flush_handle: Handle,
 }
 
@@ -191,7 +176,7 @@ impl<'a> UnmarshalCommand<'a> for FlushContext {
     }
 }
 
-/// [TPM2.0 1.83] 28.5 TPM2_EvictControl (Command)
+/// TPM2_EvictControl (Command)
 #[doc(alias = "TPM2_EvictControl")]
 #[doc(alias = "EvictControl_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]

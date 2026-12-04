@@ -54,7 +54,7 @@ impl<'a> UnmarshalCommand<'a> for Startup {
     }
 }
 
-/// [TPM2.0 1.83] 9.4 TPM2_Shutdown (Command)
+/// TPM2_Shutdown (Command)
 #[doc(alias = "TPM2_Shutdown")]
 #[doc(alias = "Shutdown_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]

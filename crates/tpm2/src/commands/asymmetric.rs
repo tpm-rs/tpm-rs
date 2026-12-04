@@ -2,20 +2,10 @@
 //!
 //! This module implements the "Asymmetric Primitives" commands defined in
 //! **Section 14** of the TPM 2.0 Specification.
-//!
-//! These commands provide:
-//! - RSA encryption and decryption
-//! - ECC key generation and ECDH key agreement
-//! - ECC parameter queries
-//! - ECC encryption and decryption, and KEM encapsulation and decapsulation
-//!
-//! Each command includes its request (handles first, then parameters), its
-//! response, and the [`Command`] / [`Response`] / [`UnmarshalCommand`] / [`UnmarshalResponse`] trait
-//! implementations.
 use super::{Command, Response, UnmarshalCommand, UnmarshalResponse};
 use crate::{errors::UnmarshalError, marshal::marshal_helper, *};
 
-/// [TPM2.0 1.83] 14.2 TPM2_RSA_Encrypt (Command)
+/// TPM2_RSA_Encrypt (Command)
 #[doc(alias = "TPM2_RSA_Encrypt")]
 #[doc(alias = "RSA_Encrypt_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
@@ -25,7 +15,7 @@ pub struct RSAEncrypt<'a> {
     pub in_scheme: Option<TpmtRsaDecrypt>,
     pub label: Tpm2bData<'a>,
 }
-/// [TPM2.0 1.83] 14.2 TPM2_RSA_Encrypt (Response)
+/// TPM2_RSA_Encrypt (Response)
 #[doc(alias = "RSA_Encrypt_Out")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct RSAEncryptRsp<'a> {
@@ -86,7 +76,7 @@ impl<'a> UnmarshalResponse<'a> for RSAEncryptRsp<'a> {
     }
 }
 
-/// [TPM2.0 1.83] 14.3 TPM2_RSA_Decrypt (Command)
+/// TPM2_RSA_Decrypt (Command)
 #[doc(alias = "TPM2_RSA_Decrypt")]
 #[doc(alias = "RSA_Decrypt_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
@@ -96,7 +86,7 @@ pub struct RSADecrypt<'a> {
     pub in_scheme: Option<TpmtRsaDecrypt>,
     pub label: Tpm2bData<'a>,
 }
-/// [TPM2.0 1.83] 14.3 TPM2_RSA_Decrypt (Response)
+/// TPM2_RSA_Decrypt (Response)
 #[doc(alias = "RSA_Decrypt_Out")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct RSADecryptRsp<'a> {
@@ -157,14 +147,14 @@ impl<'a> UnmarshalResponse<'a> for RSADecryptRsp<'a> {
     }
 }
 
-/// [TPM2.0 1.83] 14.4 TPM2_ECDH_KeyGen (Command)
+/// TPM2_ECDH_KeyGen (Command)
 #[doc(alias = "TPM2_ECDH_KeyGen")]
 #[doc(alias = "ECDH_KeyGen_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct ECDHKeyGen<'a> {
     pub key_handle: ObjectHandle<'a>,
 }
-/// [TPM2.0 1.83] 14.4 TPM2_ECDH_KeyGen (Response)
+/// TPM2_ECDH_KeyGen (Response)
 #[doc(alias = "ECDH_KeyGen_Out")]
 #[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
 pub struct ECDHKeyGenRsp<'a> {
@@ -222,7 +212,7 @@ impl<'a> UnmarshalResponse<'a> for ECDHKeyGenRsp<'a> {
     }
 }
 
-/// [TPM2.0 1.83] 14.5 TPM2_ECDH_ZGen (Command)
+/// TPM2_ECDH_ZGen (Command)
 #[doc(alias = "TPM2_ECDH_ZGen")]
 #[doc(alias = "ECDH_ZGen_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
@@ -230,7 +220,7 @@ pub struct ECDHZGen<'a> {
     pub key_handle: ObjectHandle<'a>,
     pub in_point: Tpm2bEccPoint<'a>,
 }
-/// [TPM2.0 1.83] 14.5 TPM2_ECDH_ZGen (Response)
+/// TPM2_ECDH_ZGen (Response)
 #[doc(alias = "ECDH_ZGen_Out")]
 #[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
 pub struct ECDHZGenRsp<'a> {
@@ -286,14 +276,14 @@ impl<'a> UnmarshalResponse<'a> for ECDHZGenRsp<'a> {
     }
 }
 
-/// [TPM2.0 1.83] 14.6 TPM2_ECC_Parameters (Command)
+/// TPM2_ECC_Parameters (Command)
 #[doc(alias = "TPM2_ECC_Parameters")]
 #[doc(alias = "ECC_Parameters_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct ECCParameters {
     pub curve_id: TpmEccCurve,
 }
-/// [TPM2.0 1.83] 14.6 TPM2_ECC_Parameters (Response)
+/// TPM2_ECC_Parameters (Response)
 #[doc(alias = "ECC_Parameters_Out")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct ECCParametersRsp<'a> {
@@ -348,7 +338,7 @@ impl<'a> UnmarshalResponse<'a> for ECCParametersRsp<'a> {
     }
 }
 
-/// [TPM2.0 1.83] 14.7 TPM2_ZGen_2Phase (Command)
+/// TPM2_ZGen_2Phase (Command)
 #[doc(alias = "TPM2_ZGen_2Phase")]
 #[doc(alias = "ZGen_2Phase_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
@@ -359,7 +349,7 @@ pub struct ZGen2Phase<'a> {
     pub in_scheme: TpmiEccKeyExchange,
     pub counter: u16,
 }
-/// [TPM2.0 1.83] 14.7 TPM2_ZGen_2Phase (Response)
+/// TPM2_ZGen_2Phase (Response)
 #[doc(alias = "ZGen_2Phase_Out")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct ZGen2PhaseRsp<'a> {
@@ -427,7 +417,7 @@ impl<'a> UnmarshalResponse<'a> for ZGen2PhaseRsp<'a> {
     }
 }
 
-/// [TPM2.0 1.83] 14.8 TPM2_ECC_Encrypt (Command)
+/// TPM2_ECC_Encrypt (Command)
 #[doc(alias = "TPM2_ECC_Encrypt")]
 #[doc(alias = "ECC_Encrypt_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
@@ -436,7 +426,7 @@ pub struct ECCEncrypt<'a> {
     pub plain_text: Tpm2bMaxBuffer<'a>,
     pub in_scheme: Option<TpmtKdfScheme>,
 }
-/// [TPM2.0 1.83] 14.8 TPM2_ECC_Encrypt (Response)
+/// TPM2_ECC_Encrypt (Response)
 #[doc(alias = "ECC_Encrypt_Out")]
 #[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
 pub struct ECCEncryptRsp<'a> {
@@ -501,7 +491,7 @@ impl<'a> UnmarshalResponse<'a> for ECCEncryptRsp<'a> {
     }
 }
 
-/// [TPM2.0 1.83] 14.9 TPM2_ECC_Decrypt (Command)
+/// TPM2_ECC_Decrypt (Command)
 #[doc(alias = "TPM2_ECC_Decrypt")]
 #[doc(alias = "ECC_Decrypt_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
@@ -512,7 +502,7 @@ pub struct ECCDecrypt<'a> {
     pub c3: Tpm2bDigest<'a>,
     pub in_scheme: Option<TpmtKdfScheme>,
 }
-/// [TPM2.0 1.83] 14.9 TPM2_ECC_Decrypt (Response)
+/// TPM2_ECC_Decrypt (Response)
 #[doc(alias = "ECC_Decrypt_Out")]
 #[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
 pub struct ECCDecryptRsp<'a> {
@@ -577,14 +567,14 @@ impl<'a> UnmarshalResponse<'a> for ECCDecryptRsp<'a> {
     }
 }
 
-/// [TPM2.0 1.83] 14.10 TPM2_Encapsulate (Command)
+/// TPM2_Encapsulate (Command)
 #[doc(alias = "TPM2_Encapsulate")]
 #[doc(alias = "Encapsulate_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct Encapsulate<'a> {
     pub key_handle: ObjectHandle<'a>,
 }
-/// [TPM2.0 1.83] 14.10 TPM2_Encapsulate (Response)
+/// TPM2_Encapsulate (Response)
 #[doc(alias = "Encapsulate_Out")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct EncapsulateRsp<'a> {
@@ -642,7 +632,7 @@ impl<'a> UnmarshalResponse<'a> for EncapsulateRsp<'a> {
     }
 }
 
-/// [TPM2.0 1.83] 14.11 TPM2_Decapsulate (Command)
+/// TPM2_Decapsulate (Command)
 #[doc(alias = "TPM2_Decapsulate")]
 #[doc(alias = "Decapsulate_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
@@ -650,7 +640,7 @@ pub struct Decapsulate<'a> {
     pub key_handle: ObjectHandle<'a>,
     pub ciphertext: Tpm2bKemCiphertext<'a>,
 }
-/// [TPM2.0 1.83] 14.11 TPM2_Decapsulate (Response)
+/// TPM2_Decapsulate (Response)
 #[doc(alias = "Decapsulate_Out")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct DecapsulateRsp<'a> {

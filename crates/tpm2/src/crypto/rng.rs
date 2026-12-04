@@ -1,24 +1,4 @@
 //! Random number generation.
-//!
-//! A backend's random number generator ([`Random::Rng`], a type implementing
-//! [`Rng`]) draws the random values of a TPM. An RNG only provides random bytes
-//! ([`Rng::fill_bytes`], with [`Rng::stir_bytes`] to mix in data), plus
-//! optional tpm-rs extensions for the lifecycle and the persistent state of a
-//! DRBG and [`Rng::is_system_rng`]; it implements no algorithm. The random
-//! algorithms that consume its bytes are implemented on [`Rng::fill_bytes`]
-//! alone: the RSA encodings of this module ([`rsa_oaep_encode`],
-//! [`rsa_pkcs1v15_encode`] and [`rsa_pss_encode`], with the C reference TPMs'
-//! draws, which the dispatch functions always use) and, in `tpm2-engine`, the
-//! TPM's key generations and ECC signatures.
-//!
-//! An RNG that draws the same bytes as another TPM implementation's DRBG (for
-//! example the reference RNG of `tpm2-platform-linux`, which links the C
-//! reference TPMs' DRBG) therefore makes a TPM draw the same keys, nonces,
-//! signatures and ciphertexts as that implementation.
-//!
-//! [`rsa_oaep_encode`]: super::rsa_oaep_encode
-//! [`rsa_pkcs1v15_encode`]: super::rsa_pkcs1v15_encode
-//! [`rsa_pss_encode`]: super::rsa_pss_encode
 
 use super::CryptoError;
 
@@ -35,11 +15,8 @@ use super::CryptoError;
 ///   until seeded via a backend-specific method (e.g. by the platform during
 ///   `TPM2_Startup`).
 ///
-/// [`from_seed`](Self::from_seed) and [`instantiate_seeded`](Self::instantiate_seeded)
-/// create a deterministic RNG for primary-key generation (`TPM2_CreatePrimary`).
-///
-/// Every method after [`stir_bytes`](Self::stir_bytes) is an optional
-/// tpm-rs extension.
+/// [`from_seed`](Self::from_seed) creates a deterministic RNG for primary-key
+/// generation (`TPM2_CreatePrimary`).
 pub trait Rng: Default {
     /// Instantiates a deterministic RNG from `seed`.
     ///

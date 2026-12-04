@@ -13,7 +13,7 @@
 use super::{Command, Response, UnmarshalCommand, UnmarshalResponse};
 use crate::{errors::UnmarshalError, marshal::marshal_helper, *};
 
-/// [TPM2.0 1.83] 18.2 TPM2_Certify (Command)
+/// TPM2_Certify (Command)
 #[doc(alias = "TPM2_Certify")]
 #[doc(alias = "Certify_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
@@ -23,7 +23,7 @@ pub struct Certify<'a> {
     pub qualifying_data: Tpm2bData<'a>,
     pub in_scheme: Option<TpmtSigScheme>,
 }
-/// [TPM2.0 1.83] 18.2 TPM2_Certify (Response)
+/// TPM2_Certify (Response)
 #[doc(alias = "Certify_Out")]
 #[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
 pub struct CertifyRsp<'a> {
@@ -85,7 +85,7 @@ impl<'a> UnmarshalResponse<'a> for CertifyRsp<'a> {
     }
 }
 
-/// [TPM2.0 1.83] 18.3 TPM2_CertifyCreation (Command)
+/// TPM2_CertifyCreation (Command)
 #[doc(alias = "TPM2_CertifyCreation")]
 #[doc(alias = "CertifyCreation_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
@@ -97,7 +97,7 @@ pub struct CertifyCreation<'a> {
     pub in_scheme: Option<TpmtSigScheme>,
     pub creation_ticket: TpmtTkCreation<'a>,
 }
-/// [TPM2.0 1.83] 18.3 TPM2_CertifyCreation (Response)
+/// TPM2_CertifyCreation (Response)
 #[doc(alias = "CertifyCreation_Out")]
 #[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
 pub struct CertifyCreationRsp<'a> {
@@ -166,7 +166,7 @@ impl<'a> UnmarshalResponse<'a> for CertifyCreationRsp<'a> {
     }
 }
 
-/// [TPM2.0 1.83] 18.4 TPM2_Quote (Command)
+/// TPM2_Quote (Command)
 #[doc(alias = "TPM2_Quote")]
 #[doc(alias = "Quote_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
@@ -176,7 +176,7 @@ pub struct Quote<'a> {
     pub in_scheme: Option<TpmtSigScheme>,
     pub pcr_select: TpmlPcrSelection,
 }
-/// [TPM2.0 1.83] 18.4 TPM2_Quote (Response)
+/// TPM2_Quote (Response)
 #[doc(alias = "Quote_Out")]
 #[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
 pub struct QuoteRsp<'a> {
@@ -240,7 +240,7 @@ impl<'a> UnmarshalResponse<'a> for QuoteRsp<'a> {
     }
 }
 
-/// [TPM2.0 1.83] 18.5 TPM2_GetSessionAuditDigest (Command)
+/// TPM2_GetSessionAuditDigest (Command)
 #[doc(alias = "TPM2_GetSessionAuditDigest")]
 #[doc(alias = "GetSessionAuditDigest_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
@@ -251,7 +251,7 @@ pub struct GetSessionAuditDigest<'a> {
     pub qualifying_data: Tpm2bData<'a>,
     pub in_scheme: Option<TpmtSigScheme>,
 }
-/// [TPM2.0 1.83] 18.5 TPM2_GetSessionAuditDigest (Response)
+/// TPM2_GetSessionAuditDigest (Response)
 #[doc(alias = "GetSessionAuditDigest_Out")]
 #[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
 pub struct GetSessionAuditDigestRsp<'a> {
@@ -318,7 +318,7 @@ impl<'a> UnmarshalResponse<'a> for GetSessionAuditDigestRsp<'a> {
     }
 }
 
-/// [TPM2.0 1.83] 18.6 TPM2_GetCommandAuditDigest (Command)
+/// TPM2_GetCommandAuditDigest (Command)
 #[doc(alias = "TPM2_GetCommandAuditDigest")]
 #[doc(alias = "GetCommandAuditDigest_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
@@ -328,7 +328,7 @@ pub struct GetCommandAuditDigest<'a> {
     pub qualifying_data: Tpm2bData<'a>,
     pub in_scheme: Option<TpmtSigScheme>,
 }
-/// [TPM2.0 1.83] 18.6 TPM2_GetCommandAuditDigest (Response)
+/// TPM2_GetCommandAuditDigest (Response)
 #[doc(alias = "GetCommandAuditDigest_Out")]
 #[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
 pub struct GetCommandAuditDigestRsp<'a> {
@@ -393,7 +393,7 @@ impl<'a> UnmarshalResponse<'a> for GetCommandAuditDigestRsp<'a> {
     }
 }
 
-/// [TPM2.0 1.83] 18.7 TPM2_GetTime (Command)
+/// TPM2_GetTime (Command)
 #[doc(alias = "TPM2_GetTime")]
 #[doc(alias = "GetTime_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
@@ -403,7 +403,7 @@ pub struct GetTime<'a> {
     pub qualifying_data: Tpm2bData<'a>,
     pub in_scheme: Option<TpmtSigScheme>,
 }
-/// [TPM2.0 1.83] 18.7 TPM2_GetTime (Response)
+/// TPM2_GetTime (Response)
 #[doc(alias = "GetTime_Out")]
 #[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
 pub struct GetTimeRsp<'a> {

@@ -221,8 +221,6 @@ fn test_response_session_fails_validation() {
     let mut fake_tpm = FakeTpm::default();
     fake_tpm.header.tag = tpm2::TpmSt::SESSIONS;
     fake_tpm.add_to_response(&0u32);
-    // Invalid for a password session (which expects only `continueSession`),
-    // but without reserved bits, so the auth response still unmarshals.
     let invalid_auth = TpmsAuthResponse {
         session_attributes: TpmaSession(0x07),
         ..Default::default()

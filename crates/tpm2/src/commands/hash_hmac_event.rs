@@ -2,16 +2,10 @@
 //!
 //! This module implements the "Hash/HMAC/Event Sequences" commands defined in
 //! **Section 17** of the TPM 2.0 Specification.
-//!
-//! These commands support streaming operations for hashing, HMAC calculation,
-//! signing or signature verification, or adding events to a PCR bank.
 use super::{Command, Response, UnmarshalCommand, UnmarshalResponse};
 use crate::{errors::UnmarshalError, marshal::marshal_helper, *};
 
-/// [TPM2.0 1.83] 17.2 TPM2_HMAC_Start (Command)
-///
-/// This type also serves `TPM2_MAC_Start` (17.3), which shares its command code
-/// (`0x0000015B`); `hash_alg` is `TPMI_ALG_HASH+` rather than `TPMI_ALG_MAC_SCHEME+`.
+/// TPM2_HMAC_Start (Command)
 #[doc(alias = "TPM2_HMAC_Start")]
 #[doc(alias = "HMAC_Start_In")]
 #[doc(alias = "TPM2_MAC_Start")]
@@ -22,7 +16,7 @@ pub struct HMACStart<'a> {
     pub auth: Tpm2bAuth<'a>,
     pub hash_alg: Option<TpmiAlgHash>,
 }
-/// [TPM2.0 1.83] 17.2 TPM2_HMAC_Start (Response)
+/// TPM2_HMAC_Start (Response)
 #[doc(alias = "HMAC_Start_Out")]
 #[doc(alias = "MAC_Start_Out")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
@@ -141,7 +135,7 @@ pub struct HashSequenceStart<'a> {
     pub auth: Tpm2bAuth<'a>,
     pub hash_alg: Option<TpmiAlgHash>,
 }
-/// [TPM2.0 1.83] 17.4 TPM2_HashSequenceStart (Response)
+/// TPM2_HashSequenceStart (Response)
 #[doc(alias = "HashSequenceStart_Out")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct HashSequenceStartRsp {
@@ -203,7 +197,7 @@ impl<'a> UnmarshalResponse<'a> for HashSequenceStartRsp {
     }
 }
 
-/// [TPM2.0 1.83] 17.5 TPM2_SignSequenceStart (Command)
+/// TPM2_SignSequenceStart (Command)
 #[doc(alias = "TPM2_SignSequenceStart")]
 #[doc(alias = "SignSequenceStart_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
@@ -212,7 +206,7 @@ pub struct SignSequenceStart<'a> {
     pub auth: Tpm2bAuth<'a>,
     pub context: Tpm2bSignatureCtx<'a>,
 }
-/// [TPM2.0 1.83] 17.5 TPM2_SignSequenceStart (Response)
+/// TPM2_SignSequenceStart (Response)
 #[doc(alias = "SignSequenceStart_Out")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct SignSequenceStartRsp {
@@ -275,7 +269,7 @@ impl<'a> UnmarshalResponse<'a> for SignSequenceStartRsp {
     }
 }
 
-/// [TPM2.0 1.83] 17.6 TPM2_VerifySequenceStart (Command)
+/// TPM2_VerifySequenceStart (Command)
 #[doc(alias = "TPM2_VerifySequenceStart")]
 #[doc(alias = "VerifySequenceStart_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
@@ -285,7 +279,7 @@ pub struct VerifySequenceStart<'a> {
     pub hint: Tpm2bSignatureHint<'a>,
     pub context: Tpm2bSignatureCtx<'a>,
 }
-/// [TPM2.0 1.83] 17.6 TPM2_VerifySequenceStart (Response)
+/// TPM2_VerifySequenceStart (Response)
 #[doc(alias = "VerifySequenceStart_Out")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct VerifySequenceStartRsp {
@@ -351,7 +345,7 @@ impl<'a> UnmarshalResponse<'a> for VerifySequenceStartRsp {
     }
 }
 
-/// [TPM2.0 1.83] 17.7 TPM2_SequenceUpdate (Command)
+/// TPM2_SequenceUpdate (Command)
 #[doc(alias = "TPM2_SequenceUpdate")]
 #[doc(alias = "SequenceUpdate_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
@@ -390,7 +384,7 @@ impl<'a> UnmarshalCommand<'a> for SequenceUpdate<'a> {
     }
 }
 
-/// [TPM2.0 1.83] 17.8 TPM2_SequenceComplete (Command)
+/// TPM2_SequenceComplete (Command)
 #[doc(alias = "TPM2_SequenceComplete")]
 #[doc(alias = "SequenceComplete_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
@@ -399,7 +393,7 @@ pub struct SequenceComplete<'a> {
     pub buffer: Tpm2bMaxBuffer<'a>,
     pub hierarchy: Handle,
 }
-/// [TPM2.0 1.83] 17.8 TPM2_SequenceComplete (Response)
+/// TPM2_SequenceComplete (Response)
 #[doc(alias = "SequenceComplete_Out")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct SequenceCompleteRsp<'a> {
@@ -463,7 +457,7 @@ impl<'a> UnmarshalResponse<'a> for SequenceCompleteRsp<'a> {
     }
 }
 
-/// [TPM2.0 1.83] 17.9 TPM2_EventSequenceComplete (Command)
+/// TPM2_EventSequenceComplete (Command)
 #[doc(alias = "TPM2_EventSequenceComplete")]
 #[doc(alias = "EventSequenceComplete_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
@@ -472,7 +466,7 @@ pub struct EventSequenceComplete<'a> {
     pub sequence_handle: SequenceHandle,
     pub buffer: Tpm2bMaxBuffer<'a>,
 }
-/// [TPM2.0 1.83] 17.9 TPM2_EventSequenceComplete (Response)
+/// TPM2_EventSequenceComplete (Response)
 #[doc(alias = "EventSequenceComplete_Out")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct EventSequenceCompleteRsp<'a> {

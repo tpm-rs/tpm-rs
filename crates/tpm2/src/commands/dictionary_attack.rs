@@ -2,16 +2,10 @@
 //!
 //! This module implements the "Dictionary Attack Functions" commands defined in
 //! **Section 25** of the TPM 2.0 Specification.
-//!
-//! These commands provide protection against brute-force attacks on authorization values
-//! by resetting dictionary attack locks and configuring security parameters.
-//!
-//! Each command includes its corresponding request parameters, handle list,
-//! response parameters, and [`Command`] trait implementation.
 use super::{Command, UnmarshalCommand};
 use crate::{errors::UnmarshalError, marshal::marshal_helper, *};
 
-/// [TPM2.0 1.83] 25.2 TPM2_DictionaryAttackLockReset (Command)
+/// TPM2_DictionaryAttackLockReset (Command)
 #[doc(alias = "TPM2_DictionaryAttackLockReset")]
 #[doc(alias = "DictionaryAttackLockReset_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
@@ -48,7 +42,7 @@ impl<'a> UnmarshalCommand<'a> for DictionaryAttackLockReset {
     }
 }
 
-/// [TPM2.0 1.83] 25.3 TPM2_DictionaryAttackParameters (Command)
+/// TPM2_DictionaryAttackParameters (Command)
 #[doc(alias = "TPM2_DictionaryAttackParameters")]
 #[doc(alias = "DictionaryAttackParameters_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]

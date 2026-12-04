@@ -2,13 +2,10 @@
 //!
 //! This module implements the "Hierarchy Commands" commands defined in
 //! **Section 24** of the TPM 2.0 Specification.
-//!
-//! These commands manage TPM authorization hierarchies (Owner, Platform, Endorsement, Null)
-//! and support creating primary objects within them.
 use super::{Command, Response, UnmarshalCommand, UnmarshalResponse};
 use crate::{errors::UnmarshalError, marshal::marshal_helper, *};
 
-/// [TPM2.0 1.83] 24.1 TPM2_CreatePrimary (Command)
+/// TPM2_CreatePrimary (Command)
 #[doc(alias = "TPM2_CreatePrimary")]
 #[doc(alias = "CreatePrimary_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
@@ -19,7 +16,7 @@ pub struct CreatePrimary<'a> {
     pub outside_info: Tpm2bData<'a>,
     pub creation_pcr: TpmlPcrSelection,
 }
-/// [TPM2.0 1.83] 24.1 TPM2_CreatePrimary (Response)
+/// TPM2_CreatePrimary (Response)
 #[doc(alias = "CreatePrimary_Out")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct CreatePrimaryRsp<'a> {
@@ -107,7 +104,7 @@ impl<'a> UnmarshalResponse<'a> for CreatePrimaryRsp<'a> {
     }
 }
 
-/// [TPM2.0 1.83] 24.2 TPM2_HierarchyControl (Command)
+/// TPM2_HierarchyControl (Command)
 #[doc(alias = "TPM2_HierarchyControl")]
 #[doc(alias = "HierarchyControl_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
@@ -152,7 +149,7 @@ impl<'a> UnmarshalCommand<'a> for HierarchyControl {
     }
 }
 
-/// [TPM2.0 1.83] 24.3 TPM2_SetPrimaryPolicy (Command)
+/// TPM2_SetPrimaryPolicy (Command)
 #[doc(alias = "TPM2_SetPrimaryPolicy")]
 #[doc(alias = "SetPrimaryPolicy_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
@@ -194,7 +191,7 @@ impl<'a> UnmarshalCommand<'a> for SetPrimaryPolicy<'a> {
     }
 }
 
-/// [TPM2.0 1.83] 24.4 TPM2_ChangePPS (Command)
+/// TPM2_ChangePPS (Command)
 #[doc(alias = "TPM2_ChangePPS")]
 #[doc(alias = "ChangePPS_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
@@ -231,7 +228,7 @@ impl<'a> UnmarshalCommand<'a> for ChangePPS {
     }
 }
 
-/// [TPM2.0 1.83] 24.5 TPM2_ChangeEPS (Command)
+/// TPM2_ChangeEPS (Command)
 #[doc(alias = "TPM2_ChangeEPS")]
 #[doc(alias = "ChangeEPS_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
@@ -268,7 +265,7 @@ impl<'a> UnmarshalCommand<'a> for ChangeEPS {
     }
 }
 
-/// [TPM2.0 1.83] 24.6 TPM2_Clear (Command)
+/// TPM2_Clear (Command)
 #[doc(alias = "TPM2_Clear")]
 #[doc(alias = "Clear_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
@@ -305,7 +302,7 @@ impl<'a> UnmarshalCommand<'a> for Clear {
     }
 }
 
-/// [TPM2.0 1.83] 24.7 TPM2_ClearControl (Command)
+/// TPM2_ClearControl (Command)
 #[doc(alias = "TPM2_ClearControl")]
 #[doc(alias = "ClearControl_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
@@ -344,7 +341,7 @@ impl<'a> UnmarshalCommand<'a> for ClearControl {
     }
 }
 
-/// [TPM2.0 1.83] 24.8 TPM2_HierarchyChangeAuth (Command)
+/// TPM2_HierarchyChangeAuth (Command)
 #[doc(alias = "TPM2_HierarchyChangeAuth")]
 #[doc(alias = "HierarchyChangeAuth_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
@@ -383,7 +380,7 @@ impl<'a> UnmarshalCommand<'a> for HierarchyChangeAuth<'a> {
     }
 }
 
-/// [TPM2.0 1.83] 24.9 TPM2_ReadOnlyControl (Command)
+/// TPM2_ReadOnlyControl (Command)
 #[doc(alias = "TPM2_ReadOnlyControl")]
 #[doc(alias = "ReadOnlyControl_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]

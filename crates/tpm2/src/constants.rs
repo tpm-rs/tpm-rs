@@ -62,13 +62,28 @@ impl Unmarshal<'_> for BeU16 {
 #[derive(Copy, Clone, PartialEq, Eq)]
 pub struct Alg(BeU16);
 
+/// Numerical ID value for algorithms.
+///
+/// `Alg` is used both as the algorithm ID in `TPM_ALG_ID` (and related types)
+/// and as the enum discriminant value in `Tpmt*`/`Tpmi*` types. Algorithm IDs
+/// in the TPM2 specification occupy a single flat namespace. Because [`Self::new`]
+/// checks that a value is in a valid range, the defined constants
+/// (e.g., [`Self::KEYEDHASH`]) will fail at compile time if an incorrect value is used.
+/// Processing logic rarely uses these constants, instead relying on enums for
+/// specific types (e.g., [`TpmiAlgSymMode`](crate::structures::TpmiAlgSymMode)).
 impl Alg {
     /// Creates a new [`Alg`] from raw 16-bit algorithm ID numerical value.
     ///
     /// Panics if `id` is a reserved value:
     /// - `0x0000` (`TPM_ALG_ERROR`)
-    /// - `0x00C1` - `0x00C6` (to avoid collision TPM 1.2 values)
-    /// - `0x8000` - `0XFFFF` (to avoid collision with [`TpmSt`] values)
+    /// - `0x00C1` - `0x00C6` (to avoid collision with TPM 1.2 values)
+    /// - `0x8000` - `0xFFFF` (to avoid collision with [`TpmSt`] values)
+    ///
+    /// These panics are *not* intended to catch runtime errors: note that
+    /// `From<u16>` allows any value. Instead, this is to catch incorrect
+    /// values for named constants (such as `KEYEDHASH`) at compile time.
+    /// Runtime errors involving invalid algorithm IDs are caught during
+    /// unmarshalling for specific `tpmi` types, returning an [`UnmarshalError`].
     pub const fn new(id: u16) -> Self {
         assert!(
             id != 0x0000 && !(0x00C1 <= id && id <= 0x00C6) && id < 0x8000,
@@ -202,6 +217,7 @@ impl From<u16> for Alg {
         Self(BeU16::new(val))
     }
 }
+
 impl From<Alg> for u16 {
     fn from(val: Alg) -> Self {
         val.id()
@@ -212,6 +228,7 @@ impl Default for Alg {
         Self::NULL
     }
 }
+
 impl Marshal for Alg {
     const MAX_SIZE: usize = u16::MAX_SIZE;
     type MaxBuffer = [u8; Self::MAX_SIZE];
@@ -219,6 +236,7 @@ impl Marshal for Alg {
         self.0.marshal(dst)
     }
 }
+
 impl<'a> Unmarshal<'a> for Alg {
     fn unmarshal(src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         BeU16::unmarshal(src).map(Self)
@@ -601,13 +619,10 @@ pub const TPM2_MAX_LOADED_OBJECTS: u32 = 3;
 
 /// `TPM_ECC_CURVE` and `TPMI_ECC_CURVE` defined in TPM 2.0 Part 2: Structures, Section 6.4 (Table 10) and Section 9.7 (Table 38).
 ///
-/// See definition in Part 2: Structures, section 6.4.
-///
 /// Defines ECC curve identifiers supported by the TPM (NIST, Brainpool, Barreto-Naehrig, SM2, Edwards/Curve25519/448).
 /// Used in ECC parameter definitions, ephemeral key generation, and curve capability queries (`TPML_ECC_CURVE`).
 ///
-/// `TPM_ECC_NONE` (0x0000) is represented by [`Option<TpmEccCurve>::None`]; a curve that is not
-/// enabled by the Cargo features is rejected with [`UnmarshalError::CURVE`] (`TPM_RC_CURVE`).
+/// Note: `TPM_ECC_NONE` is omitted as it is not used in the TPM 2.0 specification.
 #[doc(alias = "TPM_ECC_CURVE")]
 #[doc(alias = "TPMI_ECC_CURVE")]
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
@@ -766,6 +781,7 @@ impl TryFrom<u16> for TpmEccCurve {
         find_by!(Self::ALL, |c| u16::from(c) == val).ok_or(UnmarshalError::CURVE)
     }
 }
+
 impl From<TpmEccCurve> for u16 {
     fn from(val: TpmEccCurve) -> Self {
         val as u16
@@ -780,6 +796,7 @@ impl Marshal for TpmEccCurve {
         u16::from(*self).marshal(dst)
     }
 }
+
 impl<'a> Unmarshal<'a> for TpmEccCurve {
     fn unmarshal(src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         u16::unmarshal(src)?.try_into()
@@ -1137,6 +1154,7 @@ impl From<u32> for TpmCc {
         Self::new(val)
     }
 }
+
 impl From<TpmCc> for u32 {
     fn from(val: TpmCc) -> Self {
         val.code()
@@ -1230,6 +1248,7 @@ impl Marshal for TpmEo {
         u16::from(*self).marshal(dst)
     }
 }
+
 impl<'a> Unmarshal<'a> for TpmEo {
     fn unmarshal(src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         u16::unmarshal(src)?.try_into()
@@ -1242,6 +1261,8 @@ pub struct TpmSt(BeU16);
 
 impl TpmSt {
     /// Creates a new [`TpmSt`] from raw 16-bit structure tag numerical value.
+    /// This checks that the value is in a valid range, using `assert!`, so the
+    /// constants can be checked at compile time.
     pub const fn new(id: u16) -> Self {
         Self(BeU16::new(id))
     }
@@ -1522,7 +1543,7 @@ impl<'a> Unmarshal<'a> for TpmCap {
     }
 }
 
-/// `TPM_PT` (Property Tag) defined in TPM 2.0 Part 2: Structures, Section 6.13 (Table 25).
+/// `TPM_PT` (TPM Properties) defined in TPM 2.0 Part 2: Structures, Section 6.14 (Table 21).
 ///
 /// Modeled as an open 32-bit transparent newtype wrapper so that `TPM2_GetCapability`
 /// can unmarshal arbitrary, reserved, vendor-specific, or future property tags without

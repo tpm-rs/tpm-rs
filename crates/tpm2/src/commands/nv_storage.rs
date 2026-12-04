@@ -2,13 +2,10 @@
 //!
 //! This module implements the "Non-volatile Storage" commands defined in
 //! **Section 31** of the TPM 2.0 Specification.
-//!
-//! These commands allow defining, undefining, reading from, writing to, and locking
-//! NV indices on the TPM.
 use super::{Command, Response, UnmarshalCommand, UnmarshalResponse};
 use crate::{errors::UnmarshalError, marshal::marshal_helper, *};
 
-/// [TPM2.0 1.83] 31.3 TPM2_NV_DefineSpace (Command)
+/// TPM2_NV_DefineSpace (Command)
 #[doc(alias = "TPM2_NV_DefineSpace")]
 #[doc(alias = "NV_DefineSpace_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
@@ -50,7 +47,7 @@ impl<'a> UnmarshalCommand<'a> for NVDefineSpace<'a> {
     }
 }
 
-/// [TPM2.0 1.83] 31.4 TPM2_NV_UndefineSpace (Command)
+/// TPM2_NV_UndefineSpace (Command)
 #[doc(alias = "TPM2_NV_UndefineSpace")]
 #[doc(alias = "NV_UndefineSpace_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
@@ -89,7 +86,7 @@ impl<'a> UnmarshalCommand<'a> for NVUndefineSpace<'a> {
     }
 }
 
-/// [TPM2.0 1.83] 31.5 TPM2_NV_UndefineSpaceSpecial (Command)
+/// TPM2_NV_UndefineSpaceSpecial (Command)
 #[doc(alias = "TPM2_NV_UndefineSpaceSpecial")]
 #[doc(alias = "NV_UndefineSpaceSpecial_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
@@ -128,7 +125,7 @@ impl<'a> UnmarshalCommand<'a> for NVUndefineSpaceSpecial<'a> {
     }
 }
 
-/// [TPM2.0 1.83] 31.6 TPM2_NV_ReadPublic (Command)
+/// TPM2_NV_ReadPublic (Command)
 #[doc(alias = "TPM2_NV_ReadPublic")]
 #[doc(alias = "NV_ReadPublic_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
@@ -137,7 +134,7 @@ pub struct NVReadPublic<'a> {
     /// Name can be given, e.g. when using this command to learn the Name.
     pub nv_index: NvHandle<'a>,
 }
-/// [TPM2.0 1.83] 31.6 TPM2_NV_ReadPublic (Response)
+/// TPM2_NV_ReadPublic (Response)
 #[doc(alias = "NV_ReadPublic_Out")]
 #[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
 pub struct NVReadPublicRsp<'a> {
@@ -195,7 +192,7 @@ impl<'a> UnmarshalResponse<'a> for NVReadPublicRsp<'a> {
     }
 }
 
-/// [TPM2.0 1.83] 31.7 TPM2_NV_Write (Command)
+/// TPM2_NV_Write (Command)
 #[doc(alias = "TPM2_NV_Write")]
 #[doc(alias = "NV_Write_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
@@ -239,7 +236,7 @@ impl<'a> UnmarshalCommand<'a> for NVWrite<'a> {
     }
 }
 
-/// [TPM2.0 1.83] 31.8 TPM2_NV_Increment (Command)
+/// TPM2_NV_Increment (Command)
 #[doc(alias = "TPM2_NV_Increment")]
 #[doc(alias = "NV_Increment_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
@@ -278,7 +275,7 @@ impl<'a> UnmarshalCommand<'a> for NVIncrement<'a> {
     }
 }
 
-/// [TPM2.0 1.83] 31.9 TPM2_NV_Extend (Command)
+/// TPM2_NV_Extend (Command)
 #[doc(alias = "TPM2_NV_Extend")]
 #[doc(alias = "NV_Extend_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
@@ -319,7 +316,7 @@ impl<'a> UnmarshalCommand<'a> for NVExtend<'a> {
     }
 }
 
-/// [TPM2.0 1.83] 31.10 TPM2_NV_SetBits (Command)
+/// TPM2_NV_SetBits (Command)
 #[doc(alias = "TPM2_NV_SetBits")]
 #[doc(alias = "NV_SetBits_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
@@ -360,7 +357,7 @@ impl<'a> UnmarshalCommand<'a> for NVSetBits<'a> {
     }
 }
 
-/// [TPM2.0 1.83] 31.11 TPM2_NV_WriteLock (Command)
+/// TPM2_NV_WriteLock (Command)
 #[doc(alias = "TPM2_NV_WriteLock")]
 #[doc(alias = "NV_WriteLock_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
@@ -399,7 +396,7 @@ impl<'a> UnmarshalCommand<'a> for NVWriteLock<'a> {
     }
 }
 
-/// [TPM2.0 1.83] 31.12 TPM2_NV_GlobalWriteLock (Command)
+/// TPM2_NV_GlobalWriteLock (Command)
 #[doc(alias = "TPM2_NV_GlobalWriteLock")]
 #[doc(alias = "NV_GlobalWriteLock_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
@@ -436,7 +433,7 @@ impl<'a> UnmarshalCommand<'a> for NVGlobalWriteLock {
     }
 }
 
-/// [TPM2.0 1.83] 31.13 TPM2_NV_Read (Command)
+/// TPM2_NV_Read (Command)
 #[doc(alias = "TPM2_NV_Read")]
 #[doc(alias = "NV_Read_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
@@ -446,7 +443,7 @@ pub struct NVRead<'a> {
     pub size: u16,
     pub offset: u16,
 }
-/// [TPM2.0 1.83] 31.13 TPM2_NV_Read (Response)
+/// TPM2_NV_Read (Response)
 #[doc(alias = "NV_Read_Out")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct NVReadRsp<'a> {
@@ -505,7 +502,7 @@ impl<'a> UnmarshalResponse<'a> for NVReadRsp<'a> {
     }
 }
 
-/// [TPM2.0 1.83] 31.14 TPM2_NV_ReadLock (Command)
+/// TPM2_NV_ReadLock (Command)
 #[doc(alias = "TPM2_NV_ReadLock")]
 #[doc(alias = "NV_ReadLock_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
@@ -544,7 +541,7 @@ impl<'a> UnmarshalCommand<'a> for NVReadLock<'a> {
     }
 }
 
-/// [TPM2.0 1.83] 31.15 TPM2_NV_ChangeAuth (Command)
+/// TPM2_NV_ChangeAuth (Command)
 #[doc(alias = "TPM2_NV_ChangeAuth")]
 #[doc(alias = "NV_ChangeAuth_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
@@ -583,7 +580,7 @@ impl<'a> UnmarshalCommand<'a> for NVChangeAuth<'a> {
     }
 }
 
-/// [TPM2.0 1.83] 31.16 TPM2_NV_Certify (Command)
+/// TPM2_NV_Certify (Command)
 #[doc(alias = "TPM2_NV_Certify")]
 #[doc(alias = "NV_Certify_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
@@ -596,7 +593,7 @@ pub struct NVCertify<'a> {
     pub size: u16,
     pub offset: u16,
 }
-/// [TPM2.0 1.83] 31.16 TPM2_NV_Certify (Response)
+/// TPM2_NV_Certify (Response)
 #[doc(alias = "NV_Certify_Out")]
 #[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
 pub struct NVCertifyRsp<'a> {
@@ -668,11 +665,7 @@ impl<'a> UnmarshalResponse<'a> for NVCertifyRsp<'a> {
     }
 }
 
-/// [TPM2.0 1.83] 31.17 TPM2_NV_DefineSpace2 (Command)
-///
-/// Like [`NVDefineSpace`], but takes a `TPM2B_NV_PUBLIC_2`
-/// ([`Tpm2bNvPublic2`]), which supports NV Indices with expanded
-/// attributes.
+/// TPM2_NV_DefineSpace2 (Command)
 #[doc(alias = "TPM2_NV_DefineSpace2")]
 #[doc(alias = "NV_DefineSpace2_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
@@ -714,11 +707,7 @@ impl<'a> UnmarshalCommand<'a> for NVDefineSpace2<'a> {
     }
 }
 
-/// [TPM2.0 1.83] 31.18 TPM2_NV_ReadPublic2 (Command)
-///
-/// Like [`NVReadPublic`], but returns the public area as a
-/// `TPM2B_NV_PUBLIC_2` ([`Tpm2bNvPublic2`]), which supports NV Indices with
-/// expanded attributes.
+/// TPM2_NV_ReadPublic2 (Command)
 #[doc(alias = "TPM2_NV_ReadPublic2")]
 #[doc(alias = "NV_ReadPublic2_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
@@ -727,7 +716,7 @@ pub struct NVReadPublic2<'a> {
     /// Name can be given, e.g. when using this command to learn the Name.
     pub nv_index: NvHandle<'a>,
 }
-/// [TPM2.0 1.83] 31.18 TPM2_NV_ReadPublic2 (Response)
+/// TPM2_NV_ReadPublic2 (Response)
 #[doc(alias = "NV_ReadPublic2_Out")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct NVReadPublic2Rsp<'a> {

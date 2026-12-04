@@ -436,8 +436,7 @@ impl<E: Ecc> EccPrivateKey<E> {
         })
     }
 
-    /// Generates a new ECC keypair for `(curve, scheme)` from `rng` with the
-    /// backend's key generation.
+    /// Generates a new ECC keypair for `(curve, scheme)` from `rng`.
     pub fn generate(
         rng: &mut E::Rng,
         curve: TpmEccCurve,

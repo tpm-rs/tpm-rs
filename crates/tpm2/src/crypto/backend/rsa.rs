@@ -40,9 +40,7 @@ pub trait Rsa: Random {
 ///   has its most significant bit set (`n[0] & 0x80 != 0`) and is odd
 ///   (`n[MOD_SIZE - 1] & 1 == 1`).
 /// - Private: the big-endian first secret prime factor `p`, which must form a
-///   valid private key with `public`. (The TPM may load either of the two
-///   prime factors, e.g. the larger prime of a CRT form; see
-///   [`store_crt`](RsaKey::store_crt).)
+///   valid private key with `public`.
 pub trait RsaKey<const MOD_SIZE: usize, const PRIME_SIZE: usize, R: Rng>:
     PrivateKey<MOD_SIZE, PRIME_SIZE, R, u32>
 {

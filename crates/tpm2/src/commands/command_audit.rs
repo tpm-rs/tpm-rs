@@ -2,16 +2,10 @@
 //!
 //! This module implements the "Command Audit" commands defined in
 //! **Section 21** of the TPM 2.0 Specification.
-//!
-//! These commands provide a mechanism for configuring the audit status
-//! for individual command codes.
-//!
-//! Each command includes its corresponding request parameters, handle list,
-//! response parameters, and [`Command`] trait implementation.
 use super::{Command, UnmarshalCommand};
 use crate::{errors::UnmarshalError, marshal::marshal_helper, *};
 
-/// [TPM2.0 1.83] 21.2 TPM2_SetCommandCodeAuditStatus (Command)
+/// TPM2_SetCommandCodeAuditStatus (Command)
 #[doc(alias = "TPM2_SetCommandCodeAuditStatus")]
 #[doc(alias = "SetCommandCodeAuditStatus_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]

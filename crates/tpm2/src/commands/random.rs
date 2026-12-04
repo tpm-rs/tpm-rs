@@ -11,14 +11,14 @@
 use super::{Command, Response, UnmarshalCommand, UnmarshalResponse};
 use crate::{errors::UnmarshalError, *};
 
-/// [TPM2.0 1.83] 16.1 TPM2_GetRandom (Command)
+/// TPM2_GetRandom (Command)
 #[doc(alias = "TPM2_GetRandom")]
 #[doc(alias = "GetRandom_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct GetRandom {
     pub bytes_requested: u16,
 }
-/// [TPM2.0 1.83] 16.1 TPM2_GetRandom (Response)
+/// TPM2_GetRandom (Response)
 #[doc(alias = "GetRandom_Out")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct GetRandomRsp<'a> {
@@ -73,7 +73,7 @@ impl<'a> UnmarshalResponse<'a> for GetRandomRsp<'a> {
     }
 }
 
-/// [TPM2.0 1.83] 16.2 TPM2_StirRandom (Command)
+/// TPM2_StirRandom (Command)
 #[doc(alias = "TPM2_StirRandom")]
 #[doc(alias = "StirRandom_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]

@@ -2,17 +2,10 @@
 //!
 //! This module implements the "Capability Commands" commands defined in
 //! **Section 30** of the TPM 2.0 Specification.
-//!
-//! These commands provide queries for TPM configuration, supported algorithms,
-//! commands, attributes, and property values.
-//!
-//! Each command includes its request (handles first, then parameters), its
-//! response, and the [`Command`] / [`Response`] / [`UnmarshalCommand`] / [`UnmarshalResponse`] trait
-//! implementations.
 use super::{Command, Response, UnmarshalCommand, UnmarshalResponse};
 use crate::{errors::UnmarshalError, marshal::marshal_helper, *};
 
-/// [TPM2.0 1.83] 30.2 TPM2_GetCapability (Command)
+/// TPM2_GetCapability (Command)
 #[doc(alias = "TPM2_GetCapability")]
 #[doc(alias = "GetCapability_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
@@ -21,7 +14,7 @@ pub struct GetCapability {
     pub property: u32,
     pub property_count: u32,
 }
-/// [TPM2.0 1.83] 30.2 TPM2_GetCapability (Response)
+/// TPM2_GetCapability (Response)
 #[doc(alias = "GetCapability_Out")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct GetCapabilityRsp<'a> {
@@ -83,7 +76,7 @@ impl<'a> UnmarshalResponse<'a> for GetCapabilityRsp<'a> {
     }
 }
 
-/// [TPM2.0 1.83] 30.3 TPM2_TestParms (Command)
+/// TPM2_TestParms (Command)
 #[doc(alias = "TPM2_TestParms")]
 #[doc(alias = "TestParms_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]

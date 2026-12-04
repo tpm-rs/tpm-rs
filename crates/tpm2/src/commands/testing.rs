@@ -2,13 +2,10 @@
 //!
 //! This module implements the "Testing" commands defined in
 //! **Section 10** of the TPM 2.0 Specification.
-//!
-//! These commands trigger and query the results of the TPM's internal cryptographic
-//! self-tests.
 use super::{Command, Response, UnmarshalCommand, UnmarshalResponse};
 use crate::{errors::UnmarshalError, marshal::marshal_helper, *};
 
-/// [TPM2.0 1.83] 10.2 TPM2_SelfTest (Command)
+/// TPM2_SelfTest (Command)
 #[doc(alias = "TPM2_SelfTest")]
 #[doc(alias = "SelfTest_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
@@ -45,14 +42,14 @@ impl<'a> UnmarshalCommand<'a> for SelfTest {
     }
 }
 
-/// [TPM2.0 1.83] 10.3 TPM2_IncrementalSelfTest (Command)
+/// TPM2_IncrementalSelfTest (Command)
 #[doc(alias = "TPM2_IncrementalSelfTest")]
 #[doc(alias = "IncrementalSelfTest_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
 pub struct IncrementalSelfTest {
     pub to_test: TpmlAlg,
 }
-/// [TPM2.0 1.83] 10.3 TPM2_IncrementalSelfTest (Response)
+/// TPM2_IncrementalSelfTest (Response)
 #[doc(alias = "IncrementalSelfTest_Out")]
 #[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
 pub struct IncrementalSelfTestRsp {
@@ -107,12 +104,12 @@ impl<'a> UnmarshalResponse<'a> for IncrementalSelfTestRsp {
     }
 }
 
-/// [TPM2.0 1.83] 10.4 TPM2_GetTestResult (Command)
+/// TPM2_GetTestResult (Command)
 #[doc(alias = "TPM2_GetTestResult")]
 #[doc(alias = "GetTestResult_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
 pub struct GetTestResult;
-/// [TPM2.0 1.83] 10.4 TPM2_GetTestResult (Response)
+/// TPM2_GetTestResult (Response)
 #[doc(alias = "GetTestResult_Out")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct GetTestResultRsp<'a> {

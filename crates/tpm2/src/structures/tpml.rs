@@ -27,8 +27,7 @@ pub const TPM2_MAX_AC_CAPABILITIES: usize = TPM2_MAX_CAP_DATA / TpmsAcOutput::MA
 pub const TPML_DIGEST_MAX_DIGESTS: usize = 8;
 pub const TPM2_MAX_ALG_LIST_SIZE: usize = 64;
 
-/// An element type that can be stored in a [`Tpml`] list, providing a `const` default value for uninitialized array slots
-/// and the [`UnmarshalError`] returned when the list `count` exceeds capacity.
+/// An element type that can be stored in a [`Tpml`] list, providing a `const` default value for uninitialized array slots.
 pub trait TpmlElement: Copy {
     const DEFAULT: Self;
     const COUNT_OVERFLOW_ERROR: UnmarshalError = UnmarshalError::SIZE;
@@ -98,7 +97,6 @@ impl<T, const CAP: usize> Tpml<T, CAP> {
         self.as_slice().get(index)
     }
 }
-
 impl<T: TpmlElement, const CAP: usize> Tpml<T, CAP> {
     pub const fn new(slice: &[T]) -> Option<Self> {
         let mut array = [T::DEFAULT; CAP];
@@ -169,6 +167,7 @@ impl<'a, T: TpmlElement + Unmarshal<'a>, const CAP: usize> Tpml<T, CAP> {
         if count > (CAP as u32) {
             return Err(T::COUNT_OVERFLOW_ERROR);
         }
+
         let mut array = [T::DEFAULT; CAP];
         for elem in &mut array[..(count as usize)] {
             *elem = T::unmarshal(src)?;
@@ -367,7 +366,7 @@ impl<const CAP: usize> Tpml<TpmEccCurve, CAP> {
 /// `TPML_TAGGED_POLICY` structure defined in TPM 2.0 Part 2: Structures, Section 10.5.13 (Table 132).
 ///
 /// Holds a count and an array of tagged policy structures (`TPMS_TAGGED_POLICY`).
-/// Returned in response to `TPM2_GetCapability(TPM_CAP_AUTH_POLICIES)`.
+/// Returned in response to `TPM2_GetCapability(TPM_CAP_POLICIES)`.
 #[doc(alias = "TPML_TAGGED_POLICY")]
 pub type TpmlTaggedPolicy<'a> =
     Tpml<TpmsTaggedPolicy<'a>, { TPM2_MAX_CAP_DATA / TpmsTaggedPolicy::MAX_SIZE }>;

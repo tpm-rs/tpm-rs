@@ -1,28 +1,4 @@
-//! The TPM state that commands act on and mutate.
-//!
-//! The state is a hierarchy that follows how long each value lives, like the global data of
-//! the TCG reference implementation (`Global.h`):
-//!
-//! - [`State`]: the top-level runtime state. Its own fields are volatile: loaded objects,
-//!   sessions and sequences, per-command bookkeeping, *Time*, the PCRs and other values that
-//!   are lost (or rebuilt) on `_TPM_Init`.
-//! - [`Nv`] ([`State::nv`]): every value that is kept in NV storage, grouped by when it is
-//!   written to NV and read back:
-//!   - [`PersistentState`] (`gp`, `PERSISTENT_DATA`): written to NV as soon as it changes and
-//!     read at `_TPM_Init`.
-//!   - [`OrderlyState`] (`go`, `ORDERLY_DATA`): written to NV by every `TPM2_Shutdown` (and
-//!     at the other points the reference writes `go`) and read at `_TPM_Init`.
-//!   - [`ResetState`] (`gr`, `STATE_RESET_DATA`): written to NV by
-//!     `TPM2_Shutdown(TPM_SU_STATE)` and read by `TPM2_Startup` (TPM Restart and TPM Resume).
-//!   - [`ClearState`] (`gc`, `STATE_CLEAR_DATA`): written to NV by
-//!     `TPM2_Shutdown(TPM_SU_STATE)` and read by `TPM2_Startup(TPM_SU_STATE)` (TPM Resume).
-//!   - [`Nv::index`]: the platform-specific structure that holds the NV data
-//!     ([`crate::Platform::IndexState`], an [`IndexState`](crate::storage::IndexState)): the NV Indices, the persistent
-//!     objects and the engine's internal records, which keep the NV copy of the groups above.
-//!
-//! The NV layout of these values (the reserved NV header and the engine's internal NV
-//! records) is defined in [`crate::storage::nv`]; the platform syncs the NV data with external
-//! storage ([`crate::Platform::load_nv`], [`crate::Platform::store_nv`]).
+//! Volatile and non-volatile TPM state.
 
 use crate::Platform;
 use crate::command_audit::CommandAuditList;
@@ -38,9 +14,8 @@ use tpm2::platform::PcrState;
 
 /// The global, top-level, runtime state that commands act on and mutate.
 ///
-/// The fields of `State` itself are volatile (see the [module documentation](self)); every
-/// value that is kept in NV storage is in [`State::nv`], including the platform-specific
-/// structure that holds the NV data ([`Nv::index`]).
+/// Holds all non-stack memory used by `tpm2-engine` (there are no globals or
+/// heap allocations).
 pub struct State<P: Platform> {
     /// Indicates whether the TPM has been initialized (e.g., via TPM2_Startup).
     pub initialized: bool,

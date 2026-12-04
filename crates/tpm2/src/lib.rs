@@ -8,8 +8,7 @@
 //!   - Definitions of the TPM2 constants and structures.
 //!   - Definitions of the [TPM2 Commands](commands).
 //!   - Common traits for [`Marshal`]ing and [`Unmarshal`]ing.
-//!   - Platform abstraction for crypto, timers, PCRs, and NV Storage.
-
+//!
 //! ## Design Goals
 //!
 //! This crate defines a low-level interface to any TPM2. The types and
@@ -22,7 +21,7 @@
 //!   - The [`TpmtHa`] enum corresponds to the `TPMT_HA` type.
 //!   - The [`TpmiAlgHash`] C-like enum corresponds to the `TPMI_ALG_HASH` type.
 //!
-//! Types or items that either do not map to a type in the spec
+//! Conversely, types or items that either do not map to a type in the spec
 //! (e.g., [`Marshal`] or [`Command`]) or have semantics differing from those in
 //! the spec (e.g., [`Alg`]) will not have a `Tpm` prefix.
 //!
@@ -74,18 +73,6 @@
 //!   implies `mldsa`)
 //! - **ML-KEM** (at least one parameter set required with `mlkem`):
 //!   `mlkem_512`, `mlkem_768`, `mlkem_1024`
-//! - **KDFs** (tpm-rs extension; `MGF1`, `KDF1_SP800_56A`, `KDF2` and
-//!   `KDF1_SP800_108` are always enabled): `hkdf`
-//!
-//! The `tpm-rs` TPM (`tpm2-engine`) uses this crate without default features,
-//! enabling exactly the algorithms it implements (`TPM_CAP_ALGS` and
-//! `TPM_CAP_ECC_CURVES`).
-//!
-//! Besides the algorithms, a few tpm-rs extension features (all disabled by
-//! default) select profile settings that differ between TPM implementations:
-//! `max-cap-buffer-3072` ([`limits::MAX_CAP_BUFFER`]), `max-nv-index-size-8500`
-//! (`TPM2_MAX_NV_INDEX_SIZE`), and `tpma-object-fixed-firmware` (`TPMA_OBJECT`
-//! bit 3).
 //!
 //! These features control which wire-format variants exist (e.g.
 //! [`TpmtPublicParms`], [`TpmtSignature`], [`TpmtSigScheme`], and
@@ -100,19 +87,12 @@
 //! [`Tpm2bEccParameter`]). Such commands can't be meaningfully constructed or
 //! unmarshalled.
 //!
-//! ## Platform Support and Abstraction
+//! ## Platform Support
 //!
-//! The core TPM 2.0 library is designed to execute in a wide variety of environments—ranging
-//! from resource-constrained embedded firmware (utilizing custom hardware accelerators) to hosted
-//! user-space applications running on modern operating systems (e.g., Linux, Windows).
-//!
-//! The [`platform`] module defines abstract interfaces for functionality the library depends
-//! on that implemented by the underlying platform, such as cryptography, random number
-//! generation, non-volatile storage, monotonic timers, and PCR registers. These interfaces decouple
-//! the core command execution and state engine from a particular platform.
-//!
-//! This crate is `#[no_std]` and strictly avoids depending on the `std` or `alloc` libraries
-//! (only `core` is used) to support bare-metal execution.
+//! Unlike some other crates under the TPM-RS project, this crate is intended
+//! to work on platforms and in environments which lack the Rust Standard
+//! Library or memory allocation. To that end, this crate is `#[no_std]`,
+//! and does not use the `std` or `alloc` libraries (only `core` is used).
 //!
 //! ## Lifetimes (`'a`) in types
 //!
@@ -134,9 +114,9 @@
 //!
 //! ## Panics
 //!
-//! The library seeks to avoid panics. While there currently aren't tools to
-//! statically guarantee that this is the case, we will incorporate tests and checks
-//! that panic code is not emitted.
+//! Furthermore, we **strive to avoid panics in this library**. While this cannot
+//! be statically guaranteed by Rust, we will run tests to ensure that panic code
+//! is not emitted, provided sufficient optimizations are enabled.
 //!
 //! ## Dependencies
 //!

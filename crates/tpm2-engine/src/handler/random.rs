@@ -7,17 +7,7 @@ use tpm2::errors::{Position, TpmRc};
 use crate::{InternalError, TpmEngine, req_resp::RequestThenResponse};
 use tpm2::crypto::Rng;
 
-/// Handles the [TpmCc::GetRandom] (`0x17B`) command.
-///
-/// # Description
-/// This command returns the specified number of bytes of random data obtained from the TPM's internal entropy source.
-///
-/// # Spec Citation
-/// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 16.1 (TPM2_GetRandom).
-///
-/// # Relationships
-/// - It relies directly on the platform's hardware random number generator.
-/// - Used externally by applications to generate cryptographic keys, salts, or nonces.
+/// Handles `TPM2_GetRandom`.
 pub(crate) fn get_random<P: Platform>(
     engine: &mut TpmEngine<P>,
     request_response: RequestThenResponse<'_, '_>,
@@ -51,16 +41,11 @@ pub(crate) fn get_random<P: Platform>(
         .map_err(|_| TpmRc::MEMORY)?;
     Ok(())
 }
-/// Handles the [TpmCc::StirRandom] (`0x146`) command.
+
+/// Handles `TPM2_StirRandom`.
 ///
-/// # Description
-/// This command adds additional entropy to the TPM's internal random number generator (RNG) state.
-///
-/// # Spec Citation
-/// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 16.2 (TPM2_StirRandom).
-///
-/// # Relationships
-/// - Mixes caller-provided entropy (`inData`, up to 128 octets) into the internal RNG state.
+/// Stricter than the TCG reference, which discards errors from stirring: any
+/// [`Rng::stir_bytes`] error enters failure mode.
 pub(crate) fn stir_random<P: Platform>(
     engine: &mut TpmEngine<P>,
     request_response: RequestThenResponse<'_, '_>,

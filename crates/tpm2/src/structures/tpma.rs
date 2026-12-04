@@ -200,21 +200,21 @@ impl<'a> Unmarshal<'a> for TpmaNv {
     }
 }
 
-/// `TPMA_NV_EXP` attribute structure defined in TPM 2.0 Part 2: Structures, Section 13.5 (Table 250).
+/// `TPMA_NV_EXP` attribute structure defined in TPM 2.0 Part 2: Structures
 ///
-/// This 64-bit bitfield describes expanded attributes that apply to certain types of NV indices.
-/// The low 32 bits correspond to [`TpmaNv`], while bits 32..34 define external NV security attributes.
+/// Expanded 64-bit NV attribute bitfield containing all [`TpmaNv`] bits in the lower 32 bits and
+/// external NV protection attributes in the upper 32 bits.
 #[doc(alias = "TPMA_NV_EXP")]
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 #[repr(transparent)]
 pub struct TpmaNvExp(pub u64);
 tpma_nv_flags! {
     TpmaNvExp : u64 {
-        /// Indicates that the NV Index data is to be encrypted when stored in external NV memory (bit 32).
+        /// Indicates that the NV Index data is to be encrypted when stored in external NV memory.
         const EXTERNAL_NV_ENCRYPTION = 1 << 32;
-        /// Indicates that the NV Index data is to be integrity-protected when stored in external NV memory (bit 33).
+        /// Indicates that the NV Index data is to be integrity-protected when stored in external NV memory.
         const EXTERNAL_NV_INTEGRITY = 1 << 33;
-        /// Indicates that the NV Index data is to be protected against rollback when stored in external NV memory (bit 34).
+        /// Indicates that the NV Index data is to be protected against rollback when stored in external NV memory.
         const EXTERNAL_NV_ANTIROLLBACK = 1 << 34;
     }
 }
@@ -251,7 +251,6 @@ impl From<TpmaNv> for TpmaNvExp {
     }
 }
 
-/// Fails with `TPM_RC_ATTRIBUTES` if any of the upper 32 bits or a reserved `TPMA_NV` bit is set.
 impl TryFrom<TpmaNvExp> for TpmaNv {
     type Error = TpmRc;
 
@@ -338,7 +337,7 @@ impl<'a> Unmarshal<'a> for TpmaAlgorithm {
     }
 }
 
-/// `TPMA_SESSION` attribute structure defined in TPM 2.0 Part 2: Structures, Section 8.4 (Table 12).
+/// `TPMA_SESSION` attribute structure defined in TPM 2.0 Part 2: Structures, Section 8.5 (Table 12).
 ///
 /// This bitfield defines the operational attributes for an authorization session in command and response headers.
 /// It controls session persistence (`continueSession`), auditing (`auditExclusive`, `auditReset`, `audit`),
@@ -642,7 +641,7 @@ impl<'a> Unmarshal<'a> for TpmaCc {
     }
 }
 
-/// `TPMA_MODES` attribute structure defined in TPM 2.0 Part 2: Structures, Section 8.10 (Table 40).
+/// `TPMA_OBJECT` attribute structure defined in TPM 2.0 Part 2: Structures
 ///
 /// Reports that the TPM is designed to comply with specific FIPS 140 modes.
 /// Returned in response to `TPM2_GetCapability(TPM_CAP_TPM_PROPERTIES, TPM_PT_MODES)`.
@@ -768,19 +767,18 @@ impl<'a> Unmarshal<'a> for TpmaX509KeyUsage {
     }
 }
 
-/// `TPMA_ACT` attribute structure defined in TPM 2.0 Part 2: Structures, Section 8.12 (Table 42).
+/// `TPMA_ACT` attribute structure defined in TPM 2.0 Part 2: Structures
 ///
-/// Reports the state of an Authenticated Countdown Timer (ACT).
-/// Returned in response to `TPM2_GetCapability(TPM_CAP_ACT)`.
+/// Reports the state of an Authenticated Countdown Timer (ACT) in `TPM2_GetCapability(TPM_CAP_ACT)`.
 #[doc(alias = "TPMA_ACT")]
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 #[repr(transparent)]
 pub struct TpmaAct(pub u32);
 bitflags! {
     impl TpmaAct : u32 {
-        /// Whether the ACT has signaled.
+        /// Indicates whether the ACT has signaled.
         const SIGNALED = 1 << 0;
-        /// Preserves the state of `signaled` across power cycles (copied on TPM Resume, cleared on TPM Reset/Restart).
+        /// Preserves the state of `SIGNALED` across power cycles (TPM Resume).
         const PRESERVE_SIGNALED = 1 << 1;
     }
 }
@@ -811,29 +809,29 @@ impl<'a> Unmarshal<'a> for TpmaAct {
     }
 }
 
-/// `TPMA_ML_PARAMETER_SET` attribute structure defined in TPM 2.0 Part 2: Structures, Section 8.13 (Table 47).
+/// `TPMA_ML_PARAMETER_SET` attribute structure defined in TPM 2.0 Part 2: Structures
 ///
-/// Reports the supported ML-KEM and ML-DSA parameter sets, as well as support for `allowExternalMu`.
-/// Returned in response to `TPM2_GetCapability(TPM_CAP_TPM_PROPERTIES, TPM_PT_ML_PARAMETER_SETS)`.
+/// Reports the supported ML-KEM and ML-DSA parameter sets, and support for `allowExternalMu`, in
+/// `TPM2_GetCapability(TPM_CAP_TPM_PROPERTIES)` for [`TpmPt::MLParameterSets`].
 #[doc(alias = "TPMA_ML_PARAMETER_SET")]
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 #[repr(transparent)]
 pub struct TpmaMlParameterSet(pub u32);
 bitflags! {
     impl TpmaMlParameterSet : u32 {
-        /// Indicates support for `TPM_MLKEM_512` (`mlKem_512`, bit 0).
+        /// Indicates support for [`TpmiMlkemParms::Mlkem512`].
         const ML_KEM_512 = 1 << 0;
-        /// Indicates support for `TPM_MLKEM_768` (`mlKem_768`, bit 1).
+        /// Indicates support for [`TpmiMlkemParms::Mlkem768`].
         const ML_KEM_768 = 1 << 1;
-        /// Indicates support for `TPM_MLKEM_1024` (`mlKem_1024`, bit 2).
+        /// Indicates support for [`TpmiMlkemParms::Mlkem1024`].
         const ML_KEM_1024 = 1 << 2;
-        /// Indicates support for `TPM_MLDSA_44` (`mlDsa_44`, bit 3).
+        /// Indicates support for [`TpmiMldsaParms::Mldsa44`].
         const ML_DSA_44 = 1 << 3;
-        /// Indicates support for `TPM_MLDSA_65` (`mlDsa_65`, bit 4).
+        /// Indicates support for [`TpmiMldsaParms::Mldsa65`].
         const ML_DSA_65 = 1 << 4;
-        /// Indicates support for `TPM_MLDSA_87` (`mlDsa_87`, bit 5).
+        /// Indicates support for [`TpmiMldsaParms::Mldsa87`].
         const ML_DSA_87 = 1 << 5;
-        /// Indicates support for `allowExternalMu` for ML-DSA (`extMu`, bit 6).
+        /// Indicates support for `allowExternalMu` for ML-DSA.
         const EXT_MU = 1 << 6;
     }
 }

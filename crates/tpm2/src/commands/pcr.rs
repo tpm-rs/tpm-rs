@@ -2,23 +2,15 @@
 //!
 //! This module implements the "Integrity Collection (PCR)" commands defined in
 //! **Section 22** of the TPM 2.0 Specification.
-//!
-//! These commands support reading, extending, resetting, or allocating
-//! Platform Configuration Registers (PCRs).
-//!
-//! Each command includes its corresponding request parameters, handle list,
-//! response parameters, and [`Command`] trait implementation.
 use super::{Command, Response, UnmarshalCommand, UnmarshalResponse};
 use crate::{errors::UnmarshalError, marshal::marshal_helper, *};
 
-/// [TPM2.0 1.83] 22.2 TPM2_PCR_Extend (Command)
+/// TPM2_PCR_Extend (Command)
 #[doc(alias = "TPM2_PCR_Extend")]
 #[doc(alias = "PCR_Extend_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
 pub struct PCRExtend<'a> {
-    /// PCR handle to extend.
     pub pcr_handle: Handle,
-    /// List of tagged digests to extend.
     pub digests: TpmlDigestValues<'a>,
 }
 
@@ -52,21 +44,18 @@ impl<'a> UnmarshalCommand<'a> for PCRExtend<'a> {
     }
 }
 
-/// [TPM2.0 1.83] 22.3 TPM2_PCR_Event (Command)
+/// TPM2_PCR_Event (Command)
 #[doc(alias = "TPM2_PCR_Event")]
 #[doc(alias = "PCR_Event_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct PCREvent<'a> {
-    /// PCR handle to record the event to.
     pub pcr_handle: Handle,
-    /// Data of the event.
     pub event_data: Tpm2bEvent<'a>,
 }
-/// [TPM2.0 1.83] 22.3 TPM2_PCR_Event (Response)
+/// TPM2_PCR_Event (Response)
 #[doc(alias = "PCR_Event_Out")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct PCREventRsp<'a> {
-    /// Tagged digests recorded for the event.
     pub digests: TpmlDigestValues<'a>,
 }
 
@@ -119,23 +108,19 @@ impl<'a> UnmarshalResponse<'a> for PCREventRsp<'a> {
     }
 }
 
-/// [TPM2.0 1.83] 22.4 TPM2_PCR_Read (Command)
+/// TPM2_PCR_Read (Command)
 #[doc(alias = "TPM2_PCR_Read")]
 #[doc(alias = "PCR_Read_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct PCRRead {
-    /// PCR selection to read.
     pub pcr_selection_in: TpmlPcrSelection,
 }
-/// [TPM2.0 1.83] 22.4 TPM2_PCR_Read (Response)
+/// TPM2_PCR_Read (Response)
 #[doc(alias = "PCR_Read_Out")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct PCRReadRsp<'a> {
-    /// PCR update counter value.
     pub pcr_update_counter: u32,
-    /// PCR selection that was actually read.
     pub pcr_selection_out: TpmlPcrSelection,
-    /// PCR values read.
     pub pcr_values: TpmlDigest<'a>,
 }
 
@@ -191,27 +176,21 @@ impl<'a> UnmarshalResponse<'a> for PCRReadRsp<'a> {
     }
 }
 
-/// [TPM2.0 1.83] 22.5 TPM2_PCR_Allocate (Command)
+/// TPM2_PCR_Allocate (Command)
 #[doc(alias = "TPM2_PCR_Allocate")]
 #[doc(alias = "PCR_Allocate_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct PCRAllocate {
-    /// Auth handle (`TPMI_RH_PLATFORM`).
     pub auth_handle: Handle,
-    /// Requested PCR allocation.
     pub pcr_allocation: TpmlPcrSelection,
 }
-/// [TPM2.0 1.83] 22.5 TPM2_PCR_Allocate (Response)
+/// TPM2_PCR_Allocate (Response)
 #[doc(alias = "PCR_Allocate_Out")]
 #[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
 pub struct PCRAllocateRsp {
-    /// YES if the allocation succeeded.
     pub allocation_success: bool,
-    /// Maximum number of PCR that may be in a bank.
     pub max_pcr: u32,
-    /// Number of octets required to satisfy the request.
     pub size_needed: u32,
-    /// Number of octets available. Computed before the allocation.
     pub size_available: u32,
 }
 
@@ -270,7 +249,7 @@ impl<'a> UnmarshalResponse<'a> for PCRAllocateRsp {
     }
 }
 
-/// [TPM2.0 1.83] 22.6 TPM2_PCR_SetAuthPolicy (Command)
+/// TPM2_PCR_SetAuthPolicy (Command)
 #[doc(alias = "TPM2_PCR_SetAuthPolicy")]
 #[doc(alias = "PCR_SetAuthPolicy_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
@@ -320,7 +299,7 @@ impl<'a> UnmarshalCommand<'a> for PCRSetAuthPolicy<'a> {
     }
 }
 
-/// [TPM2.0 1.83] 22.7 TPM2_PCR_SetAuthValue (Command)
+/// TPM2_PCR_SetAuthValue (Command)
 #[doc(alias = "TPM2_PCR_SetAuthValue")]
 #[doc(alias = "PCR_SetAuthValue_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
@@ -359,12 +338,11 @@ impl<'a> UnmarshalCommand<'a> for PCRSetAuthValue<'a> {
     }
 }
 
-/// [TPM2.0 1.83] 22.8 TPM2_PCR_Reset (Command)
+/// TPM2_PCR_Reset (Command)
 #[doc(alias = "TPM2_PCR_Reset")]
 #[doc(alias = "PCR_Reset_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
 pub struct PCRReset {
-    /// PCR handle to reset.
     pub pcr_handle: Handle,
 }
 

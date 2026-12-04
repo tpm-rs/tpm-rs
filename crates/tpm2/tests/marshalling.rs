@@ -531,7 +531,7 @@ fn test_tpml_pcr_selection_marshalling() {
     assert!(TpmsPcrSelect::new(&[0xF; TpmsPcrSelect::MAX + 1]).is_err());
     assert!(TpmsPcrSelect::new(&[0xF; TpmsPcrSelect::MIN - 1]).is_err());
 
-    // Verifying unmarshalling invalid bounds (sizeof_select != 3) fails
+    // Verifying unmarshalling invalid bounds (sizeof_select > MAX) fails
     let mut invalid_select_buf = [0u8; 10];
     invalid_select_buf[0..2].copy_from_slice(&Alg::from(TpmiAlgHash::Sha256).id().to_be_bytes());
     invalid_select_buf[2] = 4; // sizeof_select = 4 (invalid, != 3)

@@ -14,7 +14,7 @@ use crate::*;
 
 /// Implementation-defined maximum bytes in a [`Tpm2bMaxBuffer`].
 ///
-/// Implementations expose this via the [`TpmPt::INPUT_BUFFER`] capability,
+/// Implementations expose this via the [`TpmPt::InputBuffer`] capability,
 /// which must be at least `1024`, but implementations may use a larger value.
 ///
 /// Defaults to the minimum of `1024` bytes.
@@ -23,7 +23,7 @@ use crate::*;
 pub const MAX_2B_BUFFER_SIZE: usize = 1024;
 /// Implementation-defined maximum bytes that can be used with NV data commands.
 ///
-/// Implementations expose this via the [`TpmPt::NV_BUFFER_MAX`] capability.
+/// Implementations expose this via the [`TpmPt::NVBufferMax`] capability.
 /// Note that this is not the maximum size of an NV Index, but rather the
 /// maximum buffer size that can be used with commands like `TPM2_NV_Read`.
 ///
@@ -33,14 +33,12 @@ pub const MAX_2B_BUFFER_SIZE: usize = 1024;
 pub const MAX_NV_BUFFER_SIZE: usize = 1024;
 /// Implementation-defined maximum marshaled size of [`TpmsCapabilityData`].
 ///
-/// Implementations expose this via the [`TpmPt::MAX_CAP_BUFFER`] capability.
+/// Implementations expose this via the [`TpmPt::MaxCapBuffer`] capability.
 /// This controls the maximum length of the relevant `Tpml*` types used to
 /// report capabilities like [`TpmlTaggedPolicy`].
 ///
 /// Defaults to `1024` bytes, which is the canonical size used in specification
-/// examples and universally adopted across reference implementations; `3072`
-/// with the `max-cap-buffer-3072` feature (the value of the TCG reference
-/// implementation version 185).
+/// examples and universally adopted across reference implementations.
 #[doc(alias = "TPM2_MAX_CAP_BUFFER")]
 pub const MAX_CAP_BUFFER: usize = if cfg!(feature = "max-cap-buffer-3072") {
     3072
@@ -50,9 +48,12 @@ pub const MAX_CAP_BUFFER: usize = if cfg!(feature = "max-cap-buffer-3072") {
 /// Implementation-defined maximum context size.
 ///
 /// Implementations expose this via the maximum of the
-/// [`TpmPt::MAX_OBJECT_CONTEXT`] and [`TpmPt::MAX_SESSION_CONTEXT`] capabilities.
+/// [`TpmPt::MaxObjectContext`] and [`TpmPt::MaxSessionContext`] capabilities.
 /// This is less than [`Tpm2bContextData::MAX_SIZE`] as a [`Tpm2bContextData`]
 /// must also store integrity information and buffer lengths.
+///
+/// By default, sized to fit an internal `OBJECT` containing a vendor-sized
+/// private area, a public area, and both cached object names.
 #[doc(alias = "TPM2_MAX_CONTEXT_SIZE")]
 pub const MAX_CONTEXT_SIZE: usize = 5120;
 /// Implementation-defined maximum bytes for the vendor-specific private key

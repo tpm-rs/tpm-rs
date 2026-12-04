@@ -1,8 +1,8 @@
 use crate::{errors::*, *};
 
-/// `TPMI_ALG_KDF` interface type defined in TPM 2.0 Part 2: Structures, Section 9.31 (Table 77).
+/// `TPMI_ALG_KDF` interface type defined in TPM 2.0 Part 2: Structures, Section 9.31 (Table 62).
 ///
-/// Selects a key derivation function algorithm (MGF1, HKDF, KDF1_SP800_56A, KDF2, KDF1_SP800_108).
+/// Selects a key derivation function algorithm (MGF1, KDF1_SP800_56A, KDF2, KDF1_SP800_108, HKDF).
 /// Note: `TPM_ALG_NULL` is represented as `Option<TpmiAlgKdf>::None`.
 #[doc(alias = "TPMI_ALG_KDF")]
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
@@ -97,12 +97,7 @@ impl<'a> Unmarshal<'a> for Option<TpmiAlgKdf> {
 /// `TPMI_ALG_CIPHER_MODE` interface type defined in TPM 2.0 Part 2: Structures, Section 9.26 (Table 57).
 ///
 /// Selects a symmetric block cipher encryption mode of operation (CTR, OFB, CBC, CFB, or ECB).
-/// Unlike [`TpmiAlgSymMode`], this excludes `CMAC`; it is used in `TPM2_EncryptDecrypt` and
-/// `TPM2_EncryptDecrypt2`, and as the [`TpmiAlgSymMode::Cipher`] payload.
-///
-/// `CFB` is always available. The other modes are enabled by the `ctr`, `ofb`, `cbc`, and `ecb`
-/// Cargo features; converting or unmarshalling a mode that is not enabled fails with
-/// `TPM_RC_MODE` ([`UnmarshalError::MODE`]).
+/// Unlike [`TpmiAlgSymMode`], this excludes `CMAC`.
 /// Note: `TPM_ALG_NULL` is represented as `Option<TpmiAlgCipherMode>::None`.
 #[doc(alias = "TPMI_ALG_CIPHER_MODE")]
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
@@ -219,16 +214,12 @@ impl<'a> Unmarshal<'a> for Option<TpmiAlgCipherMode> {
 ///
 /// Selects a symmetric block cipher mode of operation (CBC, CFB, ECB, OFB, CTR, or CMAC).
 /// Used in symmetric cipher definitions (`TPMT_SYM_DEF`, `TPMT_SYM_DEF_OBJECT`).
-/// Converting or unmarshalling an unknown or disabled mode fails with `TPM_RC_MODE`
-/// ([`UnmarshalError::MODE`]).
 /// Note: `TPM_ALG_NULL` is represented as `Option<TpmiAlgSymMode>::None`.
 #[doc(alias = "TPMI_ALG_SYM_MODE")]
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
 pub enum TpmiAlgSymMode {
-    /// `TPM_ALG_CMAC` (enabled by the `cmac` Cargo feature).
     #[cfg(feature = "cmac")]
     Cmac,
-    /// A block cipher encryption mode ([`TpmiAlgCipherMode`]).
     Cipher(TpmiAlgCipherMode),
 }
 
@@ -282,13 +273,12 @@ impl<'a> Unmarshal<'a> for Option<TpmiAlgSymMode> {
     }
 }
 
-/// `TPMI_RSA_KEY_BITS` interface type defined in TPM 2.0 Part 2: Structures, Section 9.29 (Table 60).
+/// `TPMI_RSA_KEY_BITS`: the number of bits in an RSA key's modulus.
 ///
-/// Selects an RSA key size in bits. While [Part 2: Structures] allows for an
-/// implementation to support any set of RSA key sizes, this implementation only
-/// allows for RSA keys sizes of 1024, 2048, 3072, and 4096 (each controlled by
-/// the corresponding `rsa*` Cargo feature); other values are rejected with
-/// `TPM_RC_VALUE`.
+/// While [Part 2: Structures] allows for an implementation to support any
+/// set of RSA key sizes, this implementation only allows for RSA keys sizes of
+/// 1024, 2048, 3072, and 4096 (each controlled by the corresponding `rsa*`
+/// Cargo feature).
 #[doc(alias = "TPMI_RSA_KEY_BITS")]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum TpmiRsaKeyBits {
@@ -330,6 +320,7 @@ impl TpmiRsaKeyBits {
         self as u16
     }
 }
+
 impl TryFrom<u16> for TpmiRsaKeyBits {
     type Error = UnmarshalError;
     fn try_from(val: u16) -> Result<Self, Self::Error> {
@@ -360,12 +351,9 @@ impl<'a> Unmarshal<'a> for TpmiRsaKeyBits {
     }
 }
 
-/// `TPMI_MLKEM_PARMS` interface type defined in TPM 2.0 Part 2: Structures, Section 11.2.5.1.
+/// `TPMI_MLKEM_PARMS` interface type defined in TPM 2.0 Part 2: Structures
 ///
-/// Selects the ML-KEM parameter set (`TPM_MLKEM_512`, `TPM_MLKEM_768`, `TPM_MLKEM_1024`), each
-/// enabled by its `mlkem_*` Cargo feature (without the `mlkem` feature, this enum has no
-/// variants). Unmarshalling an unrecognized or disabled value returns
-/// `TPM_RC_PARMS` ([`UnmarshalError::PARMS`]).
+/// Selects an ML-KEM parameter set (`TPM_MLKEM_512`, `TPM_MLKEM_768`, or `TPM_MLKEM_1024`).
 #[doc(alias = "TPMI_MLKEM_PARMS")]
 #[doc(alias = "TPM_MLKEM_PARMS")]
 #[derive(Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
@@ -395,7 +383,6 @@ impl TpmiMlkemParms {
     pub const MAX_PUB_KEY_BYTES: usize = max_by!(Self::ALL, Self::pub_key_bytes);
     #[doc(alias = "MAX_MLKEM_CT_SIZE")]
     pub const MAX_CT_BYTES: usize = max_by!(Self::ALL, Self::ct_bytes);
-    /// The size of an ML-KEM shared secret `K` (`MLKEM_SHARED_SECRET_SIZE`).
     pub const SHARED_SECRET_BYTES: usize = 32;
     /// The size of an ML-KEM private key seed `d || z` (`MLKEM_PRIVATE_KEY_SEED_SIZE`,
     /// `TPM2B_PRIVATE_KEY_MLKEM`), for every parameter set.
@@ -413,12 +400,10 @@ impl TpmiMlkemParms {
         }
     }
 
-    /// Returns the encapsulation (public) key size in bytes for this parameter set.
     pub const fn pub_key_bytes(self) -> usize {
         self.info().0
     }
 
-    /// Returns the ciphertext size in bytes for this parameter set.
     pub const fn ct_bytes(self) -> usize {
         self.info().1
     }
@@ -454,12 +439,9 @@ impl<'a> Unmarshal<'a> for TpmiMlkemParms {
     }
 }
 
-/// `TPMI_MLDSA_PARMS` interface type defined in TPM 2.0 Part 2: Structures, Section 11.2.6.1.
+/// `TPMI_MLDSA_PARMS` interface type defined in TPM 2.0 Part 2: Structures
 ///
-/// Selects the ML-DSA parameter set (`TPM_MLDSA_44`, `TPM_MLDSA_65`, `TPM_MLDSA_87`), each
-/// enabled by its `mldsa_*` Cargo feature (without the `mldsa` feature, this enum has no
-/// variants). Unmarshalling an unrecognized or disabled value returns
-/// `TPM_RC_PARMS` ([`UnmarshalError::PARMS`]).
+/// Selects an ML-DSA parameter set (`TPM_MLDSA_44`, `TPM_MLDSA_65`, or `TPM_MLDSA_87`).
 #[doc(alias = "TPMI_MLDSA_PARMS")]
 #[doc(alias = "TPM_MLDSA_PARMS")]
 #[derive(Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
@@ -489,7 +471,6 @@ impl TpmiMldsaParms {
     pub const MAX_PUB_KEY_BYTES: usize = max_by!(Self::ALL, Self::pub_key_bytes);
     #[doc(alias = "MAX_MLDSA_SIG_SIZE")]
     pub const MAX_SIG_BYTES: usize = max_by!(Self::ALL, Self::sig_bytes);
-    /// The size of the ML-DSA message representative `mu` (`MLDSA_MU_SIZE`).
     pub const MU_BYTES: usize = 64;
     /// The size of an ML-DSA private key seed `xi` (`MLDSA_PRIVATE_KEY_SEED_SIZE`,
     /// `TPM2B_PRIVATE_KEY_MLDSA`), for every parameter set.
@@ -507,12 +488,10 @@ impl TpmiMldsaParms {
         }
     }
 
-    /// Returns the verification (public) key size in bytes for this parameter set.
     pub const fn pub_key_bytes(self) -> usize {
         self.info().0
     }
 
-    /// Returns the signature size in bytes for this parameter set.
     pub const fn sig_bytes(self) -> usize {
         self.info().1
     }

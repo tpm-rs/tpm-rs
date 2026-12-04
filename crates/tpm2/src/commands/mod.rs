@@ -3,39 +3,6 @@
 //! This module defines the request and response structures, handle lists,
 //! and [`Command`] / [`Response`] trait implementations for TPM 2.0 commands.
 //!
-//! The commands are divided into submodules corresponding to their sections in
-//! **Part 3: Commands** of the TPM 2.0 Specification:
-//!
-//! - `startup` (e.g., [`Startup`], [`Shutdown`])
-//! - `testing` (e.g., [`SelfTest`])
-//! - `session` (e.g., [`StartAuthSession`])
-//! - `object` (e.g., [`Create`], [`Load`])
-//! - `duplication` (e.g., [`Duplicate`], [`Import`])
-//! - `asymmetric` (e.g., [`RSAEncrypt`], [`RSADecrypt`])
-//! - `symmetric` (e.g., [`EncryptDecrypt`])
-//! - `random` (e.g., [`GetRandom`])
-//! - `hash_hmac_event` (e.g., [`HashSequenceStart`])
-//! - `attestation` (e.g., [`Certify`])
-//! - `ephemeral` (e.g., [`Commit`])
-//! - `signature` (e.g., [`VerifySignature`])
-//! - `command_audit` (e.g., [`SetCommandCodeAuditStatus`])
-//! - `pcr` (e.g., [`PCRRead`], [`PCRExtend`])
-//! - `enhanced_auth` (e.g., [`PolicyPCR`], [`PolicySigned`])
-//! - `hierarchy` (e.g., [`CreatePrimary`])
-//! - `dictionary_attack` (e.g., [`DictionaryAttackLockReset`])
-//! - `miscellaneous` (e.g., [`PPCommands`])
-//! - `field_upgrade` (e.g., [`FieldUpgradeStart`])
-//! - `context` (e.g., [`ContextSave`], [`ContextLoad`])
-//! - `clock_timer` (e.g., [`ReadClock`])
-//! - `capability` (e.g., [`GetCapability`])
-//! - `nv_storage` (e.g., [`NVDefineSpace`], [`NVRead`])
-//! - `attached_components` (e.g., [`ACGetCapability`])
-//! - `vendor` (Vendor-specific commands: [`VendorTcgTest`] and the Nuvoton
-//!   `NTC2_*` commands emulated by `ibmswtpm2`, e.g., [`Ntc2GetConfig`])
-//!
-//! The response type of each command is available in the [`responses`] module
-//! under the command's name (e.g., [`responses::GetRandom`] for [`GetRandom`]).
-//!
 //! ## Differences from the TPM 2.0 Specification
 //!
 //! While most command and response types map directly to the tables in
@@ -75,37 +42,25 @@
 //! algorithm (such as [`MakeCredential`], [`PolicyDuplicationSelect`], and
 //! [`PolicyTransportSPDM`]) will therefore fail to unmarshal.
 //!
-//! Until then, a TPM implementation has to validate the handle area itself:
-//! the `tpm2-engine` engine checks every handle against its `TPMI_*` interface
-//! type (in handle order, reporting the failing handle's position in the
-//! response code) before it unmarshals the parameter area.
+//! ### Intentionally omitted commands
 //!
-//! ### Deprecated commands omitted upstream
-//!
-//! Upstream `tpm-rs` intentionally omits the following commands, which are
-//! deprecated in v184. They are defined here because the `tpm2-engine` TPM
-//! implementation needs them, and are annotated with Rust's `#[deprecated]`
-//! attribute. The reasons upstream gives for omitting them still apply:
-//! - [`CreateLoaded`]: deprecated in v184
+//! While we intend to have comprehensive definitions for most commands, we
+//! intentionally omit definitions for:
+//! - [`CreateLoaded`](TpmCc::CreateLoaded): deprecated in v184
 //!   - Avoids issues with "Derived Objects" and "Derivation Parents".
 //!   - Users can just use [`Create`]/[`CreatePrimary`] and [`Load`].
-//! - [`CertifyX509`]: deprecated in v184
+//! - [`CertifyX509`](TpmCc::CertifyX509): deprecated in v184
 //!   - Very difficult to implement correctly.
 //! - "Attached Components": deprecated in v184
-//!   - [`ACGetCapability`]
-//!   - [`ACSend`]
-//!   - [`PolicyACSendSelect`]
+//!   - [`ACGetCapability`](TpmCc::ACGetCapability)
+//!   - [`ACSend`](TpmCc::ACSend)
+//!   - [`PolicyACSendSelect`](TpmCc::PolicyACSendSelect)
+//! - [`SetCapability`](TpmCc::SetCapability): added in v1.83
+//!   - Currently impossible to define as `TPMU_SET_CAPABILITIES` is not defined
+//!     anywhere in the specification.
 //!
 //! Any other deprecated commands are defined, but are annotated with
 //! Rust's `#[deprecated]` attribute.
-//!
-//! ### [`SetCapability`]
-//!
-//! [`SetCapability`] was added in v1.83. Upstream `tpm-rs` omits it, as
-//! `TPMU_SET_CAPABILITIES` is not defined anywhere in the specification. Here
-//! the `setCapabilityData` parameter is kept as an opaque
-//! `TPM2B_SET_CAPABILITY_DATA` buffer
-//! ([`Tpm2bSetCapabilityData`](crate::Tpm2bSetCapabilityData)).
 //!
 //! ### Empty Responses
 //!
@@ -115,11 +70,8 @@
 //! ### [`LoadExternal`]
 //!
 //! The [`in_public` command parameter](LoadExternal::in_public) has type
-//! `TPM2B_PUBLIC+` in the specification. We map it to
-//! [`Tpm2bPublic`](crate::Tpm2bPublic), but unmarshal it with
-//! [`Tpm2bPublic::unmarshal_nullable`](crate::Tpm2bPublic::unmarshal_nullable),
-//! so its `nameAlg` may be `TPM_ALG_NULL`. The `outPublic` response parameter
-//! of [`ReadPublic`] is unmarshalled the same way.
+//! `TPM2B_PUBLIC+` in the specification, but we treat this like `TPM2B_PUBLIC`,
+//! mapping it to [`Tpm2bPublic`](crate::Tpm2bPublic).
 //!
 //! The [`in_private` command parameter](LoadExternal::in_private) allows for
 //! an empty buffer to be provided (for a "public-only load"). We represent this
@@ -131,11 +83,9 @@
 //! - [`TpmCc::HMAC`] and [`TpmCc::MAC`] are the same (`0x00000155`).
 //! - [`TpmCc::HMACStart`] and [`TpmCc::MACStart`] are the same (`0x0000015B`).
 //!
-//! [`HMAC`] and [`HMACStart`] use [`Option<TpmiAlgHash>`](crate::TpmiAlgHash)
-//! (`TPMI_ALG_HASH+`), [`MAC`] and [`MACStart`] use
-//! [`Option<TpmiAlgMacScheme>`](crate::TpmiAlgMacScheme) (`TPMI_ALG_MAC_SCHEME+`, which
-//! includes `TPM_ALG_CMAC` with the `cmac` feature). A TPM implements either the
-//! `HMAC` or the `MAC` form; their responses have the same layout.
+//! We choose to just define [`HMAC`] and [`HMACStart`] using
+//! [`Option<TpmiAlgHash>`](crate::TpmiAlgHash) (`TPMI_ALG_HASH+`) rather than
+//! the `MAC` command using `TPMI_ALG_MAC_SCHEME+`.
 //!
 //! ## [`Command`] / [`Response`] implementations
 //!
@@ -145,26 +95,6 @@
 //! additional command validation, with the following exceptions:
 //!
 //! - [`PolicyOR::p_hash_list`] is checked to ensure it has at least 2 digests.
-//!   A smaller count fails with `TPM_RC_SIZE` as soon as the count is read.
-//! - Parameters whose `TPMI_*` interface type is narrower than their Rust type
-//!   are checked against that interface type, failing with the same response
-//!   code as the type's own `Unmarshal` implementation:
-//!   - [`FlushContext::flush_handle`] (`TPMI_DH_CONTEXT`)
-//!   - [`EvictControl::persistent_handle`] (`TPMI_DH_PERSISTENT`)
-//!   - [`HierarchyControl::enable`] (`TPMI_RH_ENABLES`)
-//!   - [`PCRSetAuthPolicy::pcr_num`] (`TPMI_DH_PCR`)
-//!   - [`LoadExternal::hierarchy`], [`Hash::hierarchy`] and
-//!     [`SequenceComplete::hierarchy`] (`TPMI_RH_HIERARCHY+`)
-//! - [`LoadExternal::in_public`] (and the `outPublic` parameter of the
-//!   [`ReadPublic`] response) is unmarshalled as `TPM2B_PUBLIC+`, see above.
-//!
-//! When the `n`-th parameter of a command (1-based, counting only the
-//! parameter area) fails to unmarshal,
-//! [`UnmarshalMessage::unmarshal_with_handles`] attaches that position to the
-//! [`UnmarshalError`] ([`UnmarshalError::in_parameter`]), so that
-//! [`UnmarshalError::to_rc`] yields the same Format-One response code (with
-//! parameter position) that a TPM returns for that command. Responses are
-//! unmarshalled without attaching parameter positions.
 //!
 #![allow(deprecated)] // So we can define now-deprecated Commands / impls.
 use crate::{EntityHandle, Handle, Marshal, TpmCc, Unmarshal, errors::UnmarshalError};

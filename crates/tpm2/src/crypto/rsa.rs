@@ -208,17 +208,13 @@ impl<R: Rsa + Hash> RsaPublicKey<R> {
     /// (`TPM2_RSA_Encrypt`, `TPM2_MakeCredential`, `TPM2_Duplicate`),
     /// writing the ciphertext into `out`.
     ///
-    /// For [`RsaEncryptScheme::Rsaes`] and [`RsaEncryptScheme::Oaep`], the
-    /// message is encoded by [`rsa_pkcs1v15_encode`] / [`rsa_oaep_encode`]
-    /// (tpm-rs extensions: the C reference TPMs' encodings, drawing from
-    /// `rng`) and raised to the public exponent by the backend's raw RSA.
-    ///
     /// `out` must be at least `self.bits().as_u16() / 8` bytes (e.g. an
     /// [`RsaModulusBuffer`]). Returns `Ok(None)` if `plaintext` is invalid
     /// for the key or `scheme` (e.g. too long, or `>= modulus` for
     /// [`RsaEncryptScheme::Raw`]), or `Err(`[`CryptoError::Unsupported`]`)`
     /// for [`RsaEncryptScheme::Rsaes`] if the `rsaes`
-    /// [crate feature](crate#algorithm-feature-flags) is disabled.
+    /// [crate feature](crate#algorithm-feature-flags) is disabled or the
+    /// backend doesn't support it.
     pub fn encrypt<'a>(
         &self,
         rng: &mut R::Rng,
@@ -304,8 +300,8 @@ impl<R: Rsa> RsaPrivateKey<R> {
         })
     }
 
-    /// Generates a new RSA keypair from `rng` with the backend's key
-    /// generation (`exponent == 0` defaults to `65537`).
+    /// Generates a new RSA keypair from `rng` (`exponent == 0` defaults to
+    /// `65537`).
     ///
     /// Returns `Err(`[`CryptoError::Unsupported`]`)` if `bits` or
     /// `exponent` is unsupported.
@@ -450,12 +446,6 @@ impl<R: Rsa + Hash> RsaPrivateKey<R> {
     /// Signs `digest` with this key using `scheme` (`RSASSA` or `RSAPSS`;
     /// `TPM2_Sign`), writing the signature into `out` and returning it as a
     /// [`TpmtSignature`].
-    ///
-    /// For `RSAPSS`, the digest is encoded by [`rsa_pss_encode`] (a tpm-rs
-    /// extension: the C reference TPMs' encoding, drawing the salt from `rng`)
-    /// and raised to the private exponent by the backend's raw RSA.
-    ///
-    /// [`rsa_pss_encode`]: super::rsa_pss_encode
     ///
     /// Returns `Err(`[`CryptoError::Unsupported`]`)` for any other scheme, or
     /// `Err(`[`CryptoError::Internal`]`)` if `digest.len()` doesn't match

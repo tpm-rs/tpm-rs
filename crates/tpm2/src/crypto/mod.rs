@@ -14,8 +14,7 @@
 //! Most use-cases can use the simple "one-shot" functions for:
 //! - Hashing: [`hash`](hash::hash)
 //! - HMACs: [`hmac`](hmac::hmac)
-//! - KDFs: [`kdfa`], [`kdfa_xor`], [`kdfe`] (and the tpm-rs extensions
-//!   [`kdfa_bits`] and [`kdfe_bits`])
+//! - KDFs: [`kdfa`], [`kdfa_xor`], [`kdfe`]
 //! - Encryption and Decryption: [`SymmetricKey::crypt`]
 //! - CMACs: [`SymmetricKey::cmac`]
 //!
@@ -30,8 +29,7 @@
 //! - Random number generation: [`Rng`] (created via [`Default::default`] or
 //!   [`Rng::from_seed`])
 //! - RSA: [`RsaPublicKey`] (`encrypt`, `verify`) and [`RsaPrivateKey`]
-//!   (`decrypt`, `sign`), with the TPM's randomized encodings
-//!   [`rsa_oaep_encode`], [`rsa_pkcs1v15_encode`] and [`rsa_pss_encode`]
+//!   (`decrypt`, `sign`)
 //! - ECC: [`EccPublicKey`] (`verify`, `verify_message`) and [`EccPrivateKey`]
 //!   (`ecdh`, `sign`, `sign_message`)
 //! - ML-DSA: [`MldsaPublicKey`] (`verify`, `verify_message`) and

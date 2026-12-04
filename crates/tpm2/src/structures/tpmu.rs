@@ -2,9 +2,8 @@ use crate::{errors::UnmarshalError, marshal::marshal_helper, *};
 
 /// `TPMU_ATTEST` union structure defined in TPM 2.0 Part 2: Structures, Section 10.4.23 (Table 142).
 ///
-/// Union of attestation structures (`TPMS_CERTIFY_INFO`, `TPMS_CREATION_INFO`, `TPMS_QUOTE_INFO`,
-/// `TPMS_COMMAND_AUDIT_INFO`, `TPMS_SESSION_AUDIT_INFO`, `TPMS_TIME_ATTEST_INFO`, `TPMS_NV_CERTIFY_INFO`,
-/// `TPMS_NV_DIGEST_CERTIFY_INFO`), selected by a `TPMI_ST_ATTEST` structure tag inside `TPMS_ATTEST`.
+/// Union of attestation structures, selected by a `TPMI_ST_ATTEST` structure
+/// tag inside [`TpmsAttest`].
 #[doc(alias = "TPMU_ATTEST")]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(u16)]
@@ -84,8 +83,8 @@ impl<'a> TpmuAttest<'a> {
 
 /// `TPMU_SENSITIVE_COMPOSITE` union structure defined in TPM 2.0 Part 2: Structures, Section 12.2.5 (Table 215).
 ///
-/// Union of sensitive private key or data components inside `TPMT_SENSITIVE`, selected by object type
-/// (RSA private key, ECC private key parameter, symmetric key, or keyedhash data).
+/// Union of sensitive private key or data components inside [`TpmtSensitive`],
+/// selected by object type.
 #[doc(alias = "TPMU_SENSITIVE_COMPOSITE")]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(u16)]

@@ -135,10 +135,7 @@ struct ToyRsa1024Pub {
 
 /// Toy 1024-bit RSA key implementing an exact bijection on `[0, n)` via
 /// modular addition `(x + secret) mod n` / `(y - secret) mod n`, with toy
-/// padding for its own encryptions and signatures; its decryptions and its
-/// RSASSA-PSS verification decode the standard encodings of RFC 8017, which
-/// the dispatch functions produce ([`rsa_oaep_encode`],
-/// [`rsa_pkcs1v15_encode`], [`rsa_pss_encode`]) before the raw operation.
+/// padding for every scheme (`Raw`, `RSAES`, `OAEP`, `RSASSA`, `RSAPSS`).
 struct ToyRsa1024 {
     public: ToyRsa1024Pub,
     prime_p: [u8; 64],

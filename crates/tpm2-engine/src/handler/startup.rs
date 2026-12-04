@@ -33,20 +33,7 @@ fn is_orderly(value: u16) -> bool {
     value < SU_DA_USED_VALUE
 }
 
-/// Handles the [TpmCc::Startup] (`0x144`) command.
-///
-/// # Description
-/// This command is the first command that must be executed after a power-on or platform reset (`_TPM_Init`).
-/// It initializes the internal TPM state and selects the startup behavior (either `SU_CLEAR` or `SU_STATE`).
-///
-/// # Spec Citation
-/// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 9.3 (TPM2_Startup).
-///
-/// # Relationships
-/// - Must be executed after a hardware reset and [TpmCc::Shutdown](shutdown.rs) before any other commands can be executed.
-/// - If `startup_type` is `SU_STATE`, the TPM attempts to restore volatile state (such as active authorization sessions)
-///   saved by [TpmCc::Shutdown](shutdown.rs) with `SU_STATE`.
-/// - If `startup_type` is `SU_CLEAR`, volatile state is discarded, and PCRs are reset.
+/// Handles `TPM2_Startup` (implicitly locality 0 until locality tracking is added).
 pub(crate) fn startup<P: Platform>(
     engine: &mut TpmEngine<P>,
     request_response: RequestThenResponse<'_, '_>,

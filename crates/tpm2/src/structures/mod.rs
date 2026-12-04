@@ -24,10 +24,13 @@
 //! - [`tpmu`]: Union types (`TPMU_` prefix). Unions which need special handling
 //!   not done for [`tpmt`], just [`TpmuAttest`] and [`TpmuSensitiveComposite`].
 //!
-//! We also have `headers`, which exports [`CommandHeader`] and [`ResponseHeader`].
+//! We also define the special [`PublicParmsAndId`] type below in this file
+//! which has similar handling to [`tpmu`], but contains _two_ unions.
+//!
+//! The [`headers`] submodule exports [`CommandHeader`] and [`ResponseHeader`].
 //!
 //! All types are re-exported flatly from this module, making them accessible
-//! at`tpm2::*`.
+//! via `tpm2::*`.
 
 mod headers;
 mod tpm2b;

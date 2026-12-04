@@ -12,7 +12,7 @@
 use super::{Command, Response, UnmarshalCommand, UnmarshalResponse};
 use crate::{errors::UnmarshalError, marshal::marshal_helper, *};
 
-/// [TPM2.0 1.83] 15.2 TPM2_EncryptDecrypt (Command)
+/// TPM2_EncryptDecrypt (Command)
 #[doc(alias = "TPM2_EncryptDecrypt")]
 #[doc(alias = "EncryptDecrypt_In")]
 #[deprecated]
@@ -24,7 +24,7 @@ pub struct EncryptDecrypt<'a> {
     pub iv_in: Tpm2bIv<'a>,
     pub in_data: Tpm2bMaxBuffer<'a>,
 }
-/// [TPM2.0 1.83] 15.2 TPM2_EncryptDecrypt (Response)
+/// TPM2_EncryptDecrypt (Response)
 #[doc(alias = "EncryptDecrypt_Out")]
 #[deprecated]
 #[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
@@ -93,7 +93,7 @@ impl<'a> UnmarshalResponse<'a> for EncryptDecryptRsp<'a> {
     }
 }
 
-/// [TPM2.0 1.83] 15.3 TPM2_EncryptDecrypt2 (Command)
+/// TPM2_EncryptDecrypt2 (Command)
 #[doc(alias = "TPM2_EncryptDecrypt2")]
 #[doc(alias = "EncryptDecrypt2_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
@@ -104,7 +104,7 @@ pub struct EncryptDecrypt2<'a> {
     pub mode: Option<TpmiAlgCipherMode>,
     pub iv_in: Tpm2bIv<'a>,
 }
-/// [TPM2.0 1.83] 15.3 TPM2_EncryptDecrypt2 (Response)
+/// TPM2_EncryptDecrypt2 (Response)
 #[doc(alias = "EncryptDecrypt2_Out")]
 #[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
 pub struct EncryptDecrypt2Rsp<'a> {
@@ -172,7 +172,7 @@ impl<'a> UnmarshalResponse<'a> for EncryptDecrypt2Rsp<'a> {
     }
 }
 
-/// [TPM2.0 1.83] 15.4 TPM2_Hash (Command)
+/// TPM2_Hash (Command)
 #[doc(alias = "TPM2_Hash")]
 #[doc(alias = "Hash_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
@@ -181,7 +181,7 @@ pub struct Hash<'a> {
     pub hash_alg: TpmiAlgHash,
     pub hierarchy: Handle,
 }
-/// [TPM2.0 1.83] 15.4 TPM2_Hash (Response)
+/// TPM2_Hash (Response)
 #[doc(alias = "Hash_Out")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct HashRsp<'a> {
@@ -247,11 +247,7 @@ impl<'a> UnmarshalResponse<'a> for HashRsp<'a> {
     }
 }
 
-/// [TPM2.0 1.83] 15.5 TPM2_HMAC (Command)
-///
-/// This also covers `TPM2_MAC` (15.6), which shares the same command code
-/// (see "Shared `HMAC` / `MAC` Command Codes" in the [`commands`](crate::commands)
-/// module docs).
+/// TPM2_HMAC (Command)
 #[doc(alias = "TPM2_HMAC")]
 #[doc(alias = "HMAC_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
@@ -260,7 +256,7 @@ pub struct HMAC<'a> {
     pub buffer: Tpm2bMaxBuffer<'a>,
     pub hash_alg: Option<TpmiAlgHash>,
 }
-/// [TPM2.0 1.83] 15.5 TPM2_HMAC (Response)
+/// TPM2_HMAC (Response)
 #[doc(alias = "HMAC_Out")]
 #[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
 pub struct HMACRsp<'a> {

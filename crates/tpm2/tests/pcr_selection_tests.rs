@@ -152,7 +152,7 @@ fn test_tagged_pcr_select_bounds() {
 
 #[test]
 fn test_pcr_selection_truncated_buffers() {
-    // If buffer doesn't have enough data to fill sizeof_select (when it is 3), it should fail with INSUFFICIENT.
+    // If buffer doesn't have enough data to fill sizeof_select (when it is 3), it should fail.
     let mut buf = [0u8; 10];
     buf[0..2].copy_from_slice(&Alg::from(TpmiAlgHash::Sha256).id().to_be_bytes());
     buf[2] = TPM2_PCR_SELECT_MAX as u8; // 3

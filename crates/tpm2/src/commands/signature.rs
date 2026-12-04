@@ -9,7 +9,7 @@
 use super::{Command, Response, UnmarshalCommand, UnmarshalResponse};
 use crate::{errors::UnmarshalError, marshal::marshal_helper, *};
 
-/// [TPM2.0 1.83] 20.2 TPM2_VerifySignature (Command)
+/// TPM2_VerifySignature (Command)
 #[doc(alias = "TPM2_VerifySignature")]
 #[doc(alias = "VerifySignature_In")]
 #[deprecated]
@@ -19,7 +19,7 @@ pub struct VerifySignature<'a> {
     pub digest: Tpm2bDigest<'a>,
     pub signature: TpmtSignature<'a>,
 }
-/// [TPM2.0 1.83] 20.2 TPM2_VerifySignature (Response)
+/// TPM2_VerifySignature (Response)
 #[doc(alias = "VerifySignature_Out")]
 #[deprecated]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
@@ -78,7 +78,7 @@ impl<'a> UnmarshalResponse<'a> for VerifySignatureRsp<'a> {
     }
 }
 
-/// [TPM2.0 1.83] 20.5 TPM2_Sign (Command)
+/// TPM2_Sign (Command)
 #[doc(alias = "TPM2_Sign")]
 #[doc(alias = "Sign_In")]
 #[deprecated]
@@ -89,7 +89,7 @@ pub struct Sign<'a> {
     pub in_scheme: Option<TpmtSigScheme>,
     pub validation: TpmtTkHashcheck<'a>,
 }
-/// [TPM2.0 1.83] 20.5 TPM2_Sign (Response)
+/// TPM2_Sign (Response)
 #[doc(alias = "Sign_Out")]
 #[deprecated]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
@@ -151,7 +151,7 @@ impl<'a> UnmarshalResponse<'a> for SignRsp<'a> {
     }
 }
 
-/// [TPM2.0 1.83] 20.6 TPM2_SignSequenceComplete (Command)
+/// TPM2_SignSequenceComplete (Command)
 #[doc(alias = "TPM2_SignSequenceComplete")]
 #[doc(alias = "SignSequenceComplete_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
@@ -160,7 +160,7 @@ pub struct SignSequenceComplete<'a> {
     pub key_handle: ObjectHandle<'a>,
     pub buffer: Tpm2bMaxBuffer<'a>,
 }
-/// [TPM2.0 1.83] 20.6 TPM2_SignSequenceComplete (Response)
+/// TPM2_SignSequenceComplete (Response)
 #[doc(alias = "SignSequenceComplete_Out")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct SignSequenceCompleteRsp<'a> {
@@ -217,7 +217,7 @@ impl<'a> UnmarshalResponse<'a> for SignSequenceCompleteRsp<'a> {
     }
 }
 
-/// [TPM2.0 1.83] 20.3 TPM2_VerifySequenceComplete (Command)
+/// TPM2_VerifySequenceComplete (Command)
 #[doc(alias = "TPM2_VerifySequenceComplete")]
 #[doc(alias = "VerifySequenceComplete_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
@@ -226,7 +226,7 @@ pub struct VerifySequenceComplete<'a> {
     pub key_handle: ObjectHandle<'a>,
     pub signature: TpmtSignature<'a>,
 }
-/// [TPM2.0 1.83] 20.3 TPM2_VerifySequenceComplete (Response)
+/// TPM2_VerifySequenceComplete (Response)
 #[doc(alias = "VerifySequenceComplete_Out")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct VerifySequenceCompleteRsp<'a> {

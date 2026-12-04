@@ -63,15 +63,6 @@ impl<'a> Unmarshal<'a> for Option<TpmtKeyedHashScheme> {
 }
 
 /// Symmetric block cipher algorithm and key size (AES, SM4, Camellia).
-///
-/// This is the `algorithm` and `keyBits` part of a `TPMT_SYM_DEF_OBJECT` ([`TpmtSymDefObject`])
-/// and of a non-XOR `TPMT_SYM_DEF` ([`TpmtSymDef::Cipher`]). Each variant is enabled by the
-/// Cargo feature of the same (lowercase) name, and at least one must be enabled.
-///
-/// Unmarshalling an algorithm that is not an enabled symmetric block cipher fails with
-/// `TPM_RC_SYMMETRIC` ([`UnmarshalError::SYMMETRIC`]) before the key size is read, and an
-/// unsupported key size for an enabled algorithm fails with `TPM_RC_VALUE`
-/// ([`UnmarshalError::VALUE`]).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum AlgSym {
     #[cfg(feature = "aes128")]
@@ -160,7 +151,6 @@ impl AlgSym {
             Self::Camellia256 => 256,
         }
     }
-
     pub const fn key_bytes(self) -> usize {
         self.key_bits().div_ceil(8) as usize
     }
@@ -254,15 +244,12 @@ impl<'a> Unmarshal<'a> for AlgSym {
 /// `TPMT_SYM_DEF_OBJECT` structure defined in TPM 2.0 Part 2: Structures, Section 11.1.5 (Table 152).
 ///
 /// Used to select a symmetric block cipher algorithm and key size (AES, SM4, Camellia, not XOR).
-/// Note: `TPM_ALG_NULL` is represented as `Option<TpmtSymDefObject>::None`.
 #[doc(alias = "TPMT_SYM_DEF_OBJECT")]
 #[doc(alias = "TPMU_SYM_DETAILS")]
 #[doc(alias = "TPMS_SYMCIPHER_PARMS")]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct TpmtSymDefObject {
-    /// The symmetric block cipher algorithm and key size (`algorithm` and `keyBits`).
     pub alg: AlgSym,
-    /// The block cipher mode (`mode`); `None` is `TPM_ALG_NULL`.
     pub mode: Option<TpmiAlgSymMode>,
 }
 
@@ -450,7 +437,7 @@ impl<'a> Unmarshal<'a> for Option<TpmtSymDef> {
     }
 }
 
-/// `TPMT_SIGNATURE` structure defined in TPM 2.0 Part 2: Structures, Section 11.3.4 (Table 173 / Table 200).
+/// `TPMT_SIGNATURE` structure defined in TPM 2.0 Part 2: Structures, Section 11.2.3.4 (Table 200).
 ///
 /// Tagged algorithm-agile signature structure containing a signature algorithm ID (`sigAlg`) and the signature payload (`TPMU_SIGNATURE`).
 #[doc(alias = "TPMT_SIGNATURE")]
@@ -480,15 +467,15 @@ pub enum TpmtSignature<'a> {
 }
 
 impl<'a> TpmtSignature<'a> {
-    /// Maximum size of a `TPM2B_SIGNATURE_CTX` across the enabled signature
-    /// schemes (`sizeof(TPMU_SIGNATURE_CTX)`, see
-    /// [`TPM2_MAX_SIGNATURE_CTX_SIZE`](crate::TPM2_MAX_SIGNATURE_CTX_SIZE)): 2-byte
-    /// ECDAA `commitCount`s, SM2 user IDs, and 255-byte ML-DSA/HashML-DSA context
-    /// strings.
+    /// Maximum size of `TPMU_SIGNATURE_CTX` across the enabled signature
+    /// schemes: the 2-byte ECDAA commit count, implementation-dependent
+    /// `id[MAX_SM2_ID_BYTES]` SM2 user IDs (up to 255 bytes here), and 255-byte
+    /// ML-DSA/HashML-DSA context strings.
     #[doc(alias = "TPMU_SIGNATURE_CTX")]
     pub const MAX_CTX_BYTES: usize = crate::constants::TPM2_MAX_SIGNATURE_CTX_SIZE;
     /// Maximum size of a `TPM2B_SIGNATURE_HINT` across the enabled signature
-    /// schemes (see [`TPM2_MAX_SIGNATURE_HINT_SIZE`](crate::TPM2_MAX_SIGNATURE_HINT_SIZE)).
+    /// schemes: the encoded `R` of a (pure) EdDSA signature, 32 bytes for
+    /// Ed25519 or 57 bytes for Ed448.
     #[doc(alias = "MAX_SIGNATURE_HINT_SIZE")]
     pub const MAX_HINT_BYTES: usize = crate::constants::TPM2_MAX_SIGNATURE_HINT_SIZE;
 
@@ -660,12 +647,9 @@ impl<'a> Unmarshal<'a> for Option<TpmtSignature<'a>> {
     }
 }
 
-/// `TPMT_SIG_SCHEME` structure defined in TPM 2.0 Part 2: Structures, Section 11.2.1.3 (Table 172).
+/// `TPMT_SIG_SCHEME` structure defined in TPM 2.0 Part 2: Structures
 ///
-/// Tagged signature scheme structure specifying a signature algorithm (`RSAPSS`, `RSASSA`, `ECDSA`,
-/// `ECDAA`, `SM2`, `ECSCHNORR`, `EDDSA`, `HASH_EDDSA`, `HMAC`, `MLDSA`, `HASH_MLDSA`) and its
-/// scheme parameters. The ML-DSA and HashML-DSA scheme details are `TPMS_EMPTY` (version 185
-/// errata, "`TPMU_SIG_SCHEME` cases for ML-DSA"): a HashML-DSA key names its hash in the key.
+/// Tagged signature scheme structure specifying a signature algorithm and its parameters (if any).
 #[doc(alias = "TPMT_SIG_SCHEME")]
 #[doc(alias = "TPMU_SIG_SCHEME")]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -1005,11 +989,9 @@ impl<'a> Unmarshal<'a> for Option<TpmtRsaScheme> {
     }
 }
 
-/// `TPMT_RSA_DECRYPT` structure defined in TPM 2.0 Part 2: Structures, Section 11.2.4.5 (Table 184).
+/// `TPMT_RSA_DECRYPT` structure defined in TPM 2.0 Part 2: Structures
 ///
-/// Tagged RSA decrypt scheme structure specifying an RSA decryption scheme (`TPM_ALG_OAEP`, `TPM_ALG_RSAES`)
-/// and associated hash algorithm. Its selector is `TPMI_ALG_RSA_DECRYPT` (Section 11.2.4.4, Table 183),
-/// which returns `TPM_RC_VALUE` (`UnmarshalError::VALUE`) for unsupported scheme selectors.
+/// Tagged RSA decryption scheme structure specifying an RSA decryption scheme (RSAES or OAEP) and associated hash algorithm.
 #[doc(alias = "TPMT_RSA_DECRYPT")]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[cfg_attr(any(feature = "rsa", feature = "rsaes"), repr(u16))]
@@ -1099,8 +1081,7 @@ impl<'a> Unmarshal<'a> for Option<TpmtRsaDecrypt> {
 
 /// `TPMT_ECC_SCHEME` structure defined in TPM 2.0 Part 2: Structures, Section 11.2.2.5 (Table 193).
 ///
-/// Tagged ECC scheme structure specifying an ECC scheme (`ECDSA`, `ECDAA`, `SM2`, `ECSCHNORR`,
-/// `EDDSA`, `HASH_EDDSA`, `ECDH`, `ECMQV`) and associated parameters.
+/// Tagged ECC scheme structure specifying an ECC scheme (ECDSA, ECDAA, SM2, ECSchnorr, ECDH, ECMQV, EdDSA, HashEdDSA) and associated parameters.
 #[doc(alias = "TPMT_ECC_SCHEME")]
 #[doc(alias = "TPMU_ECC_SCHEME")]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -1415,9 +1396,6 @@ impl TpmtPublicParms {
         TpmsEccPoint::MAX_SIZE,
         crate::constants::TPM2_MAX_MLKEM_CT_SIZE,
     );
-    /// `sizeof(TPMU_ENCRYPTED_SECRET)`: "ecc\[sizeof(TPMS_ECC_POINT)\]", "rsa\[MAX_RSA_KEY_BYTES\]",
-    /// "symmetric\[sizeof(TPM2B_DIGEST)\]", "keyedHash\[sizeof(TPM2B_DIGEST)\]" and, with the
-    /// `mlkem` Cargo feature, "mlkem\[MAX_MLKEM_CT_SIZE\]".
     pub const MAX_ENCRYPTED_SECRET_BYTES: usize = max!(
         TpmsEccPoint::MAX_SIZE,
         crate::constants::TPM2_MAX_RSA_KEY_BYTES as usize,
@@ -1678,8 +1656,8 @@ impl<'a> Unmarshal<'a> for TpmtTkAuth<'a> {
 
 /// `TPMT_TK_VERIFIED` structure defined in TPM 2.0 Part 2: Structures, Section 10.4.6 (Table 105).
 ///
-/// Verification ticket produced by `TPM2_VerifySignature`, `TPM2_VerifySequenceComplete`, or
-/// `TPM2_VerifyDigestSignature` proving that a signature was verified by the TPM.
+/// Verification ticket produced by `TPM2_VerifySignature`, `TPM2_VerifySequenceComplete`, or `TPM2_VerifyDigestSignature`
+/// proving that a signature was verified by the TPM.
 #[doc(alias = "TPMT_TK_VERIFIED")]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(u16)]
@@ -1811,7 +1789,7 @@ impl<'a> Unmarshal<'a> for TpmtTkVerified<'a> {
     }
 }
 
-/// `TPMT_TK_HASHCHECK` structure defined in TPM 2.0 Part 2: Structures, Section 10.4.8 (Table 107).
+/// `TPMT_TK_AUTH` structure defined in TPM 2.0 Part 2: Structures, Section 10.4.7 (Table 106).
 ///
 /// Hash check ticket produced by `TPM2_Hash` or `TPM2_SequenceComplete` proving that a hash digest was computed by the TPM.
 #[doc(alias = "TPMT_TK_HASHCHECK")]
@@ -2048,8 +2026,8 @@ impl Default for TpmtSensitive<'_> {
 
 /// `TPMT_NV_PUBLIC_2` structure defined in TPM 2.0 Part 2: Structures, Section 13.7 (Table 231).
 ///
-/// Tagged NV Index public area structure containing a [`TpmHt`] handle type selector (`handle_type`)
-/// and the corresponding [`TpmuNvPublic2`] public area union (`public_area`).
+/// Tagged structure defining the public parameters of an NV Index in `TPM2_NV_DefineSpace2` and `TPM2_NV_ReadPublic2`,
+/// discriminated by its handle type (`TPM_HT_NV_INDEX`, `TPM_HT_EXTERNAL_NV`, or `TPM_HT_PERMANENT_NV`).
 #[doc(alias = "TPMT_NV_PUBLIC_2")]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct TpmtNvPublic2<'a> {

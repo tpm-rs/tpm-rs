@@ -136,8 +136,6 @@ pub fn unmarshal_response<'a, R: UnmarshalResponse<'a>, E>(
     let rsp_handle = R::Handle::unmarshal(&mut remaining)?;
 
     // If sessions are present, split `remaining` into parameters and sessions.
-    // A `parameterSize` larger than the rest of the response means the
-    // response is truncated (`TPM_RC_INSUFFICIENT`).
     let sessions: &[u8];
     if resp_header.tag == TpmiStCommandTag::Sessions {
         let param_size = u32::unmarshal(&mut remaining)? as usize;

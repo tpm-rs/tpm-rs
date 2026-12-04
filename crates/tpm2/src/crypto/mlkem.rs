@@ -167,8 +167,7 @@ impl<K: Mlkem> MlkemPrivateKey<K> {
     /// Loads and validates an ML-KEM decapsulation key from `public` and
     /// 64-byte `(d || z)` seed `seed`.
     ///
-    /// Returns `Ok(None)` if `seed` does not have the seed size or does not
-    /// expand to `public`.
+    /// Returns `Ok(None)` if `seed` does not expand to `public`.
     pub fn load(
         public: MlkemPublicKey<K>,
         seed: Tpm2bPrivateKeyMlkem<'_>,

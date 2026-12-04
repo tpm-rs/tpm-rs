@@ -95,22 +95,6 @@
 //! [`EccCurve::sm2_verify`], which default to returning
 //! `Err(`[`CryptoError::Unsupported`](super::CryptoError::Unsupported)`)`.
 //!
-//! ## tpm-rs Extensions
-//!
-//! The `tpm-rs` TPM (`tpm2-engine`) needs a few operations beyond the
-//! interfaces above. They are optional methods which default to returning
-//! `Err(`[`CryptoError::Unsupported`](super::CryptoError::Unsupported)`)`, so
-//! that backends which don't implement them still compile:
-//!
-//! | Method | Used for |
-//! |--------|----------|
-//! | [`EccCurve::mul_generator`], [`EccCurve::mul_point`] | `[k]G` / `[k]P` for `TPM2_Commit`, `EC-Schnorr`, `SM2`/`ECMQV` key exchange, derived keys |
-//! | [`RsaKey::store_crt`] | the CRT form of RSA keys under *fixedTPM* parents |
-//! | [`MlkemKey::expand`], [`MldsaKey::expand`] | keys of TPM-derived seeds (primary and derived keys) |
-//! | [`MlkemKey::encapsulate_internal`], [`MldsaKey::sign_mu_internal`] | reproducible operations with randomness drawn from the TPM's DRBG |
-//! | [`Rng::init`](super::Rng::init) | reinitializing the platform entropy source at `_TPM_Init` |
-//! | [`Crypto::KNOWN_ANSWER_TESTS`](super::Crypto::KNOWN_ANSWER_TESTS) | disabling known-answer self tests for test doubles |
-//!
 //! ## Example
 //!
 //! A backend which only implements SHA-256 (and random number generation):

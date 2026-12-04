@@ -2,16 +2,10 @@
 //!
 //! This module implements the "Duplication Commands" commands defined in
 //! **Section 13** of the TPM 2.0 Specification.
-//!
-//! These commands allow duplicating (migrating) a private key structure from one parent
-//! hierarchy to another parent, permitting secure key deployment.
-//!
-//! Each command includes its corresponding request parameters, handle list,
-//! response parameters, and [`Command`] trait implementation.
 use super::{Command, Response, UnmarshalCommand, UnmarshalResponse};
 use crate::{errors::UnmarshalError, marshal::marshal_helper, *};
 
-/// [TPM2.0 1.83] 13.1 TPM2_Duplicate (Command)
+/// TPM2_Duplicate (Command)
 #[doc(alias = "TPM2_Duplicate")]
 #[doc(alias = "Duplicate_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
@@ -21,7 +15,7 @@ pub struct Duplicate<'a> {
     pub encryption_key_in: Tpm2bData<'a>,
     pub symmetric_alg: Option<TpmtSymDefObject>,
 }
-/// [TPM2.0 1.83] 13.1 TPM2_Duplicate (Response)
+/// TPM2_Duplicate (Response)
 #[doc(alias = "Duplicate_Out")]
 #[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
 pub struct DuplicateRsp<'a> {
@@ -87,7 +81,7 @@ impl<'a> UnmarshalResponse<'a> for DuplicateRsp<'a> {
     }
 }
 
-/// [TPM2.0 1.83] 13.2 TPM2_Rewrap (Command)
+/// TPM2_Rewrap (Command)
 #[doc(alias = "TPM2_Rewrap")]
 #[doc(alias = "Rewrap_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
@@ -98,7 +92,7 @@ pub struct Rewrap<'a> {
     pub name: Name<'a>,
     pub in_sym_seed: Tpm2bEncryptedSecret<'a>,
 }
-/// [TPM2.0 1.83] 13.2 TPM2_Rewrap (Response)
+/// TPM2_Rewrap (Response)
 #[doc(alias = "Rewrap_Out")]
 #[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
 pub struct RewrapRsp<'a> {
@@ -163,7 +157,7 @@ impl<'a> UnmarshalResponse<'a> for RewrapRsp<'a> {
     }
 }
 
-/// [TPM2.0 1.83] 13.3 TPM2_Import (Command)
+/// TPM2_Import (Command)
 #[doc(alias = "TPM2_Import")]
 #[doc(alias = "Import_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
@@ -175,7 +169,7 @@ pub struct Import<'a> {
     pub in_sym_seed: Tpm2bEncryptedSecret<'a>,
     pub symmetric_alg: Option<TpmtSymDefObject>,
 }
-/// [TPM2.0 1.83] 13.3 TPM2_Import (Response)
+/// TPM2_Import (Response)
 #[doc(alias = "Import_Out")]
 #[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
 pub struct ImportRsp<'a> {

@@ -2,16 +2,10 @@
 //!
 //! This module implements the "Ephemeral EC Keys" commands defined in
 //! **Section 19** of the TPM 2.0 Specification.
-//!
-//! These commands allow generating ephemeral EC keys that exist only for the duration
-//! of a single protocol transaction.
-//!
-//! Each command includes its corresponding request parameters, handle list,
-//! response parameters, and [`Command`] trait implementation.
 use super::{Command, Response, UnmarshalCommand, UnmarshalResponse};
 use crate::{errors::UnmarshalError, marshal::marshal_helper, *};
 
-/// [TPM2.0 1.83] 19.2 TPM2_Commit (Command)
+/// TPM2_Commit (Command)
 #[doc(alias = "TPM2_Commit")]
 #[doc(alias = "Commit_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
@@ -21,7 +15,7 @@ pub struct Commit<'a> {
     pub s2: Tpm2bSensitiveData<'a>,
     pub y2: Tpm2bEccParameter<'a>,
 }
-/// [TPM2.0 1.83] 19.2 TPM2_Commit (Response)
+/// TPM2_Commit (Response)
 #[doc(alias = "Commit_Out")]
 #[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
 pub struct CommitRsp<'a> {
@@ -92,14 +86,14 @@ impl<'a> UnmarshalResponse<'a> for CommitRsp<'a> {
     }
 }
 
-/// [TPM2.0 1.83] 19.3 TPM2_EC_Ephemeral (Command)
+/// TPM2_EC_Ephemeral (Command)
 #[doc(alias = "TPM2_EC_Ephemeral")]
 #[doc(alias = "EC_Ephemeral_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct ECEphemeral {
     pub curve_id: TpmEccCurve,
 }
-/// [TPM2.0 1.83] 19.3 TPM2_EC_Ephemeral (Response)
+/// TPM2_EC_Ephemeral (Response)
 #[doc(alias = "EC_Ephemeral_Out")]
 #[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
 pub struct ECEphemeralRsp<'a> {

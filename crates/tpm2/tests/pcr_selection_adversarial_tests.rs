@@ -139,12 +139,12 @@ fn test_tpml_pcr_selection_malformed_elements() {
     let mut buf = Vec::new();
     buf.extend_from_slice(&2u32.to_be_bytes()); // count = 2
 
-    // Element 0: hash=SHA256, sizeof_select=3, select=[1, 2, 3]
+    // Element 0: hash=SHA256, sizeof_select=MIN, select=[1; MIN]
     buf.extend_from_slice(&Alg::from(TpmiAlgHash::Sha256).id().to_be_bytes());
     buf.push(3);
     buf.extend_from_slice(&[1, 2, 3]);
 
-    // Element 1: hash=SHA256, sizeof_select=4 (invalid!), select=[1, 2, 3, 4]
+    // Element 1: hash=SHA256, sizeof_select=MAX + 1 (invalid!), select=[1; MAX + 1]
     buf.extend_from_slice(&Alg::from(TpmiAlgHash::Sha256).id().to_be_bytes());
     buf.push(4);
     buf.extend_from_slice(&[1, 2, 3, 4]);

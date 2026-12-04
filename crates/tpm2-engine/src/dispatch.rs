@@ -1,4 +1,7 @@
-//! Command dispatch table mapping [`TpmCc`] codes to handler functions.
+//! Command dispatch and maximum wire-buffer sizes.
+//!
+//! Buffer sizes are computed from the headers, handle areas, and parameter
+//! areas of the implemented commands (session areas are not yet supported).
 
 use crate::Platform;
 use crate::TpmEngine;

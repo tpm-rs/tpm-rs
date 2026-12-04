@@ -9,7 +9,7 @@
 use super::{Command, Response, UnmarshalCommand, UnmarshalResponse};
 use crate::{errors::UnmarshalError, marshal::marshal_helper, *};
 
-/// [TPM2.0 1.83] 12.1 TPM2_Create (Command)
+/// TPM2_Create (Command)
 #[doc(alias = "TPM2_Create")]
 #[doc(alias = "Create_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
@@ -20,7 +20,7 @@ pub struct Create<'a> {
     pub outside_info: Tpm2bData<'a>,
     pub creation_pcr: TpmlPcrSelection,
 }
-/// [TPM2.0 1.83] 12.1 TPM2_Create (Response)
+/// TPM2_Create (Response)
 #[doc(alias = "Create_Out")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct CreateRsp<'a> {
@@ -101,7 +101,7 @@ impl<'a> UnmarshalResponse<'a> for CreateRsp<'a> {
     }
 }
 
-/// [TPM2.0 1.83] 12.2 TPM2_Load (Command)
+/// TPM2_Load (Command)
 #[doc(alias = "TPM2_Load")]
 #[doc(alias = "Load_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
@@ -110,7 +110,7 @@ pub struct Load<'a> {
     pub in_private: Tpm2bPrivate<'a>,
     pub in_public: Tpm2bPublic<'a>,
 }
-/// [TPM2.0 1.83] 12.2 TPM2_Load (Response)
+/// TPM2_Load (Response)
 #[doc(alias = "Load_Out")]
 #[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
 pub struct LoadRsp<'a> {
@@ -175,7 +175,7 @@ impl<'a> UnmarshalResponse<'a> for LoadRsp<'a> {
     }
 }
 
-/// [TPM2.0 1.83] 12.4 TPM2_ReadPublic (Command)
+/// TPM2_ReadPublic (Command)
 #[doc(alias = "TPM2_ReadPublic")]
 #[doc(alias = "ReadPublic_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
@@ -184,7 +184,7 @@ pub struct ReadPublic<'a> {
     /// Name can be given, e.g. when using this command to learn the Name.
     pub object_handle: ObjectHandle<'a>,
 }
-/// [TPM2.0 1.83] 12.4 TPM2_ReadPublic (Response)
+/// TPM2_ReadPublic (Response)
 #[doc(alias = "ReadPublic_Out")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct ReadPublicRsp<'a> {
@@ -246,7 +246,7 @@ impl<'a> UnmarshalResponse<'a> for ReadPublicRsp<'a> {
     }
 }
 
-/// [TPM2.0 1.83] 12.5 TPM2_ActivateCredential (Command)
+/// TPM2_ActivateCredential (Command)
 #[doc(alias = "TPM2_ActivateCredential")]
 #[doc(alias = "ActivateCredential_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
@@ -254,14 +254,12 @@ pub struct ActivateCredential<'a> {
     pub activate_handle: ObjectHandle<'a>,
     pub key_handle: ObjectHandle<'a>,
     pub credential_blob: Tpm2bIdObject<'a>,
-    /// The encrypted secret used to decrypt the credential blob.
     pub secret: Tpm2bEncryptedSecret<'a>,
 }
-/// [TPM2.0 1.83] 12.5 TPM2_ActivateCredential (Response)
+/// TPM2_ActivateCredential (Response)
 #[doc(alias = "ActivateCredential_Out")]
 #[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
 pub struct ActivateCredentialRsp<'a> {
-    /// The decrypted credential data (typically a symmetric key or a direct challenge/response).
     pub cert_info: Tpm2bDigest<'a>,
 }
 
@@ -317,7 +315,7 @@ impl<'a> UnmarshalResponse<'a> for ActivateCredentialRsp<'a> {
     }
 }
 
-/// [TPM2.0 1.83] 12.6 TPM2_MakeCredential (Command)
+/// TPM2_MakeCredential (Command)
 #[doc(alias = "TPM2_MakeCredential")]
 #[doc(alias = "MakeCredential_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
@@ -326,13 +324,11 @@ pub struct MakeCredential<'a> {
     pub credential: Tpm2bDigest<'a>,
     pub object_name: Name<'a>,
 }
-/// [TPM2.0 1.83] 12.6 TPM2_MakeCredential (Response)
+/// TPM2_MakeCredential (Response)
 #[doc(alias = "MakeCredential_Out")]
 #[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
 pub struct MakeCredentialRsp<'a> {
-    /// The encrypted credential block (contains the encrypted credential).
     pub credential_blob: Tpm2bIdObject<'a>,
-    /// The encrypted secret key (seed) that is used to derive the credential decryption key.
     pub secret: Tpm2bEncryptedSecret<'a>,
 }
 
@@ -389,14 +385,14 @@ impl<'a> UnmarshalResponse<'a> for MakeCredentialRsp<'a> {
     }
 }
 
-/// [TPM2.0 1.83] 12.7 TPM2_Unseal (Command)
+/// TPM2_Unseal (Command)
 #[doc(alias = "TPM2_Unseal")]
 #[doc(alias = "Unseal_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct Unseal<'a> {
     pub item_handle: ObjectHandle<'a>,
 }
-/// [TPM2.0 1.83] 12.7 TPM2_Unseal (Response)
+/// TPM2_Unseal (Response)
 #[doc(alias = "Unseal_Out")]
 #[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
 pub struct UnsealRsp<'a> {
@@ -451,7 +447,7 @@ impl<'a> UnmarshalResponse<'a> for UnsealRsp<'a> {
     }
 }
 
-/// [TPM2.0 1.83] 12.8 TPM2_ObjectChangeAuth (Command)
+/// TPM2_ObjectChangeAuth (Command)
 #[doc(alias = "TPM2_ObjectChangeAuth")]
 #[doc(alias = "ObjectChangeAuth_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
@@ -460,7 +456,7 @@ pub struct ObjectChangeAuth<'a> {
     pub parent_handle: ObjectHandle<'a>,
     pub new_auth: Tpm2bAuth<'a>,
 }
-/// [TPM2.0 1.83] 12.8 TPM2_ObjectChangeAuth (Response)
+/// TPM2_ObjectChangeAuth (Response)
 #[doc(alias = "ObjectChangeAuth_Out")]
 #[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
 pub struct ObjectChangeAuthRsp<'a> {
@@ -517,7 +513,7 @@ impl<'a> UnmarshalResponse<'a> for ObjectChangeAuthRsp<'a> {
     }
 }
 
-/// [TPM2.0 1.83] 12.3 TPM2_LoadExternal (Command)
+/// TPM2_LoadExternal (Command)
 #[doc(alias = "TPM2_LoadExternal")]
 #[doc(alias = "LoadExternal_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
@@ -526,7 +522,7 @@ pub struct LoadExternal<'a> {
     pub in_public: Tpm2bPublic<'a>,
     pub hierarchy: Handle,
 }
-/// [TPM2.0 1.83] 12.3 TPM2_LoadExternal (Response)
+/// TPM2_LoadExternal (Response)
 #[doc(alias = "LoadExternal_Out")]
 #[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
 pub struct LoadExternalRsp<'a> {

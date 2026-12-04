@@ -476,9 +476,6 @@ impl Position {
         }
         None
     }
-
-    /// Returns the session index (0..=7) if this position represents a session,
-    /// where 0 indicates an unspecified session (`TPM_RC_S`).
     pub const fn session_num(self) -> Option<u8> {
         if self.0.get() & (TpmRc::FMT1_P | TpmRc::FMT1_S) == TpmRc::FMT1_S {
             let n = (self.0.get() >> 8) as u8;
@@ -488,9 +485,6 @@ impl Position {
         }
         None
     }
-
-    /// Returns the parameter index (0..=15) if this position represents a parameter,
-    /// where 0 indicates an unspecified parameter (`TPM_RC_P`).
     pub const fn parameter_num(self) -> Option<u8> {
         if self.0.get() & TpmRc::FMT1_P == TpmRc::FMT1_P {
             return Some((self.0.get() >> 8) as u8);

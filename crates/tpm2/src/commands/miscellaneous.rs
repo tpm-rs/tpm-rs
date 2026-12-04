@@ -2,16 +2,10 @@
 //!
 //! This module implements the "Miscellaneous Management Functions" commands defined in
 //! **Section 26** of the TPM 2.0 Specification.
-//!
-//! These commands provide administrative operations such as controlling physical presence
-//! commands and setting algorithm sets.
-//!
-//! Each command includes its corresponding request parameters, handle list,
-//! response parameters, and [`Command`] trait implementation.
 use super::{Command, UnmarshalCommand};
 use crate::{errors::UnmarshalError, marshal::marshal_helper, *};
 
-/// [TPM2.0 1.83] 26.2 TPM2_PP_Commands (Command)
+/// TPM2_PP_Commands (Command)
 #[doc(alias = "TPM2_PP_Commands")]
 #[doc(alias = "PP_Commands_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
@@ -53,7 +47,7 @@ impl<'a> UnmarshalCommand<'a> for PPCommands {
     }
 }
 
-/// [TPM2.0 1.83] 26.3 TPM2_SetAlgorithmSet (Command)
+/// TPM2_SetAlgorithmSet (Command)
 #[doc(alias = "TPM2_SetAlgorithmSet")]
 #[doc(alias = "SetAlgorithmSet_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]

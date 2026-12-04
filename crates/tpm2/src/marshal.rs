@@ -30,8 +30,7 @@ pub trait Unmarshal<'a>: Sized {
     /// Unmarshals the structure from the provided byte buffer, modifying the
     /// structure in-place.
     ///
-    /// On success, returns the remaining, unused bytes from `src`. On failure,
-    /// `*self` remains unmodified.
+    /// On success, returns the remaining, unused bytes from `src`.
     fn unmarshal_ref(&mut self, mut src: &'a [u8]) -> Result<&'a [u8], UnmarshalError> {
         *self = Self::unmarshal(&mut src)?;
         Ok(src)

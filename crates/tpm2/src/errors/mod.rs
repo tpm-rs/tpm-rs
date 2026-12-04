@@ -21,9 +21,6 @@ mod tpm_rc;
 pub use tpm_rc::{Fmt1, Position, TpmRc};
 
 /// Error returned when unmarshalling data fails.
-///
-/// Preserves the specific TPM 2.0 response code (`TPM_RC`) and the optional handle,
-/// parameter, or session position index (`Position`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct UnmarshalError {
     /// The underlying TPM response code (`TPM_RC`).

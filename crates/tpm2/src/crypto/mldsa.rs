@@ -95,8 +95,7 @@ impl<M: Mldsa> MldsaPrivateKey<M> {
     /// Loads and validates an ML-DSA private key from `public` and 32-byte seed
     /// `seed`.
     ///
-    /// Returns `Ok(None)` if `seed` does not have the seed size or does not
-    /// expand to `public`.
+    /// Returns `Ok(None)` if `seed` does not expand to `public`.
     pub fn load(
         public: MldsaPublicKey<M>,
         seed: Tpm2bPrivateKeyMldsa<'_>,

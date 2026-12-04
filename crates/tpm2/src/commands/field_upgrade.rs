@@ -2,16 +2,10 @@
 //!
 //! This module implements the "Field Upgrade" commands defined in
 //! **Section 27** of the TPM 2.0 Specification.
-//!
-//! These commands provide a mechanism to safely upgrade TPM firmware
-//! and retrieve testing/firmware parameters.
-//!
-//! Each command includes its corresponding request parameters, handle list,
-//! response parameters, and [`Command`] trait implementation.
 use super::{Command, Response, UnmarshalCommand, UnmarshalResponse};
 use crate::{errors::UnmarshalError, marshal::marshal_helper, *};
 
-/// [TPM2.0 1.83] 27.2 TPM2_FieldUpgradeStart (Command)
+/// TPM2_FieldUpgradeStart (Command)
 #[doc(alias = "TPM2_FieldUpgradeStart")]
 #[doc(alias = "FieldUpgradeStart_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
@@ -58,21 +52,18 @@ impl<'a> UnmarshalCommand<'a> for FieldUpgradeStart<'a> {
     }
 }
 
-/// [TPM2.0 1.83] 27.3 TPM2_FieldUpgradeData (Command)
+/// TPM2_FieldUpgradeData (Command)
 #[doc(alias = "TPM2_FieldUpgradeData")]
 #[doc(alias = "FieldUpgradeData_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
 pub struct FieldUpgradeData<'a> {
     pub fu_data: Tpm2bMaxBuffer<'a>,
 }
-/// [TPM2.0 1.83] 27.3 TPM2_FieldUpgradeData (Response)
+/// TPM2_FieldUpgradeData (Response)
 #[doc(alias = "FieldUpgradeData_Out")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct FieldUpgradeDataRsp<'a> {
-    /// Tagged digest of the next block (`TPMT_HA+`); `None` (`TPM_ALG_NULL`)
-    /// if the field upgrade is complete.
     pub next_digest: Option<TpmtHa<'a>>,
-    /// Tagged digest of the first block of the sequence.
     pub first_digest: TpmtHa<'a>,
 }
 
@@ -126,14 +117,14 @@ impl<'a> UnmarshalResponse<'a> for FieldUpgradeDataRsp<'a> {
     }
 }
 
-/// [TPM2.0 1.83] 27.4 TPM2_FirmwareRead (Command)
+/// TPM2_FirmwareRead (Command)
 #[doc(alias = "TPM2_FirmwareRead")]
 #[doc(alias = "FirmwareRead_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
 pub struct FirmwareRead {
     pub sequence_number: u32,
 }
-/// [TPM2.0 1.83] 27.4 TPM2_FirmwareRead (Response)
+/// TPM2_FirmwareRead (Response)
 #[doc(alias = "FirmwareRead_Out")]
 #[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
 pub struct FirmwareReadRsp<'a> {

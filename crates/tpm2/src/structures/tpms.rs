@@ -39,9 +39,9 @@ impl<'a> Unmarshal<'a> for TpmsClockInfo {
     }
 }
 
-/// `TPMS_PCR_SELECT` structure defined in TPM 2.0 Part 2: Structures, Section 10.3 (Table 100).
+/// `TPMS_PCR_SELECT` Structure
 ///
-/// Specifies a PCR selection bitmap (`sizeofSelect`, `pcrSelect`).
+/// Represents a bitmap selection of PCRs.
 #[doc(alias = "TPMS_PCR_SELECT")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TpmsPcrSelect {
@@ -472,9 +472,9 @@ impl<'a> Unmarshal<'a> for TpmsNvCertifyInfo<'a> {
     }
 }
 
-/// `TPMS_NV_DIGEST_CERTIFY_INFO` structure defined in TPM 2.0 Part 2: Structures, Section 10.12.9 (Table 153).
+/// `TPMS_NV_DIGEST_CERTIFY_INFO` structure defined in TPM 2.0 Part 2: Structures
 ///
-/// Contains NV Index certification digest data including NV Index Name and NV digest.
+/// Contains NV Index digest certification attestation data (returned when `TPM2_NV_Certify` is called with `size = 0`).
 #[doc(alias = "TPMS_NV_DIGEST_CERTIFY_INFO")]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct TpmsNvDigestCertifyInfo<'a> {
@@ -869,10 +869,9 @@ impl<'a> Unmarshal<'a> for TpmsEccParms {
     }
 }
 
-/// `TPMS_MLDSA_PARMS` structure defined in TPM 2.0 Part 2: Structures, Section 12.2.3.4.
+/// `TPMS_MLDSA_PARMS` structure defined in TPM 2.0 Part 2: Structures
 ///
-/// Parameter structure for pure ML-DSA signing keys (`TPM_ALG_MLDSA`), specifying the
-/// ML-DSA parameter set and whether external `mu` digest input is permitted.
+/// Parameter structure for ML-DSA objects, specifying parameter set and whether external `mu` is allowed.
 #[doc(alias = "TPMS_MLDSA_PARMS")]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct TpmsMldsaParms {
@@ -901,10 +900,9 @@ impl<'a> Unmarshal<'a> for TpmsMldsaParms {
     }
 }
 
-/// `TPMS_HASH_MLDSA_PARMS` structure defined in TPM 2.0 Part 2: Structures, Section 12.2.3.4.
+/// `TPMS_HASH_MLDSA_PARMS` structure defined in TPM 2.0 Part 2: Structures
 ///
-/// Parameter structure for Pre-Hash ML-DSA signing keys (`TPM_ALG_HASH_MLDSA`), specifying the
-/// ML-DSA parameter set and the pre-hash digest algorithm.
+/// Parameter structure for pre-hash ML-DSA (`Hash-ML-DSA`) objects, specifying parameter set and pre-hash algorithm.
 #[doc(alias = "TPMS_HASH_MLDSA_PARMS")]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct TpmsHashMldsaParms {
@@ -933,10 +931,9 @@ impl<'a> Unmarshal<'a> for TpmsHashMldsaParms {
     }
 }
 
-/// `TPMS_MLKEM_PARMS` structure defined in TPM 2.0 Part 2: Structures, Section 12.2.3.4.
+/// `TPMS_MLKEM_PARMS` structure defined in TPM 2.0 Part 2: Structures
 ///
-/// Parameter structure for ML-KEM keys (`TPM_ALG_MLKEM`), specifying the optional symmetric
-/// cipher for restricted decryption keys and the ML-KEM parameter set.
+/// Parameter structure for ML-KEM objects, specifying symmetric cipher (for restricted parent keys) and parameter set.
 #[doc(alias = "TPMS_MLKEM_PARMS")]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct TpmsMlkemParms {
@@ -1131,6 +1128,10 @@ impl<'a> Unmarshal<'a> for TpmsSpdmSessionInfo<'a> {
 /// `TPMS_CAPABILITY_DATA` union structure defined in TPM 2.0 Part 2: Structures, Section 10.6.2 (Table 128).
 ///
 /// Data area returned in response to `TPM2_GetCapability`.
+///
+/// The `pubKeys` ([`TpmCap::PubKeys`]), `spdmSessionInfo` ([`TpmCap::SpdmSessionInfo`]), and
+/// `vendorProperty` (`TPM_CAP_VENDOR_PROPERTY`) capabilities are not supported; unmarshalling
+/// them returns an error.
 #[doc(alias = "TPMS_CAPABILITY_DATA")]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(u32)]
@@ -1353,13 +1354,12 @@ impl<'a> Unmarshal<'a> for TpmsTaggedProperty {
     }
 }
 
-/// `TPMS_TAGGED_PCR_SELECT` structure defined in TPM 2.0 Part 2: Structures, Section 10.7.5 (Table 110).
+/// `TPMS_TAGGED_PCR_SELECT` structure defined in TPM 2.0 Part 2: Structures, Section 10.4.11 (Table 110).
 ///
 /// Structure reporting tagged PCR properties (`tag`, `sizeofSelect`, `pcrSelect`).
 #[doc(alias = "TPMS_TAGGED_PCR_SELECT")]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct TpmsTaggedPcrSelect {
-    /// The PCR property identifier.
     pub tag: TpmPtPcr,
     /// Size of the `pcr_select` array in bytes (`PCR_SELECT_MIN..=PCR_SELECT_MAX`).
     pub size_of_select: u8,
@@ -1457,9 +1457,6 @@ impl<'a> Unmarshal<'a> for TpmsTaggedPcrSelect {
 /// `TPMS_TAGGED_POLICY` structure defined in TPM 2.0 Part 2: Structures, Section 10.4.12 (Table 111).
 ///
 /// Structure reporting policy associated with permanent handles (`handle`, `policyHash`).
-///
-/// When a permanent handle does not have an authorization policy set, `policy_hash`
-/// is `None` (representing `TPM_ALG_NULL` with an empty digest).
 #[doc(alias = "TPMS_TAGGED_POLICY")]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct TpmsTaggedPolicy<'a> {
@@ -1523,6 +1520,7 @@ impl<'a> Unmarshal<'a> for TpmsAuthCommand<'a> {
 }
 
 /// `TPMS_AUTH_RESPONSE` structure defined in TPM 2.0 Part 2: Structures, Section 10.4.26 (Table 146).
+///
 /// Format for each authorization in the session area of a response.
 #[doc(alias = "TPMS_AUTH_RESPONSE")]
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
@@ -1735,7 +1733,7 @@ impl Default for TpmsNvPublic<'_> {
 
 /// `TPMS_NV_PUBLIC_EXP_ATTR` structure defined in TPM 2.0 Part 2: Structures, Section 13.5 (Table 229).
 ///
-/// Defines the public area parameters for an NV Index with expanded 64-bit attributes (`TPMA_NV_EXP`).
+/// Defines the public area parameters for an NV Index using 64-bit expanded attributes ([`TpmaNvExp`]).
 #[doc(alias = "TPMS_NV_PUBLIC_EXP_ATTR")]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct TpmsNvPublicExpAttr<'a> {
@@ -1745,7 +1743,6 @@ pub struct TpmsNvPublicExpAttr<'a> {
     pub auth_policy: Tpm2bDigest<'a>,
     pub data_size: u16,
 }
-
 impl Marshal for TpmsNvPublicExpAttr<'_> {
     const MAX_SIZE: usize = Handle::MAX_SIZE
         + TpmiAlgHash::MAX_SIZE
@@ -1862,7 +1859,7 @@ impl<'a> Unmarshal<'a> for TpmsContext<'a> {
     }
 }
 
-/// `TPMS_CREATION_DATA` structure defined in TPM 2.0 Part 2: Structures, Section 15.1 (Table 238).
+/// `TPMS_CREATION_DATA` structure defined in TPM 2.0 Part 2: Structures, Section 10.4.3 (Table 102).
 ///
 /// Creation data recorded when an object is created, including parent name and creation PCR digest.
 #[doc(alias = "TPMS_CREATION_DATA")]

@@ -2,13 +2,10 @@
 //!
 //! This module implements the "Session Commands" commands defined in
 //! **Section 11** of the TPM 2.0 Specification.
-//!
-//! These commands support starting authorization, policy, or trial sessions,
-//! enabling secure communication and access control.
 use super::{Command, Response, UnmarshalCommand, UnmarshalResponse};
 use crate::{errors::UnmarshalError, marshal::marshal_helper, *};
 
-/// [TPM2.0 1.83] 11.1 TPM2_StartAuthSession (Command)
+/// TPM2_StartAuthSession (Command)
 #[doc(alias = "TPM2_StartAuthSession")]
 #[doc(alias = "StartAuthSession_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
@@ -21,7 +18,7 @@ pub struct StartAuthSession<'a> {
     pub symmetric: Option<TpmtSymDef>,
     pub auth_hash: TpmiAlgHash,
 }
-/// [TPM2.0 1.83] 11.1 TPM2_StartAuthSession (Response)
+/// TPM2_StartAuthSession (Response)
 #[doc(alias = "StartAuthSession_Out")]
 #[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
 pub struct StartAuthSessionRsp<'a> {
@@ -97,7 +94,7 @@ impl<'a> UnmarshalResponse<'a> for StartAuthSessionRsp<'a> {
     }
 }
 
-/// [TPM2.0 1.83] 11.2 TPM2_PolicyRestart (Command)
+/// TPM2_PolicyRestart (Command)
 #[doc(alias = "TPM2_PolicyRestart")]
 #[doc(alias = "PolicyRestart_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
