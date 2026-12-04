@@ -17,6 +17,20 @@ jobs:
       - run: rustc --version
       - run: cargo check
 
+  msrv:
+    name: MSRV
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install MSRV toolchain
+        run: |
+          MSRV=$(cargo metadata --no-deps --format-version=1 | jq -r '.packages[0].rust_version')
+          rustup toolchain install "$MSRV" --profile minimal --no-self-update
+          echo "RUSTUP_TOOLCHAIN=$MSRV" >> "$GITHUB_ENV"
+      - run: rustc --version
+      - run: cargo check --all-targets
+      - run: cargo check -p tpm2-tcp --no-default-features
+
   test:
     name: Test Suite
     runs-on: ubuntu-latest
