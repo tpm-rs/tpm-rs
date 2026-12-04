@@ -12,7 +12,7 @@ use crate::Platform;
 use crate::handle_checks::{Tpmi, check};
 use crate::handler::crypt_ops::{SignPositions, SignatureBuffers, select_sign_scheme};
 use crate::owned::OwnedPublicParmsAndId;
-use crate::{handler::CommandHandler, req_resp::RequestThenResponse};
+use crate::{TpmEngine, req_resp::RequestThenResponse};
 #[allow(unused_imports)]
 use tpm2::TpmCc;
 use tpm2::commands::responses;
@@ -96,287 +96,278 @@ pub(crate) fn verified_ticket_hierarchy(obj: &TransientObject) -> Option<u32> {
     (real && obj.public.name_alg.is_some()).then_some(hierarchy)
 }
 
-impl<'b, P: Platform> CommandHandler<'b, P> {
-    /// Handles the [TpmCc::SignDigest] (`0x1A6`) command.
-    ///
-    /// # Description
-    /// Signs an externally provided digest with the scheme of the signing key `keyHandle`.
-    /// Signing with a restricted key requires a valid `TPMT_TK_HASHCHECK` *validation* showing
-    /// that the TPM computed *digest* over a message that does not begin with
-    /// `TPM_GENERATED_VALUE`.
-    ///
-    /// # Spec Citation
-    /// TCG TPM 2.0 Library Specification, version 185, Part 3: Commands, TPM2_SignDigest: "This
-    /// command is like `TPM2_SignSequenceComplete()`, except that it signs a digest of a message
-    /// instead of the raw message. [...] The scheme of *keyHandle* must be a signing scheme that
-    /// supports signing a digest (e.g., TPM\_ALG\_ECDSA, but not TPM\_ALG\_HMAC). The size of
-    /// *digest* must match the size of the hash algorithm of the signing scheme."
-    ///
-    /// # Response codes (in the order they are checked)
-    /// - `TPM_RC_KEY` (`keyHandle`): not a signing key.
-    /// - `TPM_RC_ATTRIBUTES` (`keyHandle`): the key has *x509sign* SET (as `TPM2_Sign`).
-    /// - `TPM_RC_VALUE` (`context`): for an ECDAA key, a *context* that is not the 2-octet
-    ///   commit counter (Part 2, TPMU_SIGNATURE_CTX `commitCount`); for any other key, a
-    ///   non-empty *context* (no other scheme has a use for it).
-    /// - `TPM_RC_SCHEME` (`keyHandle`): the key has no signing scheme of its own, or
-    ///   `TPM_ALG_HMAC`, which signs a message, not a digest.
-    /// - `TPM_RC_TICKET` (`validation`) / `TPM_RC_SIZE` (`digest`): as `TPM2_Sign`.
-    ///
-    /// # Relationships
-    /// - Shares the signing core with [TpmCc::Sign](crypt_ops.rs) (`sign_with_scheme`).
-    /// - The `validation` ticket comes from [TpmCc::Hash](sequence.rs) or
-    ///   [TpmCc::SequenceComplete](sequence.rs).
-    pub fn sign_digest(
-        &mut self,
-        request_response: RequestThenResponse<'_, '_>,
-    ) -> Result<(), TpmRc> {
-        let mut request = request_response;
-        let handles = request.try_unmarshal_handles::<tpm2::commands::SignDigest>()?;
-        let [key_handle] = handles;
-        check(key_handle, Tpmi::DhObject, Position::handle(1))?;
-        let (session_responses, num_sessions) = self.parse_and_validate_sessions(&mut request)?;
-        let cmd = request.try_unmarshal_command::<tpm2::commands::SignDigest>(handles)?;
-        if request.remaining_bytes() != 0 {
-            return Err(TpmRc::SIZE.to_rc());
-        }
+/// Handles the [TpmCc::SignDigest] (`0x1A6`) command.
+///
+/// # Description
+/// Signs an externally provided digest with the scheme of the signing key `keyHandle`.
+/// Signing with a restricted key requires a valid `TPMT_TK_HASHCHECK` *validation* showing
+/// that the TPM computed *digest* over a message that does not begin with
+/// `TPM_GENERATED_VALUE`.
+///
+/// # Spec Citation
+/// TCG TPM 2.0 Library Specification, version 185, Part 3: Commands, TPM2_SignDigest: "This
+/// command is like `TPM2_SignSequenceComplete()`, except that it signs a digest of a message
+/// instead of the raw message. [...] The scheme of *keyHandle* must be a signing scheme that
+/// supports signing a digest (e.g., TPM\_ALG\_ECDSA, but not TPM\_ALG\_HMAC). The size of
+/// *digest* must match the size of the hash algorithm of the signing scheme."
+///
+/// # Response codes (in the order they are checked)
+/// - `TPM_RC_KEY` (`keyHandle`): not a signing key.
+/// - `TPM_RC_ATTRIBUTES` (`keyHandle`): the key has *x509sign* SET (as `TPM2_Sign`).
+/// - `TPM_RC_VALUE` (`context`): for an ECDAA key, a *context* that is not the 2-octet
+///   commit counter (Part 2, TPMU_SIGNATURE_CTX `commitCount`); for any other key, a
+///   non-empty *context* (no other scheme has a use for it).
+/// - `TPM_RC_SCHEME` (`keyHandle`): the key has no signing scheme of its own, or
+///   `TPM_ALG_HMAC`, which signs a message, not a digest.
+/// - `TPM_RC_TICKET` (`validation`) / `TPM_RC_SIZE` (`digest`): as `TPM2_Sign`.
+///
+/// # Relationships
+/// - Shares the signing core with [TpmCc::Sign](crypt_ops.rs) (`sign_with_scheme`).
+/// - The `validation` ticket comes from [TpmCc::Hash](sequence.rs) or
+///   [TpmCc::SequenceComplete](sequence.rs).
+pub(crate) fn sign_digest<P: Platform>(
+    engine: &mut TpmEngine<P>,
+    request_response: RequestThenResponse<'_, '_>,
+) -> Result<(), TpmRc> {
+    let mut request = request_response;
+    let handles = request.try_unmarshal_handles::<tpm2::commands::SignDigest>()?;
+    let [key_handle] = handles;
+    check(key_handle, Tpmi::DhObject, Position::handle(1))?;
+    let (session_responses, num_sessions) = engine.parse_and_validate_sessions(&mut request)?;
+    let cmd = request.try_unmarshal_command::<tpm2::commands::SignDigest>(handles)?;
+    if request.remaining_bytes() != 0 {
+        return Err(TpmRc::SIZE.to_rc());
+    }
 
-        // A sequence object is not a signing key (`resolve_object` reports `TPM_RC_KEY`).
-        let obj = self.resolve_object(key_handle.0, Position::handle(1))?;
-        if !is_signing_object(&obj) {
-            return Err(TpmRc::KEY.with(Position::handle(1)));
-        }
-        // "A key that will be used for x.509 signatures can't be used in TPM2_SignDigest()."
-        if obj.public.object_attributes.contains(TpmaObject::X509_SIGN) {
-            return Err(TpmRc::ATTRIBUTES.with(Position::handle(1)));
-        }
-        #[cfg(feature = "mldsa")]
-        if super::pqc::mldsa_key(&obj).is_some() {
-            let mut buf = [0u8; tpm2::TPM2_MAX_MLDSA_SIG_SIZE];
-            let signature = self.sign_digest_mldsa(&obj, &cmd, &mut buf)?;
-            let rsp = responses::SignDigest { signature };
-            let response = request.into_response();
-            self.write_response_message(response, &rsp, &session_responses[..num_sessions])?;
-            return Ok(());
-        }
-        // *context* "requires a supporting signing scheme": ECDAA takes its commit counter from
-        // it; no other scheme of an RSA, ECC or keyed-hash key has a use for it.
-        let scheme = match ecdaa_scheme_with_context(&obj, cmd.context.get_buffer()) {
-            Some(scheme) => scheme.map_err(|()| TpmRc::VALUE.with(Position::parameter(1)))?,
-            None => {
-                if !cmd.context.get_buffer().is_empty() {
-                    return Err(TpmRc::VALUE.with(Position::parameter(1)));
-                }
-                key_sign_scheme(&obj)
-                    .filter(|scheme| !matches!(scheme, TpmtSigScheme::Hmac(_)))
-                    .ok_or_else(|| TpmRc::SCHEME.with(Position::handle(1)))?
-            }
-        };
-        let hash_alg = scheme
-            .hash_alg()
-            .ok_or_else(|| TpmRc::SCHEME.with(Position::handle(1)))?;
-
-        // As in TPM2_Sign: a provided ticket, or any ticket for a restricted key, must be a valid
-        // TPMT_TK_HASHCHECK for *digest* with the hash of the scheme; otherwise the digest must at
-        // least have the size of that hash.
-        let restricted = obj
-            .public
-            .object_attributes
-            .contains(TpmaObject::RESTRICTED);
-        if cmd.validation.digest().get_size() != 0 || restricted {
-            let ticket_hmac = self.compute_hashcheck_ticket(
-                cmd.validation.hierarchy(),
-                hash_alg,
-                cmd.digest.get_buffer(),
-            )?;
-            if cmd.validation.digest().get_buffer() != ticket_hmac.get_buffer() {
-                return Err(TpmRc::TICKET.with(Position::parameter(3)));
-            }
-        } else if cmd.digest.get_size() as usize != hash_alg.digest_size() {
-            return Err(TpmRc::SIZE.with(Position::parameter(2)));
-        }
-
-        // Defense in depth: a public-only object cannot be authorized for the USER role.
-        if obj.private_len == 0 {
-            return Err(TpmRc::AUTH_UNAVAILABLE);
-        }
-
-        let mut bufs = SignatureBuffers::new();
-        let signature = self.sign_with_scheme(
-            &obj,
-            &scheme,
-            cmd.digest.get_buffer(),
-            SignPositions {
-                key: Position::handle(1),
-                digest: Position::parameter(2),
-                scheme: Position::handle(1),
-            },
-            &mut bufs,
-        )?;
-
+    // A sequence object is not a signing key (`resolve_object` reports `TPM_RC_KEY`).
+    let obj = engine.resolve_object(key_handle.0, Position::handle(1))?;
+    if !is_signing_object(&obj) {
+        return Err(TpmRc::KEY.with(Position::handle(1)));
+    }
+    // "A key that will be used for x.509 signatures can't be used in TPM2_SignDigest()."
+    if obj.public.object_attributes.contains(TpmaObject::X509_SIGN) {
+        return Err(TpmRc::ATTRIBUTES.with(Position::handle(1)));
+    }
+    #[cfg(feature = "mldsa")]
+    if super::pqc::mldsa_key(&obj).is_some() {
+        let mut buf = [0u8; tpm2::TPM2_MAX_MLDSA_SIG_SIZE];
+        let signature = engine.sign_digest_mldsa(&obj, &cmd, &mut buf)?;
         let rsp = responses::SignDigest { signature };
         let response = request.into_response();
-        self.write_response_message(response, &rsp, &session_responses[..num_sessions])?;
-        Ok(())
+        engine.write_response_message(response, &rsp, &session_responses[..num_sessions])?;
+        return Ok(());
+    }
+    // *context* "requires a supporting signing scheme": ECDAA takes its commit counter from
+    // it; no other scheme of an RSA, ECC or keyed-hash key has a use for it.
+    let scheme = match ecdaa_scheme_with_context(&obj, cmd.context.get_buffer()) {
+        Some(scheme) => scheme.map_err(|()| TpmRc::VALUE.with(Position::parameter(1)))?,
+        None => {
+            if !cmd.context.get_buffer().is_empty() {
+                return Err(TpmRc::VALUE.with(Position::parameter(1)));
+            }
+            key_sign_scheme(&obj)
+                .filter(|scheme| !matches!(scheme, TpmtSigScheme::Hmac(_)))
+                .ok_or_else(|| TpmRc::SCHEME.with(Position::handle(1)))?
+        }
+    };
+    let hash_alg = scheme
+        .hash_alg()
+        .ok_or_else(|| TpmRc::SCHEME.with(Position::handle(1)))?;
+
+    // As in TPM2_Sign: a provided ticket, or any ticket for a restricted key, must be a valid
+    // TPMT_TK_HASHCHECK for *digest* with the hash of the scheme; otherwise the digest must at
+    // least have the size of that hash.
+    let restricted = obj
+        .public
+        .object_attributes
+        .contains(TpmaObject::RESTRICTED);
+    if cmd.validation.digest().get_size() != 0 || restricted {
+        let ticket_hmac = engine.compute_hashcheck_ticket(
+            cmd.validation.hierarchy(),
+            hash_alg,
+            cmd.digest.get_buffer(),
+        )?;
+        if cmd.validation.digest().get_buffer() != ticket_hmac.get_buffer() {
+            return Err(TpmRc::TICKET.with(Position::parameter(3)));
+        }
+    } else if cmd.digest.get_size() as usize != hash_alg.digest_size() {
+        return Err(TpmRc::SIZE.with(Position::parameter(2)));
     }
 
-    /// Handles the [TpmCc::VerifyDigestSignature] (`0x1A5`) command.
-    ///
-    /// # Description
-    /// Verifies a signature over a digest with the scheme of the loaded key `keyHandle` and
-    /// returns a `TPM_ST_DIGEST_VERIFIED` ticket.
-    ///
-    /// # Spec Citation
-    /// TCG TPM 2.0 Library Specification, version 185, Part 3: Commands,
-    /// TPM2_VerifyDigestSignature: "The scheme of *keyHandle* must be a signing scheme that
-    /// supports signing a digest (e.g., TPM\_ALG\_ECDSA). The size of *digest* must match the size
-    /// of the hash algorithm of the signing scheme. The TPM will verify that the signing scheme
-    /// (including the hash or XOF algorithm) in *signature* matches the signing scheme of
-    /// *keyHandle* (TPM_RC_SCHEME)." and "*tag* will be `TPM_ST_DIGEST_VERIFIED`". Part 2,
-    /// TPMT_TK_VERIFIED: the ticket is HMAC(proof, (*tag* || *digestOrMessage* || *keyName* ||
-    /// *metadata*)), the *metadata* of `TPM_ST_DIGEST_VERIFIED` being "The hash algorithm or XOF
-    /// used to produce the digest that was verified".
-    ///
-    /// # Response codes (in the order they are checked)
-    /// - `TPM_RC_ATTRIBUTES` (`keyHandle`): the key does not have *sign* SET (as
-    ///   `TPM2_VerifySignature`).
-    /// - `TPM_RC_VALUE` (`context`): a non-empty *context*.
-    /// - `TPM_RC_SCHEME` (`keyHandle`): the key has no signing scheme of its own, a split scheme
-    ///   (ECDAA) or `TPM_ALG_HMAC`.
-    /// - `TPM_RC_SIZE` (`digest`): *digest* is not the size of the scheme's hash.
-    /// - `TPM_RC_SCHEME` (`signature`): *signature* is not of the key's scheme and hash.
-    /// - `TPM_RC_SIGNATURE` (`signature`): the signature is not genuine.
-    ///
-    /// # Relationships
-    /// - Verifies like [TpmCc::VerifySignature](crypt_ops.rs) (`validate_signature`).
-    /// - The ticket is accepted by [TpmCc::PolicyAuthorize](policy_authorize.rs).
-    pub fn verify_digest_signature(
-        &mut self,
-        request_response: RequestThenResponse<'_, '_>,
-    ) -> Result<(), TpmRc> {
-        let mut request = request_response;
-        let handles = request.try_unmarshal_handles::<tpm2::commands::VerifyDigestSignature>()?;
-        let [key_handle] = handles;
-        check(key_handle, Tpmi::DhObject, Position::handle(1))?;
-        let (session_responses, num_sessions) = self.parse_and_validate_sessions(&mut request)?;
-        let cmd =
-            request.try_unmarshal_command::<tpm2::commands::VerifyDigestSignature>(handles)?;
-        if request.remaining_bytes() != 0 {
-            return Err(TpmRc::SIZE.to_rc());
-        }
+    // Defense in depth: a public-only object cannot be authorized for the USER role.
+    if obj.private_len == 0 {
+        return Err(TpmRc::AUTH_UNAVAILABLE);
+    }
 
-        // A sequence object has no *sign* attribute (as in TPM2_VerifySignature).
-        if self
-            .context
-            .state
-            .find_active_sequence(key_handle.0)
-            .is_some()
-        {
-            return Err(TpmRc::ATTRIBUTES.with(Position::handle(1)));
-        }
-        let obj = self.resolve_object(key_handle.0, Position::handle(1))?;
-        // The object to validate the signature must be a signing key.
-        if !obj
-            .public
-            .object_attributes
-            .contains(TpmaObject::SIGN_ENCRYPT)
-        {
-            return Err(TpmRc::ATTRIBUTES.with(Position::handle(1)));
-        }
-        #[cfg(feature = "mldsa")]
-        if super::pqc::mldsa_key(&obj).is_some() {
-            let ticket_hmac;
-            let validation = match self.verify_digest_mldsa(&obj, &cmd)? {
-                // HashML-DSA: an ordinary `TPM_ST_DIGEST_VERIFIED` ticket of the pre-hash.
-                Some(hash_alg) => match verified_ticket_hierarchy(&obj) {
-                    Some(hierarchy) => {
-                        ticket_hmac = self.compute_verified_ticket_with_meta(
-                            hierarchy,
-                            tpm2::TpmSt::DIGEST_VERIFIED.id(),
-                            cmd.digest.get_buffer(),
-                            obj.name.get_buffer(),
-                            &tpm2::Alg::from(hash_alg).id().to_be_bytes(),
-                        )?;
-                        TpmtTkVerified::DigestVerified(
-                            Handle(hierarchy),
-                            hash_alg,
-                            Tpm2bDigest::from_bytes(ticket_hmac.get_buffer())
-                                .map_err(|_| TpmRc::FAILURE)?,
-                        )
-                    }
-                    None => TpmtTkVerified::DigestVerified(
-                        Handle::RH_NULL,
+    let mut bufs = SignatureBuffers::new();
+    let signature = engine.sign_with_scheme(
+        &obj,
+        &scheme,
+        cmd.digest.get_buffer(),
+        SignPositions {
+            key: Position::handle(1),
+            digest: Position::parameter(2),
+            scheme: Position::handle(1),
+        },
+        &mut bufs,
+    )?;
+
+    let rsp = responses::SignDigest { signature };
+    let response = request.into_response();
+    engine.write_response_message(response, &rsp, &session_responses[..num_sessions])?;
+    Ok(())
+}
+/// Handles the [TpmCc::VerifyDigestSignature] (`0x1A5`) command.
+///
+/// # Description
+/// Verifies a signature over a digest with the scheme of the loaded key `keyHandle` and
+/// returns a `TPM_ST_DIGEST_VERIFIED` ticket.
+///
+/// # Spec Citation
+/// TCG TPM 2.0 Library Specification, version 185, Part 3: Commands,
+/// TPM2_VerifyDigestSignature: "The scheme of *keyHandle* must be a signing scheme that
+/// supports signing a digest (e.g., TPM\_ALG\_ECDSA). The size of *digest* must match the size
+/// of the hash algorithm of the signing scheme. The TPM will verify that the signing scheme
+/// (including the hash or XOF algorithm) in *signature* matches the signing scheme of
+/// *keyHandle* (TPM_RC_SCHEME)." and "*tag* will be `TPM_ST_DIGEST_VERIFIED`". Part 2,
+/// TPMT_TK_VERIFIED: the ticket is HMAC(proof, (*tag* || *digestOrMessage* || *keyName* ||
+/// *metadata*)), the *metadata* of `TPM_ST_DIGEST_VERIFIED` being "The hash algorithm or XOF
+/// used to produce the digest that was verified".
+///
+/// # Response codes (in the order they are checked)
+/// - `TPM_RC_ATTRIBUTES` (`keyHandle`): the key does not have *sign* SET (as
+///   `TPM2_VerifySignature`).
+/// - `TPM_RC_VALUE` (`context`): a non-empty *context*.
+/// - `TPM_RC_SCHEME` (`keyHandle`): the key has no signing scheme of its own, a split scheme
+///   (ECDAA) or `TPM_ALG_HMAC`.
+/// - `TPM_RC_SIZE` (`digest`): *digest* is not the size of the scheme's hash.
+/// - `TPM_RC_SCHEME` (`signature`): *signature* is not of the key's scheme and hash.
+/// - `TPM_RC_SIGNATURE` (`signature`): the signature is not genuine.
+///
+/// # Relationships
+/// - Verifies like [TpmCc::VerifySignature](crypt_ops.rs) (`validate_signature`).
+/// - The ticket is accepted by [TpmCc::PolicyAuthorize](policy_authorize.rs).
+pub(crate) fn verify_digest_signature<P: Platform>(
+    engine: &mut TpmEngine<P>,
+    request_response: RequestThenResponse<'_, '_>,
+) -> Result<(), TpmRc> {
+    let mut request = request_response;
+    let handles = request.try_unmarshal_handles::<tpm2::commands::VerifyDigestSignature>()?;
+    let [key_handle] = handles;
+    check(key_handle, Tpmi::DhObject, Position::handle(1))?;
+    let (session_responses, num_sessions) = engine.parse_and_validate_sessions(&mut request)?;
+    let cmd = request.try_unmarshal_command::<tpm2::commands::VerifyDigestSignature>(handles)?;
+    if request.remaining_bytes() != 0 {
+        return Err(TpmRc::SIZE.to_rc());
+    }
+
+    // A sequence object has no *sign* attribute (as in TPM2_VerifySignature).
+    if engine.state.find_active_sequence(key_handle.0).is_some() {
+        return Err(TpmRc::ATTRIBUTES.with(Position::handle(1)));
+    }
+    let obj = engine.resolve_object(key_handle.0, Position::handle(1))?;
+    // The object to validate the signature must be a signing key.
+    if !obj
+        .public
+        .object_attributes
+        .contains(TpmaObject::SIGN_ENCRYPT)
+    {
+        return Err(TpmRc::ATTRIBUTES.with(Position::handle(1)));
+    }
+    #[cfg(feature = "mldsa")]
+    if super::pqc::mldsa_key(&obj).is_some() {
+        let ticket_hmac;
+        let validation = match engine.verify_digest_mldsa(&obj, &cmd)? {
+            // HashML-DSA: an ordinary `TPM_ST_DIGEST_VERIFIED` ticket of the pre-hash.
+            Some(hash_alg) => match verified_ticket_hierarchy(&obj) {
+                Some(hierarchy) => {
+                    ticket_hmac = engine.compute_verified_ticket_with_meta(
+                        hierarchy,
+                        tpm2::TpmSt::DIGEST_VERIFIED.id(),
+                        cmd.digest.get_buffer(),
+                        obj.name.get_buffer(),
+                        &tpm2::Alg::from(hash_alg).id().to_be_bytes(),
+                    )?;
+                    TpmtTkVerified::DigestVerified(
+                        Handle(hierarchy),
                         hash_alg,
-                        Tpm2bDigest::default(),
-                    ),
-                },
-                // External mu: a NULL Ticket (errata for version 185, "Ticket produced by
-                // `TPM2_VerifyDigestSignature()` for ML-DSA": a mu ticket "is not useful to
-                // [...] `TPM2_PolicyAuthorize()`", so "it is preferable for the TPM to return a
-                // NULL `TPMT_TK_VERIFIED` ticket instead"). Its metadata would be SHAKE256, which
-                // is not a `TPMI_ALG_HASH` of this TPM; it is the key's nameAlg (or the context
-                // integrity hash for a key without one).
+                        Tpm2bDigest::from_bytes(ticket_hmac.get_buffer())
+                            .map_err(|_| TpmRc::FAILURE)?,
+                    )
+                }
                 None => TpmtTkVerified::DigestVerified(
                     Handle::RH_NULL,
-                    obj.public
-                        .name_alg
-                        .unwrap_or_else(super::context_integrity_hash_alg),
+                    hash_alg,
                     Tpm2bDigest::default(),
                 ),
-            };
-            let rsp = responses::VerifyDigestSignature { validation };
-            let response = request.into_response();
-            self.write_response_message(response, &rsp, &session_responses[..num_sessions])?;
-            return Ok(());
-        }
-        if !cmd.context.get_buffer().is_empty() {
-            return Err(TpmRc::VALUE.with(Position::parameter(1)));
-        }
-        let scheme = key_sign_scheme(&obj)
-            .filter(|scheme| !matches!(scheme, TpmtSigScheme::Hmac(_)))
-            .ok_or_else(|| TpmRc::SCHEME.with(Position::handle(1)))?;
-        let hash_alg = scheme
-            .hash_alg()
-            .ok_or_else(|| TpmRc::SCHEME.with(Position::handle(1)))?;
-        if cmd.digest.get_size() as usize != hash_alg.digest_size() {
-            return Err(TpmRc::SIZE.with(Position::parameter(2)));
-        }
-        if !signature_matches_scheme(&cmd.signature, &scheme) {
-            return Err(TpmRc::SCHEME.with(Position::parameter(3)));
-        }
-
-        // CryptValidateSignature(): TPM_RC_SCHEME, TPM_RC_HANDLE or TPM_RC_SIGNATURE, reported
-        // against the `signature` parameter.
-        self.validate_signature(&obj, cmd.digest.get_buffer(), &cmd.signature)
-            .map_err(|rc| rc.with_position(Position::parameter(3)))?;
-
-        let ticket_hmac;
-        let validation = match verified_ticket_hierarchy(&obj) {
-            Some(hierarchy) => {
-                ticket_hmac = self.compute_verified_ticket_with_meta(
-                    hierarchy,
-                    tpm2::TpmSt::DIGEST_VERIFIED.id(),
-                    cmd.digest.get_buffer(),
-                    obj.name.get_buffer(),
-                    &tpm2::Alg::from(hash_alg).id().to_be_bytes(),
-                )?;
-                TpmtTkVerified::DigestVerified(
-                    Handle(hierarchy),
-                    hash_alg,
-                    Tpm2bDigest::from_bytes(ticket_hmac.get_buffer())
-                        .map_err(|_| TpmRc::FAILURE)?,
-                )
-            }
-            None => {
-                TpmtTkVerified::DigestVerified(Handle::RH_NULL, hash_alg, Tpm2bDigest::default())
-            }
+            },
+            // External mu: a NULL Ticket (errata for version 185, "Ticket produced by
+            // `TPM2_VerifyDigestSignature()` for ML-DSA": a mu ticket "is not useful to
+            // [...] `TPM2_PolicyAuthorize()`", so "it is preferable for the TPM to return a
+            // NULL `TPMT_TK_VERIFIED` ticket instead"). Its metadata would be SHAKE256, which
+            // is not a `TPMI_ALG_HASH` of this TPM; it is the key's nameAlg (or the context
+            // integrity hash for a key without one).
+            None => TpmtTkVerified::DigestVerified(
+                Handle::RH_NULL,
+                obj.public
+                    .name_alg
+                    .unwrap_or_else(super::context_integrity_hash_alg),
+                Tpm2bDigest::default(),
+            ),
         };
-
         let rsp = responses::VerifyDigestSignature { validation };
         let response = request.into_response();
-        self.write_response_message(response, &rsp, &session_responses[..num_sessions])?;
-        Ok(())
+        engine.write_response_message(response, &rsp, &session_responses[..num_sessions])?;
+        return Ok(());
+    }
+    if !cmd.context.get_buffer().is_empty() {
+        return Err(TpmRc::VALUE.with(Position::parameter(1)));
+    }
+    let scheme = key_sign_scheme(&obj)
+        .filter(|scheme| !matches!(scheme, TpmtSigScheme::Hmac(_)))
+        .ok_or_else(|| TpmRc::SCHEME.with(Position::handle(1)))?;
+    let hash_alg = scheme
+        .hash_alg()
+        .ok_or_else(|| TpmRc::SCHEME.with(Position::handle(1)))?;
+    if cmd.digest.get_size() as usize != hash_alg.digest_size() {
+        return Err(TpmRc::SIZE.with(Position::parameter(2)));
+    }
+    if !signature_matches_scheme(&cmd.signature, &scheme) {
+        return Err(TpmRc::SCHEME.with(Position::parameter(3)));
     }
 
+    // CryptValidateSignature(): TPM_RC_SCHEME, TPM_RC_HANDLE or TPM_RC_SIGNATURE, reported
+    // against the `signature` parameter.
+    engine
+        .validate_signature(&obj, cmd.digest.get_buffer(), &cmd.signature)
+        .map_err(|rc| rc.with_position(Position::parameter(3)))?;
+
+    let ticket_hmac;
+    let validation = match verified_ticket_hierarchy(&obj) {
+        Some(hierarchy) => {
+            ticket_hmac = engine.compute_verified_ticket_with_meta(
+                hierarchy,
+                tpm2::TpmSt::DIGEST_VERIFIED.id(),
+                cmd.digest.get_buffer(),
+                obj.name.get_buffer(),
+                &tpm2::Alg::from(hash_alg).id().to_be_bytes(),
+            )?;
+            TpmtTkVerified::DigestVerified(
+                Handle(hierarchy),
+                hash_alg,
+                Tpm2bDigest::from_bytes(ticket_hmac.get_buffer()).map_err(|_| TpmRc::FAILURE)?,
+            )
+        }
+        None => TpmtTkVerified::DigestVerified(Handle::RH_NULL, hash_alg, Tpm2bDigest::default()),
+    };
+
+    let rsp = responses::VerifyDigestSignature { validation };
+    let response = request.into_response();
+    engine.write_response_message(response, &rsp, &session_responses[..num_sessions])?;
+    Ok(())
+}
+
+impl<P: Platform> TpmEngine<P> {
     /// TPM2_SignDigest with an ML-DSA or HashML-DSA key `obj` (after the *sign*/*x509sign*
     /// checks). Writes the signature into `buf`.
     ///

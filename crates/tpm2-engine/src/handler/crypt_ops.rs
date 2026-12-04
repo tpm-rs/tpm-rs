@@ -5,9 +5,11 @@ use tpm2::Handle;
 #[allow(unused_imports)]
 use tpm2::TpmCc;
 use tpm2::TpmEccCurve;
+#[cfg(not(feature = "cmac"))]
+use tpm2::commands::HMAC;
 use tpm2::commands::responses;
 #[allow(deprecated)] // TPM2_Sign / TPM2_VerifySignature are deprecated in the `tpm2` crate.
-use tpm2::commands::{ECDHZGen, HMAC, RSADecrypt, RSAEncrypt, Sign, VerifySignature};
+use tpm2::commands::{ECDHZGen, RSADecrypt, RSAEncrypt, Sign, VerifySignature};
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{
     Tpm2bDigest, Tpm2bEccParameter, Tpm2bPublicKeyRsa, TpmaObject, TpmiAlgHash, TpmsEccPoint,
@@ -15,117 +17,654 @@ use tpm2::{
     TpmtRsaScheme, TpmtSigScheme, TpmtSignature, TpmtTkVerified,
 };
 
-use crate::{handler::CommandHandler, req_resp::RequestThenResponse};
+use crate::{TpmEngine, req_resp::RequestThenResponse};
 use tpm2::Alg;
 use tpm2::crypto::{Crypto, RsaPrivateKey};
 
-impl<'b, P: Platform> CommandHandler<'b, P> {
-    /// Handles the [TpmCc::VerifySignature] (`0x177`) command.
-    ///
-    /// # Description
-    /// This command uses a loaded public key to verify a signature on a message digest.
-    /// If the verification succeeds, the TPM can generate a verification ticket (`TpmtTkVerified`).
-    ///
-    /// # Spec Citation
-    /// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 20.2 (TPM2_VerifySignature).
-    ///
-    /// # Relationships
-    /// - The ticket produced by this command can be consumed by [TpmCc::PolicySigned](policy_signed.rs)
-    ///   or [TpmCc::PolicyTicket] to validate authorizations.
-    /// - The key used for verification must be loaded in the TPM (created by [TpmCc::Create] or [TpmCc::CreatePrimary] and loaded).
-    #[allow(deprecated)] // TPM2_VerifySignature is deprecated in the `tpm2` crate.
-    pub fn verify_signature(
-        &mut self,
-        request_response: RequestThenResponse<'_, '_>,
-    ) -> Result<(), TpmRc> {
-        let mut request = request_response;
-        let handles = request.try_unmarshal_handles::<VerifySignature>()?;
-        let [key_handle] = handles;
-        check(key_handle, Tpmi::DhObject, Position::handle(1))?;
-        let (session_responses, num_sessions) = self.parse_and_validate_sessions(&mut request)?;
-        let cmd = request.try_unmarshal_command::<VerifySignature>(handles)?;
-        if request.remaining_bytes() != 0 {
-            return Err(TpmRc::SIZE.to_rc());
-        }
-
-        // A sequence object is a loaded object without the *sign* attribute (C
-        // `AllocateSequenceSlot()` sets only *noDA*), so it is rejected like any other
-        // non-signing object (`TPM_RC_ATTRIBUTES` + `RC_VerifySignature_keyHandle` in the
-        // reference; TPM 2.0 Part 3, TPM2_VerifySignature, gives no code for it).
-        if self
-            .context
-            .state
-            .find_active_sequence(key_handle.0)
-            .is_some()
-        {
-            return Err(TpmRc::ATTRIBUTES.with(Position::handle(1)));
-        }
-        let _obj = self.resolve_object(key_handle.0, Position::handle(1))?;
-
-        // The object to validate the signature must be a signing key.
-        if !_obj
-            .public
-            .object_attributes
-            .contains(TpmaObject::SIGN_ENCRYPT)
-        {
-            return Err(TpmRc::ATTRIBUTES.with(Position::handle(1)));
-        }
-
-        // TPM 2.0 Part 3, "Signing commands overview": `TPM2_VerifySignature()` with (pure) ML-DSA
-        // and HashML-DSA keys is "Not supported" (they verify messages, external-mu digests or
-        // pre-hashed digests with `TPM2_VerifySequenceComplete()`/`TPM2_VerifyDigestSignature()`
-        // instead): no scheme of the key can verify a `TPM2_VerifySignature()` digest.
-        if super::pqc::mldsa_key(&_obj).is_some() {
-            return Err(TpmRc::SCHEME.with(Position::parameter(2)));
-        }
-
-        // CryptValidateSignature(): TPM_RC_SCHEME, TPM_RC_HANDLE or TPM_RC_SIGNATURE, all
-        // reported against the `signature` parameter (RcSafeAddToResult).
-        self.validate_signature(&_obj, cmd.digest.get_buffer(), &cmd.signature)
-            .map_err(|rc| rc.with_position(Position::parameter(2)))?;
-
-        // If key is in TPM_RH_NULL or nameAlg is TPM_ALG_NULL, return NULL ticket. A key in a
-        // firmware-limited or SVN-limited hierarchy (including `TPM_RH_FW_NULL` and the
-        // SVN-limited NULL hierarchies) gets a ticket of that hierarchy, with its derived proof
-        // (C `GetHierarchy()` returns the object's own hierarchy).
-        let ticket_hmac;
-        let (hierarchy, digest) = match Handle(_obj.hierarchy) {
-            Handle::RH_OWNER | Handle::RH_PLATFORM | Handle::RH_ENDORSEMENT
-                if _obj.public.name_alg.is_some() =>
-            {
-                ticket_hmac = self.compute_verified_ticket(
-                    _obj.hierarchy,
-                    cmd.digest.get_buffer(),
-                    _obj.name.get_buffer(),
-                )?;
-                (
-                    Handle(_obj.hierarchy),
-                    Tpm2bDigest::from_bytes(ticket_hmac.get_buffer()).unwrap(),
-                )
-            }
-            h if crate::hierarchy::is_limited(h.0) && _obj.public.name_alg.is_some() => {
-                ticket_hmac = self.compute_verified_ticket(
-                    h.0,
-                    cmd.digest.get_buffer(),
-                    _obj.name.get_buffer(),
-                )?;
-                (
-                    h,
-                    Tpm2bDigest::from_bytes(ticket_hmac.get_buffer()).unwrap(),
-                )
-            }
-            _ => (Handle::RH_NULL, Tpm2bDigest::default()),
-        };
-
-        let rsp = responses::VerifySignature {
-            validation: TpmtTkVerified::Verified(hierarchy, digest),
-        };
-
-        let response = request.into_response();
-        self.write_response_message(response, &rsp, &session_responses[..num_sessions])?;
-        Ok(())
+/// Handles the [TpmCc::VerifySignature] (`0x177`) command.
+///
+/// # Description
+/// This command uses a loaded public key to verify a signature on a message digest.
+/// If the verification succeeds, the TPM can generate a verification ticket (`TpmtTkVerified`).
+///
+/// # Spec Citation
+/// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 20.2 (TPM2_VerifySignature).
+///
+/// # Relationships
+/// - The ticket produced by this command can be consumed by [TpmCc::PolicySigned](policy_signed.rs)
+///   or [TpmCc::PolicyTicket] to validate authorizations.
+/// - The key used for verification must be loaded in the TPM (created by [TpmCc::Create] or [TpmCc::CreatePrimary] and loaded).
+#[allow(deprecated)] // TPM2_VerifySignature is deprecated in the `tpm2` crate.
+pub(crate) fn verify_signature<P: Platform>(
+    engine: &mut TpmEngine<P>,
+    request_response: RequestThenResponse<'_, '_>,
+) -> Result<(), TpmRc> {
+    let mut request = request_response;
+    let handles = request.try_unmarshal_handles::<VerifySignature>()?;
+    let [key_handle] = handles;
+    check(key_handle, Tpmi::DhObject, Position::handle(1))?;
+    let (session_responses, num_sessions) = engine.parse_and_validate_sessions(&mut request)?;
+    let cmd = request.try_unmarshal_command::<VerifySignature>(handles)?;
+    if request.remaining_bytes() != 0 {
+        return Err(TpmRc::SIZE.to_rc());
     }
 
+    // A sequence object is a loaded object without the *sign* attribute (C
+    // `AllocateSequenceSlot()` sets only *noDA*), so it is rejected like any other
+    // non-signing object (`TPM_RC_ATTRIBUTES` + `RC_VerifySignature_keyHandle` in the
+    // reference; TPM 2.0 Part 3, TPM2_VerifySignature, gives no code for it).
+    if engine.state.find_active_sequence(key_handle.0).is_some() {
+        return Err(TpmRc::ATTRIBUTES.with(Position::handle(1)));
+    }
+    let _obj = engine.resolve_object(key_handle.0, Position::handle(1))?;
+
+    // The object to validate the signature must be a signing key.
+    if !_obj
+        .public
+        .object_attributes
+        .contains(TpmaObject::SIGN_ENCRYPT)
+    {
+        return Err(TpmRc::ATTRIBUTES.with(Position::handle(1)));
+    }
+
+    // TPM 2.0 Part 3, "Signing commands overview": `TPM2_VerifySignature()` with (pure) ML-DSA
+    // and HashML-DSA keys is "Not supported" (they verify messages, external-mu digests or
+    // pre-hashed digests with `TPM2_VerifySequenceComplete()`/`TPM2_VerifyDigestSignature()`
+    // instead): no scheme of the key can verify a `TPM2_VerifySignature()` digest.
+    if super::pqc::mldsa_key(&_obj).is_some() {
+        return Err(TpmRc::SCHEME.with(Position::parameter(2)));
+    }
+
+    // CryptValidateSignature(): TPM_RC_SCHEME, TPM_RC_HANDLE or TPM_RC_SIGNATURE, all
+    // reported against the `signature` parameter (RcSafeAddToResult).
+    engine
+        .validate_signature(&_obj, cmd.digest.get_buffer(), &cmd.signature)
+        .map_err(|rc| rc.with_position(Position::parameter(2)))?;
+
+    // If key is in TPM_RH_NULL or nameAlg is TPM_ALG_NULL, return NULL ticket. A key in a
+    // firmware-limited or SVN-limited hierarchy (including `TPM_RH_FW_NULL` and the
+    // SVN-limited NULL hierarchies) gets a ticket of that hierarchy, with its derived proof
+    // (C `GetHierarchy()` returns the object's own hierarchy).
+    let ticket_hmac;
+    let (hierarchy, digest) = match Handle(_obj.hierarchy) {
+        Handle::RH_OWNER | Handle::RH_PLATFORM | Handle::RH_ENDORSEMENT
+            if _obj.public.name_alg.is_some() =>
+        {
+            ticket_hmac = engine.compute_verified_ticket(
+                _obj.hierarchy,
+                cmd.digest.get_buffer(),
+                _obj.name.get_buffer(),
+            )?;
+            (
+                Handle(_obj.hierarchy),
+                Tpm2bDigest::from_bytes(ticket_hmac.get_buffer()).unwrap(),
+            )
+        }
+        h if crate::hierarchy::is_limited(h.0) && _obj.public.name_alg.is_some() => {
+            ticket_hmac = engine.compute_verified_ticket(
+                h.0,
+                cmd.digest.get_buffer(),
+                _obj.name.get_buffer(),
+            )?;
+            (
+                h,
+                Tpm2bDigest::from_bytes(ticket_hmac.get_buffer()).unwrap(),
+            )
+        }
+        _ => (Handle::RH_NULL, Tpm2bDigest::default()),
+    };
+
+    let rsp = responses::VerifySignature {
+        validation: TpmtTkVerified::Verified(hierarchy, digest),
+    };
+
+    let response = request.into_response();
+    engine.write_response_message(response, &rsp, &session_responses[..num_sessions])?;
+    Ok(())
+}
+/// Handles the [TpmCc::Sign] (`0x15D`) command.
+///
+/// # Description
+/// This command signs an externally provided message digest using a loaded private key and returns the signature.
+///
+/// # Spec Citation
+/// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 20.1 (TPM2_Sign).
+///
+/// # Relationships
+/// - The key referenced by `key_handle` must be a loaded signing key with the `sign` attribute set.
+/// - For ECDAA schemes, the signing process requires a commit counter generated by [TpmCc::Commit](commit.rs).
+#[allow(deprecated)] // TPM2_Sign is deprecated in the `tpm2` crate.
+pub(crate) fn sign<P: Platform>(
+    engine: &mut TpmEngine<P>,
+    request_response: RequestThenResponse<'_, '_>,
+) -> Result<(), TpmRc> {
+    let mut request = request_response;
+    let handles = request.try_unmarshal_handles::<Sign>()?;
+    let [key_handle] = handles;
+    check(key_handle, Tpmi::DhObject, Position::handle(1))?;
+    let (session_responses, num_sessions) = engine.parse_and_validate_sessions(&mut request)?;
+    let cmd = request.try_unmarshal_command::<Sign>(handles)?;
+    if request.remaining_bytes() != 0 {
+        return Err(TpmRc::SIZE.to_rc());
+    }
+
+    let _obj = engine.resolve_object(key_handle.0, Position::handle(1))?;
+
+    // IsSigningObject(): the key must have `sign` set and must not be a symmetric cipher.
+    if !_obj
+        .public
+        .object_attributes
+        .contains(TpmaObject::SIGN_ENCRYPT)
+        || matches!(_obj.public.parms_and_id, OwnedPublicParmsAndId::Sym(..))
+    {
+        return Err(TpmRc::KEY.with(Position::handle(1)));
+    }
+
+    // A key that will be used for x.509 signatures can't be used in TPM2_Sign().
+    if _obj
+        .public
+        .object_attributes
+        .contains(TpmaObject::X509_SIGN)
+    {
+        return Err(TpmRc::ATTRIBUTES.with(Position::handle(1)));
+    }
+
+    // TPM 2.0 Part 3, "Signing commands overview": `TPM2_Sign()` with (pure) ML-DSA and
+    // HashML-DSA keys is "Not supported" (they sign with `TPM2_SignSequenceComplete()` and
+    // `TPM2_SignDigest()`): no signing scheme can be selected, `TPM_RC_SCHEME + RC_Sign_inScheme`.
+    if super::pqc::mldsa_key(&_obj).is_some() {
+        return Err(TpmRc::SCHEME.with(Position::parameter(2)));
+    }
+
+    // CryptSelectSignScheme(): any failure is TPM_RC_SCHEME + RC_Sign_inScheme.
+    let selected_scheme = select_sign_scheme(&_obj.public.parms_and_id, cmd.in_scheme)
+        .ok_or_else(|| TpmRc::SCHEME.with(Position::parameter(2)))?;
+    let scheme_hash_alg = selected_scheme
+        .hash_alg()
+        .ok_or_else(|| TpmRc::SCHEME.with(Position::parameter(2)))?;
+
+    let is_restricted = _obj
+        .public
+        .object_attributes
+        .contains(TpmaObject::RESTRICTED);
+
+    if cmd.validation.digest().get_size() != 0 || is_restricted {
+        let ticket_hmac = engine.compute_hashcheck_ticket(
+            cmd.validation.hierarchy(),
+            scheme_hash_alg,
+            cmd.digest.get_buffer(),
+        )?;
+        if cmd.validation.digest().get_buffer() != ticket_hmac.get_buffer() {
+            return Err(TpmRc::TICKET.with(Position::parameter(3)));
+        }
+    } else if cmd.digest.get_size() as usize != scheme_hash_alg.digest_size() {
+        return Err(TpmRc::SIZE.with(Position::parameter(1)));
+    }
+
+    // Defense in depth: a public-only object (e.g. loaded by TPM2_LoadExternal without a
+    // sensitive area) cannot be authorized for USER role in C (`IsAuthValueAvailable` /
+    // `IsAuthPolicyAvailable`), so it never reaches TPM2_Sign. Never sign with an empty key.
+    if _obj.private_len == 0 {
+        return Err(TpmRc::AUTH_UNAVAILABLE);
+    }
+
+    let mut bufs = SignatureBuffers::new();
+    let signature = engine.sign_with_scheme(
+        &_obj,
+        &selected_scheme,
+        cmd.digest.get_buffer(),
+        SignPositions {
+            key: Position::handle(1),
+            digest: Position::parameter(1),
+            scheme: Position::parameter(2),
+        },
+        &mut bufs,
+    )?;
+
+    let rsp = responses::Sign { signature };
+    let response = request.into_response();
+    engine.write_response_message(response, &rsp, &session_responses[..num_sessions])?;
+    Ok(())
+}
+/// Handles the [TpmCc::RSAEncrypt] (`0x150`) command.
+///
+/// # Description
+/// This command performs RSA encryption on a message using the public key of a loaded RSA key object.
+///
+/// # Spec Citation
+/// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 14.1 (TPM2_RSA_Encrypt).
+///
+/// # Relationships
+/// - The key referenced by `key_handle` must be an RSA key.
+/// - Does not require authorization sessions, as it only uses public key parameters.
+pub(crate) fn rsa_encrypt<P: Platform>(
+    engine: &mut TpmEngine<P>,
+    request_response: RequestThenResponse<'_, '_>,
+) -> Result<(), TpmRc> {
+    let mut request = request_response;
+    let handles = request.try_unmarshal_handles::<RSAEncrypt>()?;
+    let [key_handle] = handles;
+    check(key_handle, Tpmi::DhObject, Position::handle(1))?;
+
+    let (session_responses, num_sessions) = engine.parse_and_validate_sessions(&mut request)?;
+
+    let cmd = request.try_unmarshal_command::<RSAEncrypt>(handles)?;
+    if request.remaining_bytes() != 0 {
+        return Err(TpmRc::SIZE.to_rc());
+    }
+
+    let obj = engine.resolve_object(key_handle.0, Position::handle(1))?;
+
+    // Validate the key referenced by key_handle is an RSA key
+    let (key_bits, key_scheme) = match &obj.public.parms_and_id {
+        OwnedPublicParmsAndId::Rsa(parms, _) => (parms.key_bits, parms.scheme),
+        _ => {
+            return Err(TpmRc::KEY.with(Position::handle(1)));
+        }
+    };
+
+    // The key must have the decryption attribute. Only the public portion is used, so
+    // (unlike TPM2_RSA_Decrypt) restricted keys are allowed (`RSA_Encrypt.c`).
+    if !obj.public.object_attributes.contains(TpmaObject::DECRYPT) {
+        return Err(TpmRc::ATTRIBUTES.with(Position::handle(1)));
+    }
+
+    // Check label constraints (must be zero-terminated if not empty)
+    let label_bytes = cmd.label.get_buffer();
+    if !label_bytes.is_empty() && label_bytes.last() != Some(&0) {
+        return Err(TpmRc::VALUE.with(Position::parameter(3)));
+    }
+
+    // Resolve the padding scheme
+    let (resolved_scheme, resolved_hash_alg) =
+        engine.resolve_rsa_scheme(key_scheme, cmd.in_scheme)?;
+    // `CryptRsaEncrypt()` tests the scheme first (the RSAES and OAEP tests draw from the
+    // TPM's DRBG; `TPM_ALG_NULL` is raw RSA, which needs no test of its own here).
+    engine.do_self_test(resolved_scheme)?;
+
+    // Encrypt with the resolved scheme/hash alg (`crate::rsa::rsa_encrypt`). CryptRsaEncrypt()
+    // errors are returned without a position; a message that is too large for the key is
+    // TPM_RC_VALUE.
+    let key_size = (key_bits.as_u16() / 8) as usize;
+    if cmd.message.get_buffer().len() > key_size {
+        return Err(TpmRc::VALUE.to_rc());
+    }
+    let mut encrypted_data = [0u8; 512];
+    // The OAEP seed and the RSAES padding are drawn from the TPM's DRBG as the reference's
+    // `OaepEncode()`/`RSAES_PKCS1v1_5Encode()` draw them (`tpm2::crypto::rsa_oaep_encode`,
+    // `rsa_pkcs1v15_encode`).
+    let encrypted = TpmEngine::<P>::rsa_encrypt_with(
+        &mut engine.crypto_rng,
+        &obj,
+        resolved_scheme,
+        resolved_hash_alg,
+        label_bytes,
+        cmd.message.get_buffer(),
+        &mut encrypted_data[..key_size],
+    );
+    let encrypted_len = match encrypted {
+        Ok(Some(len)) => len,
+        Ok(None) | Err(_) => return Err(TpmRc::VALUE.to_rc()),
+    };
+    // `OaepEncode()` hashes the label once its size checks passed.
+    if resolved_scheme == Alg::OAEP {
+        engine.do_self_test(resolved_hash_alg)?;
+    }
+
+    let rsp = responses::RSAEncrypt {
+        out_data: Tpm2bPublicKeyRsa::from_bytes(&encrypted_data[..encrypted_len])
+            .map_err(|_| TpmRc::FAILURE)?,
+    };
+
+    let response = request.into_response();
+    engine.write_response_message(response, &rsp, &session_responses[..num_sessions])?;
+    Ok(())
+}
+/// Handles the [TpmCc::RSADecrypt] (`0x159`) command.
+///
+/// # Description
+/// This command performs RSA decryption on a ciphertext using the private key of a loaded RSA decryption key.
+///
+/// # Spec Citation
+/// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 14.2 (TPM2_RSA_Decrypt).
+///
+/// # Relationships
+/// - The key referenced by `key_handle` must be an unrestricted decryption RSA key.
+/// - Requires USER authorization for the decryption key.
+pub(crate) fn rsa_decrypt<P: Platform>(
+    engine: &mut TpmEngine<P>,
+    request_response: RequestThenResponse<'_, '_>,
+) -> Result<(), TpmRc> {
+    let mut request = request_response;
+    let handles = request.try_unmarshal_handles::<RSADecrypt>()?;
+    let [key_handle] = handles;
+    check(key_handle, Tpmi::DhObject, Position::handle(1))?;
+
+    let (session_responses, num_sessions) = engine.parse_and_validate_sessions(&mut request)?;
+
+    let cmd = request.try_unmarshal_command::<RSADecrypt>(handles)?;
+    if request.remaining_bytes() != 0 {
+        return Err(TpmRc::SIZE.to_rc());
+    }
+
+    let obj = engine.resolve_object(key_handle.0, Position::handle(1))?;
+
+    // The selected key must be an RSA key...
+    let (key_bits, key_scheme, modulus_len) = match &obj.public.parms_and_id {
+        OwnedPublicParmsAndId::Rsa(parms, unique) => {
+            (parms.key_bits, parms.scheme, unique.get_buffer().len())
+        }
+        _ => return Err(TpmRc::KEY.with(Position::handle(1))),
+    };
+
+    // ...and an unrestricted decryption key (`RSA_Decrypt.c`).
+    if obj
+        .public
+        .object_attributes
+        .contains(TpmaObject::RESTRICTED)
+        || !obj.public.object_attributes.contains(TpmaObject::DECRYPT)
+    {
+        return Err(TpmRc::ATTRIBUTES.with(Position::handle(1)));
+    }
+
+    // Check label constraints (must be zero-terminated if not empty)
+    let label_bytes = cmd.label.get_buffer();
+    if !label_bytes.is_empty() && label_bytes.last() != Some(&0) {
+        return Err(TpmRc::VALUE.with(Position::parameter(3)));
+    }
+
+    let (resolved_scheme, resolved_hash_alg) =
+        engine.resolve_rsa_scheme(key_scheme, cmd.in_scheme)?;
+
+    // CryptRsaDecrypt(): the ciphertext must be exactly the size of the modulus, and RSADP
+    // rejects a value that is not below the modulus (`TPM_RC_SIZE` as well). Its errors are
+    // returned without a position. TPM 2.0 Part 3, TPM2_RSA_Decrypt, only assigns
+    // `TPM_RC_VALUE` to padding failures ("It will then validate the padding according to
+    // the selected scheme. If the padding checks fail, `TPM_RC_VALUE` is returned."); RFC
+    // 8017 RSADP's "ciphertext representative out of range" has no code there, so the
+    // reference's is used.
+    let modulus = match &obj.public.parms_and_id {
+        OwnedPublicParmsAndId::Rsa(_, unique) => unique.get_buffer(),
+        _ => &[],
+    };
+    if cmd.cipher_text.get_buffer().len() != modulus_len {
+        return Err(TpmRc::SIZE.to_rc());
+    }
+    // The scheme's self test follows the size check (the RSAES and OAEP tests draw from the
+    // TPM's DRBG), and precedes `RSADP()`.
+    engine.do_self_test(resolved_scheme)?;
+    if cmd.cipher_text.get_buffer() >= modulus {
+        return Err(TpmRc::SIZE.to_rc());
+    }
+
+    let key_size = (key_bits.as_u16() / 8) as usize;
+    let mut decrypted_message = [0u8; 512];
+    let private_key = obj.rsa_private_key::<P::Crypto>();
+    let decrypted = match &private_key {
+        Ok(Some(key)) => crate::rsa::rsa_decrypt::<P::Crypto>(
+            &mut engine.crypto_rng,
+            key,
+            resolved_scheme,
+            resolved_hash_alg,
+            label_bytes,
+            cmd.cipher_text.get_buffer(),
+            &mut decrypted_message,
+        ),
+        Ok(None) => Ok(None),
+        Err(e) => Err(*e),
+    };
+    if resolved_scheme == Alg::OAEP
+        && let Ok(Some(key)) = &private_key
+    {
+        engine.oaep_decode_hash_test(
+            key,
+            cmd.cipher_text.get_buffer(),
+            resolved_hash_alg,
+            matches!(decrypted, Ok(Some(_))),
+        )?;
+    }
+    let decrypted_len = match decrypted {
+        Ok(Some(len)) => len,
+        Ok(None) | Err(_) => return Err(TpmRc::VALUE.to_rc()),
+    };
+
+    let mut m_bytes = &decrypted_message[..decrypted_len];
+    let mut padded = [0u8; 512];
+    if resolved_scheme == Alg::NULL && m_bytes.len() < key_size {
+        padded[key_size - m_bytes.len()..key_size].copy_from_slice(m_bytes);
+        m_bytes = &padded[..key_size];
+    }
+
+    let rsp = responses::RSADecrypt {
+        message: Tpm2bPublicKeyRsa::from_bytes(m_bytes).map_err(|_| TpmRc::FAILURE)?,
+    };
+
+    let response = request.into_response();
+    engine.write_response_message(response, &rsp, &session_responses[..num_sessions])?;
+    Ok(())
+}
+/// Handles the [TpmCc::HMAC] (`0x155`) command.
+///
+/// # Description
+/// This command performs an HMAC or MAC operation on a message buffer using a loaded Keyed Hash object.
+///
+/// # Spec Citation
+/// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 15.2 (TPM2_HMAC / TPM2_MAC).
+///
+/// # Relationships
+/// - The key referenced by `handle` must be a loaded Keyed Hash signing object.
+/// - For sequence-based HMAC operations, use [TpmCc::HMACStart] instead.
+#[cfg(not(feature = "cmac"))]
+pub(crate) fn mac<P: Platform>(
+    engine: &mut TpmEngine<P>,
+    request_response: RequestThenResponse<'_, '_>,
+) -> Result<(), TpmRc> {
+    let mut request = request_response;
+    let handles = request.try_unmarshal_handles::<HMAC>()?;
+    let [handle] = handles;
+    check(handle, Tpmi::DhObject, Position::handle(1))?;
+    let (session_responses, num_sessions) = engine.parse_and_validate_sessions(&mut request)?;
+    let cmd = request.try_unmarshal_command::<HMAC>(handles)?;
+    if request.remaining_bytes() != 0 {
+        return Err(TpmRc::SIZE.to_rc());
+    }
+
+    // A sequence object is a loaded object of type `TPM_ALG_NULL` (C
+    // `AllocateSequenceSlot()`), not a MAC key. TPM 2.0 Part 3: "If the key type is neither
+    // `TPM_ALG_KEYEDHASH` nor `TPM_ALG_SYMCIPHER` then the TPM shall return `TPM_RC_TYPE`."
+    // (the text does not order this against the *sign* check; the reference checks the type
+    // first).
+    if engine.state.find_active_sequence(handle.0).is_some() {
+        return Err(TpmRc::TYPE.with(Position::handle(1)));
+    }
+    let obj = engine.resolve_object(handle.0, Position::handle(1))?;
+
+    let scheme = match &obj.public.parms_and_id {
+        OwnedPublicParmsAndId::KeyedHash(scheme, _) => scheme,
+        _ => return Err(TpmRc::TYPE.with(Position::handle(1))),
+    };
+
+    // HMAC.c order: key type, then `restricted`, then `sign`, and only then the hash
+    // algorithm selection.
+    if obj
+        .public
+        .object_attributes
+        .contains(TpmaObject::RESTRICTED)
+    {
+        return Err(TpmRc::ATTRIBUTES.with(Position::handle(1)));
+    }
+    if !obj
+        .public
+        .object_attributes
+        .contains(TpmaObject::SIGN_ENCRYPT)
+    {
+        return Err(TpmRc::KEY.with(Position::handle(1)));
+    }
+
+    let key_hash_alg = match scheme {
+        Some(TpmtKeyedHashScheme::Hmac(scheme_hash)) => {
+            let key_hash_alg = Alg::from(*scheme_hash);
+            let cmd_hash_alg = cmd.hash_alg.map(Alg::from).unwrap_or(Alg::NULL);
+            if cmd_hash_alg != Alg::NULL && cmd_hash_alg != key_hash_alg {
+                return Err(TpmRc::VALUE.with(Position::parameter(2)));
+            }
+            key_hash_alg
+        }
+        None => {
+            let key_hash_alg = cmd.hash_alg.map(Alg::from).unwrap_or(Alg::NULL);
+            if key_hash_alg == Alg::NULL {
+                return Err(TpmRc::VALUE.with(Position::parameter(2)));
+            }
+            key_hash_alg
+        }
+        _ => return Err(TpmRc::TYPE.with(Position::handle(1))),
+    };
+
+    if obj.private_len == 0 {
+        return Err(TpmRc::KEY.with(Position::handle(1)));
+    }
+
+    if key_hash_alg != Alg::SHA1
+        && key_hash_alg != Alg::SHA256
+        && key_hash_alg != Alg::SHA384
+        && key_hash_alg != Alg::SHA512
+    {
+        return Err(TpmRc::HASH.with(Position::parameter(2)));
+    }
+    let key_hash_alg = TpmiAlgHash::try_from(key_hash_alg)
+        .map_err(|_| TpmRc::HASH.with(Position::parameter(2)))?;
+
+    let key = &obj.private[..obj.private_len];
+    let mut digest_buf = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
+    let digest = engine
+        .crypto()
+        .hmac(
+            key_hash_alg,
+            key,
+            &[cmd.buffer.get_buffer()],
+            &mut digest_buf,
+        )
+        .map_err(|_| TpmRc::FAILURE)?;
+    let out_hmac = Tpm2bDigest::from_bytes(digest.digest()).map_err(|_| TpmRc::FAILURE)?;
+
+    let rsp = responses::HMAC { out_hmac };
+
+    let response = request.into_response();
+    engine.write_response_message(response, &rsp, &session_responses[..num_sessions])?;
+    Ok(())
+}
+/// Handles the [TpmCc::ECDHZGen] (`0x186`) command.
+///
+/// # Description
+/// This command performs an ECDH point multiplication between a loaded private ECC key and an external public ECC point
+/// to generate a shared secret `Z`.
+///
+/// # Spec Citation
+/// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 14.4 (TPM2_ECDH_ZGen).
+///
+/// # Relationships
+/// - The key referenced by `key_handle` must be a loaded ECC decryption key with the scheme set to ECDH (or Null).
+/// - Used in ECDH key exchange protocols to derive symmetric encryption keys.
+pub(crate) fn ecdh_zgen<P: Platform>(
+    engine: &mut TpmEngine<P>,
+    request_response: RequestThenResponse<'_, '_>,
+) -> Result<(), TpmRc> {
+    let mut request = request_response;
+    let handles = request.try_unmarshal_handles::<ECDHZGen>()?;
+    let [key_handle] = handles;
+    check(key_handle, Tpmi::DhObject, Position::handle(1))?;
+
+    let (session_responses, num_sessions) = engine.parse_and_validate_sessions(&mut request)?;
+
+    let cmd = request.try_unmarshal_command::<ECDHZGen>(handles)?;
+    if request.remaining_bytes() != 0 {
+        return Err(TpmRc::SIZE.to_rc());
+    }
+
+    let obj = engine.resolve_object(key_handle.0, Position::handle(1))?;
+
+    // ECDH_ZGen.c order: the key must be an ECC key, then an unrestricted decryption key,
+    // then its scheme must be ECDH or NULL.
+    let (curve, scheme) = match &obj.public.parms_and_id {
+        OwnedPublicParmsAndId::Ecc(ecc_parms, _) => (ecc_parms.curve_id, ecc_parms.scheme),
+        _ => return Err(TpmRc::KEY.with(Position::handle(1))),
+    };
+
+    if obj
+        .public
+        .object_attributes
+        .contains(TpmaObject::RESTRICTED)
+        || !obj.public.object_attributes.contains(TpmaObject::DECRYPT)
+    {
+        return Err(TpmRc::ATTRIBUTES.with(Position::handle(1)));
+    }
+
+    match scheme {
+        Some(TpmtEccScheme::Ecdh(_)) | None => {}
+        _ => return Err(TpmRc::SCHEME.with(Position::handle(1))),
+    }
+
+    // Defense in depth: a public-only key cannot be authorized in C (AUTH_UNAVAILABLE), so
+    // it never reaches the point multiplication with the (missing) private scalar.
+    if obj.private_len == 0 {
+        return Err(TpmRc::KEY.with(Position::handle(1)));
+    }
+
+    let in_point_struct = cmd
+        .in_point
+        .to_struct()
+        .map_err(|_| TpmRc::SIZE.with(Position::parameter(1)))?;
+
+    let in_x = in_point_struct.x.get_buffer();
+    let in_y = in_point_struct.y.get_buffer();
+    let param_size = match crate::ecc_curves::param_size(curve) {
+        Some(size) => size,
+        None => return Err(TpmRc::CURVE.with(Position::handle(1))),
+    };
+
+    if in_x.len() > param_size || in_y.len() > param_size {
+        return Err(TpmRc::ECC_POINT.with(Position::parameter(1)));
+    }
+
+    let mut raw_point = [0u8; 256];
+    raw_point[param_size - in_x.len()..param_size].copy_from_slice(in_x);
+    raw_point[param_size * 2 - in_y.len()..param_size * 2].copy_from_slice(in_y);
+
+    if !matches!(
+        crate::ecc_curves::validate_point::<P::Crypto>(curve, &raw_point[..param_size * 2]),
+        Ok(true)
+    ) {
+        return Err(TpmRc::ECC_POINT.with(Position::parameter(1)));
+    }
+
+    let mut z_buf = [0u8; 256];
+    // exp mapped `CryptoError::InvalidData` (point at infinity) to `TPM_RC_NO_RESULT` and
+    // every other error to `TPM_RC_ECC_POINT`; the former is now reported as `Ok(None)`.
+    match engine.crypto().point_multiply(
+        curve,
+        &obj.private[..obj.private_len],
+        &raw_point[..param_size * 2],
+        &mut z_buf[..param_size * 2],
+    ) {
+        Ok(Some(_)) => {}
+        Ok(None) => return Err(TpmRc::NO_RESULT),
+        Err(_) => return Err(TpmRc::ECC_POINT.with(Position::parameter(1))),
+    }
+
+    let z_x = Tpm2bEccParameter::from_bytes(&z_buf[..param_size]).map_err(|_| TpmRc::FAILURE)?;
+    let z_y = Tpm2bEccParameter::from_bytes(&z_buf[param_size..param_size * 2])
+        .map_err(|_| TpmRc::FAILURE)?;
+
+    let rsp = responses::ECDHZGen {
+        out_point: tpm2::Tpm2b(TpmsEccPoint { x: z_x, y: z_y }),
+    };
+
+    let response = request.into_response();
+    engine.write_response_message(response, &rsp, &session_responses[..num_sessions])?;
+    Ok(())
+}
+
+impl<P: Platform> TpmEngine<P> {
     /// Verifies `signature` over `digest` with the loaded key `obj`, mirroring
     /// `CryptValidateSignature` (`CryptUtil.c`) and the per-type validators it dispatches to.
     ///
@@ -295,108 +834,6 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
             Ok(true) => Ok(()),
             Ok(false) | Err(_) => Err(TpmRc::SIGNATURE.to_rc()),
         }
-    }
-
-    /// Handles the [TpmCc::Sign] (`0x15D`) command.
-    ///
-    /// # Description
-    /// This command signs an externally provided message digest using a loaded private key and returns the signature.
-    ///
-    /// # Spec Citation
-    /// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 20.1 (TPM2_Sign).
-    ///
-    /// # Relationships
-    /// - The key referenced by `key_handle` must be a loaded signing key with the `sign` attribute set.
-    /// - For ECDAA schemes, the signing process requires a commit counter generated by [TpmCc::Commit](commit.rs).
-    #[allow(deprecated)] // TPM2_Sign is deprecated in the `tpm2` crate.
-    pub fn sign(&mut self, request_response: RequestThenResponse<'_, '_>) -> Result<(), TpmRc> {
-        let mut request = request_response;
-        let handles = request.try_unmarshal_handles::<Sign>()?;
-        let [key_handle] = handles;
-        check(key_handle, Tpmi::DhObject, Position::handle(1))?;
-        let (session_responses, num_sessions) = self.parse_and_validate_sessions(&mut request)?;
-        let cmd = request.try_unmarshal_command::<Sign>(handles)?;
-        if request.remaining_bytes() != 0 {
-            return Err(TpmRc::SIZE.to_rc());
-        }
-
-        let _obj = self.resolve_object(key_handle.0, Position::handle(1))?;
-
-        // IsSigningObject(): the key must have `sign` set and must not be a symmetric cipher.
-        if !_obj
-            .public
-            .object_attributes
-            .contains(TpmaObject::SIGN_ENCRYPT)
-            || matches!(_obj.public.parms_and_id, OwnedPublicParmsAndId::Sym(..))
-        {
-            return Err(TpmRc::KEY.with(Position::handle(1)));
-        }
-
-        // A key that will be used for x.509 signatures can't be used in TPM2_Sign().
-        if _obj
-            .public
-            .object_attributes
-            .contains(TpmaObject::X509_SIGN)
-        {
-            return Err(TpmRc::ATTRIBUTES.with(Position::handle(1)));
-        }
-
-        // TPM 2.0 Part 3, "Signing commands overview": `TPM2_Sign()` with (pure) ML-DSA and
-        // HashML-DSA keys is "Not supported" (they sign with `TPM2_SignSequenceComplete()` and
-        // `TPM2_SignDigest()`): no signing scheme can be selected, `TPM_RC_SCHEME + RC_Sign_inScheme`.
-        if super::pqc::mldsa_key(&_obj).is_some() {
-            return Err(TpmRc::SCHEME.with(Position::parameter(2)));
-        }
-
-        // CryptSelectSignScheme(): any failure is TPM_RC_SCHEME + RC_Sign_inScheme.
-        let selected_scheme = select_sign_scheme(&_obj.public.parms_and_id, cmd.in_scheme)
-            .ok_or_else(|| TpmRc::SCHEME.with(Position::parameter(2)))?;
-        let scheme_hash_alg = selected_scheme
-            .hash_alg()
-            .ok_or_else(|| TpmRc::SCHEME.with(Position::parameter(2)))?;
-
-        let is_restricted = _obj
-            .public
-            .object_attributes
-            .contains(TpmaObject::RESTRICTED);
-
-        if cmd.validation.digest().get_size() != 0 || is_restricted {
-            let ticket_hmac = self.compute_hashcheck_ticket(
-                cmd.validation.hierarchy(),
-                scheme_hash_alg,
-                cmd.digest.get_buffer(),
-            )?;
-            if cmd.validation.digest().get_buffer() != ticket_hmac.get_buffer() {
-                return Err(TpmRc::TICKET.with(Position::parameter(3)));
-            }
-        } else if cmd.digest.get_size() as usize != scheme_hash_alg.digest_size() {
-            return Err(TpmRc::SIZE.with(Position::parameter(1)));
-        }
-
-        // Defense in depth: a public-only object (e.g. loaded by TPM2_LoadExternal without a
-        // sensitive area) cannot be authorized for USER role in C (`IsAuthValueAvailable` /
-        // `IsAuthPolicyAvailable`), so it never reaches TPM2_Sign. Never sign with an empty key.
-        if _obj.private_len == 0 {
-            return Err(TpmRc::AUTH_UNAVAILABLE);
-        }
-
-        let mut bufs = SignatureBuffers::new();
-        let signature = self.sign_with_scheme(
-            &_obj,
-            &selected_scheme,
-            cmd.digest.get_buffer(),
-            SignPositions {
-                key: Position::handle(1),
-                digest: Position::parameter(1),
-                scheme: Position::parameter(2),
-            },
-            &mut bufs,
-        )?;
-
-        let rsp = responses::Sign { signature };
-        let response = request.into_response();
-        self.write_response_message(response, &rsp, &session_responses[..num_sessions])?;
-        Ok(())
     }
 
     /// Signs `digest` with the loaded key `obj` and the already selected and validated scheme
@@ -569,7 +1006,7 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
     ) -> Result<Option<usize>, tpm2::crypto::CryptoError> {
         if let OwnedPublicParmsAndId::Ecc(parms, _) = key {
             let curve = parms.curve_id;
-            let rng = &mut self.context.crypto_rng;
+            let rng = &mut self.crypto_rng;
             return match sign_alg {
                 Alg::ECDSA => {
                     crate::asymmetric::sign_ecdsa::<P::Crypto>(rng, curve, private_key, digest, out)
@@ -582,8 +1019,7 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
                     out,
                 ),
                 Alg::ECSCHNORR => {
-                    let crypto =
-                        crate::self_test::Tested::<P::Crypto>::new(&self.context.self_test);
+                    let crypto = crate::self_test::Tested::<P::Crypto>::new(&self.self_test);
                     crate::ecc_schemes::schnorr_sign(
                         &crypto,
                         curve,
@@ -603,7 +1039,7 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
             Alg::RSAPSS => TpmtSigScheme::Rsapss(hash),
             _ => return Err(tpm2::crypto::CryptoError::Unsupported),
         };
-        let rng = &mut self.context.crypto_rng;
+        let rng = &mut self.crypto_rng;
         let mut sig = [0u8; tpm2::crypto::MAX_SIGNATURE_BYTES];
         let signature = match key {
             OwnedPublicParmsAndId::Rsa(parms, unique) => {
@@ -617,225 +1053,6 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
             _ => return Err(tpm2::crypto::CryptoError::Unsupported),
         };
         write_signature(&signature, out)
-    }
-
-    /// Handles the [TpmCc::RSAEncrypt] (`0x150`) command.
-    ///
-    /// # Description
-    /// This command performs RSA encryption on a message using the public key of a loaded RSA key object.
-    ///
-    /// # Spec Citation
-    /// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 14.1 (TPM2_RSA_Encrypt).
-    ///
-    /// # Relationships
-    /// - The key referenced by `key_handle` must be an RSA key.
-    /// - Does not require authorization sessions, as it only uses public key parameters.
-    pub fn rsa_encrypt(
-        &mut self,
-        request_response: RequestThenResponse<'_, '_>,
-    ) -> Result<(), TpmRc> {
-        let mut request = request_response;
-        let handles = request.try_unmarshal_handles::<RSAEncrypt>()?;
-        let [key_handle] = handles;
-        check(key_handle, Tpmi::DhObject, Position::handle(1))?;
-
-        let (session_responses, num_sessions) = self.parse_and_validate_sessions(&mut request)?;
-
-        let cmd = request.try_unmarshal_command::<RSAEncrypt>(handles)?;
-        if request.remaining_bytes() != 0 {
-            return Err(TpmRc::SIZE.to_rc());
-        }
-
-        let obj = self.resolve_object(key_handle.0, Position::handle(1))?;
-
-        // Validate the key referenced by key_handle is an RSA key
-        let (key_bits, key_scheme) = match &obj.public.parms_and_id {
-            OwnedPublicParmsAndId::Rsa(parms, _) => (parms.key_bits, parms.scheme),
-            _ => {
-                return Err(TpmRc::KEY.with(Position::handle(1)));
-            }
-        };
-
-        // The key must have the decryption attribute. Only the public portion is used, so
-        // (unlike TPM2_RSA_Decrypt) restricted keys are allowed (`RSA_Encrypt.c`).
-        if !obj.public.object_attributes.contains(TpmaObject::DECRYPT) {
-            return Err(TpmRc::ATTRIBUTES.with(Position::handle(1)));
-        }
-
-        // Check label constraints (must be zero-terminated if not empty)
-        let label_bytes = cmd.label.get_buffer();
-        if !label_bytes.is_empty() && label_bytes.last() != Some(&0) {
-            return Err(TpmRc::VALUE.with(Position::parameter(3)));
-        }
-
-        // Resolve the padding scheme
-        let (resolved_scheme, resolved_hash_alg) =
-            self.resolve_rsa_scheme(key_scheme, cmd.in_scheme)?;
-        // `CryptRsaEncrypt()` tests the scheme first (the RSAES and OAEP tests draw from the
-        // TPM's DRBG; `TPM_ALG_NULL` is raw RSA, which needs no test of its own here).
-        self.do_self_test(resolved_scheme)?;
-
-        // Encrypt with the resolved scheme/hash alg (`crate::rsa::rsa_encrypt`). CryptRsaEncrypt()
-        // errors are returned without a position; a message that is too large for the key is
-        // TPM_RC_VALUE.
-        let key_size = (key_bits.as_u16() / 8) as usize;
-        if cmd.message.get_buffer().len() > key_size {
-            return Err(TpmRc::VALUE.to_rc());
-        }
-        let mut encrypted_data = [0u8; 512];
-        // The OAEP seed and the RSAES padding are drawn from the TPM's DRBG as the reference's
-        // `OaepEncode()`/`RSAES_PKCS1v1_5Encode()` draw them (`tpm2::crypto::rsa_oaep_encode`,
-        // `rsa_pkcs1v15_encode`).
-        let encrypted = Self::rsa_encrypt_with(
-            &mut self.context.crypto_rng,
-            &obj,
-            resolved_scheme,
-            resolved_hash_alg,
-            label_bytes,
-            cmd.message.get_buffer(),
-            &mut encrypted_data[..key_size],
-        );
-        let encrypted_len = match encrypted {
-            Ok(Some(len)) => len,
-            Ok(None) | Err(_) => return Err(TpmRc::VALUE.to_rc()),
-        };
-        // `OaepEncode()` hashes the label once its size checks passed.
-        if resolved_scheme == Alg::OAEP {
-            self.do_self_test(resolved_hash_alg)?;
-        }
-
-        let rsp = responses::RSAEncrypt {
-            out_data: Tpm2bPublicKeyRsa::from_bytes(&encrypted_data[..encrypted_len])
-                .map_err(|_| TpmRc::FAILURE)?,
-        };
-
-        let response = request.into_response();
-        self.write_response_message(response, &rsp, &session_responses[..num_sessions])?;
-        Ok(())
-    }
-
-    /// Handles the [TpmCc::RSADecrypt] (`0x159`) command.
-    ///
-    /// # Description
-    /// This command performs RSA decryption on a ciphertext using the private key of a loaded RSA decryption key.
-    ///
-    /// # Spec Citation
-    /// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 14.2 (TPM2_RSA_Decrypt).
-    ///
-    /// # Relationships
-    /// - The key referenced by `key_handle` must be an unrestricted decryption RSA key.
-    /// - Requires USER authorization for the decryption key.
-    pub fn rsa_decrypt(
-        &mut self,
-        request_response: RequestThenResponse<'_, '_>,
-    ) -> Result<(), TpmRc> {
-        let mut request = request_response;
-        let handles = request.try_unmarshal_handles::<RSADecrypt>()?;
-        let [key_handle] = handles;
-        check(key_handle, Tpmi::DhObject, Position::handle(1))?;
-
-        let (session_responses, num_sessions) = self.parse_and_validate_sessions(&mut request)?;
-
-        let cmd = request.try_unmarshal_command::<RSADecrypt>(handles)?;
-        if request.remaining_bytes() != 0 {
-            return Err(TpmRc::SIZE.to_rc());
-        }
-
-        let obj = self.resolve_object(key_handle.0, Position::handle(1))?;
-
-        // The selected key must be an RSA key...
-        let (key_bits, key_scheme, modulus_len) = match &obj.public.parms_and_id {
-            OwnedPublicParmsAndId::Rsa(parms, unique) => {
-                (parms.key_bits, parms.scheme, unique.get_buffer().len())
-            }
-            _ => return Err(TpmRc::KEY.with(Position::handle(1))),
-        };
-
-        // ...and an unrestricted decryption key (`RSA_Decrypt.c`).
-        if obj
-            .public
-            .object_attributes
-            .contains(TpmaObject::RESTRICTED)
-            || !obj.public.object_attributes.contains(TpmaObject::DECRYPT)
-        {
-            return Err(TpmRc::ATTRIBUTES.with(Position::handle(1)));
-        }
-
-        // Check label constraints (must be zero-terminated if not empty)
-        let label_bytes = cmd.label.get_buffer();
-        if !label_bytes.is_empty() && label_bytes.last() != Some(&0) {
-            return Err(TpmRc::VALUE.with(Position::parameter(3)));
-        }
-
-        let (resolved_scheme, resolved_hash_alg) =
-            self.resolve_rsa_scheme(key_scheme, cmd.in_scheme)?;
-
-        // CryptRsaDecrypt(): the ciphertext must be exactly the size of the modulus, and RSADP
-        // rejects a value that is not below the modulus (`TPM_RC_SIZE` as well). Its errors are
-        // returned without a position. TPM 2.0 Part 3, TPM2_RSA_Decrypt, only assigns
-        // `TPM_RC_VALUE` to padding failures ("It will then validate the padding according to
-        // the selected scheme. If the padding checks fail, `TPM_RC_VALUE` is returned."); RFC
-        // 8017 RSADP's "ciphertext representative out of range" has no code there, so the
-        // reference's is used.
-        let modulus = match &obj.public.parms_and_id {
-            OwnedPublicParmsAndId::Rsa(_, unique) => unique.get_buffer(),
-            _ => &[],
-        };
-        if cmd.cipher_text.get_buffer().len() != modulus_len {
-            return Err(TpmRc::SIZE.to_rc());
-        }
-        // The scheme's self test follows the size check (the RSAES and OAEP tests draw from the
-        // TPM's DRBG), and precedes `RSADP()`.
-        self.do_self_test(resolved_scheme)?;
-        if cmd.cipher_text.get_buffer() >= modulus {
-            return Err(TpmRc::SIZE.to_rc());
-        }
-
-        let key_size = (key_bits.as_u16() / 8) as usize;
-        let mut decrypted_message = [0u8; 512];
-        let private_key = obj.rsa_private_key::<P::Crypto>();
-        let decrypted = match &private_key {
-            Ok(Some(key)) => crate::rsa::rsa_decrypt::<P::Crypto>(
-                &mut self.context.crypto_rng,
-                key,
-                resolved_scheme,
-                resolved_hash_alg,
-                label_bytes,
-                cmd.cipher_text.get_buffer(),
-                &mut decrypted_message,
-            ),
-            Ok(None) => Ok(None),
-            Err(e) => Err(*e),
-        };
-        if resolved_scheme == Alg::OAEP
-            && let Ok(Some(key)) = &private_key
-        {
-            self.oaep_decode_hash_test(
-                key,
-                cmd.cipher_text.get_buffer(),
-                resolved_hash_alg,
-                matches!(decrypted, Ok(Some(_))),
-            )?;
-        }
-        let decrypted_len = match decrypted {
-            Ok(Some(len)) => len,
-            Ok(None) | Err(_) => return Err(TpmRc::VALUE.to_rc()),
-        };
-
-        let mut m_bytes = &decrypted_message[..decrypted_len];
-        let mut padded = [0u8; 512];
-        if resolved_scheme == Alg::NULL && m_bytes.len() < key_size {
-            padded[key_size - m_bytes.len()..key_size].copy_from_slice(m_bytes);
-            m_bytes = &padded[..key_size];
-        }
-
-        let rsp = responses::RSADecrypt {
-            message: Tpm2bPublicKeyRsa::from_bytes(m_bytes).map_err(|_| TpmRc::FAILURE)?,
-        };
-
-        let response = request.into_response();
-        self.write_response_message(response, &rsp, &session_responses[..num_sessions])?;
-        Ok(())
     }
 
     /// The hash self test of `OaepDecode()`, which hashes (MGF1, the label) unless the decrypted
@@ -858,7 +1075,7 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
             ciphertext.len() >= 2 * digest_size + 2
                 && matches!(
                     crate::rsa::rsa_decrypt::<P::Crypto>(
-                        &mut self.context.crypto_rng,
+                        &mut self.crypto_rng,
                         key,
                         Alg::NULL,
                         Alg::NULL,
@@ -920,228 +1137,9 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
 
         Ok((resolved_scheme, resolved_hash_alg))
     }
-
-    /// Handles the [TpmCc::HMAC] (`0x155`) command.
-    ///
-    /// # Description
-    /// This command performs an HMAC or MAC operation on a message buffer using a loaded Keyed Hash object.
-    ///
-    /// # Spec Citation
-    /// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 15.2 (TPM2_HMAC / TPM2_MAC).
-    ///
-    /// # Relationships
-    /// - The key referenced by `handle` must be a loaded Keyed Hash signing object.
-    /// - For sequence-based HMAC operations, use [TpmCc::HMACStart] instead.
-    pub fn mac(&mut self, request_response: RequestThenResponse<'_, '_>) -> Result<(), TpmRc> {
-        let mut request = request_response;
-        let handles = request.try_unmarshal_handles::<HMAC>()?;
-        let [handle] = handles;
-        check(handle, Tpmi::DhObject, Position::handle(1))?;
-        let (session_responses, num_sessions) = self.parse_and_validate_sessions(&mut request)?;
-        let cmd = request.try_unmarshal_command::<HMAC>(handles)?;
-        if request.remaining_bytes() != 0 {
-            return Err(TpmRc::SIZE.to_rc());
-        }
-
-        // A sequence object is a loaded object of type `TPM_ALG_NULL` (C
-        // `AllocateSequenceSlot()`), not a MAC key. TPM 2.0 Part 3: "If the key type is neither
-        // `TPM_ALG_KEYEDHASH` nor `TPM_ALG_SYMCIPHER` then the TPM shall return `TPM_RC_TYPE`."
-        // (the text does not order this against the *sign* check; the reference checks the type
-        // first).
-        if self.context.state.find_active_sequence(handle.0).is_some() {
-            return Err(TpmRc::TYPE.with(Position::handle(1)));
-        }
-        let obj = self.resolve_object(handle.0, Position::handle(1))?;
-
-        let scheme = match &obj.public.parms_and_id {
-            OwnedPublicParmsAndId::KeyedHash(scheme, _) => scheme,
-            _ => return Err(TpmRc::TYPE.with(Position::handle(1))),
-        };
-
-        // HMAC.c order: key type, then `restricted`, then `sign`, and only then the hash
-        // algorithm selection.
-        if obj
-            .public
-            .object_attributes
-            .contains(TpmaObject::RESTRICTED)
-        {
-            return Err(TpmRc::ATTRIBUTES.with(Position::handle(1)));
-        }
-        if !obj
-            .public
-            .object_attributes
-            .contains(TpmaObject::SIGN_ENCRYPT)
-        {
-            return Err(TpmRc::KEY.with(Position::handle(1)));
-        }
-
-        let key_hash_alg = match scheme {
-            Some(TpmtKeyedHashScheme::Hmac(scheme_hash)) => {
-                let key_hash_alg = Alg::from(*scheme_hash);
-                let cmd_hash_alg = cmd.hash_alg.map(Alg::from).unwrap_or(Alg::NULL);
-                if cmd_hash_alg != Alg::NULL && cmd_hash_alg != key_hash_alg {
-                    return Err(TpmRc::VALUE.with(Position::parameter(2)));
-                }
-                key_hash_alg
-            }
-            None => {
-                let key_hash_alg = cmd.hash_alg.map(Alg::from).unwrap_or(Alg::NULL);
-                if key_hash_alg == Alg::NULL {
-                    return Err(TpmRc::VALUE.with(Position::parameter(2)));
-                }
-                key_hash_alg
-            }
-            _ => return Err(TpmRc::TYPE.with(Position::handle(1))),
-        };
-
-        if obj.private_len == 0 {
-            return Err(TpmRc::KEY.with(Position::handle(1)));
-        }
-
-        if key_hash_alg != Alg::SHA1
-            && key_hash_alg != Alg::SHA256
-            && key_hash_alg != Alg::SHA384
-            && key_hash_alg != Alg::SHA512
-        {
-            return Err(TpmRc::HASH.with(Position::parameter(2)));
-        }
-        let key_hash_alg = TpmiAlgHash::try_from(key_hash_alg)
-            .map_err(|_| TpmRc::HASH.with(Position::parameter(2)))?;
-
-        let key = &obj.private[..obj.private_len];
-        let mut digest_buf = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
-        let digest = self
-            .crypto()
-            .hmac(
-                key_hash_alg,
-                key,
-                &[cmd.buffer.get_buffer()],
-                &mut digest_buf,
-            )
-            .map_err(|_| TpmRc::FAILURE)?;
-        let out_hmac = Tpm2bDigest::from_bytes(digest.digest()).map_err(|_| TpmRc::FAILURE)?;
-
-        let rsp = responses::HMAC { out_hmac };
-
-        let response = request.into_response();
-        self.write_response_message(response, &rsp, &session_responses[..num_sessions])?;
-        Ok(())
-    }
-
-    /// Handles the [TpmCc::ECDHZGen] (`0x186`) command.
-    ///
-    /// # Description
-    /// This command performs an ECDH point multiplication between a loaded private ECC key and an external public ECC point
-    /// to generate a shared secret `Z`.
-    ///
-    /// # Spec Citation
-    /// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 14.4 (TPM2_ECDH_ZGen).
-    ///
-    /// # Relationships
-    /// - The key referenced by `key_handle` must be a loaded ECC decryption key with the scheme set to ECDH (or Null).
-    /// - Used in ECDH key exchange protocols to derive symmetric encryption keys.
-    pub fn ecdh_zgen(
-        &mut self,
-        request_response: RequestThenResponse<'_, '_>,
-    ) -> Result<(), TpmRc> {
-        let mut request = request_response;
-        let handles = request.try_unmarshal_handles::<ECDHZGen>()?;
-        let [key_handle] = handles;
-        check(key_handle, Tpmi::DhObject, Position::handle(1))?;
-
-        let (session_responses, num_sessions) = self.parse_and_validate_sessions(&mut request)?;
-
-        let cmd = request.try_unmarshal_command::<ECDHZGen>(handles)?;
-        if request.remaining_bytes() != 0 {
-            return Err(TpmRc::SIZE.to_rc());
-        }
-
-        let obj = self.resolve_object(key_handle.0, Position::handle(1))?;
-
-        // ECDH_ZGen.c order: the key must be an ECC key, then an unrestricted decryption key,
-        // then its scheme must be ECDH or NULL.
-        let (curve, scheme) = match &obj.public.parms_and_id {
-            OwnedPublicParmsAndId::Ecc(ecc_parms, _) => (ecc_parms.curve_id, ecc_parms.scheme),
-            _ => return Err(TpmRc::KEY.with(Position::handle(1))),
-        };
-
-        if obj
-            .public
-            .object_attributes
-            .contains(TpmaObject::RESTRICTED)
-            || !obj.public.object_attributes.contains(TpmaObject::DECRYPT)
-        {
-            return Err(TpmRc::ATTRIBUTES.with(Position::handle(1)));
-        }
-
-        match scheme {
-            Some(TpmtEccScheme::Ecdh(_)) | None => {}
-            _ => return Err(TpmRc::SCHEME.with(Position::handle(1))),
-        }
-
-        // Defense in depth: a public-only key cannot be authorized in C (AUTH_UNAVAILABLE), so
-        // it never reaches the point multiplication with the (missing) private scalar.
-        if obj.private_len == 0 {
-            return Err(TpmRc::KEY.with(Position::handle(1)));
-        }
-
-        let in_point_struct = cmd
-            .in_point
-            .to_struct()
-            .map_err(|_| TpmRc::SIZE.with(Position::parameter(1)))?;
-
-        let in_x = in_point_struct.x.get_buffer();
-        let in_y = in_point_struct.y.get_buffer();
-        let param_size = match crate::ecc_curves::param_size(curve) {
-            Some(size) => size,
-            None => return Err(TpmRc::CURVE.with(Position::handle(1))),
-        };
-
-        if in_x.len() > param_size || in_y.len() > param_size {
-            return Err(TpmRc::ECC_POINT.with(Position::parameter(1)));
-        }
-
-        let mut raw_point = [0u8; 256];
-        raw_point[param_size - in_x.len()..param_size].copy_from_slice(in_x);
-        raw_point[param_size * 2 - in_y.len()..param_size * 2].copy_from_slice(in_y);
-
-        if !matches!(
-            crate::ecc_curves::validate_point::<P::Crypto>(curve, &raw_point[..param_size * 2]),
-            Ok(true)
-        ) {
-            return Err(TpmRc::ECC_POINT.with(Position::parameter(1)));
-        }
-
-        let mut z_buf = [0u8; 256];
-        // exp mapped `CryptoError::InvalidData` (point at infinity) to `TPM_RC_NO_RESULT` and
-        // every other error to `TPM_RC_ECC_POINT`; the former is now reported as `Ok(None)`.
-        match self.crypto().point_multiply(
-            curve,
-            &obj.private[..obj.private_len],
-            &raw_point[..param_size * 2],
-            &mut z_buf[..param_size * 2],
-        ) {
-            Ok(Some(_)) => {}
-            Ok(None) => return Err(TpmRc::NO_RESULT),
-            Err(_) => return Err(TpmRc::ECC_POINT.with(Position::parameter(1))),
-        }
-
-        let z_x =
-            Tpm2bEccParameter::from_bytes(&z_buf[..param_size]).map_err(|_| TpmRc::FAILURE)?;
-        let z_y = Tpm2bEccParameter::from_bytes(&z_buf[param_size..param_size * 2])
-            .map_err(|_| TpmRc::FAILURE)?;
-
-        let rsp = responses::ECDHZGen {
-            out_point: tpm2::Tpm2b(TpmsEccPoint { x: z_x, y: z_y }),
-        };
-
-        let response = request.into_response();
-        self.write_response_message(response, &rsp, &session_responses[..num_sessions])?;
-        Ok(())
-    }
 }
 
-/// Buffers backing the signature built by [`CommandHandler::sign_with_scheme`] (the `r` and
+/// Buffers backing the signature built by [`TpmEngine::sign_with_scheme`] (the `r` and
 /// `s` halves of an ECC signature, the RSA signature and the HMAC).
 pub(crate) struct SignatureBuffers {
     r: [u8; 128],
@@ -1162,7 +1160,7 @@ impl SignatureBuffers {
     }
 }
 
-/// The positions that the errors of [`CommandHandler::sign_with_scheme`] are reported against.
+/// The positions that the errors of [`TpmEngine::sign_with_scheme`] are reported against.
 #[derive(Clone, Copy)]
 pub(crate) struct SignPositions {
     /// The signing key handle.
@@ -1349,7 +1347,7 @@ pub(crate) fn ecc_signature(hash: TpmiAlgHash, rs: &[u8]) -> Result<TpmsSignatur
 }
 
 /// Whether the crypto backend's ECDSA (the [`EccPrivateKey::sign`]/[`tpm2::crypto::EccPublicKey::verify`]
-/// dispatch used by [`CommandHandler::sign_asymmetric`] and [`CommandHandler::validate_signature`])
+/// dispatch used by [`TpmEngine::sign_asymmetric`] and [`TpmEngine::validate_signature`])
 /// signs and verifies on `curve`: the NIST curves P-224 to P-521. ECDSA on the other curves (BN
 /// P-256, NIST P-192, BN P-638, SM2 P-256) is computed by [`crate::ecc_schemes`].
 pub(crate) fn provider_ecdsa_curve(curve: TpmEccCurve) -> bool {

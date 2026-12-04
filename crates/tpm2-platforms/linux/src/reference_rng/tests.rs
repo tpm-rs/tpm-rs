@@ -131,10 +131,7 @@ fn self_test_resets_the_flags_of_the_tpm_drbg() {
 
 #[test]
 fn from_entropy_is_an_instantiated_tpm_drbg_on_os_entropy() {
-    let (mut a, mut b) = (
-        ReferenceRng::from_entropy().unwrap(),
-        ReferenceRng::from_entropy().unwrap(),
-    );
+    let (mut a, mut b) = (ReferenceRng::default(), ReferenceRng::default());
     assert!(!a.is_seeded() && a.is_instantiated());
     let (mut x, mut y) = ([0u8; 32], [0u8; 32]);
     a.fill_bytes(&mut x).unwrap();
@@ -145,8 +142,10 @@ fn from_entropy_is_an_instantiated_tpm_drbg_on_os_entropy() {
     assert_eq!(a.drbg.reseed_counter, 1);
     // `init` does nothing for OS entropy.
     a.init().unwrap();
-    // The provider's one-shot generation.
-    <Provider as Random>::rand_bytes(&mut x).unwrap();
+    // The provider's RNG produces bytes from `Default`.
+    <Provider as tpm2::crypto::backend::Random>::Rng::default()
+        .fill_bytes(&mut x)
+        .unwrap();
 }
 
 #[test]

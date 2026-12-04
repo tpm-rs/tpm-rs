@@ -60,6 +60,7 @@ pub mod asymmetric;
 mod bignum;
 pub mod cmac;
 pub mod command_audit;
+mod dispatch;
 mod ecc_curves;
 mod ecc_schemes;
 mod error;

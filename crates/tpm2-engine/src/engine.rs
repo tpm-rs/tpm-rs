@@ -14,7 +14,7 @@
 //! 2. **Execution Gateway & Routing**:
 //!    - **[TpmEngine::execute_command]**: The primary entry point. Decodes the command tag to determine if the command has authorization sessions (tag `0x8002`) or is session-less (tag `0x8001`).
 //!    - **[TpmEngine::execute_with_sessions]**: The security layer. It parses session fields, decrypts incoming parameters using session keys, verifies session HMACs, dispatches execution to a shadow session-less buffer, computes response HMACs, and encrypts outgoing parameters.
-//!    - **[TpmEngine::execute_without_sessions]**: The command dispatch router. It wraps input/output buffers in a [RequestResponseCursor](req_resp.rs) and routes the request to the appropriate command-specific method on [CommandHandler](handler/mod.rs).
+//!    - **[TpmEngine::execute_without_sessions]**: The command dispatch router. It wraps input/output buffers in a [RequestResponseCursor](req_resp.rs) and routes the request via [dispatch](dispatch.rs) to the appropriate command handler function.
 //!
 //! 3. **Protocol Invariant Helpers**:
 //!    - **Session Parsing/Verification**: Internal helpers that validate handles, compute KDFa session keys, verify session HMACs, and manage the dictionary attack (DA) protection state.
@@ -31,7 +31,7 @@
 //!     SessionL -->|Decrypt Params & Verify HMACs| Shadow[Create Shadow Tag 0x8001 Request]
 //!     Shadow --> DirectL
 //!     DirectL -->|Create Cursors| Router[Match Command Code]
-//!     Router -->|Dispatch| Handlers[CommandHandler Methods]
+//!     Router -->|Dispatch| Handlers[Handler Functions]
 //!     Handlers -->|Mutate State & Read Platform| Engine
 //!     Handlers -->|Write Output Parameters| Response[RequestResponseCursor/Response]
 //!     SessionL -->|Encrypt Params & Calc HMACs| Response
@@ -47,7 +47,6 @@
 
 use crate::InternalError;
 use crate::Platform;
-use crate::handler::CommandHandler;
 use crate::handler::{SessionState, TransientObject};
 use crate::owned::{
     OwnedAuth, OwnedAuthCommand, OwnedDigest, OwnedName, OwnedNonce, OwnedSensitiveData,
@@ -5225,170 +5224,13 @@ impl<P: Platform> TpmEngine<P> {
         }
 
         let platform_vendor = self.is_platform_vendor_command(cc);
-        let mut handler = CommandHandler::new(self);
-        match cc {
-            TpmCc::GetRandom => handler.get_random(request),
-            TpmCc::StirRandom => handler.stir_random(request),
-            TpmCc::PCRRead => handler.pcr_read(request),
-            TpmCc::PCRExtend => handler.pcr_extend(request),
-            TpmCc::PCREvent => handler.pcr_event(request),
-            TpmCc::PCRReset => handler.pcr_reset(request),
-            TpmCc::PCRAllocate => handler.pcr_allocate(request),
-            TpmCc::PCRSetAuthPolicy => handler.pcr_set_auth_policy(request),
-            TpmCc::PCRSetAuthValue => handler.pcr_set_auth_value(request),
-            TpmCc::Startup => handler.startup(request),
-            TpmCc::Shutdown => handler.shutdown(request),
-            TpmCc::Clear => handler.clear(request),
-            TpmCc::ClearControl => handler.clear_control(request),
-            TpmCc::ChangePPS => handler.change_pps(request),
-            TpmCc::ChangeEPS => handler.change_eps(request),
-            TpmCc::CreatePrimary => handler.create_primary(request),
-            TpmCc::CreateLoaded => handler.create_loaded(request),
-            TpmCc::StartAuthSession => handler.start_auth_session(request),
-            TpmCc::Commit => handler.commit(request),
-            TpmCc::FlushContext => handler.flush_context(request),
-            TpmCc::GetTime => handler.get_time(request),
-            TpmCc::ReadClock => handler.read_clock(request),
-            TpmCc::ClockSet => handler.clock_set(request),
-            TpmCc::ClockRateAdjust => handler.clock_rate_adjust(request),
-            TpmCc::ACTSetTimeout => handler.act_set_timeout(request),
-            TpmCc::ContextSave => handler.context_save(request),
-            TpmCc::ContextLoad => handler.context_load(request),
-            TpmCc::ReadPublic => handler.read_public(request),
-            TpmCc::EvictControl => handler.evict_control(request),
-            TpmCc::HierarchyChangeAuth => handler.hierarchy_change_auth(request),
-            TpmCc::HierarchyControl => handler.hierarchy_control(request),
-            TpmCc::SetPrimaryPolicy => handler.set_primary_policy(request),
-            TpmCc::LoadExternal => handler.load_external(request),
-            TpmCc::VerifySignature => handler.verify_signature(request),
-            TpmCc::Sign => handler.sign(request),
-            TpmCc::EncryptDecrypt => handler.encrypt_decrypt(request),
-            TpmCc::EncryptDecrypt2 => handler.encrypt_decrypt_2(request),
-            TpmCc::RSADecrypt => handler.rsa_decrypt(request),
-            TpmCc::RSAEncrypt => handler.rsa_encrypt(request),
-            TpmCc::ECDHZGen => handler.ecdh_zgen(request),
-            // With CMAC the TPM implements `TPM2_MAC` (same command code as `TPM2_HMAC`).
-            #[cfg(feature = "cmac")]
-            TpmCc::MAC => handler.mac_with_scheme(request),
-            #[cfg(not(feature = "cmac"))]
-            TpmCc::MAC => handler.mac(request),
-            TpmCc::NVDefineSpace => handler.nv_define_space(request),
-            TpmCc::NVUndefineSpace => handler.nv_undefine_space(request),
-            TpmCc::NVUndefineSpaceSpecial => handler.nv_undefine_space_special(request),
-            TpmCc::NVReadPublic => handler.nv_read_public(request),
-            #[cfg(feature = "cc-nv-define-space2")]
-            TpmCc::NVDefineSpace2 => handler.nv_define_space2(request),
-            #[cfg(feature = "cc-nv-read-public2")]
-            TpmCc::NVReadPublic2 => handler.nv_read_public2(request),
-            #[cfg(feature = "cc-read-only-control")]
-            TpmCc::ReadOnlyControl => handler.read_only_control(request),
-            TpmCc::GetCapability => handler.get_capability(request),
-            TpmCc::TestParms => handler.test_parms(request),
-            TpmCc::SelfTest => handler.self_test(request),
-            TpmCc::IncrementalSelfTest => handler.incremental_self_test(request),
-            TpmCc::GetTestResult => handler.get_test_result(request),
-            TpmCc::Certify => handler.certify(request),
-            TpmCc::Quote => handler.quote(request),
-            TpmCc::GetSessionAuditDigest => handler.get_session_audit_digest(request),
-            TpmCc::GetCommandAuditDigest => handler.get_command_audit_digest(request),
-            TpmCc::SetCommandCodeAuditStatus => handler.set_command_code_audit_status(request),
-            TpmCc::CertifyCreation => handler.certify_creation(request),
-            TpmCc::NVWrite => handler.nv_write(request),
-            TpmCc::NVCertify => handler.nv_certify(request),
-            TpmCc::NVRead => handler.nv_read(request),
-            TpmCc::NVIncrement => handler.nv_increment(request),
-            TpmCc::NVExtend => handler.nv_extend(request),
-            TpmCc::NVSetBits => handler.nv_set_bits(request),
-            TpmCc::NVChangeAuth => handler.nv_change_auth(request),
-            TpmCc::DictionaryAttackLockReset => handler.dictionary_attack_lock_reset(request),
-            TpmCc::DictionaryAttackParameters => handler.dictionary_attack_parameters(request),
-            TpmCc::NVWriteLock => handler.nv_write_lock(request),
-            TpmCc::NVGlobalWriteLock => handler.nv_global_write_lock(request),
-            TpmCc::NVReadLock => handler.nv_read_lock(request),
-            TpmCc::PolicyCommandCode => handler.policy_command_code(request),
-            TpmCc::PolicyCounterTimer => handler.policy_counter_timer(request),
-            TpmCc::PolicyCpHash => handler.policy_cp_hash(request),
-            TpmCc::PolicyDuplicationSelect => handler.policy_duplication_select(request),
-            TpmCc::PolicyLocality => handler.policy_locality(request),
-            TpmCc::PolicyNameHash => handler.policy_name_hash(request),
-            TpmCc::PolicyNV => handler.policy_nv(request),
-            TpmCc::PolicyNvWritten => handler.policy_nv_written(request),
-            TpmCc::PolicyGetDigest => handler.policy_get_digest(request),
-            TpmCc::MakeCredential => handler.make_credential(request),
-            TpmCc::ActivateCredential => handler.activate_credential(request),
-            TpmCc::PolicySecret => handler.policy_secret(request),
-            TpmCc::PolicySigned => handler.policy_signed(request),
-            TpmCc::PolicyTicket => handler.policy_ticket(request),
-            TpmCc::PolicyAuthorize => handler.policy_authorize(request),
-            TpmCc::Duplicate => handler.duplicate(request),
-            TpmCc::Import => handler.import(request),
-            TpmCc::Rewrap => handler.rewrap(request),
-            TpmCc::Load => handler.load(request),
-            TpmCc::Unseal => handler.unseal(request),
-            TpmCc::ObjectChangeAuth => handler.object_change_auth(request),
-            TpmCc::Create => handler.create(request),
-            TpmCc::PolicyOR => handler.policy_or(request),
-            TpmCc::PolicyAuthorizeNV => handler.policy_authorize_nv(request),
-            TpmCc::PolicyTemplate => handler.policy_template(request),
-            #[cfg(feature = "cc-policy-transport-spdm")]
-            TpmCc::PolicyTransportSPDM => handler.policy_transport_spdm(request),
-            TpmCc::PolicyAuthValue => handler.policy_auth_value(request),
-            TpmCc::PolicyPassword => handler.policy_password(request),
-            TpmCc::PolicyPCR => handler.policy_pcr(request),
-            TpmCc::Hash => handler.hash(request),
-            TpmCc::HashSequenceStart => handler.hash_sequence_start(request),
-            TpmCc::SequenceUpdate => handler.sequence_update(request),
-            TpmCc::SequenceComplete => handler.sequence_complete(request),
-            TpmCc::EventSequenceComplete => handler.event_sequence_complete(request),
-            // With CMAC the TPM implements `TPM2_MAC_Start` (same command code as
-            // `TPM2_HMAC_Start`).
-            #[cfg(feature = "cmac")]
-            TpmCc::MACStart => handler.mac_start_with_scheme(request),
-            #[cfg(not(feature = "cmac"))]
-            TpmCc::MACStart => handler.mac_start(request),
-            #[cfg(feature = "cc-sign-digest")]
-            TpmCc::SignDigest => handler.sign_digest(request),
-            #[cfg(feature = "cc-verify-digest-signature")]
-            TpmCc::VerifyDigestSignature => handler.verify_digest_signature(request),
-            #[cfg(feature = "cc-sign-sequence-start")]
-            TpmCc::SignSequenceStart => handler.sign_sequence_start(request),
-            #[cfg(feature = "cc-sign-sequence-complete")]
-            TpmCc::SignSequenceComplete => handler.sign_sequence_complete(request),
-            #[cfg(feature = "cc-verify-sequence-start")]
-            TpmCc::VerifySequenceStart => handler.verify_sequence_start(request),
-            #[cfg(feature = "cc-verify-sequence-complete")]
-            TpmCc::VerifySequenceComplete => handler.verify_sequence_complete(request),
-            TpmCc::PolicyRestart => handler.policy_restart(request),
-            TpmCc::ECDHKeyGen => handler.ecdh_keygen(request),
-            #[cfg(feature = "cc-ec-ephemeral")]
-            TpmCc::ECEphemeral => handler.ec_ephemeral(request),
-            #[cfg(feature = "cc-zgen-2phase")]
-            TpmCc::ZGen2Phase => handler.zgen_2phase(request),
-            #[cfg(feature = "cc-ecc-encrypt")]
-            TpmCc::ECCEncrypt => handler.ecc_encrypt(request),
-            #[cfg(feature = "cc-ecc-decrypt")]
-            TpmCc::ECCDecrypt => handler.ecc_decrypt(request),
-            #[cfg(feature = "cc-encapsulate")]
-            TpmCc::Encapsulate => handler.encapsulate(request),
-            #[cfg(feature = "cc-decapsulate")]
-            TpmCc::Decapsulate => handler.decapsulate(request),
-            TpmCc::ECCParameters => handler.ecc_parameters(request),
-            #[cfg(feature = "cc-pp-commands")]
-            TpmCc::PPCommands => handler.pp_commands(request),
-            #[cfg(feature = "cc-set-algorithm-set")]
-            TpmCc::SetAlgorithmSet => handler.set_algorithm_set(request),
-            #[cfg(feature = "cc-policy-physical-presence")]
-            TpmCc::PolicyPhysicalPresence => handler.policy_physical_presence(request),
-            #[cfg(feature = "cc-policy-ac-send-select")]
-            TpmCc::PolicyACSendSelect => handler.policy_ac_send_select(request),
-            #[cfg(feature = "cc-policy-capability")]
-            TpmCc::PolicyCapability => handler.policy_capability(request),
-            #[cfg(feature = "cc-policy-parameters")]
-            TpmCc::PolicyParameters => handler.policy_parameters(request),
-            TpmCc::VendorTcgTest => handler.vendor_tcg_test(request),
-            _ if platform_vendor => handler.platform_vendor_command(cc, request),
-            _ => Err(TpmRc::COMMAND_CODE),
-        }?;
+        if let Some(h) = crate::dispatch::handler(cc) {
+            h(self, request)?;
+        } else if platform_vendor {
+            self.platform_vendor_command(cc, request)?;
+        } else {
+            return Err(TpmRc::COMMAND_CODE);
+        }
 
         let last_read = request_and_response.last_request_byte_read();
         if last_read != request_size {

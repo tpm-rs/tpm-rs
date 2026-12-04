@@ -1,7 +1,8 @@
 use crate::Platform;
+use crate::TpmEngine;
 use crate::handler::MAX_PRIVATE_KEY_SIZE;
+use crate::handler::TransientObject;
 use crate::handler::rsa_sensitive::{RSA_PRIVATE_SIZE, split_sensitive_value};
-use crate::handler::{CommandHandler, TransientObject};
 use crate::req_resp::RequestThenResponse;
 use tpm2::Handle;
 use tpm2::Marshal;
@@ -15,151 +16,151 @@ use tpm2::{
     TpmuSensitiveComposite,
 };
 
-impl<'b, P: Platform> CommandHandler<'b, P> {
-    /// Handles the [TpmCc::LoadExternal] (`0x131`) command.
-    ///
-    /// # Description
-    /// This command is used to load an object (either public-only or both public and private)
-    /// that was created outside of the TPM into the TPM's volatile memory.
-    ///
-    /// # Spec Citation
-    /// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 12.3 (TPM2_LoadExternal).
-    ///
-    /// # Relationships
-    /// - Bypasses parent-key decryption since it loads external key material directly.
-    /// - If only the public portion is loaded, the resulting transient object can be used for signature verification (via [TpmCc::VerifySignature](crypt_ops.rs)).
-    /// - If both public and private portions are loaded, it must be associated with the Null hierarchy (`TPM_RH_NULL`).
-    pub fn load_external(
-        &mut self,
-        request_response: RequestThenResponse<'_, '_>,
-    ) -> Result<(), TpmRc> {
-        let mut request = request_response;
+/// Handles the [TpmCc::LoadExternal] (`0x131`) command.
+///
+/// # Description
+/// This command is used to load an object (either public-only or both public and private)
+/// that was created outside of the TPM into the TPM's volatile memory.
+///
+/// # Spec Citation
+/// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 12.3 (TPM2_LoadExternal).
+///
+/// # Relationships
+/// - Bypasses parent-key decryption since it loads external key material directly.
+/// - If only the public portion is loaded, the resulting transient object can be used for signature verification (via [TpmCc::VerifySignature](crypt_ops.rs)).
+/// - If both public and private portions are loaded, it must be associated with the Null hierarchy (`TPM_RH_NULL`).
+pub(crate) fn load_external<P: Platform>(
+    engine: &mut TpmEngine<P>,
+    request_response: RequestThenResponse<'_, '_>,
+) -> Result<(), TpmRc> {
+    let mut request = request_response;
 
-        let (session_responses, num_sessions) = self.parse_and_validate_sessions(&mut request)?;
+    let (session_responses, num_sessions) = engine.parse_and_validate_sessions(&mut request)?;
 
-        // `TPM2_LoadExternal` has no handle area.
-        let cmd = request.try_unmarshal_command::<LoadExternal>([])?;
+    // `TPM2_LoadExternal` has no handle area.
+    let cmd = request.try_unmarshal_command::<LoadExternal>([])?;
 
-        if request.remaining_bytes() != 0 {
-            return Err(TpmRc::SIZE.to_rc());
+    if request.remaining_bytes() != 0 {
+        return Err(TpmRc::SIZE.to_rc());
+    }
+
+    // C `LoadExternal.c`: `FindEmptyObjectSlot` is the first check of the action code.
+    let (index, handle) = engine.state.find_empty_transient_slot(false)?;
+
+    let in_private_present = cmd.in_private.is_some();
+    let public_struct = cmd
+        .in_public
+        .to_struct_nullable()
+        .map_err(|e| e.in_parameter(2).to_rc())?;
+
+    // 1. Hierarchy and private key combination validation
+    engine.validate_load_external_hierarchy(cmd.hierarchy.0, in_private_present, &public_struct)?;
+
+    if public_struct.auth_policy.get_size() != 0
+        && let Some(name_alg) = public_struct.name_alg
+    {
+        let digest_size = name_alg.digest_size();
+        if public_struct.auth_policy.get_size() as usize != digest_size {
+            return Err(TpmRc::SIZE.with(Position::parameter(2)));
         }
+    }
 
-        // C `LoadExternal.c`: `FindEmptyObjectSlot` is the first check of the action code.
-        let (index, handle) = self.context.state.find_empty_transient_slot(false)?;
-
-        let in_private_present = cmd.in_private.is_some();
-        let public_struct = cmd
-            .in_public
-            .to_struct_nullable()
-            .map_err(|e| e.in_parameter(2).to_rc())?;
-
-        // 1. Hierarchy and private key combination validation
-        self.validate_load_external_hierarchy(cmd.hierarchy.0, in_private_present, &public_struct)?;
-
-        if public_struct.auth_policy.get_size() != 0
-            && let Some(name_alg) = public_struct.name_alg
-        {
-            let digest_size = name_alg.digest_size();
-            if public_struct.auth_policy.get_size() as usize != digest_size {
-                return Err(TpmRc::SIZE.with(Position::parameter(2)));
-            }
-        }
-
-        if in_private_present && public_struct.name_alg.is_some() {
-            // ObjectLoad: the seedValue may not be larger than the nameAlg digest.
-            if let Some(ref in_private) = cmd.in_private {
-                let sensitive_struct = in_private
-                    .to_struct()
-                    .map_err(|e| e.in_parameter(1).to_rc())?;
-                let digest_size = public_struct.name_alg.map_or(0, |a| a.digest_size());
-                if sensitive_struct.seed_value.get_size() as usize > digest_size {
-                    return Err(TpmRc::KEY_SIZE.with(Position::parameter(1)));
-                }
-            }
-            self.validate_object_attributes(
-                &public_struct,
-                0,
-                0,
-                None,
-                false, // is_import
-                false, // allow_null_name_alg
-                Position::parameter(2),
-                None,
-            )?;
-        } else {
-            // ObjectLoad: public-only and NULL-nameAlg objects still get `SchemeChecks`.
-            Self::scheme_checks(&public_struct, None)
-                .map_err(|e| e.with_position(Position::parameter(2)))?;
-        }
-        self.validate_public_parameters(&public_struct, false)?;
-
-        // 2. Public-Private Consistency and Cryptographic Validation
-        let mut actual_private_key = [0u8; MAX_PRIVATE_KEY_SIZE];
-        let actual_private_key_len = self.validate_load_external_public_private(
-            &public_struct,
-            &cmd.in_private,
-            &mut actual_private_key,
-        )?;
-
-        // 3. Name validation & computation
-        if let Some(alg) = public_struct.name_alg
-            && !crate::handler::capability::is_implemented_algorithm(tpm2::Alg::from(alg))
-        {
-            return Err(TpmRc::HASH.with(Position::parameter(2)));
-        }
-
-        let mut pub_buf = [0u8; tpm2::TpmtPublic::MAX_SIZE];
-        let pub_len = public_struct.marshal(&mut pub_buf);
-        let name = self
-            .compute_name(public_struct.name_alg, &pub_buf[..pub_len])
-            .map_err(|_| TpmRc::HASH.with(Position::parameter(2)))?;
-
-        // 4. Keep the sensitive seedValue (if any). The public Name is never used as a seed:
-        // external objects can not be parents.
-        let (auth_val, (seed, seed_len)) = if let Some(ref in_private) = cmd.in_private {
+    if in_private_present && public_struct.name_alg.is_some() {
+        // ObjectLoad: the seedValue may not be larger than the nameAlg digest.
+        if let Some(ref in_private) = cmd.in_private {
             let sensitive_struct = in_private
                 .to_struct()
                 .map_err(|e| e.in_parameter(1).to_rc())?;
-            (
-                crate::owned::OwnedAuth::from(sensitive_struct.auth_value),
-                TransientObject::seed_from_bytes(sensitive_struct.seed_value.get_buffer()),
-            )
-        } else {
-            (crate::owned::OwnedAuth::default(), ([0u8; 64], 0))
-        };
+            let digest_size = public_struct.name_alg.map_or(0, |a| a.digest_size());
+            if sensitive_struct.seed_value.get_size() as usize > digest_size {
+                return Err(TpmRc::KEY_SIZE.with(Position::parameter(1)));
+            }
+        }
+        engine.validate_object_attributes(
+            &public_struct,
+            0,
+            0,
+            None,
+            false, // is_import
+            false, // allow_null_name_alg
+            Position::parameter(2),
+            None,
+        )?;
+    } else {
+        // ObjectLoad: public-only and NULL-nameAlg objects still get `SchemeChecks`.
+        TpmEngine::<P>::scheme_checks(&public_struct, None)
+            .map_err(|e| e.with_position(Position::parameter(2)))?;
+    }
+    engine.validate_public_parameters(&public_struct, false)?;
 
-        let rsp = responses::LoadExternal {
-            object_handle: Handle(handle),
-            name: name.as_name(),
-        };
+    // 2. Public-Private Consistency and Cryptographic Validation
+    let mut actual_private_key = [0u8; MAX_PRIVATE_KEY_SIZE];
+    let actual_private_key_len = engine.validate_load_external_public_private(
+        &public_struct,
+        &cmd.in_private,
+        &mut actual_private_key,
+    )?;
 
-        // 5. Write the response
-        let response = request.into_response();
-        self.write_response_message(response, &rsp, &session_responses[..num_sessions])?;
-
-        // 6. Apply object to transient objects storage
-
-        let qualified_name = name;
-
-        self.context.state.transient_objects[index] = Some(TransientObject {
-            handle,
-            seed,
-            seed_len,
-            external: true,
-            public_only: !in_private_present,
-            name,
-            auth: auth_val,
-            public: crate::owned::OwnedPublic::from(public_struct),
-            private: actual_private_key,
-            private_len: actual_private_key_len,
-            qualified_name,
-            hierarchy: cmd.hierarchy.0,
-            st_clear: false,
-        });
-
-        Ok(())
+    // 3. Name validation & computation
+    if let Some(alg) = public_struct.name_alg
+        && !crate::handler::capability::is_implemented_algorithm(tpm2::Alg::from(alg))
+    {
+        return Err(TpmRc::HASH.with(Position::parameter(2)));
     }
 
+    let mut pub_buf = [0u8; tpm2::TpmtPublic::MAX_SIZE];
+    let pub_len = public_struct.marshal(&mut pub_buf);
+    let name = engine
+        .compute_name(public_struct.name_alg, &pub_buf[..pub_len])
+        .map_err(|_| TpmRc::HASH.with(Position::parameter(2)))?;
+
+    // 4. Keep the sensitive seedValue (if any). The public Name is never used as a seed:
+    // external objects can not be parents.
+    let (auth_val, (seed, seed_len)) = if let Some(ref in_private) = cmd.in_private {
+        let sensitive_struct = in_private
+            .to_struct()
+            .map_err(|e| e.in_parameter(1).to_rc())?;
+        (
+            crate::owned::OwnedAuth::from(sensitive_struct.auth_value),
+            TransientObject::seed_from_bytes(sensitive_struct.seed_value.get_buffer()),
+        )
+    } else {
+        (crate::owned::OwnedAuth::default(), ([0u8; 64], 0))
+    };
+
+    let rsp = responses::LoadExternal {
+        object_handle: Handle(handle),
+        name: name.as_name(),
+    };
+
+    // 5. Write the response
+    let response = request.into_response();
+    engine.write_response_message(response, &rsp, &session_responses[..num_sessions])?;
+
+    // 6. Apply object to transient objects storage
+
+    let qualified_name = name;
+
+    engine.state.transient_objects[index] = Some(TransientObject {
+        handle,
+        seed,
+        seed_len,
+        external: true,
+        public_only: !in_private_present,
+        name,
+        auth: auth_val,
+        public: crate::owned::OwnedPublic::from(public_struct),
+        private: actual_private_key,
+        private_len: actual_private_key_len,
+        qualified_name,
+        hierarchy: cmd.hierarchy.0,
+        st_clear: false,
+    });
+
+    Ok(())
+}
+
+impl<P: Platform> TpmEngine<P> {
     /// Validates the request hierarchy rules and checks attribute constraints on loaded private
     /// parts (C `TPM2_LoadExternal`):
     ///
@@ -184,7 +185,7 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
         public_struct: &TpmtPublic<'_>,
     ) -> Result<(), TpmRc> {
         let param_err = TpmRc::HIERARCHY.with(Position::parameter(3));
-        if !self.context.hierarchy_is_enabled(hierarchy) {
+        if !self.hierarchy_is_enabled(hierarchy) {
             return Err(param_err);
         }
         let attrs = public_struct.object_attributes;

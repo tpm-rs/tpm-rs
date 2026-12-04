@@ -3,7 +3,7 @@ use crate::handle_checks::{Tpmi, check};
 use crate::owned::{OwnedAuthCommand, OwnedDigest};
 use crate::storage::IndexState;
 use crate::storage::nv_capacity;
-use crate::{handler::CommandHandler, req_resp::RequestThenResponse};
+use crate::{TpmEngine, req_resp::RequestThenResponse};
 use tpm2::Marshal;
 #[allow(unused_imports)]
 use tpm2::TpmCc;
@@ -108,7 +108,7 @@ struct NvIndexHeader {
 /// Used by `TPM2_NV_Write`, `TPM2_NV_Increment`, `TPM2_NV_Extend`, `TPM2_NV_SetBits`, and
 /// `TPM2_NV_WriteLock`. When `auth_handle` is the index itself, the `TPMA_NV_AUTHWRITE` /
 /// `TPMA_NV_POLICYWRITE` checks belong to session authorization (see
-/// [`CommandHandler::nv_check_index_auth_available`]), so nothing else is checked here.
+/// [`TpmEngine::nv_check_index_auth_available`]), so nothing else is checked here.
 ///
 /// # Errors
 /// - `TPM_RC_NV_LOCKED` if the index is write locked.
@@ -167,7 +167,1217 @@ fn nv_read_access_checks(auth_handle: u32, nv_index: u32, attributes: TpmaNv) ->
     Ok(())
 }
 
-impl<'b, P: Platform> CommandHandler<'b, P> {
+/// Handles the [TpmCc::NVDefineSpace] (`0x12a`) command.
+///
+/// # Description
+/// This command defines an NV Index, allocating storage space in the TPM's Non-Volatile storage
+/// according to the attributes and size specified in the request.
+///
+/// # Spec Citation
+/// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 31.2 (TPM2_NV_DefineSpace).
+///
+/// # Relationships
+/// - An NV Index must be defined before any operations like [TpmCc::NVWrite](nv_storage.rs) or [TpmCc::NVRead](nv_storage.rs) can be performed.
+/// - It is removed using [TpmCc::NVUndefineSpace](nv_storage.rs).
+pub(crate) fn nv_define_space<P: Platform>(
+    engine: &mut TpmEngine<P>,
+    request_response: RequestThenResponse<'_, '_>,
+) -> Result<(), TpmRc> {
+    let mut request = request_response;
+
+    let handles = request.try_unmarshal_handles::<NVDefineSpace>()?;
+    let [auth_handle] = handles;
+    check(auth_handle, Tpmi::RhProvision, Position::handle(1))?;
+    let auth_handle_u32 = auth_handle.0;
+
+    if auth_handle_u32 != Handle::RH_OWNER.0 && auth_handle_u32 != Handle::RH_PLATFORM.0 {
+        return Err(TpmRc::VALUE.with(Position::handle(1)));
+    }
+
+    let (session_responses, num_sessions) = engine.parse_and_validate_sessions(&mut request)?;
+    let provided_auth = engine.state.parsed_auths[..engine.state.parsed_auths_len]
+        .first()
+        .cloned();
+
+    // 1. Verify credentials for TPMI_RH_PROVISION
+    if !engine.state().in_shadow_execution || provided_auth.is_some() {
+        engine.validate_nv_define_space_auth(auth_handle_u32, provided_auth)?;
+    }
+
+    let cmd = request.try_unmarshal_command::<NVDefineSpace>(handles)?;
+
+    if request.remaining_bytes() != 0 {
+        return Err(TpmRc::SIZE.to_rc());
+    }
+
+    let nv_public_struct = cmd
+        .public_info
+        .to_struct()
+        .map_err(|e| e.in_parameter(2).to_rc())?;
+
+    engine.define_nv_index(auth_handle_u32, cmd.auth.get_buffer(), &nv_public_struct)?;
+
+    let response = request.into_response();
+    engine.write_response_none(response, &session_responses[..num_sessions])?;
+
+    Ok(())
+}
+/// Handles the [TpmCc::NVDefineSpace2] (`0x19d`) command (the `cc-nv-define-space2`
+/// feature).
+///
+/// # Description
+/// Like [TpmCc::NVDefineSpace], but the public area is a `TPM2B_NV_PUBLIC_2`, a tagged
+/// union over the NV Index handle types.
+///
+/// # Spec Citation
+/// TCG TPM 2.0 Library Specification, Part 3: Commands, TPM2_NV_DefineSpace2: "This command
+/// is identical to `TPM2_NV_DefineSpace()`, except that the *publicInfo* parameter is a
+/// `TPM2B_NV_PUBLIC_2`, allowing all types of NV indices that support DefineSpace to be
+/// defined." The supported types are `TPM_HT_NV_INDEX` and `TPM_HT_EXTERNAL_NV`.
+///
+/// tpm-rs does not implement external NV Indexes (`TPM_HT_EXTERNAL_NV`; like the handles
+/// of external and permanent NV Indexes, which no command accepts, see
+/// `TpmEngine::check_command_handles`), so a `publicInfo` of any other handle type than
+/// `TPM_HT_NV_INDEX` is rejected with `TPM_RC_HANDLE` + `publicInfo`, as the reference's
+/// `TPM2_NV_DefineSpace2()` does for the handle types it does not support (its `default:`
+/// case). An Index defined by this command is indistinguishable from one defined by
+/// `TPM2_NV_DefineSpace` with the same `TPMS_NV_PUBLIC`.
+///
+/// # Relationships
+/// - Read back with [TpmCc::NVReadPublic] or [TpmCc::NVReadPublic2].
+#[cfg(feature = "cc-nv-define-space2")]
+pub(crate) fn nv_define_space2<P: Platform>(
+    engine: &mut TpmEngine<P>,
+    request_response: RequestThenResponse<'_, '_>,
+) -> Result<(), TpmRc> {
+    let mut request = request_response;
+
+    let handles = request.try_unmarshal_handles::<NVDefineSpace2>()?;
+    let [auth_handle] = handles;
+    check(auth_handle, Tpmi::RhProvision, Position::handle(1))?;
+    let auth_handle_u32 = auth_handle.0;
+
+    if auth_handle_u32 != Handle::RH_OWNER.0 && auth_handle_u32 != Handle::RH_PLATFORM.0 {
+        return Err(TpmRc::VALUE.with(Position::handle(1)));
+    }
+
+    let (session_responses, num_sessions) = engine.parse_and_validate_sessions(&mut request)?;
+    let provided_auth = engine.state.parsed_auths[..engine.state.parsed_auths_len]
+        .first()
+        .cloned();
+
+    // 1. Verify credentials for TPMI_RH_PROVISION
+    if !engine.state().in_shadow_execution || provided_auth.is_some() {
+        engine.validate_nv_define_space_auth(auth_handle_u32, provided_auth)?;
+    }
+
+    let cmd = request.try_unmarshal_command::<NVDefineSpace2>(handles)?;
+
+    if request.remaining_bytes() != 0 {
+        return Err(TpmRc::SIZE.to_rc());
+    }
+
+    let nv_public_2 = cmd
+        .public_info
+        .to_struct()
+        .map_err(|e| e.in_parameter(2).to_rc())?;
+    // Only `TPM_HT_NV_INDEX` public areas are supported (see above).
+    let tpm2::TpmuNvPublic2::NvIndex(nv_public_struct) = nv_public_2.public_area else {
+        return Err(TpmRc::HANDLE.with(Position::parameter(2)));
+    };
+
+    engine.define_nv_index(auth_handle_u32, cmd.auth.get_buffer(), &nv_public_struct)?;
+
+    let response = request.into_response();
+    engine.write_response_none(response, &session_responses[..num_sessions])?;
+
+    Ok(())
+}
+/// Handles the [TpmCc::NVUndefineSpace] (`0x122`) command.
+///
+/// # Description
+/// This command deletes a defined NV Index and frees the allocated storage space in the TPM's Non-Volatile storage.
+///
+/// # Spec Citation
+/// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 31.3 (TPM2_NV_UndefineSpace).
+///
+/// # Relationships
+/// - Removes an NV Index created by [TpmCc::NVDefineSpace](nv_storage.rs).
+pub(crate) fn nv_undefine_space<P: Platform>(
+    engine: &mut TpmEngine<P>,
+    request_response: RequestThenResponse<'_, '_>,
+) -> Result<(), TpmRc> {
+    let mut request = request_response;
+
+    let handles = request.try_unmarshal_handles::<NVUndefineSpace>()?;
+    let [auth_handle, nv_index] = handles;
+    check(auth_handle, Tpmi::RhProvision, Position::handle(1))?;
+    check(nv_index, Tpmi::RhNvDefinedIndex, Position::handle(2))?;
+
+    if auth_handle.0 != Handle::RH_OWNER.0 && auth_handle.0 != Handle::RH_PLATFORM.0 {
+        return Err(TpmRc::VALUE.with(Position::handle(1)));
+    }
+
+    if Handle(nv_index.0).handle_type() != Some(tpm2::TpmHt::NVIndex) {
+        return Err(TpmRc::VALUE.with(Position::handle(2)));
+    }
+
+    let (session_responses, num_sessions) = engine.parse_and_validate_sessions(&mut request)?;
+
+    let _cmd = request.try_unmarshal_command::<NVUndefineSpace>(handles)?;
+    if request.remaining_bytes() != 0 {
+        return Err(TpmRc::SIZE.to_rc());
+    }
+
+    // C `NvIndexIsAccessible` (handle unmarshaling) for `nvIndex`.
+    let header = engine.nv_accessible_index_header(nv_index.0, Position::handle(2))?;
+
+    // C `CheckAuthNoSession`: a missing authorization is reported before the command
+    // action inspects the index.
+    if num_sessions < 1 {
+        return Err(TpmRc::AUTH_MISSING);
+    }
+    let attributes = header.public.attributes;
+
+    if attributes.contains(TpmaNv::POLICY_DELETE) {
+        return Err(TpmRc::ATTRIBUTES.with(Position::handle(2)));
+    }
+    if auth_handle.0 == Handle::RH_OWNER.0 && attributes.contains(TpmaNv::PLATFORMCREATE) {
+        return Err(TpmRc::NV_AUTHORIZATION);
+    }
+
+    engine.nv_delete_index(nv_index.0, &header)?;
+
+    let response = request.into_response();
+    engine.write_response_none(response, &session_responses[..num_sessions])?;
+
+    Ok(())
+}
+/// Handles the [TpmCc::NVUndefineSpaceSpecial] (`0x11f`) command.
+///
+/// # Description
+/// This command allows removal of a platform-created NV Index or owner-created NV Index that has `TPMA_NV_POLICY_DELETE` SET.
+///
+/// # Spec Citation
+/// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 31.14 (TPM2_NV_UndefineSpaceSpecial).
+pub(crate) fn nv_undefine_space_special<P: Platform>(
+    engine: &mut TpmEngine<P>,
+    request_response: RequestThenResponse<'_, '_>,
+) -> Result<(), TpmRc> {
+    let mut request = request_response;
+
+    let handles = request.try_unmarshal_handles::<NVUndefineSpaceSpecial>()?;
+    let [nv_index, platform] = handles;
+    check(nv_index, Tpmi::RhNvDefinedIndex, Position::handle(1))?;
+    check(platform, Tpmi::RhPlatform, Position::handle(2))?;
+
+    if Handle(nv_index.0).handle_type() != Some(tpm2::TpmHt::NVIndex) {
+        return Err(TpmRc::VALUE.with(Position::handle(1)));
+    }
+
+    // `@platform` is a `TPMI_RH_PLATFORM`: only `TPM_RH_PLATFORM` is accepted.
+    if platform.0 != Handle::RH_PLATFORM.0 {
+        return Err(TpmRc::VALUE.with(Position::handle(2)));
+    }
+
+    let (session_responses, num_sessions) = engine.parse_and_validate_sessions(&mut request)?;
+
+    let _cmd = request.try_unmarshal_command::<NVUndefineSpaceSpecial>(handles)?;
+    if request.remaining_bytes() != 0 {
+        return Err(TpmRc::SIZE.to_rc());
+    }
+
+    // C `NvIndexIsAccessible` (handle unmarshaling) for `nvIndex`.
+    let header = engine.nv_accessible_index_header(nv_index.0, Position::handle(1))?;
+
+    // C `CheckAuthNoSession` / `ParseSessionBuffer`: both handles need a session, which is
+    // reported before the command action inspects the index.
+    if num_sessions < 2 {
+        return Err(TpmRc::AUTH_MISSING);
+    }
+
+    // `nvIndex` has the ADMIN role, so a policy session is required (C
+    // `IsPolicySessionRequired`), the index must have an authPolicy
+    // (`IsAuthPolicyAvailable`), and the policy must be bound to this command
+    // (`CheckPolicyAuthSession`).
+    let auth_0 = engine.state.parsed_auths[0];
+    let session_state = engine
+        .state
+        .session(auth_0.session_handle.0)
+        .filter(|s| s.session_type == tpm2::TpmSe::Policy)
+        .ok_or(TpmRc::AUTH_TYPE)?;
+    let command_code = session_state.command_code;
+    if header.public.auth_policy.get_size() == 0 {
+        return Err(TpmRc::AUTH_UNAVAILABLE);
+    }
+    if command_code == 0 {
+        return Err(TpmRc::POLICY_FAIL.with(Position::session(1)));
+    }
+    if command_code != tpm2::TpmCc::NVUndefineSpaceSpecial.code() {
+        return Err(TpmRc::POLICY_CC.with(Position::session(1)));
+    }
+
+    if !header.public.attributes.contains(TpmaNv::POLICY_DELETE) {
+        return Err(TpmRc::ATTRIBUTES.with(Position::handle(1)));
+    }
+
+    engine.nv_delete_index(nv_index.0, &header)?;
+
+    let response = request.into_response();
+    engine.write_response_none(response, &session_responses[..num_sessions])?;
+
+    Ok(())
+}
+/// Handles the [TpmCc::NVReadPublic] (`0x169`) command.
+///
+/// # Description
+/// This command reads the public area (attributes, size, name algorithm, etc.) and the computed name
+/// of a defined NV Index.
+///
+/// # Spec Citation
+/// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 31.5 (TPM2_NV_ReadPublic).
+///
+/// # Relationships
+/// - Used to query metadata for an NV Index defined by [TpmCc::NVDefineSpace](nv_storage.rs).
+pub(crate) fn nv_read_public<P: Platform>(
+    engine: &mut TpmEngine<P>,
+    request_response: RequestThenResponse<'_, '_>,
+) -> Result<(), TpmRc> {
+    let mut request = request_response;
+
+    let handles = request.try_unmarshal_handles::<NVReadPublic>()?;
+    let [nv_index] = handles;
+    check(nv_index, Tpmi::RhNvIndex, Position::handle(1))?;
+    let nv_index = nv_index.0;
+
+    let (session_responses, num_sessions) = engine.parse_and_validate_sessions(&mut request)?;
+
+    let _cmd = request.try_unmarshal_command::<NVReadPublic>(handles)?;
+
+    if request.remaining_bytes() != 0 {
+        return Err(TpmRc::SIZE.to_rc());
+    }
+
+    // C `NvIndexIsAccessible` (handle unmarshaling): undefined indices and indices of a
+    // disabled hierarchy are reported as `TPM_RC_HANDLE + RC_H1`.
+    engine.nv_accessible_index_header(nv_index, Position::handle(1))?;
+
+    let storage = &mut engine.state.nv.index;
+    let metadata = storage
+        .get_metadata(nv_index)
+        .map_err(|_| TpmRc::HANDLE.with(Position::handle(1)))?;
+    let read_len = core::cmp::min(metadata.data_size as usize, 1536);
+    let mut read_buf = [0u8; 1536];
+    storage
+        .read_item(nv_index, 0, &mut read_buf[..read_len])
+        .map_err(|_| TpmRc::FAILURE)?;
+
+    let (_, nv_public_struct, _, public_info, hash_target) =
+        unmarshal_nv_header_bytes(&read_buf[..read_len])?;
+    let nv_name = engine.compute_name(Some(nv_public_struct.name_alg), hash_target)?;
+
+    let rsp = responses::NVReadPublic {
+        nv_public: public_info,
+        nv_name: nv_name.as_name(),
+    };
+
+    let response = request.into_response();
+    engine.write_response_message(response, &rsp, &session_responses[..num_sessions])?;
+
+    Ok(())
+}
+/// Handles the [TpmCc::NVReadPublic2] (`0x19e`) command (the `cc-nv-read-public2`
+/// feature).
+///
+/// # Description
+/// Like [TpmCc::NVReadPublic], but returns the public area as a `TPM2B_NV_PUBLIC_2`.
+///
+/// # Spec Citation
+/// TCG TPM 2.0 Library Specification, Part 3: Commands, TPM2_NV_ReadPublic2: "This command
+/// is identical to `TPM2_NV_ReadPublic()`, except that it supports NV indices of all types,
+/// and returns the public area as a `TPM2B_NV_PUBLIC_2`. The Name of a `TPM_HT_NV_INDEX` is
+/// consistent whether it is returned from `TPM2_NV_ReadPublic()` or
+/// `TPM2_NV_ReadPublic2()`." tpm-rs only has `TPM_HT_NV_INDEX` Indexes (external and
+/// permanent NV handles are rejected at the handle area, see
+/// `TpmEngine::check_command_handles`), returned as the `nvIndex` member of the union
+/// (`handleType` = `TPM_HT_NV_INDEX`).
+#[cfg(feature = "cc-nv-read-public2")]
+pub(crate) fn nv_read_public2<P: Platform>(
+    engine: &mut TpmEngine<P>,
+    request_response: RequestThenResponse<'_, '_>,
+) -> Result<(), TpmRc> {
+    let mut request = request_response;
+
+    let handles = request.try_unmarshal_handles::<NVReadPublic2>()?;
+    let [nv_index] = handles;
+    check(nv_index, Tpmi::RhNvIndex, Position::handle(1))?;
+    let nv_index = nv_index.0;
+
+    let (session_responses, num_sessions) = engine.parse_and_validate_sessions(&mut request)?;
+
+    let _cmd = request.try_unmarshal_command::<NVReadPublic2>(handles)?;
+
+    if request.remaining_bytes() != 0 {
+        return Err(TpmRc::SIZE.to_rc());
+    }
+
+    // C `NvIndexIsAccessible` (handle unmarshaling): undefined indices and indices of a
+    // disabled hierarchy are reported as `TPM_RC_HANDLE + RC_H1`.
+    engine.nv_accessible_index_header(nv_index, Position::handle(1))?;
+
+    let storage = &mut engine.state.nv.index;
+    let metadata = storage
+        .get_metadata(nv_index)
+        .map_err(|_| TpmRc::HANDLE.with(Position::handle(1)))?;
+    let read_len = core::cmp::min(metadata.data_size as usize, 1536);
+    let mut read_buf = [0u8; 1536];
+    storage
+        .read_item(nv_index, 0, &mut read_buf[..read_len])
+        .map_err(|_| TpmRc::FAILURE)?;
+
+    let (_, nv_public_struct, _, _, hash_target) =
+        unmarshal_nv_header_bytes(&read_buf[..read_len])?;
+    // The Name hashes the marshaled `TPMU_NV_PUBLIC_2` member without the `handleType`
+    // tag, i.e. the `TPMS_NV_PUBLIC` (Part 1, "Names"), exactly as for TPM2_NV_ReadPublic.
+    let nv_name = engine.compute_name(Some(nv_public_struct.name_alg), hash_target)?;
+
+    let rsp = responses::NVReadPublic2 {
+        nv_public: Tpm2bNvPublic2::new(tpm2::TpmtNvPublic2::new(tpm2::TpmuNvPublic2::NvIndex(
+            nv_public_struct,
+        ))),
+        nv_name: nv_name.as_name(),
+    };
+
+    let response = request.into_response();
+    engine.write_response_message(response, &rsp, &session_responses[..num_sessions])?;
+
+    Ok(())
+}
+/// Handles the [TpmCc::NVWrite] (`0x137`) command.
+///
+/// # Description
+/// This command writes data to a defined NV Index.
+///
+/// # Spec Citation
+/// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 31.6 (TPM2_NV_Write).
+///
+/// # Relationships
+/// - Writes to an NV Index defined by [TpmCc::NVDefineSpace](nv_storage.rs).
+/// - Fails if the index is locked via [TpmCc::NVWriteLock](nv_storage.rs).
+/// - Can be read back using [TpmCc::NVRead](nv_storage.rs).
+pub(crate) fn nv_write<P: Platform>(
+    engine: &mut TpmEngine<P>,
+    request_response: RequestThenResponse<'_, '_>,
+) -> Result<(), TpmRc> {
+    let mut request = request_response;
+
+    let handles = request.try_unmarshal_handles::<NVWrite>()?;
+    let [auth_handle, nv_index] = handles;
+    check(auth_handle, Tpmi::RhNvAuth, Position::handle(1))?;
+    check(nv_index, Tpmi::RhNvIndex, Position::handle(2))?;
+    let auth_handle = auth_handle.0;
+    let nv_index = nv_index.0;
+
+    let (session_responses, num_sessions) = engine.parse_and_validate_sessions(&mut request)?;
+
+    let cmd = request.try_unmarshal_command::<NVWrite>(handles)?;
+    if request.remaining_bytes() != 0 {
+        return Err(TpmRc::SIZE.to_rc());
+    }
+
+    // 1. Authorization (C session processing, before the command action).
+    let header = engine.nv_accessible_index_header(nv_index, Position::handle(2))?;
+    if num_sessions < 1 {
+        return Err(TpmRc::AUTH_MISSING);
+    }
+    if auth_handle == nv_index {
+        engine.nv_check_index_auth_available(0, &header, true)?;
+    }
+
+    // 2. Command action (C `TPM2_NV_Write`).
+    let attributes = header.public.attributes;
+    nv_write_access_checks(auth_handle, nv_index, attributes)?;
+    if matches!(
+        attributes.get_index_type()?,
+        TpmNt::Counter | TpmNt::Bits | TpmNt::Extend
+    ) {
+        return Err(TpmRc::ATTRIBUTES.to_rc());
+    }
+    let data_size = header.public.data_size;
+    if cmd.offset > data_size {
+        return Err(TpmRc::VALUE.with(Position::parameter(2)));
+    }
+    let write_size = cmd.data.get_size();
+    if write_size > data_size - cmd.offset {
+        return Err(TpmRc::NV_RANGE);
+    }
+    if attributes.contains(TpmaNv::WRITEALL) && write_size < data_size {
+        return Err(TpmRc::NV_RANGE);
+    }
+
+    engine.nv_write_index_data(nv_index, &header, cmd.offset, cmd.data.get_buffer())?;
+
+    let response = request.into_response();
+    engine.write_response_none(response, &session_responses[..num_sessions])?;
+
+    Ok(())
+}
+/// Handles the [TpmCc::NVCertify] (`0x18d`) command.
+///
+/// # Description
+/// This command returns a signed attestation block certifying the contents and metadata of a defined NV Index.
+///
+/// # Spec Citation
+/// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 31.15 (TPM2_NV_Certify).
+///
+/// # Relationships
+/// - Uses a signing key (referenced by `sign_handle`) to sign the attestation, similar to [TpmCc::Certify](certify.rs).
+/// - Certifies contents of an NV Index defined by [TpmCc::NVDefineSpace](nv_storage.rs).
+pub(crate) fn nv_certify<P: Platform>(
+    engine: &mut TpmEngine<P>,
+    request_response: RequestThenResponse<'_, '_>,
+) -> Result<(), TpmRc> {
+    let mut request = request_response;
+
+    let handles = request.try_unmarshal_handles::<NVCertify>()?;
+    let [sign_handle, auth_handle, nv_index] = handles;
+    check(sign_handle, Tpmi::DhObjectOrNull, Position::handle(1))?;
+    check(auth_handle, Tpmi::RhNvAuth, Position::handle(2))?;
+    check(nv_index, Tpmi::RhNvIndex, Position::handle(3))?;
+    let sign_handle = sign_handle.0;
+    let auth_handle = auth_handle.0;
+    let nv_index = nv_index.0;
+
+    let (session_responses, num_sessions) = engine.parse_and_validate_sessions(&mut request)?;
+
+    let cmd = request.try_unmarshal_command::<NVCertify>(handles)?;
+    if request.remaining_bytes() != 0 {
+        return Err(TpmRc::SIZE.to_rc());
+    }
+
+    // 1. Handle unmarshaling: `signHandle` is a `TPMI_DH_OBJECT+`, `authHandle` a
+    // `TPMI_RH_NV_AUTH`, and `nvIndex` a `TPMI_RH_NV_INDEX`.
+    let is_nv_index = |h: u32| Handle(h).handle_type() == Some(tpm2::TpmHt::NVIndex);
+    if sign_handle != Handle::RH_NULL.0 && !matches!(sign_handle >> 24, 0x80 | 0x81) {
+        return Err(TpmRc::VALUE.with(Position::handle(1)));
+    }
+    if auth_handle != Handle::RH_OWNER.0
+        && auth_handle != Handle::RH_PLATFORM.0
+        && !is_nv_index(auth_handle)
+    {
+        return Err(TpmRc::VALUE.with(Position::handle(2)));
+    }
+    if !is_nv_index(nv_index) {
+        return Err(TpmRc::VALUE.with(Position::handle(3)));
+    }
+
+    // 2. Entity load status, in handle order.
+    let signer_obj_opt = if sign_handle == Handle::RH_NULL.0 {
+        None
+    } else {
+        Some(engine.resolve_object(sign_handle, Position::handle(1))?)
+    };
+    let header = engine.nv_accessible_index_header(nv_index, Position::handle(3))?;
+
+    // 3. Authorization. The session for `authHandle` follows the one for `signHandle`
+    // (which the engine treats as optional when `signHandle` is `TPM_RH_NULL`).
+    let auth_session_idx = if signer_obj_opt.is_none() && num_sessions < 2 {
+        0
+    } else {
+        1
+    };
+    if num_sessions <= auth_session_idx {
+        return Err(TpmRc::AUTH_MISSING);
+    }
+    if auth_handle == nv_index {
+        engine.nv_check_index_auth_available(auth_session_idx, &header, false)?;
+    }
+
+    // 4. Command action (C `TPM2_NV_Certify`): the signing key and scheme are validated
+    // before any NV access check (IsSigningObject: TPM_RC_KEY + RC_NV_Certify_signHandle;
+    // CryptSelectSignScheme: TPM_RC_SCHEME + RC_NV_Certify_inScheme).
+    let public_opt = signer_obj_opt.as_ref().map(|s| &s.public);
+    let actual_in_scheme = engine.resolve_attest_scheme(
+        public_opt,
+        cmd.in_scheme,
+        Position::handle(1),
+        Position::parameter(2),
+    )?;
+
+    nv_read_access_checks(auth_handle, nv_index, header.public.attributes)?;
+    let data_size = header.public.data_size;
+    if cmd.size as u32 + cmd.offset as u32 > data_size as u32 {
+        return Err(TpmRc::NV_RANGE);
+    }
+    if cmd.size > tpm2::TPM2_MAX_NV_BUFFER_SIZE as u16 {
+        return Err(TpmRc::VALUE.with(Position::parameter(3)));
+    }
+
+    // 5. Construct the attestation structure.
+    let nv_name = {
+        let storage = &mut engine.state.nv.index;
+        let mut read_buf = [0u8; NV_HEADER_BUF_SIZE];
+        let read_len = core::cmp::min(header.metadata_size as usize, NV_HEADER_BUF_SIZE);
+        storage
+            .read_item(nv_index, 0, &mut read_buf[..read_len])
+            .map_err(|_| TpmRc::FAILURE)?;
+        let (_, _, _, _, public_bytes) = unmarshal_nv_header_bytes(&read_buf[..read_len])?;
+        engine.compute_name(Some(header.public.name_alg), public_bytes)?
+    };
+
+    let attest_header = engine.compute_attest_fields(
+        signer_obj_opt.as_ref(),
+        &actual_in_scheme,
+        &cmd.qualifying_data,
+    )?;
+
+    let mut nv_data = [0u8; MAX_NV_INDEX_SIZE as usize];
+    let digest;
+    let attested = if cmd.size != 0 || cmd.offset != 0 {
+        // TPM_ST_ATTEST_NV: the selected range of the index data.
+        engine
+            .state
+            .nv
+            .index
+            .read_item(
+                nv_index,
+                header.metadata_size + cmd.offset,
+                &mut nv_data[..cmd.size as usize],
+            )
+            .map_err(|_| TpmRc::FAILURE)?;
+        TpmuAttest::Nv(TpmsNvCertifyInfo {
+            index_name: nv_name.as_name(),
+            offset: cmd.offset,
+            nv_contents: Tpm2bMaxNvBuffer::from_bytes(&nv_data[..cmd.size as usize])
+                .map_err(|_| TpmRc::FAILURE)?,
+        })
+    } else {
+        // TPM_ST_ATTEST_NV_DIGEST: a digest of the whole index data, computed with the
+        // hash algorithm of the selected signing scheme. For an unsigned attestation
+        // (`signHandle` is TPM_RH_NULL) it is the hash algorithm of `inScheme`, and a
+        // TPM_ALG_NULL scheme is TPM_RC_SCHEME (Part 3, TPM2_NV_Certify, version 185;
+        // versions 1.83 and earlier returned an Empty Buffer instead).
+        // A scheme without a hash (pure ML-DSA) uses the signing key's nameAlg (version 185
+        // errata, "Hash algorithm used by `TPM2_NV_Certify()` for signing keys without a
+        // scheme hash").
+        let digest_hash = if signer_obj_opt.is_some() {
+            super::attest_hash_alg(signer_obj_opt.as_ref(), actual_in_scheme)
+        } else {
+            cmd.in_scheme.and_then(|s| s.hash_alg())
+        };
+        let Some(hash_alg) = digest_hash else {
+            return Err(TpmRc::SCHEME.with(Position::parameter(2)));
+        };
+        engine
+            .state
+            .nv
+            .index
+            .read_item(
+                nv_index,
+                header.metadata_size,
+                &mut nv_data[..data_size as usize],
+            )
+            .map_err(|_| TpmRc::FAILURE)?;
+        let (hash, hash_len) = engine.compute_hash(hash_alg, &[&nv_data[..data_size as usize]])?;
+        digest = OwnedDigest::from_bytes(&hash[..hash_len]).map_err(|_| TpmRc::FAILURE)?;
+        TpmuAttest::NvDigest(TpmsNvDigestCertifyInfo {
+            index_name: nv_name.as_name(),
+            nv_digest: digest.as_tpm2b(),
+        })
+    };
+
+    let attest = TpmsAttest {
+        magic: TpmGenerated,
+        qualified_signer: attest_header.qualified_signer,
+        extra_data: attest_header.extra_data,
+        clock_info: attest_header.clock_info,
+        firmware_version: attest_header.firmware_version,
+        attested,
+    };
+
+    let mut attest_buf = [0u8; TpmsAttest::MAX_SIZE];
+    let attest_len = attest.marshal(&mut attest_buf);
+
+    // 6. Sign the attestation payload
+    let owned_sig = engine.sign_attestation_block(
+        signer_obj_opt.as_ref(),
+        actual_in_scheme,
+        &attest_buf[..attest_len],
+        cmd.qualifying_data.get_buffer(),
+    )?;
+
+    let rsp = responses::NVCertify {
+        certify_info: tpm2::Tpm2b(attest),
+        signature: owned_sig.as_ref().map(|s| s.as_tpmt()),
+    };
+
+    let response = request.into_response();
+    engine.write_response_message(response, &rsp, &session_responses[..num_sessions])?;
+
+    Ok(())
+}
+/// Handles the [TpmCc::NVRead] (`0x14e`) command.
+///
+/// # Description
+/// This command reads data from a defined NV Index.
+///
+/// # Spec Citation
+/// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 31.12 (TPM2_NV_Read).
+///
+/// # Relationships
+/// - Reads from an NV Index defined by [TpmCc::NVDefineSpace](nv_storage.rs) and written to by [TpmCc::NVWrite](nv_storage.rs).
+/// - Fails if the index is locked via [TpmCc::NVReadLock](nv_storage.rs).
+pub(crate) fn nv_read<P: Platform>(
+    engine: &mut TpmEngine<P>,
+    request_response: RequestThenResponse<'_, '_>,
+) -> Result<(), TpmRc> {
+    let mut request = request_response;
+
+    let handles = request.try_unmarshal_handles::<NVRead>()?;
+    let [auth_handle, nv_index] = handles;
+    check(auth_handle, Tpmi::RhNvAuth, Position::handle(1))?;
+    check(nv_index, Tpmi::RhNvIndex, Position::handle(2))?;
+    let auth_handle = auth_handle.0;
+    let nv_index = nv_index.0;
+
+    let (session_responses, num_sessions) = engine.parse_and_validate_sessions(&mut request)?;
+
+    let cmd = request.try_unmarshal_command::<NVRead>(handles)?;
+    if request.remaining_bytes() != 0 {
+        return Err(TpmRc::SIZE.to_rc());
+    }
+
+    // 1. Authorization (C session processing, before the command action).
+    let header = engine.nv_accessible_index_header(nv_index, Position::handle(2))?;
+    if num_sessions < 1 {
+        return Err(TpmRc::AUTH_MISSING);
+    }
+    if auth_handle == nv_index {
+        engine.nv_check_index_auth_available(0, &header, false)?;
+    }
+
+    // 2. Command action (C `TPM2_NV_Read`).
+    nv_read_access_checks(auth_handle, nv_index, header.public.attributes)?;
+    if cmd.size > tpm2::TPM2_MAX_NV_BUFFER_SIZE as u16 {
+        return Err(TpmRc::VALUE.with(Position::parameter(1)));
+    }
+    let data_size = header.public.data_size;
+    if cmd.offset > data_size {
+        return Err(TpmRc::VALUE.with(Position::parameter(2)));
+    }
+    if cmd.size > data_size - cmd.offset {
+        return Err(TpmRc::NV_RANGE);
+    }
+
+    let mut read_data = [0u8; tpm2::TPM2_MAX_NV_BUFFER_SIZE as usize];
+    engine
+        .state
+        .nv
+        .index
+        .read_item(
+            nv_index,
+            header.metadata_size + cmd.offset,
+            &mut read_data[..cmd.size as usize],
+        )
+        .map_err(|_| TpmRc::FAILURE)?;
+
+    let rsp = responses::NVRead {
+        data: Tpm2bMaxNvBuffer::from_bytes(&read_data[..cmd.size as usize])
+            .map_err(|_| TpmRc::FAILURE)?,
+    };
+
+    let response = request.into_response();
+    engine.write_response_message(response, &rsp, &session_responses[..num_sessions])?;
+
+    Ok(())
+}
+/// Handles the [TpmCc::NVIncrement] (`0x138`) command.
+///
+/// # Description
+/// This command increments the value of a counter-type NV Index by 1.
+///
+/// # Spec Citation
+/// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 31.7 (TPM2_NV_Increment).
+///
+/// # Relationships
+/// - Operates on an NV Index defined by [TpmCc::NVDefineSpace](nv_storage.rs) that has its index type attribute set to counter (`TPM_NT_COUNTER`).
+pub(crate) fn nv_increment<P: Platform>(
+    engine: &mut TpmEngine<P>,
+    request_response: RequestThenResponse<'_, '_>,
+) -> Result<(), TpmRc> {
+    let mut request = request_response;
+
+    let handles = request.try_unmarshal_handles::<NVIncrement>()?;
+    let [auth_handle, nv_index] = handles;
+    check(auth_handle, Tpmi::RhNvAuth, Position::handle(1))?;
+    check(nv_index, Tpmi::RhNvIndex, Position::handle(2))?;
+    let auth_handle = auth_handle.0;
+    let nv_index = nv_index.0;
+
+    let (session_responses, num_sessions) = engine.parse_and_validate_sessions(&mut request)?;
+
+    let _cmd = request.try_unmarshal_command::<NVIncrement>(handles)?;
+    if request.remaining_bytes() != 0 {
+        return Err(TpmRc::SIZE.to_rc());
+    }
+
+    // 1. Authorization (C session processing, before the command action).
+    let header = engine.nv_accessible_index_header(nv_index, Position::handle(2))?;
+    if num_sessions < 1 {
+        return Err(TpmRc::AUTH_MISSING);
+    }
+    if auth_handle == nv_index {
+        engine.nv_check_index_auth_available(0, &header, true)?;
+    }
+
+    // 2. Command action (C `TPM2_NV_Increment`).
+    let attributes = header.public.attributes;
+    nv_write_access_checks(auth_handle, nv_index, attributes)?;
+    if attributes.get_index_type()? != TpmNt::Counter {
+        return Err(TpmRc::ATTRIBUTES.with(Position::handle(2)));
+    }
+
+    // A counter that has never been written starts from the largest value of any deleted
+    // counter (C `NvReadMaxCount`), so counter values never roll back.
+    let counter_val = if attributes.contains(TpmaNv::WRITTEN) {
+        engine.nv_read_u64_data(nv_index, &header)?
+    } else {
+        engine.state.nv.persistent.max_counter
+    };
+    let counter_val = counter_val.checked_add(1).ok_or(TpmRc::FAILURE)?;
+    engine.nv_write_index_data(nv_index, &header, 0, &counter_val.to_be_bytes())?;
+
+    // An orderly counter only forces an NV update when the low-order bits roll over.
+    if attributes.contains(TpmaNv::ORDERLY) && (counter_val & MAX_ORDERLY_COUNT) == 0 {
+        engine.state.update_nv |= crate::engine::UT_ORDERLY;
+    }
+
+    let response = request.into_response();
+    engine.write_response_none(response, &session_responses[..num_sessions])?;
+
+    Ok(())
+}
+/// Handles the [TpmCc::NVExtend] (`0x136`) command.
+///
+/// # Description
+/// This command extends a value to an area in NV memory that was previously defined by `TpmCc::NVDefineSpace`
+/// and configured with `TpmaNv::EXTEND`.
+///
+/// # Spec Citation
+/// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 31.9 (TPM2_NV_Extend).
+///
+/// # Relationships
+/// - Operates on an NV Index defined by [TpmCc::NVDefineSpace](nv_storage.rs) that has its index type attribute set to extend (`TPM_NT_EXTEND`).
+pub(crate) fn nv_extend<P: Platform>(
+    engine: &mut TpmEngine<P>,
+    request_response: RequestThenResponse<'_, '_>,
+) -> Result<(), TpmRc> {
+    let mut request = request_response;
+
+    let handles = request.try_unmarshal_handles::<NVExtend>()?;
+    let [auth_handle, nv_index] = handles;
+    check(auth_handle, Tpmi::RhNvAuth, Position::handle(1))?;
+    check(nv_index, Tpmi::RhNvIndex, Position::handle(2))?;
+    let auth_handle = auth_handle.0;
+    let nv_index = nv_index.0;
+
+    let (session_responses, num_sessions) = engine.parse_and_validate_sessions(&mut request)?;
+
+    let cmd = request.try_unmarshal_command::<NVExtend>(handles)?;
+    if request.remaining_bytes() != 0 {
+        return Err(TpmRc::SIZE.to_rc());
+    }
+
+    // 1. Authorization (C session processing, before the command action).
+    let header = engine.nv_accessible_index_header(nv_index, Position::handle(2))?;
+    if num_sessions < 1 {
+        return Err(TpmRc::AUTH_MISSING);
+    }
+    if auth_handle == nv_index {
+        engine.nv_check_index_auth_available(0, &header, true)?;
+    }
+
+    // 2. Command action (C `TPM2_NV_Extend`): access checks come before the type check.
+    let attributes = header.public.attributes;
+    nv_write_access_checks(auth_handle, nv_index, attributes)?;
+    if attributes.get_index_type()? != TpmNt::Extend {
+        return Err(TpmRc::ATTRIBUTES.with(Position::handle(2)));
+    }
+
+    // newDigest = H_nameAlg(oldDigest || data), with an all-zero oldDigest before the first
+    // extend.
+    let mut old_bytes = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
+    let data_size = header.public.data_size as usize;
+    if data_size > old_bytes.len() {
+        return Err(TpmRc::FAILURE);
+    }
+    if attributes.contains(TpmaNv::WRITTEN) {
+        engine
+            .state
+            .nv
+            .index
+            .read_item(nv_index, header.metadata_size, &mut old_bytes[..data_size])
+            .map_err(|_| TpmRc::FAILURE)?;
+    }
+    let (new_hash, new_hash_len) = engine.compute_hash(
+        header.public.name_alg,
+        &[&old_bytes[..data_size], cmd.data.get_buffer()],
+    )?;
+    if new_hash_len != data_size {
+        return Err(TpmRc::FAILURE);
+    }
+
+    engine.nv_write_index_data(nv_index, &header, 0, &new_hash[..new_hash_len])?;
+
+    let response = request.into_response();
+    engine.write_response_none(response, &session_responses[..num_sessions])?;
+
+    Ok(())
+}
+/// Handles the [TpmCc::NVWriteLock] (`0x13c`) command.
+///
+/// # Description
+/// This command locks a defined NV Index against further writes.
+///
+/// # Spec Citation
+/// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 31.10 (TPM2_NV_WriteLock).
+///
+/// # Relationships
+/// - Restricts further calls to [TpmCc::NVWrite](nv_storage.rs) or [TpmCc::NVIncrement](nv_storage.rs) on the targeted NV Index.
+pub(crate) fn nv_write_lock<P: Platform>(
+    engine: &mut TpmEngine<P>,
+    request_response: RequestThenResponse<'_, '_>,
+) -> Result<(), TpmRc> {
+    let mut request = request_response;
+
+    let handles = request.try_unmarshal_handles::<NVWriteLock>()?;
+    let [auth_handle, nv_index] = handles;
+    check(auth_handle, Tpmi::RhNvAuth, Position::handle(1))?;
+    check(nv_index, Tpmi::RhNvIndex, Position::handle(2))?;
+    let auth_handle = auth_handle.0;
+    let nv_index = nv_index.0;
+
+    let (session_responses, num_sessions) = engine.parse_and_validate_sessions(&mut request)?;
+
+    let _cmd = request.try_unmarshal_command::<NVWriteLock>(handles)?;
+    if request.remaining_bytes() != 0 {
+        return Err(TpmRc::SIZE.to_rc());
+    }
+
+    // 1. Authorization (C session processing, before the command action).
+    let header = engine.nv_accessible_index_header(nv_index, Position::handle(2))?;
+    if num_sessions < 1 {
+        return Err(TpmRc::AUTH_MISSING);
+    }
+    if auth_handle == nv_index {
+        engine.nv_check_index_auth_available(0, &header, true)?;
+    }
+
+    // 2. Command action (C `TPM2_NV_WriteLock`): an index that is already write locked is
+    // reported as success.
+    let attributes = header.public.attributes;
+    match nv_write_access_checks(auth_handle, nv_index, attributes) {
+        Ok(()) => {
+            if !attributes.intersects(TpmaNv::WRITEDEFINE | TpmaNv::WRITE_STCLEAR) {
+                return Err(TpmRc::ATTRIBUTES.with(Position::handle(2)));
+            }
+            engine.nv_prepare_index_update(attributes)?;
+            let mut locked = attributes;
+            locked.insert(TpmaNv::WRITELOCKED);
+            engine.nv_write_index_attributes(nv_index, &header, locked)?;
+            if !attributes.contains(TpmaNv::ORDERLY) {
+                engine.state.update_nv |= crate::engine::UT_NV;
+            }
+        }
+        Err(rc) if rc == TpmRc::NV_AUTHORIZATION => return Err(rc),
+        Err(_) => {}
+    }
+
+    let response = request.into_response();
+    engine.write_response_none(response, &session_responses[..num_sessions])?;
+
+    Ok(())
+}
+/// Handles the [TpmCc::NVGlobalWriteLock] (`0x14D`) command.
+///
+/// # Description
+/// Sets TPMA_NV_WRITELOCKED for all NV Indexes that have TPMA_NV_GLOBALLOCK SET.
+pub(crate) fn nv_global_write_lock<P: Platform>(
+    engine: &mut TpmEngine<P>,
+    request_response: RequestThenResponse<'_, '_>,
+) -> Result<(), TpmRc> {
+    let mut request = request_response;
+
+    let handles = request.try_unmarshal_handles::<NVGlobalWriteLock>()?;
+    let [auth_handle] = handles;
+    check(auth_handle, Tpmi::RhProvision, Position::handle(1))?;
+    let auth_handle = auth_handle.0;
+
+    if auth_handle != Handle::RH_OWNER.0 && auth_handle != Handle::RH_PLATFORM.0 {
+        return Err(TpmRc::VALUE.with(Position::handle(1)));
+    }
+
+    let (session_responses, num_sessions) = engine.parse_and_validate_sessions(&mut request)?;
+
+    let _cmd = request.try_unmarshal_command::<NVGlobalWriteLock>(handles)?;
+    if request.remaining_bytes() != 0 {
+        return Err(TpmRc::SIZE.to_rc());
+    }
+
+    // `authHandle` is authorized by the engine's session processing; only a missing
+    // session is reported here (C `CheckAuthNoSession`).
+    if num_sessions < 1 {
+        return Err(TpmRc::AUTH_MISSING);
+    }
+
+    // C `NvSetGlobalLock`: set TPMA_NV_WRITELOCKED on every index with TPMA_NV_GLOBALLOCK.
+    // Changing a non-orderly index needs NV memory; storage errors are reported.
+    let toc = engine.state.nv.index.items().map_err(|_| TpmRc::FAILURE)?;
+    for item in toc.iter().filter(|item| item.in_use != 0) {
+        if Handle(item.handle).handle_type() != Some(tpm2::TpmHt::NVIndex) {
+            continue;
+        }
+        let header = engine.nv_read_index_header(item.handle, TpmRc::FAILURE)?;
+        let attributes = header.public.attributes;
+        if !attributes.contains(TpmaNv::GLOBALLOCK) || attributes.contains(TpmaNv::WRITELOCKED) {
+            continue;
+        }
+        if !attributes.contains(TpmaNv::ORDERLY) {
+            engine.return_if_nv_is_not_available()?;
+        }
+        let mut locked = attributes;
+        locked.insert(TpmaNv::WRITELOCKED);
+        engine.nv_write_index_attributes(item.handle, &header, locked)?;
+    }
+
+    let response = request.into_response();
+    engine.write_response_none(response, &session_responses[..num_sessions])?;
+
+    Ok(())
+}
+/// Handles the [TpmCc::NVReadLock] (`0x150`) command.
+///
+/// # Description
+/// This command locks a defined NV Index against further reads.
+///
+/// # Spec Citation
+/// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 31.13 (TPM2_NV_ReadLock).
+///
+/// # Relationships
+/// - Restricts further calls to [TpmCc::NVRead](nv_storage.rs) or [TpmCc::NVCertify](nv_storage.rs) on the targeted NV Index.
+pub(crate) fn nv_read_lock<P: Platform>(
+    engine: &mut TpmEngine<P>,
+    request_response: RequestThenResponse<'_, '_>,
+) -> Result<(), TpmRc> {
+    let mut request = request_response;
+
+    let handles = request.try_unmarshal_handles::<NVReadLock>()?;
+    let [auth_handle, nv_index] = handles;
+    check(auth_handle, Tpmi::RhNvAuth, Position::handle(1))?;
+    check(nv_index, Tpmi::RhNvIndex, Position::handle(2))?;
+    let auth_handle = auth_handle.0;
+    let nv_index = nv_index.0;
+
+    let (session_responses, num_sessions) = engine.parse_and_validate_sessions(&mut request)?;
+
+    let _cmd = request.try_unmarshal_command::<NVReadLock>(handles)?;
+    if request.remaining_bytes() != 0 {
+        return Err(TpmRc::SIZE.to_rc());
+    }
+
+    // 1. Authorization (C session processing, before the command action).
+    let header = engine.nv_accessible_index_header(nv_index, Position::handle(2))?;
+    if num_sessions < 1 {
+        return Err(TpmRc::AUTH_MISSING);
+    }
+    if auth_handle == nv_index {
+        engine.nv_check_index_auth_available(0, &header, false)?;
+    }
+
+    // 2. Command action (C `TPM2_NV_ReadLock`): an index that is already read locked is
+    // reported as success, and an index that has not been written can still be locked.
+    let attributes = header.public.attributes;
+    match nv_read_access_checks(auth_handle, nv_index, attributes) {
+        Err(rc) if rc == TpmRc::NV_AUTHORIZATION => return Err(rc),
+        Err(rc) if rc == TpmRc::NV_LOCKED => {}
+        _ => {
+            if !attributes.contains(TpmaNv::READ_STCLEAR) {
+                return Err(TpmRc::ATTRIBUTES.with(Position::handle(2)));
+            }
+            engine.nv_prepare_index_update(attributes)?;
+            let mut locked = attributes;
+            locked.insert(TpmaNv::READLOCKED);
+            engine.nv_write_index_attributes(nv_index, &header, locked)?;
+            if !attributes.contains(TpmaNv::ORDERLY) {
+                engine.state.update_nv |= crate::engine::UT_NV;
+            }
+        }
+    }
+
+    let response = request.into_response();
+    engine.write_response_none(response, &session_responses[..num_sessions])?;
+
+    Ok(())
+}
+/// Handles the [TpmCc::NVSetBits] (`0x135`) command.
+///
+/// # Description
+/// This command bitwise ORs new bits into a defined NV Index that has index type [TpmNt::Bits].
+///
+/// # Spec Citation
+/// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 31.10 (TPM2_NV_SetBits).
+///
+/// # Relationships
+/// - Operates on an NV Index defined by [TpmCc::NVDefineSpace](nv_storage.rs) that has its index type attribute set to bit field (`TPM_NT_BITS`).
+pub(crate) fn nv_set_bits<P: Platform>(
+    engine: &mut TpmEngine<P>,
+    request_response: RequestThenResponse<'_, '_>,
+) -> Result<(), TpmRc> {
+    let mut request = request_response;
+
+    let handles = request.try_unmarshal_handles::<NVSetBits>()?;
+    let [auth_handle, nv_index] = handles;
+    check(auth_handle, Tpmi::RhNvAuth, Position::handle(1))?;
+    check(nv_index, Tpmi::RhNvIndex, Position::handle(2))?;
+    let auth_handle = auth_handle.0;
+    let nv_index = nv_index.0;
+
+    let (session_responses, num_sessions) = engine.parse_and_validate_sessions(&mut request)?;
+
+    let cmd = request.try_unmarshal_command::<NVSetBits>(handles)?;
+    if request.remaining_bytes() != 0 {
+        return Err(TpmRc::SIZE.to_rc());
+    }
+
+    // 1. Authorization (C session processing, before the command action).
+    let header = engine.nv_accessible_index_header(nv_index, Position::handle(2))?;
+    if num_sessions < 1 {
+        return Err(TpmRc::AUTH_MISSING);
+    }
+    if auth_handle == nv_index {
+        engine.nv_check_index_auth_available(0, &header, true)?;
+    }
+
+    // 2. Command action (C `TPM2_NV_SetBits`): access checks come before the type check.
+    let attributes = header.public.attributes;
+    nv_write_access_checks(auth_handle, nv_index, attributes)?;
+    if attributes.get_index_type()? != TpmNt::Bits {
+        return Err(TpmRc::ATTRIBUTES.with(Position::handle(2)));
+    }
+
+    let old_value = if attributes.contains(TpmaNv::WRITTEN) {
+        engine.nv_read_u64_data(nv_index, &header)?
+    } else {
+        0
+    };
+    let new_value = old_value | cmd.bits;
+    engine.nv_write_index_data(nv_index, &header, 0, &new_value.to_be_bytes())?;
+
+    let response = request.into_response();
+    engine.write_response_none(response, &session_responses[..num_sessions])?;
+
+    Ok(())
+}
+/// Handles the [TpmCc::NVChangeAuth] (`0x13B`) command.
+///
+/// # Description
+/// This command allows the authorization secret for an NV Index to be changed.
+///
+/// # Spec Citation
+/// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 31.15 (TPM2_NV_ChangeAuth).
+///
+/// # Relationships
+/// - Updates the authorization value (`authValue`) of an NV Index defined by [TpmCc::NVDefineSpace](nv_storage.rs).
+pub(crate) fn nv_change_auth<P: Platform>(
+    engine: &mut TpmEngine<P>,
+    request_response: RequestThenResponse<'_, '_>,
+) -> Result<(), TpmRc> {
+    let mut request = request_response;
+
+    let handles = request.try_unmarshal_handles::<NVChangeAuth>()?;
+    let [nv_index] = handles;
+    check(nv_index, Tpmi::RhNvIndex, Position::handle(1))?;
+    let nv_index = nv_index.0;
+
+    let (session_responses, num_sessions) = engine.parse_and_validate_sessions(&mut request)?;
+
+    let cmd = request.try_unmarshal_command::<NVChangeAuth>(handles)?;
+    if request.remaining_bytes() != 0 {
+        return Err(TpmRc::SIZE.to_rc());
+    }
+
+    let header = engine.nv_accessible_index_header(nv_index, Position::handle(1))?;
+    if num_sessions < 1 {
+        return Err(TpmRc::AUTH_MISSING);
+    }
+
+    // 1. `nvIndex` has the ADMIN role, so a policy session is required for this NV Index
+    // (C `IsPolicySessionRequired`: password and HMAC sessions fail with
+    // `TPM_RC_AUTH_TYPE`), the index must have an authPolicy (`IsAuthPolicyAvailable`), and
+    // the policy must have been bound to this command (`CheckPolicyAuthSession`).
+    let auth_0 = engine.state.parsed_auths[0];
+    let session_state = engine
+        .state
+        .session(auth_0.session_handle.0)
+        .filter(|s| s.session_type == tpm2::TpmSe::Policy)
+        .ok_or(TpmRc::AUTH_TYPE)?;
+    let command_code = session_state.command_code;
+    if header.public.auth_policy.get_size() == 0 {
+        return Err(TpmRc::AUTH_UNAVAILABLE);
+    }
+    if command_code == 0 {
+        return Err(TpmRc::POLICY_FAIL.with(Position::session(1)));
+    }
+    if command_code != tpm2::TpmCc::NVChangeAuth.code() {
+        return Err(TpmRc::POLICY_CC.with(Position::session(1)));
+    }
+
+    // 2. Check newAuth size vs digest size of nameAlg
+    let digest_size = header.public.name_alg.digest_size();
+    let stripped = crate::util::strip_trailing_zeros(cmd.new_auth.get_buffer());
+    if stripped.len() > digest_size {
+        return Err(TpmRc::SIZE.with(Position::parameter(1)));
+    }
+    let new_nv_auth =
+        Tpm2bAuth::from_bytes(stripped).map_err(|_| TpmRc::SIZE.with(Position::parameter(1)))?;
+
+    // 3. Rewrite the header with the new authValue (C `NvWriteIndexAuth`). Like
+    // `NvConditionallyWrite`, nothing is written (and NV availability is not needed) when the
+    // authValue does not change. The header size changes with the authValue size, so the
+    // complete data area (up to `MAX_NV_INDEX_SIZE` bytes) is saved and moved behind the new
+    // header.
+    if stripped != header.auth.get_buffer() {
+        engine.return_if_nv_is_not_available()?;
+        let data_len = header.public.data_size as usize;
+        let mut data_buf = [0u8; MAX_NV_INDEX_SIZE as usize];
+        let mut header_buf = [0u8; NV_HEADER_BUF_SIZE];
+        let header_len = marshal_nv_header(&new_nv_auth, &header.public, &mut header_buf)?;
+        let storage = &mut engine.state.nv.index;
+        storage
+            .read_item(nv_index, header.metadata_size, &mut data_buf[..data_len])
+            .map_err(|_| TpmRc::FAILURE)?;
+        if header_len != header.metadata_size as usize {
+            storage
+                .resize_item(nv_index, (header_len + data_len) as u16)
+                .map_err(|_| TpmRc::FAILURE)?;
+        }
+        storage
+            .write_item(nv_index, 0, &header_buf[..header_len])
+            .map_err(|_| TpmRc::FAILURE)?;
+        if data_len > 0 {
+            storage
+                .write_item(nv_index, header_len as u16, &data_buf[..data_len])
+                .map_err(|_| TpmRc::FAILURE)?;
+        }
+    }
+
+    let response = request.into_response();
+    engine.write_response_none(response, &session_responses[..num_sessions])?;
+
+    Ok(())
+}
+
+impl<P: Platform> TpmEngine<P> {
     /// Reads and parses the header of the NV Index `nv_index`.
     ///
     /// Returns `missing` if the index is not defined.
@@ -176,7 +1386,7 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
         nv_index: u32,
         missing: TpmRc,
     ) -> Result<NvIndexHeader, TpmRc> {
-        let storage = &mut self.context.state.nv.index;
+        let storage = &mut self.state.nv.index;
         let metadata = storage.get_metadata(nv_index).map_err(|_| missing)?;
         let read_len = core::cmp::min(metadata.data_size as usize, NV_HEADER_BUF_SIZE);
         let mut read_buf = [0u8; NV_HEADER_BUF_SIZE];
@@ -204,7 +1414,7 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
         updated_public.attributes = attributes;
         let mut write_buf = [0u8; NV_HEADER_BUF_SIZE];
         let len = marshal_nv_header(&header.auth, &updated_public, &mut write_buf)?;
-        let storage = &mut self.context.state.nv.index;
+        let storage = &mut self.state.nv.index;
         storage
             .write_item(nv_index, 0, &write_buf[..len])
             .map_err(|_| TpmRc::FAILURE)
@@ -222,9 +1432,9 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
     ) -> Result<NvIndexHeader, TpmRc> {
         let header = self.nv_read_index_header(nv_index, TpmRc::HANDLE.with(pos))?;
         let enabled = if header.public.attributes.contains(TpmaNv::PLATFORMCREATE) {
-            self.context.state.nv.clear.ph_enable_nv
+            self.state.nv.clear.ph_enable_nv
         } else {
-            self.context.state.nv.clear.sh_enable
+            self.state.nv.clear.sh_enable
         };
         if !enabled {
             return Err(TpmRc::HANDLE.with(pos));
@@ -251,12 +1461,10 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
         header: &NvIndexHeader,
         write: bool,
     ) -> Result<(), TpmRc> {
-        if session_idx >= self.context.state.parsed_auths_len {
+        if session_idx >= self.state.parsed_auths_len {
             return Ok(());
         }
-        let session_handle = self.context.state.parsed_auths[session_idx]
-            .session_handle
-            .0;
+        let session_handle = self.state.parsed_auths[session_idx].session_handle.0;
         let attributes = header.public.attributes;
         let available = if Handle(session_handle).handle_type() == Some(tpm2::TpmHt::PolicySession)
         {
@@ -324,7 +1532,6 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
             let mut current = [0u8; MAX_NV_INDEX_SIZE as usize];
             let current = &mut current[..data.len()];
             if self
-                .context
                 .state
                 .nv
                 .index
@@ -349,8 +1556,7 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
                     0xFF
                 };
                 let cleared = [erased; MAX_NV_INDEX_SIZE as usize];
-                self.context
-                    .state
+                self.state
                     .nv
                     .index
                     .write_item(
@@ -363,17 +1569,16 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
             if attributes.contains(TpmaNv::ORDERLY)
                 && attributes.get_index_type() == Ok(TpmNt::Counter)
             {
-                self.context.state.update_nv |= crate::engine::UT_ORDERLY;
+                self.state.update_nv |= crate::engine::UT_ORDERLY;
             }
         }
-        self.context
-            .state
+        self.state
             .nv
             .index
             .write_item(nv_index, header.metadata_size + offset, data)
             .map_err(|_| TpmRc::FAILURE)?;
         if !attributes.contains(TpmaNv::ORDERLY) {
-            self.context.state.update_nv |= crate::engine::UT_NV;
+            self.state.update_nv |= crate::engine::UT_NV;
         }
         Ok(())
     }
@@ -381,8 +1586,7 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
     /// Reads the 8-byte value of a counter, bit field, or PIN index.
     fn nv_read_u64_data(&mut self, nv_index: u32, header: &NvIndexHeader) -> Result<u64, TpmRc> {
         let mut val_bytes = [0u8; 8];
-        self.context
-            .state
+        self.state
             .nv
             .index
             .read_item(nv_index, header.metadata_size, &mut val_bytes)
@@ -402,78 +1606,21 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
         } else {
             None
         };
-        self.context
-            .state
+        self.state
             .nv
             .index
             .undefine_space(nv_index)
             .map_err(|_| TpmRc::FAILURE)?;
         // `NvDeleteRAM()`: the orderly-Index RAM loses an entry (`SET_NV_UPDATE(UT_ORDERLY)`).
         if attributes.contains(TpmaNv::ORDERLY) {
-            self.context.state.update_nv |= crate::engine::UT_ORDERLY;
+            self.state.update_nv |= crate::engine::UT_ORDERLY;
         }
         if let Some(val) = counter_val {
-            if val > self.context.state.nv.persistent.max_counter {
-                self.context.state.nv.persistent.max_counter = val;
+            if val > self.state.nv.persistent.max_counter {
+                self.state.nv.persistent.max_counter = val;
             }
             self.nv_sync_persistent_max_counter()?;
         }
-        Ok(())
-    }
-
-    /// Handles the [TpmCc::NVDefineSpace] (`0x12a`) command.
-    ///
-    /// # Description
-    /// This command defines an NV Index, allocating storage space in the TPM's Non-Volatile storage
-    /// according to the attributes and size specified in the request.
-    ///
-    /// # Spec Citation
-    /// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 31.2 (TPM2_NV_DefineSpace).
-    ///
-    /// # Relationships
-    /// - An NV Index must be defined before any operations like [TpmCc::NVWrite](nv_storage.rs) or [TpmCc::NVRead](nv_storage.rs) can be performed.
-    /// - It is removed using [TpmCc::NVUndefineSpace](nv_storage.rs).
-    pub fn nv_define_space(
-        &mut self,
-        request_response: RequestThenResponse<'_, '_>,
-    ) -> Result<(), TpmRc> {
-        let mut request = request_response;
-
-        let handles = request.try_unmarshal_handles::<NVDefineSpace>()?;
-        let [auth_handle] = handles;
-        check(auth_handle, Tpmi::RhProvision, Position::handle(1))?;
-        let auth_handle_u32 = auth_handle.0;
-
-        if auth_handle_u32 != Handle::RH_OWNER.0 && auth_handle_u32 != Handle::RH_PLATFORM.0 {
-            return Err(TpmRc::VALUE.with(Position::handle(1)));
-        }
-
-        let (session_responses, num_sessions) = self.parse_and_validate_sessions(&mut request)?;
-        let provided_auth = self.context.state.parsed_auths[..self.context.state.parsed_auths_len]
-            .first()
-            .cloned();
-
-        // 1. Verify credentials for TPMI_RH_PROVISION
-        if !self.state().in_shadow_execution || provided_auth.is_some() {
-            self.validate_nv_define_space_auth(auth_handle_u32, provided_auth)?;
-        }
-
-        let cmd = request.try_unmarshal_command::<NVDefineSpace>(handles)?;
-
-        if request.remaining_bytes() != 0 {
-            return Err(TpmRc::SIZE.to_rc());
-        }
-
-        let nv_public_struct = cmd
-            .public_info
-            .to_struct()
-            .map_err(|e| e.in_parameter(2).to_rc())?;
-
-        self.define_nv_index(auth_handle_u32, cmd.auth.get_buffer(), &nv_public_struct)?;
-
-        let response = request.into_response();
-        self.write_response_none(response, &session_responses[..num_sessions])?;
-
         Ok(())
     }
 
@@ -493,7 +1640,7 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
             nv_public_struct,
             auth_handle_u32,
             auth,
-            self.context.state.nv.clear.ph_enable_nv,
+            self.state.nv.clear.ph_enable_nv,
         )?;
 
         // C `NvDefineSpace()` checks TPM_RC_NV_DEFINED, then `NvDefineIndex()` tests the NV
@@ -503,7 +1650,7 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
         // space for the Index"; Part 2 TPM_PT_NV_COUNTERS_AVAIL: "This value is an estimate"),
         // so tpm-rs accounts NV like the reference (`storage::nv_capacity`).
         {
-            let storage = &mut self.context.state.nv.index;
+            let storage = &mut self.state.nv.index;
             if storage.get_metadata(nv_public_struct.nv_index.0).is_ok() {
                 return Err(TpmRc::NV_DEFINED);
             }
@@ -520,7 +1667,7 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
         let auth = Tpm2bAuth::from_bytes(crate::util::strip_trailing_zeros(auth))
             .map_err(|_| TpmRc::SIZE.with(Position::parameter(1)))?;
 
-        let storage = &mut self.context.state.nv.index;
+        let storage = &mut self.state.nv.index;
 
         // 3. Allocate NV Index space and write metadata header (the public area in its legacy
         // `TPM2B_NV_PUBLIC` form, from which the Name is computed).
@@ -535,345 +1682,8 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
         // `NvAddRAM()`: the orderly-Index RAM gains an entry, so its NV copy is saved at the end
         // of the command (`SET_NV_UPDATE(UT_ORDERLY)`, see `storage::orderly_ram`).
         if nv_public_struct.attributes.contains(TpmaNv::ORDERLY) {
-            self.context.state.update_nv |= crate::engine::UT_ORDERLY;
+            self.state.update_nv |= crate::engine::UT_ORDERLY;
         }
-        Ok(())
-    }
-
-    /// Handles the [TpmCc::NVDefineSpace2] (`0x19d`) command (the `cc-nv-define-space2`
-    /// feature).
-    ///
-    /// # Description
-    /// Like [TpmCc::NVDefineSpace], but the public area is a `TPM2B_NV_PUBLIC_2`, a tagged
-    /// union over the NV Index handle types.
-    ///
-    /// # Spec Citation
-    /// TCG TPM 2.0 Library Specification, Part 3: Commands, TPM2_NV_DefineSpace2: "This command
-    /// is identical to `TPM2_NV_DefineSpace()`, except that the *publicInfo* parameter is a
-    /// `TPM2B_NV_PUBLIC_2`, allowing all types of NV indices that support DefineSpace to be
-    /// defined." The supported types are `TPM_HT_NV_INDEX` and `TPM_HT_EXTERNAL_NV`.
-    ///
-    /// tpm-rs does not implement external NV Indexes (`TPM_HT_EXTERNAL_NV`; like the handles
-    /// of external and permanent NV Indexes, which no command accepts, see
-    /// `TpmEngine::check_command_handles`), so a `publicInfo` of any other handle type than
-    /// `TPM_HT_NV_INDEX` is rejected with `TPM_RC_HANDLE` + `publicInfo`, as the reference's
-    /// `TPM2_NV_DefineSpace2()` does for the handle types it does not support (its `default:`
-    /// case). An Index defined by this command is indistinguishable from one defined by
-    /// `TPM2_NV_DefineSpace` with the same `TPMS_NV_PUBLIC`.
-    ///
-    /// # Relationships
-    /// - Read back with [TpmCc::NVReadPublic] or [TpmCc::NVReadPublic2].
-    #[cfg(feature = "cc-nv-define-space2")]
-    pub fn nv_define_space2(
-        &mut self,
-        request_response: RequestThenResponse<'_, '_>,
-    ) -> Result<(), TpmRc> {
-        let mut request = request_response;
-
-        let handles = request.try_unmarshal_handles::<NVDefineSpace2>()?;
-        let [auth_handle] = handles;
-        check(auth_handle, Tpmi::RhProvision, Position::handle(1))?;
-        let auth_handle_u32 = auth_handle.0;
-
-        if auth_handle_u32 != Handle::RH_OWNER.0 && auth_handle_u32 != Handle::RH_PLATFORM.0 {
-            return Err(TpmRc::VALUE.with(Position::handle(1)));
-        }
-
-        let (session_responses, num_sessions) = self.parse_and_validate_sessions(&mut request)?;
-        let provided_auth = self.context.state.parsed_auths[..self.context.state.parsed_auths_len]
-            .first()
-            .cloned();
-
-        // 1. Verify credentials for TPMI_RH_PROVISION
-        if !self.state().in_shadow_execution || provided_auth.is_some() {
-            self.validate_nv_define_space_auth(auth_handle_u32, provided_auth)?;
-        }
-
-        let cmd = request.try_unmarshal_command::<NVDefineSpace2>(handles)?;
-
-        if request.remaining_bytes() != 0 {
-            return Err(TpmRc::SIZE.to_rc());
-        }
-
-        let nv_public_2 = cmd
-            .public_info
-            .to_struct()
-            .map_err(|e| e.in_parameter(2).to_rc())?;
-        // Only `TPM_HT_NV_INDEX` public areas are supported (see above).
-        let tpm2::TpmuNvPublic2::NvIndex(nv_public_struct) = nv_public_2.public_area else {
-            return Err(TpmRc::HANDLE.with(Position::parameter(2)));
-        };
-
-        self.define_nv_index(auth_handle_u32, cmd.auth.get_buffer(), &nv_public_struct)?;
-
-        let response = request.into_response();
-        self.write_response_none(response, &session_responses[..num_sessions])?;
-
-        Ok(())
-    }
-
-    /// Handles the [TpmCc::NVUndefineSpace] (`0x122`) command.
-    ///
-    /// # Description
-    /// This command deletes a defined NV Index and frees the allocated storage space in the TPM's Non-Volatile storage.
-    ///
-    /// # Spec Citation
-    /// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 31.3 (TPM2_NV_UndefineSpace).
-    ///
-    /// # Relationships
-    /// - Removes an NV Index created by [TpmCc::NVDefineSpace](nv_storage.rs).
-    pub fn nv_undefine_space(
-        &mut self,
-        request_response: RequestThenResponse<'_, '_>,
-    ) -> Result<(), TpmRc> {
-        let mut request = request_response;
-
-        let handles = request.try_unmarshal_handles::<NVUndefineSpace>()?;
-        let [auth_handle, nv_index] = handles;
-        check(auth_handle, Tpmi::RhProvision, Position::handle(1))?;
-        check(nv_index, Tpmi::RhNvDefinedIndex, Position::handle(2))?;
-
-        if auth_handle.0 != Handle::RH_OWNER.0 && auth_handle.0 != Handle::RH_PLATFORM.0 {
-            return Err(TpmRc::VALUE.with(Position::handle(1)));
-        }
-
-        if Handle(nv_index.0).handle_type() != Some(tpm2::TpmHt::NVIndex) {
-            return Err(TpmRc::VALUE.with(Position::handle(2)));
-        }
-
-        let (session_responses, num_sessions) = self.parse_and_validate_sessions(&mut request)?;
-
-        let _cmd = request.try_unmarshal_command::<NVUndefineSpace>(handles)?;
-        if request.remaining_bytes() != 0 {
-            return Err(TpmRc::SIZE.to_rc());
-        }
-
-        // C `NvIndexIsAccessible` (handle unmarshaling) for `nvIndex`.
-        let header = self.nv_accessible_index_header(nv_index.0, Position::handle(2))?;
-
-        // C `CheckAuthNoSession`: a missing authorization is reported before the command
-        // action inspects the index.
-        if num_sessions < 1 {
-            return Err(TpmRc::AUTH_MISSING);
-        }
-        let attributes = header.public.attributes;
-
-        if attributes.contains(TpmaNv::POLICY_DELETE) {
-            return Err(TpmRc::ATTRIBUTES.with(Position::handle(2)));
-        }
-        if auth_handle.0 == Handle::RH_OWNER.0 && attributes.contains(TpmaNv::PLATFORMCREATE) {
-            return Err(TpmRc::NV_AUTHORIZATION);
-        }
-
-        self.nv_delete_index(nv_index.0, &header)?;
-
-        let response = request.into_response();
-        self.write_response_none(response, &session_responses[..num_sessions])?;
-
-        Ok(())
-    }
-
-    /// Handles the [TpmCc::NVUndefineSpaceSpecial] (`0x11f`) command.
-    ///
-    /// # Description
-    /// This command allows removal of a platform-created NV Index or owner-created NV Index that has `TPMA_NV_POLICY_DELETE` SET.
-    ///
-    /// # Spec Citation
-    /// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 31.14 (TPM2_NV_UndefineSpaceSpecial).
-    pub fn nv_undefine_space_special(
-        &mut self,
-        request_response: RequestThenResponse<'_, '_>,
-    ) -> Result<(), TpmRc> {
-        let mut request = request_response;
-
-        let handles = request.try_unmarshal_handles::<NVUndefineSpaceSpecial>()?;
-        let [nv_index, platform] = handles;
-        check(nv_index, Tpmi::RhNvDefinedIndex, Position::handle(1))?;
-        check(platform, Tpmi::RhPlatform, Position::handle(2))?;
-
-        if Handle(nv_index.0).handle_type() != Some(tpm2::TpmHt::NVIndex) {
-            return Err(TpmRc::VALUE.with(Position::handle(1)));
-        }
-
-        // `@platform` is a `TPMI_RH_PLATFORM`: only `TPM_RH_PLATFORM` is accepted.
-        if platform.0 != Handle::RH_PLATFORM.0 {
-            return Err(TpmRc::VALUE.with(Position::handle(2)));
-        }
-
-        let (session_responses, num_sessions) = self.parse_and_validate_sessions(&mut request)?;
-
-        let _cmd = request.try_unmarshal_command::<NVUndefineSpaceSpecial>(handles)?;
-        if request.remaining_bytes() != 0 {
-            return Err(TpmRc::SIZE.to_rc());
-        }
-
-        // C `NvIndexIsAccessible` (handle unmarshaling) for `nvIndex`.
-        let header = self.nv_accessible_index_header(nv_index.0, Position::handle(1))?;
-
-        // C `CheckAuthNoSession` / `ParseSessionBuffer`: both handles need a session, which is
-        // reported before the command action inspects the index.
-        if num_sessions < 2 {
-            return Err(TpmRc::AUTH_MISSING);
-        }
-
-        // `nvIndex` has the ADMIN role, so a policy session is required (C
-        // `IsPolicySessionRequired`), the index must have an authPolicy
-        // (`IsAuthPolicyAvailable`), and the policy must be bound to this command
-        // (`CheckPolicyAuthSession`).
-        let auth_0 = self.context.state.parsed_auths[0];
-        let session_state = self
-            .context
-            .state
-            .session(auth_0.session_handle.0)
-            .filter(|s| s.session_type == tpm2::TpmSe::Policy)
-            .ok_or(TpmRc::AUTH_TYPE)?;
-        let command_code = session_state.command_code;
-        if header.public.auth_policy.get_size() == 0 {
-            return Err(TpmRc::AUTH_UNAVAILABLE);
-        }
-        if command_code == 0 {
-            return Err(TpmRc::POLICY_FAIL.with(Position::session(1)));
-        }
-        if command_code != tpm2::TpmCc::NVUndefineSpaceSpecial.code() {
-            return Err(TpmRc::POLICY_CC.with(Position::session(1)));
-        }
-
-        if !header.public.attributes.contains(TpmaNv::POLICY_DELETE) {
-            return Err(TpmRc::ATTRIBUTES.with(Position::handle(1)));
-        }
-
-        self.nv_delete_index(nv_index.0, &header)?;
-
-        let response = request.into_response();
-        self.write_response_none(response, &session_responses[..num_sessions])?;
-
-        Ok(())
-    }
-
-    /// Handles the [TpmCc::NVReadPublic] (`0x169`) command.
-    ///
-    /// # Description
-    /// This command reads the public area (attributes, size, name algorithm, etc.) and the computed name
-    /// of a defined NV Index.
-    ///
-    /// # Spec Citation
-    /// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 31.5 (TPM2_NV_ReadPublic).
-    ///
-    /// # Relationships
-    /// - Used to query metadata for an NV Index defined by [TpmCc::NVDefineSpace](nv_storage.rs).
-    pub fn nv_read_public(
-        &mut self,
-        request_response: RequestThenResponse<'_, '_>,
-    ) -> Result<(), TpmRc> {
-        let mut request = request_response;
-
-        let handles = request.try_unmarshal_handles::<NVReadPublic>()?;
-        let [nv_index] = handles;
-        check(nv_index, Tpmi::RhNvIndex, Position::handle(1))?;
-        let nv_index = nv_index.0;
-
-        let (session_responses, num_sessions) = self.parse_and_validate_sessions(&mut request)?;
-
-        let _cmd = request.try_unmarshal_command::<NVReadPublic>(handles)?;
-
-        if request.remaining_bytes() != 0 {
-            return Err(TpmRc::SIZE.to_rc());
-        }
-
-        // C `NvIndexIsAccessible` (handle unmarshaling): undefined indices and indices of a
-        // disabled hierarchy are reported as `TPM_RC_HANDLE + RC_H1`.
-        self.nv_accessible_index_header(nv_index, Position::handle(1))?;
-
-        let storage = &mut self.context.state.nv.index;
-        let metadata = storage
-            .get_metadata(nv_index)
-            .map_err(|_| TpmRc::HANDLE.with(Position::handle(1)))?;
-        let read_len = core::cmp::min(metadata.data_size as usize, 1536);
-        let mut read_buf = [0u8; 1536];
-        storage
-            .read_item(nv_index, 0, &mut read_buf[..read_len])
-            .map_err(|_| TpmRc::FAILURE)?;
-
-        let (_, nv_public_struct, _, public_info, hash_target) =
-            unmarshal_nv_header_bytes(&read_buf[..read_len])?;
-        let nv_name = self.compute_name(Some(nv_public_struct.name_alg), hash_target)?;
-
-        let rsp = responses::NVReadPublic {
-            nv_public: public_info,
-            nv_name: nv_name.as_name(),
-        };
-
-        let response = request.into_response();
-        self.write_response_message(response, &rsp, &session_responses[..num_sessions])?;
-
-        Ok(())
-    }
-
-    /// Handles the [TpmCc::NVReadPublic2] (`0x19e`) command (the `cc-nv-read-public2`
-    /// feature).
-    ///
-    /// # Description
-    /// Like [TpmCc::NVReadPublic], but returns the public area as a `TPM2B_NV_PUBLIC_2`.
-    ///
-    /// # Spec Citation
-    /// TCG TPM 2.0 Library Specification, Part 3: Commands, TPM2_NV_ReadPublic2: "This command
-    /// is identical to `TPM2_NV_ReadPublic()`, except that it supports NV indices of all types,
-    /// and returns the public area as a `TPM2B_NV_PUBLIC_2`. The Name of a `TPM_HT_NV_INDEX` is
-    /// consistent whether it is returned from `TPM2_NV_ReadPublic()` or
-    /// `TPM2_NV_ReadPublic2()`." tpm-rs only has `TPM_HT_NV_INDEX` Indexes (external and
-    /// permanent NV handles are rejected at the handle area, see
-    /// `TpmEngine::check_command_handles`), returned as the `nvIndex` member of the union
-    /// (`handleType` = `TPM_HT_NV_INDEX`).
-    #[cfg(feature = "cc-nv-read-public2")]
-    pub fn nv_read_public2(
-        &mut self,
-        request_response: RequestThenResponse<'_, '_>,
-    ) -> Result<(), TpmRc> {
-        let mut request = request_response;
-
-        let handles = request.try_unmarshal_handles::<NVReadPublic2>()?;
-        let [nv_index] = handles;
-        check(nv_index, Tpmi::RhNvIndex, Position::handle(1))?;
-        let nv_index = nv_index.0;
-
-        let (session_responses, num_sessions) = self.parse_and_validate_sessions(&mut request)?;
-
-        let _cmd = request.try_unmarshal_command::<NVReadPublic2>(handles)?;
-
-        if request.remaining_bytes() != 0 {
-            return Err(TpmRc::SIZE.to_rc());
-        }
-
-        // C `NvIndexIsAccessible` (handle unmarshaling): undefined indices and indices of a
-        // disabled hierarchy are reported as `TPM_RC_HANDLE + RC_H1`.
-        self.nv_accessible_index_header(nv_index, Position::handle(1))?;
-
-        let storage = &mut self.context.state.nv.index;
-        let metadata = storage
-            .get_metadata(nv_index)
-            .map_err(|_| TpmRc::HANDLE.with(Position::handle(1)))?;
-        let read_len = core::cmp::min(metadata.data_size as usize, 1536);
-        let mut read_buf = [0u8; 1536];
-        storage
-            .read_item(nv_index, 0, &mut read_buf[..read_len])
-            .map_err(|_| TpmRc::FAILURE)?;
-
-        let (_, nv_public_struct, _, _, hash_target) =
-            unmarshal_nv_header_bytes(&read_buf[..read_len])?;
-        // The Name hashes the marshaled `TPMU_NV_PUBLIC_2` member without the `handleType`
-        // tag, i.e. the `TPMS_NV_PUBLIC` (Part 1, "Names"), exactly as for TPM2_NV_ReadPublic.
-        let nv_name = self.compute_name(Some(nv_public_struct.name_alg), hash_target)?;
-
-        let rsp = responses::NVReadPublic2 {
-            nv_public: Tpm2bNvPublic2::new(tpm2::TpmtNvPublic2::new(tpm2::TpmuNvPublic2::NvIndex(
-                nv_public_struct,
-            ))),
-            nv_name: nv_name.as_tpm2b(),
-        };
-
-        let response = request.into_response();
-        self.write_response_message(response, &rsp, &session_responses[..num_sessions])?;
-
         Ok(())
     }
 
@@ -887,7 +1697,7 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
             return Err(TpmRc::VALUE.with(Position::handle(1)));
         }
 
-        let expected_auth_struct = self.context.handle_auth(auth_handle_u32);
+        let expected_auth_struct = self.handle_auth(auth_handle_u32);
         let expected_auth = expected_auth_struct.get_buffer();
 
         if let Some(auth) = provided_auth {
@@ -1078,842 +1888,6 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
                 return Err(TpmRc::FAILURE);
             }
         }
-        Ok(())
-    }
-
-    /// Handles the [TpmCc::NVWrite] (`0x137`) command.
-    ///
-    /// # Description
-    /// This command writes data to a defined NV Index.
-    ///
-    /// # Spec Citation
-    /// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 31.6 (TPM2_NV_Write).
-    ///
-    /// # Relationships
-    /// - Writes to an NV Index defined by [TpmCc::NVDefineSpace](nv_storage.rs).
-    /// - Fails if the index is locked via [TpmCc::NVWriteLock](nv_storage.rs).
-    /// - Can be read back using [TpmCc::NVRead](nv_storage.rs).
-    pub fn nv_write(&mut self, request_response: RequestThenResponse<'_, '_>) -> Result<(), TpmRc> {
-        let mut request = request_response;
-
-        let handles = request.try_unmarshal_handles::<NVWrite>()?;
-        let [auth_handle, nv_index] = handles;
-        check(auth_handle, Tpmi::RhNvAuth, Position::handle(1))?;
-        check(nv_index, Tpmi::RhNvIndex, Position::handle(2))?;
-        let auth_handle = auth_handle.0;
-        let nv_index = nv_index.0;
-
-        let (session_responses, num_sessions) = self.parse_and_validate_sessions(&mut request)?;
-
-        let cmd = request.try_unmarshal_command::<NVWrite>(handles)?;
-        if request.remaining_bytes() != 0 {
-            return Err(TpmRc::SIZE.to_rc());
-        }
-
-        // 1. Authorization (C session processing, before the command action).
-        let header = self.nv_accessible_index_header(nv_index, Position::handle(2))?;
-        if num_sessions < 1 {
-            return Err(TpmRc::AUTH_MISSING);
-        }
-        if auth_handle == nv_index {
-            self.nv_check_index_auth_available(0, &header, true)?;
-        }
-
-        // 2. Command action (C `TPM2_NV_Write`).
-        let attributes = header.public.attributes;
-        nv_write_access_checks(auth_handle, nv_index, attributes)?;
-        if matches!(
-            attributes.get_index_type()?,
-            TpmNt::Counter | TpmNt::Bits | TpmNt::Extend
-        ) {
-            return Err(TpmRc::ATTRIBUTES.to_rc());
-        }
-        let data_size = header.public.data_size;
-        if cmd.offset > data_size {
-            return Err(TpmRc::VALUE.with(Position::parameter(2)));
-        }
-        let write_size = cmd.data.get_size();
-        if write_size > data_size - cmd.offset {
-            return Err(TpmRc::NV_RANGE);
-        }
-        if attributes.contains(TpmaNv::WRITEALL) && write_size < data_size {
-            return Err(TpmRc::NV_RANGE);
-        }
-
-        self.nv_write_index_data(nv_index, &header, cmd.offset, cmd.data.get_buffer())?;
-
-        let response = request.into_response();
-        self.write_response_none(response, &session_responses[..num_sessions])?;
-
-        Ok(())
-    }
-
-    /// Handles the [TpmCc::NVCertify] (`0x18d`) command.
-    ///
-    /// # Description
-    /// This command returns a signed attestation block certifying the contents and metadata of a defined NV Index.
-    ///
-    /// # Spec Citation
-    /// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 31.15 (TPM2_NV_Certify).
-    ///
-    /// # Relationships
-    /// - Uses a signing key (referenced by `sign_handle`) to sign the attestation, similar to [TpmCc::Certify](certify.rs).
-    /// - Certifies contents of an NV Index defined by [TpmCc::NVDefineSpace](nv_storage.rs).
-    pub fn nv_certify(
-        &mut self,
-        request_response: RequestThenResponse<'_, '_>,
-    ) -> Result<(), TpmRc> {
-        let mut request = request_response;
-
-        let handles = request.try_unmarshal_handles::<NVCertify>()?;
-        let [sign_handle, auth_handle, nv_index] = handles;
-        check(sign_handle, Tpmi::DhObjectOrNull, Position::handle(1))?;
-        check(auth_handle, Tpmi::RhNvAuth, Position::handle(2))?;
-        check(nv_index, Tpmi::RhNvIndex, Position::handle(3))?;
-        let sign_handle = sign_handle.0;
-        let auth_handle = auth_handle.0;
-        let nv_index = nv_index.0;
-
-        let (session_responses, num_sessions) = self.parse_and_validate_sessions(&mut request)?;
-
-        let cmd = request.try_unmarshal_command::<NVCertify>(handles)?;
-        if request.remaining_bytes() != 0 {
-            return Err(TpmRc::SIZE.to_rc());
-        }
-
-        // 1. Handle unmarshaling: `signHandle` is a `TPMI_DH_OBJECT+`, `authHandle` a
-        // `TPMI_RH_NV_AUTH`, and `nvIndex` a `TPMI_RH_NV_INDEX`.
-        let is_nv_index = |h: u32| Handle(h).handle_type() == Some(tpm2::TpmHt::NVIndex);
-        if sign_handle != Handle::RH_NULL.0 && !matches!(sign_handle >> 24, 0x80 | 0x81) {
-            return Err(TpmRc::VALUE.with(Position::handle(1)));
-        }
-        if auth_handle != Handle::RH_OWNER.0
-            && auth_handle != Handle::RH_PLATFORM.0
-            && !is_nv_index(auth_handle)
-        {
-            return Err(TpmRc::VALUE.with(Position::handle(2)));
-        }
-        if !is_nv_index(nv_index) {
-            return Err(TpmRc::VALUE.with(Position::handle(3)));
-        }
-
-        // 2. Entity load status, in handle order.
-        let signer_obj_opt = if sign_handle == Handle::RH_NULL.0 {
-            None
-        } else {
-            Some(self.resolve_object(sign_handle, Position::handle(1))?)
-        };
-        let header = self.nv_accessible_index_header(nv_index, Position::handle(3))?;
-
-        // 3. Authorization. The session for `authHandle` follows the one for `signHandle`
-        // (which the engine treats as optional when `signHandle` is `TPM_RH_NULL`).
-        let auth_session_idx = if signer_obj_opt.is_none() && num_sessions < 2 {
-            0
-        } else {
-            1
-        };
-        if num_sessions <= auth_session_idx {
-            return Err(TpmRc::AUTH_MISSING);
-        }
-        if auth_handle == nv_index {
-            self.nv_check_index_auth_available(auth_session_idx, &header, false)?;
-        }
-
-        // 4. Command action (C `TPM2_NV_Certify`): the signing key and scheme are validated
-        // before any NV access check (IsSigningObject: TPM_RC_KEY + RC_NV_Certify_signHandle;
-        // CryptSelectSignScheme: TPM_RC_SCHEME + RC_NV_Certify_inScheme).
-        let public_opt = signer_obj_opt.as_ref().map(|s| &s.public);
-        let actual_in_scheme = self.resolve_attest_scheme(
-            public_opt,
-            cmd.in_scheme,
-            Position::handle(1),
-            Position::parameter(2),
-        )?;
-
-        nv_read_access_checks(auth_handle, nv_index, header.public.attributes)?;
-        let data_size = header.public.data_size;
-        if cmd.size as u32 + cmd.offset as u32 > data_size as u32 {
-            return Err(TpmRc::NV_RANGE);
-        }
-        if cmd.size > tpm2::TPM2_MAX_NV_BUFFER_SIZE as u16 {
-            return Err(TpmRc::VALUE.with(Position::parameter(3)));
-        }
-
-        // 5. Construct the attestation structure.
-        let nv_name = {
-            let storage = &mut self.context.state.nv.index;
-            let mut read_buf = [0u8; NV_HEADER_BUF_SIZE];
-            let read_len = core::cmp::min(header.metadata_size as usize, NV_HEADER_BUF_SIZE);
-            storage
-                .read_item(nv_index, 0, &mut read_buf[..read_len])
-                .map_err(|_| TpmRc::FAILURE)?;
-            let (_, _, _, _, public_bytes) = unmarshal_nv_header_bytes(&read_buf[..read_len])?;
-            self.compute_name(Some(header.public.name_alg), public_bytes)?
-        };
-
-        let attest_header = self.compute_attest_fields(
-            signer_obj_opt.as_ref(),
-            &actual_in_scheme,
-            &cmd.qualifying_data,
-        )?;
-
-        let mut nv_data = [0u8; MAX_NV_INDEX_SIZE as usize];
-        let digest;
-        let attested = if cmd.size != 0 || cmd.offset != 0 {
-            // TPM_ST_ATTEST_NV: the selected range of the index data.
-            self.context
-                .state
-                .nv
-                .index
-                .read_item(
-                    nv_index,
-                    header.metadata_size + cmd.offset,
-                    &mut nv_data[..cmd.size as usize],
-                )
-                .map_err(|_| TpmRc::FAILURE)?;
-            TpmuAttest::Nv(TpmsNvCertifyInfo {
-                index_name: nv_name.as_name(),
-                offset: cmd.offset,
-                nv_contents: Tpm2bMaxNvBuffer::from_bytes(&nv_data[..cmd.size as usize])
-                    .map_err(|_| TpmRc::FAILURE)?,
-            })
-        } else {
-            // TPM_ST_ATTEST_NV_DIGEST: a digest of the whole index data, computed with the
-            // hash algorithm of the selected signing scheme. For an unsigned attestation
-            // (`signHandle` is TPM_RH_NULL) it is the hash algorithm of `inScheme`, and a
-            // TPM_ALG_NULL scheme is TPM_RC_SCHEME (Part 3, TPM2_NV_Certify, version 185;
-            // versions 1.83 and earlier returned an Empty Buffer instead).
-            // A scheme without a hash (pure ML-DSA) uses the signing key's nameAlg (version 185
-            // errata, "Hash algorithm used by `TPM2_NV_Certify()` for signing keys without a
-            // scheme hash").
-            let digest_hash = if signer_obj_opt.is_some() {
-                super::attest_hash_alg(signer_obj_opt.as_ref(), actual_in_scheme)
-            } else {
-                cmd.in_scheme.and_then(|s| s.hash_alg())
-            };
-            let Some(hash_alg) = digest_hash else {
-                return Err(TpmRc::SCHEME.with(Position::parameter(2)));
-            };
-            self.context
-                .state
-                .nv
-                .index
-                .read_item(
-                    nv_index,
-                    header.metadata_size,
-                    &mut nv_data[..data_size as usize],
-                )
-                .map_err(|_| TpmRc::FAILURE)?;
-            let (hash, hash_len) =
-                self.compute_hash(hash_alg, &[&nv_data[..data_size as usize]])?;
-            digest = OwnedDigest::from_bytes(&hash[..hash_len]).map_err(|_| TpmRc::FAILURE)?;
-            TpmuAttest::NvDigest(TpmsNvDigestCertifyInfo {
-                index_name: nv_name.as_name(),
-                nv_digest: digest.as_tpm2b(),
-            })
-        };
-
-        let attest = TpmsAttest {
-            magic: TpmGenerated,
-            qualified_signer: attest_header.qualified_signer,
-            extra_data: attest_header.extra_data,
-            clock_info: attest_header.clock_info,
-            firmware_version: attest_header.firmware_version,
-            attested,
-        };
-
-        let mut attest_buf = [0u8; TpmsAttest::MAX_SIZE];
-        let attest_len = attest.marshal(&mut attest_buf);
-
-        // 6. Sign the attestation payload
-        let owned_sig = self.sign_attestation_block(
-            signer_obj_opt.as_ref(),
-            actual_in_scheme,
-            &attest_buf[..attest_len],
-            cmd.qualifying_data.get_buffer(),
-        )?;
-
-        let rsp = responses::NVCertify {
-            certify_info: tpm2::Tpm2b(attest),
-            signature: owned_sig.as_ref().map(|s| s.as_tpmt()),
-        };
-
-        let response = request.into_response();
-        self.write_response_message(response, &rsp, &session_responses[..num_sessions])?;
-
-        Ok(())
-    }
-
-    /// Handles the [TpmCc::NVRead] (`0x14e`) command.
-    ///
-    /// # Description
-    /// This command reads data from a defined NV Index.
-    ///
-    /// # Spec Citation
-    /// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 31.12 (TPM2_NV_Read).
-    ///
-    /// # Relationships
-    /// - Reads from an NV Index defined by [TpmCc::NVDefineSpace](nv_storage.rs) and written to by [TpmCc::NVWrite](nv_storage.rs).
-    /// - Fails if the index is locked via [TpmCc::NVReadLock](nv_storage.rs).
-    pub fn nv_read(&mut self, request_response: RequestThenResponse<'_, '_>) -> Result<(), TpmRc> {
-        let mut request = request_response;
-
-        let handles = request.try_unmarshal_handles::<NVRead>()?;
-        let [auth_handle, nv_index] = handles;
-        check(auth_handle, Tpmi::RhNvAuth, Position::handle(1))?;
-        check(nv_index, Tpmi::RhNvIndex, Position::handle(2))?;
-        let auth_handle = auth_handle.0;
-        let nv_index = nv_index.0;
-
-        let (session_responses, num_sessions) = self.parse_and_validate_sessions(&mut request)?;
-
-        let cmd = request.try_unmarshal_command::<NVRead>(handles)?;
-        if request.remaining_bytes() != 0 {
-            return Err(TpmRc::SIZE.to_rc());
-        }
-
-        // 1. Authorization (C session processing, before the command action).
-        let header = self.nv_accessible_index_header(nv_index, Position::handle(2))?;
-        if num_sessions < 1 {
-            return Err(TpmRc::AUTH_MISSING);
-        }
-        if auth_handle == nv_index {
-            self.nv_check_index_auth_available(0, &header, false)?;
-        }
-
-        // 2. Command action (C `TPM2_NV_Read`).
-        nv_read_access_checks(auth_handle, nv_index, header.public.attributes)?;
-        if cmd.size > tpm2::TPM2_MAX_NV_BUFFER_SIZE as u16 {
-            return Err(TpmRc::VALUE.with(Position::parameter(1)));
-        }
-        let data_size = header.public.data_size;
-        if cmd.offset > data_size {
-            return Err(TpmRc::VALUE.with(Position::parameter(2)));
-        }
-        if cmd.size > data_size - cmd.offset {
-            return Err(TpmRc::NV_RANGE);
-        }
-
-        let mut read_data = [0u8; tpm2::TPM2_MAX_NV_BUFFER_SIZE as usize];
-        self.context
-            .state
-            .nv
-            .index
-            .read_item(
-                nv_index,
-                header.metadata_size + cmd.offset,
-                &mut read_data[..cmd.size as usize],
-            )
-            .map_err(|_| TpmRc::FAILURE)?;
-
-        let rsp = responses::NVRead {
-            data: Tpm2bMaxNvBuffer::from_bytes(&read_data[..cmd.size as usize])
-                .map_err(|_| TpmRc::FAILURE)?,
-        };
-
-        let response = request.into_response();
-        self.write_response_message(response, &rsp, &session_responses[..num_sessions])?;
-
-        Ok(())
-    }
-
-    /// Handles the [TpmCc::NVIncrement] (`0x138`) command.
-    ///
-    /// # Description
-    /// This command increments the value of a counter-type NV Index by 1.
-    ///
-    /// # Spec Citation
-    /// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 31.7 (TPM2_NV_Increment).
-    ///
-    /// # Relationships
-    /// - Operates on an NV Index defined by [TpmCc::NVDefineSpace](nv_storage.rs) that has its index type attribute set to counter (`TPM_NT_COUNTER`).
-    pub fn nv_increment(
-        &mut self,
-        request_response: RequestThenResponse<'_, '_>,
-    ) -> Result<(), TpmRc> {
-        let mut request = request_response;
-
-        let handles = request.try_unmarshal_handles::<NVIncrement>()?;
-        let [auth_handle, nv_index] = handles;
-        check(auth_handle, Tpmi::RhNvAuth, Position::handle(1))?;
-        check(nv_index, Tpmi::RhNvIndex, Position::handle(2))?;
-        let auth_handle = auth_handle.0;
-        let nv_index = nv_index.0;
-
-        let (session_responses, num_sessions) = self.parse_and_validate_sessions(&mut request)?;
-
-        let _cmd = request.try_unmarshal_command::<NVIncrement>(handles)?;
-        if request.remaining_bytes() != 0 {
-            return Err(TpmRc::SIZE.to_rc());
-        }
-
-        // 1. Authorization (C session processing, before the command action).
-        let header = self.nv_accessible_index_header(nv_index, Position::handle(2))?;
-        if num_sessions < 1 {
-            return Err(TpmRc::AUTH_MISSING);
-        }
-        if auth_handle == nv_index {
-            self.nv_check_index_auth_available(0, &header, true)?;
-        }
-
-        // 2. Command action (C `TPM2_NV_Increment`).
-        let attributes = header.public.attributes;
-        nv_write_access_checks(auth_handle, nv_index, attributes)?;
-        if attributes.get_index_type()? != TpmNt::Counter {
-            return Err(TpmRc::ATTRIBUTES.with(Position::handle(2)));
-        }
-
-        // A counter that has never been written starts from the largest value of any deleted
-        // counter (C `NvReadMaxCount`), so counter values never roll back.
-        let counter_val = if attributes.contains(TpmaNv::WRITTEN) {
-            self.nv_read_u64_data(nv_index, &header)?
-        } else {
-            self.context.state.nv.persistent.max_counter
-        };
-        let counter_val = counter_val.checked_add(1).ok_or(TpmRc::FAILURE)?;
-        self.nv_write_index_data(nv_index, &header, 0, &counter_val.to_be_bytes())?;
-
-        // An orderly counter only forces an NV update when the low-order bits roll over.
-        if attributes.contains(TpmaNv::ORDERLY) && (counter_val & MAX_ORDERLY_COUNT) == 0 {
-            self.context.state.update_nv |= crate::engine::UT_ORDERLY;
-        }
-
-        let response = request.into_response();
-        self.write_response_none(response, &session_responses[..num_sessions])?;
-
-        Ok(())
-    }
-
-    /// Handles the [TpmCc::NVExtend] (`0x136`) command.
-    ///
-    /// # Description
-    /// This command extends a value to an area in NV memory that was previously defined by `TpmCc::NVDefineSpace`
-    /// and configured with `TpmaNv::EXTEND`.
-    ///
-    /// # Spec Citation
-    /// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 31.9 (TPM2_NV_Extend).
-    ///
-    /// # Relationships
-    /// - Operates on an NV Index defined by [TpmCc::NVDefineSpace](nv_storage.rs) that has its index type attribute set to extend (`TPM_NT_EXTEND`).
-    pub fn nv_extend(
-        &mut self,
-        request_response: RequestThenResponse<'_, '_>,
-    ) -> Result<(), TpmRc> {
-        let mut request = request_response;
-
-        let handles = request.try_unmarshal_handles::<NVExtend>()?;
-        let [auth_handle, nv_index] = handles;
-        check(auth_handle, Tpmi::RhNvAuth, Position::handle(1))?;
-        check(nv_index, Tpmi::RhNvIndex, Position::handle(2))?;
-        let auth_handle = auth_handle.0;
-        let nv_index = nv_index.0;
-
-        let (session_responses, num_sessions) = self.parse_and_validate_sessions(&mut request)?;
-
-        let cmd = request.try_unmarshal_command::<NVExtend>(handles)?;
-        if request.remaining_bytes() != 0 {
-            return Err(TpmRc::SIZE.to_rc());
-        }
-
-        // 1. Authorization (C session processing, before the command action).
-        let header = self.nv_accessible_index_header(nv_index, Position::handle(2))?;
-        if num_sessions < 1 {
-            return Err(TpmRc::AUTH_MISSING);
-        }
-        if auth_handle == nv_index {
-            self.nv_check_index_auth_available(0, &header, true)?;
-        }
-
-        // 2. Command action (C `TPM2_NV_Extend`): access checks come before the type check.
-        let attributes = header.public.attributes;
-        nv_write_access_checks(auth_handle, nv_index, attributes)?;
-        if attributes.get_index_type()? != TpmNt::Extend {
-            return Err(TpmRc::ATTRIBUTES.with(Position::handle(2)));
-        }
-
-        // newDigest = H_nameAlg(oldDigest || data), with an all-zero oldDigest before the first
-        // extend.
-        let mut old_bytes = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
-        let data_size = header.public.data_size as usize;
-        if data_size > old_bytes.len() {
-            return Err(TpmRc::FAILURE);
-        }
-        if attributes.contains(TpmaNv::WRITTEN) {
-            self.context
-                .state
-                .nv
-                .index
-                .read_item(nv_index, header.metadata_size, &mut old_bytes[..data_size])
-                .map_err(|_| TpmRc::FAILURE)?;
-        }
-        let (new_hash, new_hash_len) = self.compute_hash(
-            header.public.name_alg,
-            &[&old_bytes[..data_size], cmd.data.get_buffer()],
-        )?;
-        if new_hash_len != data_size {
-            return Err(TpmRc::FAILURE);
-        }
-
-        self.nv_write_index_data(nv_index, &header, 0, &new_hash[..new_hash_len])?;
-
-        let response = request.into_response();
-        self.write_response_none(response, &session_responses[..num_sessions])?;
-
-        Ok(())
-    }
-
-    /// Handles the [TpmCc::NVWriteLock] (`0x13c`) command.
-    ///
-    /// # Description
-    /// This command locks a defined NV Index against further writes.
-    ///
-    /// # Spec Citation
-    /// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 31.10 (TPM2_NV_WriteLock).
-    ///
-    /// # Relationships
-    /// - Restricts further calls to [TpmCc::NVWrite](nv_storage.rs) or [TpmCc::NVIncrement](nv_storage.rs) on the targeted NV Index.
-    pub fn nv_write_lock(
-        &mut self,
-        request_response: RequestThenResponse<'_, '_>,
-    ) -> Result<(), TpmRc> {
-        let mut request = request_response;
-
-        let handles = request.try_unmarshal_handles::<NVWriteLock>()?;
-        let [auth_handle, nv_index] = handles;
-        check(auth_handle, Tpmi::RhNvAuth, Position::handle(1))?;
-        check(nv_index, Tpmi::RhNvIndex, Position::handle(2))?;
-        let auth_handle = auth_handle.0;
-        let nv_index = nv_index.0;
-
-        let (session_responses, num_sessions) = self.parse_and_validate_sessions(&mut request)?;
-
-        let _cmd = request.try_unmarshal_command::<NVWriteLock>(handles)?;
-        if request.remaining_bytes() != 0 {
-            return Err(TpmRc::SIZE.to_rc());
-        }
-
-        // 1. Authorization (C session processing, before the command action).
-        let header = self.nv_accessible_index_header(nv_index, Position::handle(2))?;
-        if num_sessions < 1 {
-            return Err(TpmRc::AUTH_MISSING);
-        }
-        if auth_handle == nv_index {
-            self.nv_check_index_auth_available(0, &header, true)?;
-        }
-
-        // 2. Command action (C `TPM2_NV_WriteLock`): an index that is already write locked is
-        // reported as success.
-        let attributes = header.public.attributes;
-        match nv_write_access_checks(auth_handle, nv_index, attributes) {
-            Ok(()) => {
-                if !attributes.intersects(TpmaNv::WRITEDEFINE | TpmaNv::WRITE_STCLEAR) {
-                    return Err(TpmRc::ATTRIBUTES.with(Position::handle(2)));
-                }
-                self.nv_prepare_index_update(attributes)?;
-                let mut locked = attributes;
-                locked.insert(TpmaNv::WRITELOCKED);
-                self.nv_write_index_attributes(nv_index, &header, locked)?;
-                if !attributes.contains(TpmaNv::ORDERLY) {
-                    self.context.state.update_nv |= crate::engine::UT_NV;
-                }
-            }
-            Err(rc) if rc == TpmRc::NV_AUTHORIZATION => return Err(rc),
-            Err(_) => {}
-        }
-
-        let response = request.into_response();
-        self.write_response_none(response, &session_responses[..num_sessions])?;
-
-        Ok(())
-    }
-
-    /// Handles the [TpmCc::NVGlobalWriteLock] (`0x14D`) command.
-    ///
-    /// # Description
-    /// Sets TPMA_NV_WRITELOCKED for all NV Indexes that have TPMA_NV_GLOBALLOCK SET.
-    pub fn nv_global_write_lock(
-        &mut self,
-        request_response: RequestThenResponse<'_, '_>,
-    ) -> Result<(), TpmRc> {
-        let mut request = request_response;
-
-        let handles = request.try_unmarshal_handles::<NVGlobalWriteLock>()?;
-        let [auth_handle] = handles;
-        check(auth_handle, Tpmi::RhProvision, Position::handle(1))?;
-        let auth_handle = auth_handle.0;
-
-        if auth_handle != Handle::RH_OWNER.0 && auth_handle != Handle::RH_PLATFORM.0 {
-            return Err(TpmRc::VALUE.with(Position::handle(1)));
-        }
-
-        let (session_responses, num_sessions) = self.parse_and_validate_sessions(&mut request)?;
-
-        let _cmd = request.try_unmarshal_command::<NVGlobalWriteLock>(handles)?;
-        if request.remaining_bytes() != 0 {
-            return Err(TpmRc::SIZE.to_rc());
-        }
-
-        // `authHandle` is authorized by the engine's session processing; only a missing
-        // session is reported here (C `CheckAuthNoSession`).
-        if num_sessions < 1 {
-            return Err(TpmRc::AUTH_MISSING);
-        }
-
-        // C `NvSetGlobalLock`: set TPMA_NV_WRITELOCKED on every index with TPMA_NV_GLOBALLOCK.
-        // Changing a non-orderly index needs NV memory; storage errors are reported.
-        let toc = self
-            .context
-            .state
-            .nv
-            .index
-            .items()
-            .map_err(|_| TpmRc::FAILURE)?;
-        for item in toc.iter().filter(|item| item.in_use != 0) {
-            if Handle(item.handle).handle_type() != Some(tpm2::TpmHt::NVIndex) {
-                continue;
-            }
-            let header = self.nv_read_index_header(item.handle, TpmRc::FAILURE)?;
-            let attributes = header.public.attributes;
-            if !attributes.contains(TpmaNv::GLOBALLOCK) || attributes.contains(TpmaNv::WRITELOCKED)
-            {
-                continue;
-            }
-            if !attributes.contains(TpmaNv::ORDERLY) {
-                self.return_if_nv_is_not_available()?;
-            }
-            let mut locked = attributes;
-            locked.insert(TpmaNv::WRITELOCKED);
-            self.nv_write_index_attributes(item.handle, &header, locked)?;
-        }
-
-        let response = request.into_response();
-        self.write_response_none(response, &session_responses[..num_sessions])?;
-
-        Ok(())
-    }
-
-    /// Handles the [TpmCc::NVReadLock] (`0x150`) command.
-    ///
-    /// # Description
-    /// This command locks a defined NV Index against further reads.
-    ///
-    /// # Spec Citation
-    /// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 31.13 (TPM2_NV_ReadLock).
-    ///
-    /// # Relationships
-    /// - Restricts further calls to [TpmCc::NVRead](nv_storage.rs) or [TpmCc::NVCertify](nv_storage.rs) on the targeted NV Index.
-    pub fn nv_read_lock(
-        &mut self,
-        request_response: RequestThenResponse<'_, '_>,
-    ) -> Result<(), TpmRc> {
-        let mut request = request_response;
-
-        let handles = request.try_unmarshal_handles::<NVReadLock>()?;
-        let [auth_handle, nv_index] = handles;
-        check(auth_handle, Tpmi::RhNvAuth, Position::handle(1))?;
-        check(nv_index, Tpmi::RhNvIndex, Position::handle(2))?;
-        let auth_handle = auth_handle.0;
-        let nv_index = nv_index.0;
-
-        let (session_responses, num_sessions) = self.parse_and_validate_sessions(&mut request)?;
-
-        let _cmd = request.try_unmarshal_command::<NVReadLock>(handles)?;
-        if request.remaining_bytes() != 0 {
-            return Err(TpmRc::SIZE.to_rc());
-        }
-
-        // 1. Authorization (C session processing, before the command action).
-        let header = self.nv_accessible_index_header(nv_index, Position::handle(2))?;
-        if num_sessions < 1 {
-            return Err(TpmRc::AUTH_MISSING);
-        }
-        if auth_handle == nv_index {
-            self.nv_check_index_auth_available(0, &header, false)?;
-        }
-
-        // 2. Command action (C `TPM2_NV_ReadLock`): an index that is already read locked is
-        // reported as success, and an index that has not been written can still be locked.
-        let attributes = header.public.attributes;
-        match nv_read_access_checks(auth_handle, nv_index, attributes) {
-            Err(rc) if rc == TpmRc::NV_AUTHORIZATION => return Err(rc),
-            Err(rc) if rc == TpmRc::NV_LOCKED => {}
-            _ => {
-                if !attributes.contains(TpmaNv::READ_STCLEAR) {
-                    return Err(TpmRc::ATTRIBUTES.with(Position::handle(2)));
-                }
-                self.nv_prepare_index_update(attributes)?;
-                let mut locked = attributes;
-                locked.insert(TpmaNv::READLOCKED);
-                self.nv_write_index_attributes(nv_index, &header, locked)?;
-                if !attributes.contains(TpmaNv::ORDERLY) {
-                    self.context.state.update_nv |= crate::engine::UT_NV;
-                }
-            }
-        }
-
-        let response = request.into_response();
-        self.write_response_none(response, &session_responses[..num_sessions])?;
-
-        Ok(())
-    }
-
-    /// Handles the [TpmCc::NVSetBits] (`0x135`) command.
-    ///
-    /// # Description
-    /// This command bitwise ORs new bits into a defined NV Index that has index type [TpmNt::Bits].
-    ///
-    /// # Spec Citation
-    /// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 31.10 (TPM2_NV_SetBits).
-    ///
-    /// # Relationships
-    /// - Operates on an NV Index defined by [TpmCc::NVDefineSpace](nv_storage.rs) that has its index type attribute set to bit field (`TPM_NT_BITS`).
-    pub fn nv_set_bits(
-        &mut self,
-        request_response: RequestThenResponse<'_, '_>,
-    ) -> Result<(), TpmRc> {
-        let mut request = request_response;
-
-        let handles = request.try_unmarshal_handles::<NVSetBits>()?;
-        let [auth_handle, nv_index] = handles;
-        check(auth_handle, Tpmi::RhNvAuth, Position::handle(1))?;
-        check(nv_index, Tpmi::RhNvIndex, Position::handle(2))?;
-        let auth_handle = auth_handle.0;
-        let nv_index = nv_index.0;
-
-        let (session_responses, num_sessions) = self.parse_and_validate_sessions(&mut request)?;
-
-        let cmd = request.try_unmarshal_command::<NVSetBits>(handles)?;
-        if request.remaining_bytes() != 0 {
-            return Err(TpmRc::SIZE.to_rc());
-        }
-
-        // 1. Authorization (C session processing, before the command action).
-        let header = self.nv_accessible_index_header(nv_index, Position::handle(2))?;
-        if num_sessions < 1 {
-            return Err(TpmRc::AUTH_MISSING);
-        }
-        if auth_handle == nv_index {
-            self.nv_check_index_auth_available(0, &header, true)?;
-        }
-
-        // 2. Command action (C `TPM2_NV_SetBits`): access checks come before the type check.
-        let attributes = header.public.attributes;
-        nv_write_access_checks(auth_handle, nv_index, attributes)?;
-        if attributes.get_index_type()? != TpmNt::Bits {
-            return Err(TpmRc::ATTRIBUTES.with(Position::handle(2)));
-        }
-
-        let old_value = if attributes.contains(TpmaNv::WRITTEN) {
-            self.nv_read_u64_data(nv_index, &header)?
-        } else {
-            0
-        };
-        let new_value = old_value | cmd.bits;
-        self.nv_write_index_data(nv_index, &header, 0, &new_value.to_be_bytes())?;
-
-        let response = request.into_response();
-        self.write_response_none(response, &session_responses[..num_sessions])?;
-
-        Ok(())
-    }
-
-    /// Handles the [TpmCc::NVChangeAuth] (`0x13B`) command.
-    ///
-    /// # Description
-    /// This command allows the authorization secret for an NV Index to be changed.
-    ///
-    /// # Spec Citation
-    /// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 31.15 (TPM2_NV_ChangeAuth).
-    ///
-    /// # Relationships
-    /// - Updates the authorization value (`authValue`) of an NV Index defined by [TpmCc::NVDefineSpace](nv_storage.rs).
-    pub fn nv_change_auth(
-        &mut self,
-        request_response: RequestThenResponse<'_, '_>,
-    ) -> Result<(), TpmRc> {
-        let mut request = request_response;
-
-        let handles = request.try_unmarshal_handles::<NVChangeAuth>()?;
-        let [nv_index] = handles;
-        check(nv_index, Tpmi::RhNvIndex, Position::handle(1))?;
-        let nv_index = nv_index.0;
-
-        let (session_responses, num_sessions) = self.parse_and_validate_sessions(&mut request)?;
-
-        let cmd = request.try_unmarshal_command::<NVChangeAuth>(handles)?;
-        if request.remaining_bytes() != 0 {
-            return Err(TpmRc::SIZE.to_rc());
-        }
-
-        let header = self.nv_accessible_index_header(nv_index, Position::handle(1))?;
-        if num_sessions < 1 {
-            return Err(TpmRc::AUTH_MISSING);
-        }
-
-        // 1. `nvIndex` has the ADMIN role, so a policy session is required for this NV Index
-        // (C `IsPolicySessionRequired`: password and HMAC sessions fail with
-        // `TPM_RC_AUTH_TYPE`), the index must have an authPolicy (`IsAuthPolicyAvailable`), and
-        // the policy must have been bound to this command (`CheckPolicyAuthSession`).
-        let auth_0 = self.context.state.parsed_auths[0];
-        let session_state = self
-            .context
-            .state
-            .session(auth_0.session_handle.0)
-            .filter(|s| s.session_type == tpm2::TpmSe::Policy)
-            .ok_or(TpmRc::AUTH_TYPE)?;
-        let command_code = session_state.command_code;
-        if header.public.auth_policy.get_size() == 0 {
-            return Err(TpmRc::AUTH_UNAVAILABLE);
-        }
-        if command_code == 0 {
-            return Err(TpmRc::POLICY_FAIL.with(Position::session(1)));
-        }
-        if command_code != tpm2::TpmCc::NVChangeAuth.code() {
-            return Err(TpmRc::POLICY_CC.with(Position::session(1)));
-        }
-
-        // 2. Check newAuth size vs digest size of nameAlg
-        let digest_size = header.public.name_alg.digest_size();
-        let stripped = crate::util::strip_trailing_zeros(cmd.new_auth.get_buffer());
-        if stripped.len() > digest_size {
-            return Err(TpmRc::SIZE.with(Position::parameter(1)));
-        }
-        let new_nv_auth = Tpm2bAuth::from_bytes(stripped)
-            .map_err(|_| TpmRc::SIZE.with(Position::parameter(1)))?;
-
-        // 3. Rewrite the header with the new authValue (C `NvWriteIndexAuth`). Like
-        // `NvConditionallyWrite`, nothing is written (and NV availability is not needed) when the
-        // authValue does not change. The header size changes with the authValue size, so the
-        // complete data area (up to `MAX_NV_INDEX_SIZE` bytes) is saved and moved behind the new
-        // header.
-        if stripped != header.auth.get_buffer() {
-            self.return_if_nv_is_not_available()?;
-            let data_len = header.public.data_size as usize;
-            let mut data_buf = [0u8; MAX_NV_INDEX_SIZE as usize];
-            let mut header_buf = [0u8; NV_HEADER_BUF_SIZE];
-            let header_len = marshal_nv_header(&new_nv_auth, &header.public, &mut header_buf)?;
-            let storage = &mut self.context.state.nv.index;
-            storage
-                .read_item(nv_index, header.metadata_size, &mut data_buf[..data_len])
-                .map_err(|_| TpmRc::FAILURE)?;
-            if header_len != header.metadata_size as usize {
-                storage
-                    .resize_item(nv_index, (header_len + data_len) as u16)
-                    .map_err(|_| TpmRc::FAILURE)?;
-            }
-            storage
-                .write_item(nv_index, 0, &header_buf[..header_len])
-                .map_err(|_| TpmRc::FAILURE)?;
-            if data_len > 0 {
-                storage
-                    .write_item(nv_index, header_len as u16, &data_buf[..data_len])
-                    .map_err(|_| TpmRc::FAILURE)?;
-            }
-        }
-
-        let response = request.into_response();
-        self.write_response_none(response, &session_responses[..num_sessions])?;
-
         Ok(())
     }
 }

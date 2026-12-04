@@ -9,7 +9,7 @@
 //! [`ReferenceCryptoProvider`]: crate::ReferenceCryptoProvider
 
 use hex_literal::hex;
-use tpm2::crypto::{Random, Rng, RsaModulusBuffer};
+use tpm2::crypto::{Rng, RsaModulusBuffer};
 use tpm2::{TpmEccCurve, TpmiRsaKeyBits};
 use tpm2_engine::asymmetric;
 

@@ -90,8 +90,7 @@ fn every_auth_hash_round_trips() {
         let mut buf = [0u8; 1024];
         let len = marshal_to_slice(&cmd, &mut buf);
         let mut unmarsh = &buf[..len];
-        let decoded =
-            StartAuthSession::unmarshal_command(&cmd.handles(), &mut unmarsh).unwrap();
+        let decoded = StartAuthSession::unmarshal_command(&cmd.handles(), &mut unmarsh).unwrap();
         assert_eq!(decoded.auth_hash, *hash);
     }
 }
@@ -112,8 +111,7 @@ fn every_session_type_round_trips() {
         let mut buf = [0u8; 1024];
         let len = marshal_to_slice(&cmd, &mut buf);
         let mut unmarsh = &buf[..len];
-        let decoded =
-            StartAuthSession::unmarshal_command(&cmd.handles(), &mut unmarsh).unwrap();
+        let decoded = StartAuthSession::unmarshal_command(&cmd.handles(), &mut unmarsh).unwrap();
         assert_eq!(decoded.session_type, *st);
     }
 }

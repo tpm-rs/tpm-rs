@@ -2,8 +2,8 @@ use hex_literal::hex;
 use tpm2::crypto::backend::{Cmac, CmacState};
 use tpm2::crypto::{
     CipherInput, Crypto, CryptoError, Direction, EccPrivateKey, EccPublicKey, HashContext,
-    HmacContext, MAX_ECC_COORD_BYTES, MAX_SIGNATURE_BYTES, backend::Random, Rng, RsaEncryptScheme,
-    RsaPrivateKey, RsaPublicKey, SymmetricKey,
+    HmacContext, MAX_ECC_COORD_BYTES, MAX_SIGNATURE_BYTES, Rng, RsaEncryptScheme, RsaPrivateKey,
+    RsaPublicKey, SymmetricKey, backend::Random,
 };
 use tpm2::{
     AlgSym, Tpm2bEccParameter, Tpm2bPrivateKeyRsa, Tpm2bPublicKeyRsa, TpmEccCurve,
@@ -1239,7 +1239,11 @@ fn test_rng_get_random() {
 
     // The stateless one-shot function draws fresh output too.
     let mut buf3 = [0u8; 16];
-    tpm2::crypto::Rng::fill_bytes(&mut <C as tpm2::crypto::backend::Random>::Rng::default(), &mut buf3).unwrap();
+    tpm2::crypto::Rng::fill_bytes(
+        &mut <C as tpm2::crypto::backend::Random>::Rng::default(),
+        &mut buf3,
+    )
+    .unwrap();
     assert_ne!(buf3, buf1);
     assert_ne!(buf3, buf2);
 }
@@ -1248,7 +1252,11 @@ fn test_rng_get_random() {
 fn test_rng_large_request() {
     let mut buf = [0u8; 1024];
     entropy_rng().fill_bytes(&mut buf).unwrap();
-    tpm2::crypto::Rng::fill_bytes(&mut <C as tpm2::crypto::backend::Random>::Rng::default(), &mut buf).unwrap();
+    tpm2::crypto::Rng::fill_bytes(
+        &mut <C as tpm2::crypto::backend::Random>::Rng::default(),
+        &mut buf,
+    )
+    .unwrap();
 }
 
 #[test]
@@ -1265,7 +1273,13 @@ fn test_rng_zero_bytes() {
     let mut buf = [];
     let res = entropy_rng().fill_bytes(&mut buf);
     assert!(res.is_ok());
-    assert!(tpm2::crypto::Rng::fill_bytes(&mut <C as tpm2::crypto::backend::Random>::Rng::default(), &mut buf).is_ok());
+    assert!(
+        tpm2::crypto::Rng::fill_bytes(
+            &mut <C as tpm2::crypto::backend::Random>::Rng::default(),
+            &mut buf
+        )
+        .is_ok()
+    );
 }
 
 #[test]

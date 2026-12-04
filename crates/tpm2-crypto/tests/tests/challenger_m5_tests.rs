@@ -1,7 +1,8 @@
 use hex_literal::hex;
 use tpm2::crypto::{
-    CryptoError, EccPrivateKey, EccPublicKey, MAX_ECC_COORD_BYTES, backend::Random, Rng, RsaEncryptScheme,
-    RsaModulusBuffer, RsaPrimeBuffer, RsaPrivateKey, RsaPublicKey, ecc_mul_generator,
+    CryptoError, EccPrivateKey, EccPublicKey, MAX_ECC_COORD_BYTES, Rng, RsaEncryptScheme,
+    RsaModulusBuffer, RsaPrimeBuffer, RsaPrivateKey, RsaPublicKey, backend::Random,
+    ecc_mul_generator,
 };
 use tpm2::{
     Tpm2bEccParameter, Tpm2bPrivateKeyRsa, Tpm2bPublicKeyRsa, TpmEccCurve, TpmiRsaKeyBits,
@@ -357,6 +358,9 @@ fn test_rng_limits() {
     let mut buf = vec![0u8; 1024 * 1024]; // 1MB buffer
     let res = rng().fill_bytes(&mut buf);
     assert!(res.is_ok());
-    let res = tpm2::crypto::Rng::fill_bytes(&mut <C as tpm2::crypto::backend::Random>::Rng::default(), &mut buf);
+    let res = tpm2::crypto::Rng::fill_bytes(
+        &mut <C as tpm2::crypto::backend::Random>::Rng::default(),
+        &mut buf,
+    );
     assert!(res.is_ok());
 }

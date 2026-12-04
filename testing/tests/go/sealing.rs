@@ -803,7 +803,9 @@ fn run_unseal_subtest(kind: SrkKind, unseal: impl FnOnce(&mut Tpm, &Srk, &Loaded
     .expect("TPM2_Load failed");
     let blob = LoadedBlob {
         handle: load_rsp.object_handle,
-        name: crate::_common::name_bytes(load_rsp.name).as_slice().to_vec(),
+        name: crate::_common::name_bytes(load_rsp.name)
+            .as_slice()
+            .to_vec(),
     };
 
     unseal(&mut sim, &srk, &blob);

@@ -98,10 +98,12 @@ fn name_alg_nv_index_names_and_unsupported_primary() {
         let mut name_bytes = [0u8; 50];
         name_bytes[0..2].copy_from_slice(&Alg::from(TpmiAlgHash::Sha384).id().to_be_bytes());
         name_bytes[2..50].copy_from_slice(digest);
-        let expected_name =
-            name_from_bytes(crate::test_utils::leak_bytes(&name_bytes));
+        let expected_name = name_from_bytes(crate::test_utils::leak_bytes(&name_bytes));
 
-        assert_eq!(crate::_common::name_bytes(rsp.nv_name).as_slice(), crate::_common::name_bytes(expected_name).as_slice());
+        assert_eq!(
+            crate::_common::name_bytes(rsp.nv_name).as_slice(),
+            crate::_common::name_bytes(expected_name).as_slice()
+        );
     }
 
     // 2. SHA512 NV Name calculation
@@ -155,10 +157,12 @@ fn name_alg_nv_index_names_and_unsupported_primary() {
             let mut name_bytes = [0u8; 66];
             name_bytes[0..2].copy_from_slice(&Alg::SHA512.id().to_be_bytes());
             name_bytes[2..66].copy_from_slice(digest);
-            let expected_name =
-                name_from_bytes(crate::test_utils::leak_bytes(&name_bytes));
+            let expected_name = name_from_bytes(crate::test_utils::leak_bytes(&name_bytes));
 
-            assert_eq!(crate::_common::name_bytes(rsp.nv_name).as_slice(), crate::_common::name_bytes(expected_name).as_slice());
+            assert_eq!(
+                crate::_common::name_bytes(rsp.nv_name).as_slice(),
+                crate::_common::name_bytes(expected_name).as_slice()
+            );
         }
         // Without the `sha512` feature, SHA-512 is not an implemented hash: the nameAlg
         // (`TPMI_ALG_HASH`, after auth (TPM2B), publicInfo.size and nvIndex) is sent as

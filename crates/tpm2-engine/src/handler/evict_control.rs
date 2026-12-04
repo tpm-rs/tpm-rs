@@ -1,6 +1,7 @@
 use crate::Platform;
+use crate::TpmEngine;
 use crate::handle_checks::{Tpmi, check};
-use crate::handler::{CommandHandler, TransientObject};
+use crate::handler::TransientObject;
 use crate::owned::OwnedAuthCommand;
 use crate::req_resp::RequestThenResponse;
 use crate::storage::IndexState;
@@ -12,157 +13,148 @@ use tpm2::commands::EvictControl;
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{Handle, TpmHt};
 
-impl<'b, P: Platform> CommandHandler<'b, P> {
-    /// Handles the [TpmCc::EvictControl] (`0x120`) command.
-    ///
-    /// # Description
-    /// This command makes a transient object persistent (by copying it into non-volatile storage under a persistent handle)
-    /// or evicts (deletes) a persistent object from non-volatile storage.
-    ///
-    /// # Spec Citation
-    /// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 24.2 (TPM2_EvictControl).
-    ///
-    /// # Relationships
-    /// - Transient objects must be loaded (created by [TpmCc::CreatePrimary](create_primary.rs)
-    ///   or loaded by [TpmCc::Load](load.rs)) before they can be persisted.
-    /// - Persistent objects do not require context reloading and can be referenced directly by their persistent handle.
-    /// - Authorization must be provided by either the Owner hierarchy ([Handle::RH_OWNER]) or Platform hierarchy ([Handle::RH_PLATFORM]).
-    pub fn evict_control(
-        &mut self,
-        request_response: RequestThenResponse<'_, '_>,
-    ) -> Result<(), TpmRc> {
-        let mut request = request_response;
+/// Handles the [TpmCc::EvictControl] (`0x120`) command.
+///
+/// # Description
+/// This command makes a transient object persistent (by copying it into non-volatile storage under a persistent handle)
+/// or evicts (deletes) a persistent object from non-volatile storage.
+///
+/// # Spec Citation
+/// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 24.2 (TPM2_EvictControl).
+///
+/// # Relationships
+/// - Transient objects must be loaded (created by [TpmCc::CreatePrimary](create_primary.rs)
+///   or loaded by [TpmCc::Load](load.rs)) before they can be persisted.
+/// - Persistent objects do not require context reloading and can be referenced directly by their persistent handle.
+/// - Authorization must be provided by either the Owner hierarchy ([Handle::RH_OWNER]) or Platform hierarchy ([Handle::RH_PLATFORM]).
+pub(crate) fn evict_control<P: Platform>(
+    engine: &mut TpmEngine<P>,
+    request_response: RequestThenResponse<'_, '_>,
+) -> Result<(), TpmRc> {
+    let mut request = request_response;
 
-        let handles = request.try_unmarshal_handles::<EvictControl>()?;
-        let [auth, object] = handles;
-        check(auth, Tpmi::RhProvision, Position::handle(1))?;
-        check(object, Tpmi::DhObject, Position::handle(2))?;
-        let object_handle = object.0;
-        let auth_handle = auth.0;
+    let handles = request.try_unmarshal_handles::<EvictControl>()?;
+    let [auth, object] = handles;
+    check(auth, Tpmi::RhProvision, Position::handle(1))?;
+    check(object, Tpmi::DhObject, Position::handle(2))?;
+    let object_handle = object.0;
+    let auth_handle = auth.0;
 
-        let (session_responses, num_sessions) = self.parse_and_validate_sessions(&mut request)?;
-        let provided_auth = self.context.state.parsed_auths[..self.context.state.parsed_auths_len]
-            .first()
-            .cloned();
+    let (session_responses, num_sessions) = engine.parse_and_validate_sessions(&mut request)?;
+    let provided_auth = engine.state.parsed_auths[..engine.state.parsed_auths_len]
+        .first()
+        .cloned();
 
-        // 1. Verify authority session auth
-        self.validate_evict_control_auth(auth_handle, provided_auth)?;
+    // 1. Verify authority session auth
+    engine.validate_evict_control_auth(auth_handle, provided_auth)?;
 
-        let cmd = request.try_unmarshal_command::<EvictControl>(handles)?;
-        if request.remaining_bytes() != 0 {
-            return Err(TpmRc::SIZE.to_rc());
-        }
-
-        let persistent_handle = cmd.persistent_handle.0;
-
-        // Sequence objects are `temporary` in C and can not be made persistent
-        // (`TPM_RC_ATTRIBUTES + RC_EvictControl_objectHandle`).
-        if self
-            .context
-            .state
-            .find_active_sequence(object_handle)
-            .is_some()
-        {
-            return Err(TpmRc::ATTRIBUTES.with(Position::handle(2)));
-        }
-
-        let is_transient_range = (object_handle >> 24) == (TpmHt::Transient as u8) as u32;
-        let is_persistent_handle = (object_handle >> 24) == (TpmHt::Persistent as u8) as u32;
-        if !is_transient_range && !is_persistent_handle {
-            return Err(TpmRc::VALUE.with(Position::handle(2)));
-        }
-
-        if is_transient_range {
-            let obj = self
-                .context
-                .state
-                .find_transient_object(object_handle)
-                .cloned()
-                .ok_or(TpmRc::REFERENCE_H1)?;
-            // Public-only objects (including the public-only objects of `TPM2_LoadExternal`
-            // in a hierarchy other than `TPM_RH_NULL`) may be made persistent. Part 3
-            // TPM2_EvictControl: "Older versions of the specification did not allow an object
-            // to be persisted when only the public portion of the object was loaded (for NV
-            // space efficiency). Support for persisting public-only objects was added in
-            // version 185." Only objects "in the hierarchy of `TPM_RH_NULL`" or with
-            // "*stClear* ... SET in the object or in an ancestor key" are rejected with
-            // `TPM_RC_ATTRIBUTES` (checked below). An external object with a sensitive area
-            // is always in the NULL hierarchy (TPM2_LoadExternal: "If the public and sensitive
-            // portions of the object are loaded, *hierarchy* is required to be
-            // `TPM_RH_NULL`."), like the C reference's `temporary` objects.
-            let is_st_clear = obj.public.object_attributes.contains(TpmaObject::ST_CLEAR);
-
-            // 2. Validate transient object hierarchy rules and attributes consistency
-            Self::validate_transient_object_hierarchy_attributes(
-                auth_handle,
-                obj.hierarchy,
-                persistent_handle,
-                is_st_clear,
-                obj.st_clear,
-            )?;
-
-            // 3. Persist the transient object to NV storage. C checks `TPM_RC_NV_DEFINED`
-            // before `NvAddEvictObject`, which fails with `TPM_RC_NV_UNAVAILABLE` before NV
-            // is modified.
-            if self
-                .context
-                .state
-                .nv
-                .index
-                .get_metadata(persistent_handle)
-                .is_ok()
-            {
-                return Err(TpmRc::NV_DEFINED);
-            }
-            // `NvAddEvictObject()` tests the NV space (`NvTestSpace()`, TPM_RC_NV_SPACE) before
-            // `NvAdd()` checks NV availability. NV capacity is implementation-specific (Part 3
-            // TPM2_EvictControl: "TPM_RC_NV_SPACE | no space in NV memory"; Part 2
-            // TPM_PT_HR_PERSISTENT_AVAIL: "This value is an estimate"), so tpm-rs accounts NV
-            // like the reference (`storage::nv_capacity`): every persistent object takes
-            // `NV_EVICT_OBJECT_SIZE` bytes whatever its type.
-            let usage =
-                nv_capacity::scan(&self.context.state.nv.index).map_err(|_| TpmRc::FAILURE)?;
-            if !usage.can_add_evict_object() {
-                return Err(TpmRc::NV_SPACE);
-            }
-            self.return_if_nv_is_not_available()?;
-            self.nv_clear_orderly()?;
-            let storage = &mut self.context.state.nv.index;
-            Self::persist_transient_object(persistent_handle, &obj, storage)?;
-        } else {
-            // 4. Evict persistent object from storage
-            // C ObjectLoadEvict exempts EvictControl from the ehEnable check, so read the
-            // persistent record without hierarchy-enable checks (the engine already validated
-            // the handle).
-            let obj = self
-                .context
-                .read_persistent_object(object_handle)
-                .map_err(|_| TpmRc::HANDLE.with(Position::handle(2)))?;
-            Self::validate_persistent_object_eviction(
-                auth_handle,
-                obj.hierarchy,
-                object_handle,
-                persistent_handle,
-            )?;
-            // `NvDeleteEvict` fails with `TPM_RC_NV_UNAVAILABLE` before NV is modified.
-            self.return_if_nv_is_not_available()?;
-            self.nv_clear_orderly()?;
-            self.context
-                .state
-                .nv
-                .index
-                .undefine_space(object_handle)
-                .map_err(|_| TpmRc::HANDLE.with(Position::handle(2)))?;
-        }
-
-        self.context.state.update_nv |= crate::engine::UT_NV;
-
-        let response = request.into_response();
-        self.write_response_none(response, &session_responses[..num_sessions])?;
-
-        Ok(())
+    let cmd = request.try_unmarshal_command::<EvictControl>(handles)?;
+    if request.remaining_bytes() != 0 {
+        return Err(TpmRc::SIZE.to_rc());
     }
 
+    let persistent_handle = cmd.persistent_handle.0;
+
+    // Sequence objects are `temporary` in C and can not be made persistent
+    // (`TPM_RC_ATTRIBUTES + RC_EvictControl_objectHandle`).
+    if engine.state.find_active_sequence(object_handle).is_some() {
+        return Err(TpmRc::ATTRIBUTES.with(Position::handle(2)));
+    }
+
+    let is_transient_range = (object_handle >> 24) == (TpmHt::Transient as u8) as u32;
+    let is_persistent_handle = (object_handle >> 24) == (TpmHt::Persistent as u8) as u32;
+    if !is_transient_range && !is_persistent_handle {
+        return Err(TpmRc::VALUE.with(Position::handle(2)));
+    }
+
+    if is_transient_range {
+        let obj = engine
+            .state
+            .find_transient_object(object_handle)
+            .cloned()
+            .ok_or(TpmRc::REFERENCE_H1)?;
+        // Public-only objects (including the public-only objects of `TPM2_LoadExternal`
+        // in a hierarchy other than `TPM_RH_NULL`) may be made persistent. Part 3
+        // TPM2_EvictControl: "Older versions of the specification did not allow an object
+        // to be persisted when only the public portion of the object was loaded (for NV
+        // space efficiency). Support for persisting public-only objects was added in
+        // version 185." Only objects "in the hierarchy of `TPM_RH_NULL`" or with
+        // "*stClear* ... SET in the object or in an ancestor key" are rejected with
+        // `TPM_RC_ATTRIBUTES` (checked below). An external object with a sensitive area
+        // is always in the NULL hierarchy (TPM2_LoadExternal: "If the public and sensitive
+        // portions of the object are loaded, *hierarchy* is required to be
+        // `TPM_RH_NULL`."), like the C reference's `temporary` objects.
+        let is_st_clear = obj.public.object_attributes.contains(TpmaObject::ST_CLEAR);
+
+        // 2. Validate transient object hierarchy rules and attributes consistency
+        TpmEngine::<P>::validate_transient_object_hierarchy_attributes(
+            auth_handle,
+            obj.hierarchy,
+            persistent_handle,
+            is_st_clear,
+            obj.st_clear,
+        )?;
+
+        // 3. Persist the transient object to NV storage. C checks `TPM_RC_NV_DEFINED`
+        // before `NvAddEvictObject`, which fails with `TPM_RC_NV_UNAVAILABLE` before NV
+        // is modified.
+        if engine
+            .state
+            .nv
+            .index
+            .get_metadata(persistent_handle)
+            .is_ok()
+        {
+            return Err(TpmRc::NV_DEFINED);
+        }
+        // `NvAddEvictObject()` tests the NV space (`NvTestSpace()`, TPM_RC_NV_SPACE) before
+        // `NvAdd()` checks NV availability. NV capacity is implementation-specific (Part 3
+        // TPM2_EvictControl: "TPM_RC_NV_SPACE | no space in NV memory"; Part 2
+        // TPM_PT_HR_PERSISTENT_AVAIL: "This value is an estimate"), so tpm-rs accounts NV
+        // like the reference (`storage::nv_capacity`): every persistent object takes
+        // `NV_EVICT_OBJECT_SIZE` bytes whatever its type.
+        let usage = nv_capacity::scan(&engine.state.nv.index).map_err(|_| TpmRc::FAILURE)?;
+        if !usage.can_add_evict_object() {
+            return Err(TpmRc::NV_SPACE);
+        }
+        engine.return_if_nv_is_not_available()?;
+        engine.nv_clear_orderly()?;
+        let storage = &mut engine.state.nv.index;
+        TpmEngine::<P>::persist_transient_object(persistent_handle, &obj, storage)?;
+    } else {
+        // 4. Evict persistent object from storage
+        // C ObjectLoadEvict exempts EvictControl from the ehEnable check, so read the
+        // persistent record without hierarchy-enable checks (the engine already validated
+        // the handle).
+        let obj = engine
+            .read_persistent_object(object_handle)
+            .map_err(|_| TpmRc::HANDLE.with(Position::handle(2)))?;
+        TpmEngine::<P>::validate_persistent_object_eviction(
+            auth_handle,
+            obj.hierarchy,
+            object_handle,
+            persistent_handle,
+        )?;
+        // `NvDeleteEvict` fails with `TPM_RC_NV_UNAVAILABLE` before NV is modified.
+        engine.return_if_nv_is_not_available()?;
+        engine.nv_clear_orderly()?;
+        engine
+            .state
+            .nv
+            .index
+            .undefine_space(object_handle)
+            .map_err(|_| TpmRc::HANDLE.with(Position::handle(2)))?;
+    }
+
+    engine.state.update_nv |= crate::engine::UT_NV;
+
+    let response = request.into_response();
+    engine.write_response_none(response, &session_responses[..num_sessions])?;
+
+    Ok(())
+}
+
+impl<P: Platform> TpmEngine<P> {
     /// Verifies password auth credentials against the target provision authority.
     fn validate_evict_control_auth(
         &mut self,
@@ -173,7 +165,7 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
             return Err(TpmRc::VALUE.with(Position::handle(1)));
         }
 
-        let expected_auth_struct = self.context.handle_auth(auth_handle);
+        let expected_auth_struct = self.handle_auth(auth_handle);
         let expected_auth = expected_auth_struct.get_buffer();
 
         if let Some(auth) = provided_auth {

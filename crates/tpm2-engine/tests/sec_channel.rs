@@ -18,8 +18,7 @@ use tpm2::platform::{SecureChannel, SimulatedSecureChannel, SpdmSession};
 use tpm2::{
     EntityHandle, Handle, Name, Tpm2b, Tpm2bAuth, Tpm2bData, Tpm2bDigest, Tpm2bEncryptedSecret,
     Tpm2bNonce, Tpm2bSensitiveData, TpmCap, TpmSe, TpmaObject, TpmaSession, TpmiAlgHash,
-    TpmlPcrSelection, TpmsAuthCommand, TpmsCapabilityData, TpmsSensitiveCreate, TpmtHa,
-    TpmtPublic,
+    TpmlPcrSelection, TpmsAuthCommand, TpmsCapabilityData, TpmsSensitiveCreate, TpmtHa, TpmtPublic,
 };
 
 /// A secure transport layer whose SPDM session was established with Responder-only

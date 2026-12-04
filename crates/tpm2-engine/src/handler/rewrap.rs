@@ -1,7 +1,8 @@
 use super::encrypt_decrypt::{crypto_check, crypto_len};
 use crate::Platform;
+use crate::TpmEngine;
 use crate::handle_checks::{Tpmi, check};
-use crate::handler::{CommandHandler, TransientObject};
+use crate::handler::TransientObject;
 use crate::owned::OwnedPublicParmsAndId;
 use crate::req_resp::RequestThenResponse;
 use crate::self_test::kdfa_bits;
@@ -64,196 +65,198 @@ fn outer_sym_alg(obj: &TransientObject) -> tpm2::AlgSym {
     crate::handler::protection_sym_alg(&obj.public.parms_and_id)
 }
 
-impl<'b, P: Platform> CommandHandler<'b, P> {
-    /// Handles the [TpmCc::Rewrap] (`0x152`) command.
-    ///
-    /// # Description
-    /// This command allows the TPM to serve in the role of a Migration Authority (MA),
-    /// changing the outer wrapper of a duplicate key from `old_parent` to `new_parent`.
-    ///
-    /// Mirrors C `Rewrap.c`: the old outer wrapper is removed with the seed recovered from
-    /// `inSymSeed` (`CryptSecretDecrypt`, RSA-OAEP or ECDH+KDFe), and a new outer wrapper is
-    /// produced with a fresh seed generated for and encrypted to `newParent`
-    /// (`CryptSecretEncrypt`). Both parents must be storage keys (`ObjectIsStorage`).
-    ///
-    /// # Spec Citation
-    /// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 13.2 (TPM2_Rewrap).
-    pub fn rewrap(&mut self, request_response: RequestThenResponse<'_, '_>) -> Result<(), TpmRc> {
-        let mut request = request_response;
+/// Handles the [TpmCc::Rewrap] (`0x152`) command.
+///
+/// # Description
+/// This command allows the TPM to serve in the role of a Migration Authority (MA),
+/// changing the outer wrapper of a duplicate key from `old_parent` to `new_parent`.
+///
+/// Mirrors C `Rewrap.c`: the old outer wrapper is removed with the seed recovered from
+/// `inSymSeed` (`CryptSecretDecrypt`, RSA-OAEP or ECDH+KDFe), and a new outer wrapper is
+/// produced with a fresh seed generated for and encrypted to `newParent`
+/// (`CryptSecretEncrypt`). Both parents must be storage keys (`ObjectIsStorage`).
+///
+/// # Spec Citation
+/// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 13.2 (TPM2_Rewrap).
+pub(crate) fn rewrap<P: Platform>(
+    engine: &mut TpmEngine<P>,
+    request_response: RequestThenResponse<'_, '_>,
+) -> Result<(), TpmRc> {
+    let mut request = request_response;
 
-        let handles = request.try_unmarshal_handles::<Rewrap>()?;
-        let [old_parent, new_parent] = handles;
-        check(old_parent, Tpmi::DhObjectOrNull, Position::handle(1))?;
-        check(new_parent, Tpmi::DhObjectOrNull, Position::handle(2))?;
-        let old_parent_handle = old_parent.0;
-        let new_parent_handle = new_parent.0;
+    let handles = request.try_unmarshal_handles::<Rewrap>()?;
+    let [old_parent, new_parent] = handles;
+    check(old_parent, Tpmi::DhObjectOrNull, Position::handle(1))?;
+    check(new_parent, Tpmi::DhObjectOrNull, Position::handle(2))?;
+    let old_parent_handle = old_parent.0;
+    let new_parent_handle = new_parent.0;
 
-        let (session_responses, num_sessions) = self.parse_and_validate_sessions(&mut request)?;
+    let (session_responses, num_sessions) = engine.parse_and_validate_sessions(&mut request)?;
 
-        let cmd = request.try_unmarshal_command::<Rewrap>(handles)?;
-        if request.remaining_bytes() != 0 {
-            return Err(TpmRc::SIZE.to_rc());
-        }
-
-        // Input Validation: in_sym_seed consistency with old_parent
-        if (cmd.in_sym_seed.get_size() == 0 && old_parent_handle != Handle::RH_NULL.0)
-            || (cmd.in_sym_seed.get_size() != 0 && old_parent_handle == Handle::RH_NULL.0)
-        {
-            return Err(TpmRc::HANDLE.with(Position::handle(1)));
-        }
-
-        // The intermediate blob can be as large as a whole `TPM2B_PRIVATE`.
-        let mut private_blob = [0u8; Tpm2bPrivate::CAP];
-        let private_blob_len;
-
-        // 1. Unwrap Outer using oldParent (if present)
-        if old_parent_handle != Handle::RH_NULL.0 {
-            let old_parent_obj = self.resolve_storage_parent(old_parent_handle, 1)?;
-
-            // Decrypt input secret data. Any failure is reported as
-            // `TPM_RC_VALUE + RC_Rewrap_inSymSeed`.
-            let mut seed = [0u8; 64];
-            let seed_len = self
-                .crypt_secret_decrypt(
-                    &old_parent_obj,
-                    DUPLICATE_LABEL,
-                    cmd.in_sym_seed.get_buffer(),
-                    &mut seed,
-                )
-                .map_err(|_| TpmRc::VALUE.with(Position::parameter(3)))?;
-
-            // UnwrapOuter: errors carry `RC_Rewrap_inDuplicate` (parameter 1).
-            let duplicate_bytes = cmd.in_duplicate.get_buffer();
-            if duplicate_bytes.len() < 2 {
-                return Err(TpmRc::INSUFFICIENT.with(Position::parameter(1)));
-            }
-            let mac_len = u16::from_be_bytes([duplicate_bytes[0], duplicate_bytes[1]]) as usize;
-            if mac_len > crate::handler::MAX_DIGEST_SIZE {
-                return Err(TpmRc::SIZE.with(Position::parameter(1)));
-            }
-            if duplicate_bytes.len() < 2 + mac_len {
-                return Err(TpmRc::INSUFFICIENT.with(Position::parameter(1)));
-            }
-            let mac_bytes = &duplicate_bytes[2..2 + mac_len];
-            let encrypted_blob = &duplicate_bytes[2 + mac_len..];
-
-            let old_name_alg = old_parent_obj
-                .public
-                .name_alg
-                .ok_or(TpmRc::TYPE.with(Position::handle(1)))?;
-            let mut name_buf = [0u8; tpm2::Name::MAX_BYTES];
-            let name_bytes = cmd.name.to_bytes(&mut name_buf);
-            let mut computed_mac = [0u8; tpm2::TpmiAlgHash::MAX_DIGEST_BYTES];
-            let computed_mac_len = self.compute_outer_integrity(
-                old_name_alg,
-                &seed[..seed_len],
-                encrypted_blob,
-                name_bytes,
-                &mut computed_mac,
-            )?;
-            if mac_len != computed_mac_len
-                || !crate::util::constant_time_eq(mac_bytes, &computed_mac[..computed_mac_len])
-            {
-                return Err(TpmRc::INTEGRITY.with(Position::parameter(1)));
-            }
-
-            private_blob_len = encrypted_blob.len();
-            private_blob[..private_blob_len].copy_from_slice(encrypted_blob);
-            self.outer_cfb(
-                old_name_alg,
-                outer_sym_alg(&old_parent_obj),
-                &seed[..seed_len],
-                name_bytes,
-                &mut private_blob[..private_blob_len],
-                false,
-            )?;
-        } else {
-            let dup_buf = cmd.in_duplicate.get_buffer();
-            private_blob_len = dup_buf.len();
-            private_blob[..private_blob_len].copy_from_slice(dup_buf);
-        }
-
-        // 2. Produce Outer Wrap using newParent (if present)
-        let mut final_duplicate = [0u8; Tpm2bPrivate::CAP];
-        let mut encrypted_secret = [0u8; tpm2::Tpm2bEncryptedSecret::CAP];
-        let out_sym_seed;
-        let out_duplicate;
-
-        if new_parent_handle != Handle::RH_NULL.0 {
-            let new_parent_obj = self.resolve_storage_parent(new_parent_handle, 2)?;
-            let new_name_alg = new_parent_obj
-                .public
-                .name_alg
-                .ok_or(TpmRc::TYPE.with(Position::handle(2)))?;
-
-            // Generate a fresh seed for the new parent and encrypt it to that parent.
-            let mut seed = [0u8; 64];
-            let (seed_len, secret_len) = self.crypt_secret_encrypt(
-                &new_parent_obj,
-                DUPLICATE_LABEL,
-                &mut seed,
-                &mut encrypted_secret,
-            )?;
-            out_sym_seed = Tpm2bEncryptedSecret::from_bytes(&encrypted_secret[..secret_len])
-                .map_err(|_| TpmRc::FAILURE)?;
-
-            // Make sure that the outer integrity digest still fits into the `outDuplicate` buffer
-            // of this TPM's profile (`sizeof(out->outDuplicate.t.buffer)` in the C reference).
-            // TPM 2.0 Part 2, Table "Definition of TPM2B_PRIVATE Structure":
-            // "buffer[size] {:sizeof(_PRIVATE)} | BYTE | an encrypted private area".
-            let hash_size = 2 + new_name_alg.digest_size();
-            if private_blob_len + hash_size > Tpm2bPrivate::CAP {
-                return Err(TpmRc::VALUE.with(Position::parameter(1)));
-            }
-
-            let body = &mut final_duplicate[hash_size..hash_size + private_blob_len];
-            body.copy_from_slice(&private_blob[..private_blob_len]);
-            let mut name_buf = [0u8; tpm2::Name::MAX_BYTES];
-            let name_bytes = cmd.name.to_bytes(&mut name_buf);
-            self.outer_cfb(
-                new_name_alg,
-                outer_sym_alg(&new_parent_obj),
-                &seed[..seed_len],
-                name_bytes,
-                body,
-                true,
-            )?;
-
-            let mut outer_mac = [0u8; tpm2::TpmiAlgHash::MAX_DIGEST_BYTES];
-            let outer_mac_len = self.compute_outer_integrity(
-                new_name_alg,
-                &seed[..seed_len],
-                &final_duplicate[hash_size..hash_size + private_blob_len],
-                name_bytes,
-                &mut outer_mac,
-            )?;
-            final_duplicate[..2].copy_from_slice(&(outer_mac_len as u16).to_be_bytes());
-            final_duplicate[2..2 + outer_mac_len].copy_from_slice(&outer_mac[..outer_mac_len]);
-
-            out_duplicate =
-                Tpm2bPrivate::from_bytes(&final_duplicate[..hash_size + private_blob_len])
-                    .map_err(|_| TpmRc::VALUE.with(Position::parameter(1)))?;
-        } else {
-            out_sym_seed = Tpm2bEncryptedSecret::default();
-            out_duplicate = Tpm2bPrivate::from_bytes(&private_blob[..private_blob_len])
-                .map_err(|_| TpmRc::VALUE.with(Position::parameter(1)))?;
-        }
-
-        let resp = responses::Rewrap {
-            out_duplicate,
-            out_sym_seed,
-        };
-
-        let response = request.into_response();
-        self.write_response_message(response, &resp, &session_responses[..num_sessions])?;
-        Ok(())
+    let cmd = request.try_unmarshal_command::<Rewrap>(handles)?;
+    if request.remaining_bytes() != 0 {
+        return Err(TpmRc::SIZE.to_rc());
     }
 
+    // Input Validation: in_sym_seed consistency with old_parent
+    if (cmd.in_sym_seed.get_size() == 0 && old_parent_handle != Handle::RH_NULL.0)
+        || (cmd.in_sym_seed.get_size() != 0 && old_parent_handle == Handle::RH_NULL.0)
+    {
+        return Err(TpmRc::HANDLE.with(Position::handle(1)));
+    }
+
+    // The intermediate blob can be as large as a whole `TPM2B_PRIVATE`.
+    let mut private_blob = [0u8; Tpm2bPrivate::CAP];
+    let private_blob_len;
+
+    // 1. Unwrap Outer using oldParent (if present)
+    if old_parent_handle != Handle::RH_NULL.0 {
+        let old_parent_obj = engine.resolve_storage_parent(old_parent_handle, 1)?;
+
+        // Decrypt input secret data. Any failure is reported as
+        // `TPM_RC_VALUE + RC_Rewrap_inSymSeed`.
+        let mut seed = [0u8; 64];
+        let seed_len = engine
+            .crypt_secret_decrypt(
+                &old_parent_obj,
+                DUPLICATE_LABEL,
+                cmd.in_sym_seed.get_buffer(),
+                &mut seed,
+            )
+            .map_err(|_| TpmRc::VALUE.with(Position::parameter(3)))?;
+
+        // UnwrapOuter: errors carry `RC_Rewrap_inDuplicate` (parameter 1).
+        let duplicate_bytes = cmd.in_duplicate.get_buffer();
+        if duplicate_bytes.len() < 2 {
+            return Err(TpmRc::INSUFFICIENT.with(Position::parameter(1)));
+        }
+        let mac_len = u16::from_be_bytes([duplicate_bytes[0], duplicate_bytes[1]]) as usize;
+        if mac_len > crate::handler::MAX_DIGEST_SIZE {
+            return Err(TpmRc::SIZE.with(Position::parameter(1)));
+        }
+        if duplicate_bytes.len() < 2 + mac_len {
+            return Err(TpmRc::INSUFFICIENT.with(Position::parameter(1)));
+        }
+        let mac_bytes = &duplicate_bytes[2..2 + mac_len];
+        let encrypted_blob = &duplicate_bytes[2 + mac_len..];
+
+        let old_name_alg = old_parent_obj
+            .public
+            .name_alg
+            .ok_or(TpmRc::TYPE.with(Position::handle(1)))?;
+        let mut name_buf = [0u8; tpm2::Name::MAX_BYTES];
+        let name_bytes = cmd.name.to_bytes(&mut name_buf);
+        let mut computed_mac = [0u8; tpm2::TpmiAlgHash::MAX_DIGEST_BYTES];
+        let computed_mac_len = engine.compute_outer_integrity(
+            old_name_alg,
+            &seed[..seed_len],
+            encrypted_blob,
+            name_bytes,
+            &mut computed_mac,
+        )?;
+        if mac_len != computed_mac_len
+            || !crate::util::constant_time_eq(mac_bytes, &computed_mac[..computed_mac_len])
+        {
+            return Err(TpmRc::INTEGRITY.with(Position::parameter(1)));
+        }
+
+        private_blob_len = encrypted_blob.len();
+        private_blob[..private_blob_len].copy_from_slice(encrypted_blob);
+        engine.outer_cfb(
+            old_name_alg,
+            outer_sym_alg(&old_parent_obj),
+            &seed[..seed_len],
+            name_bytes,
+            &mut private_blob[..private_blob_len],
+            false,
+        )?;
+    } else {
+        let dup_buf = cmd.in_duplicate.get_buffer();
+        private_blob_len = dup_buf.len();
+        private_blob[..private_blob_len].copy_from_slice(dup_buf);
+    }
+
+    // 2. Produce Outer Wrap using newParent (if present)
+    let mut final_duplicate = [0u8; Tpm2bPrivate::CAP];
+    let mut encrypted_secret = [0u8; tpm2::Tpm2bEncryptedSecret::CAP];
+    let out_sym_seed;
+    let out_duplicate;
+
+    if new_parent_handle != Handle::RH_NULL.0 {
+        let new_parent_obj = engine.resolve_storage_parent(new_parent_handle, 2)?;
+        let new_name_alg = new_parent_obj
+            .public
+            .name_alg
+            .ok_or(TpmRc::TYPE.with(Position::handle(2)))?;
+
+        // Generate a fresh seed for the new parent and encrypt it to that parent.
+        let mut seed = [0u8; 64];
+        let (seed_len, secret_len) = engine.crypt_secret_encrypt(
+            &new_parent_obj,
+            DUPLICATE_LABEL,
+            &mut seed,
+            &mut encrypted_secret,
+        )?;
+        out_sym_seed = Tpm2bEncryptedSecret::from_bytes(&encrypted_secret[..secret_len])
+            .map_err(|_| TpmRc::FAILURE)?;
+
+        // Make sure that the outer integrity digest still fits into the `outDuplicate` buffer
+        // of this TPM's profile (`sizeof(out->outDuplicate.t.buffer)` in the C reference).
+        // TPM 2.0 Part 2, Table "Definition of TPM2B_PRIVATE Structure":
+        // "buffer[size] {:sizeof(_PRIVATE)} | BYTE | an encrypted private area".
+        let hash_size = 2 + new_name_alg.digest_size();
+        if private_blob_len + hash_size > Tpm2bPrivate::CAP {
+            return Err(TpmRc::VALUE.with(Position::parameter(1)));
+        }
+
+        let body = &mut final_duplicate[hash_size..hash_size + private_blob_len];
+        body.copy_from_slice(&private_blob[..private_blob_len]);
+        let mut name_buf = [0u8; tpm2::Name::MAX_BYTES];
+        let name_bytes = cmd.name.to_bytes(&mut name_buf);
+        engine.outer_cfb(
+            new_name_alg,
+            outer_sym_alg(&new_parent_obj),
+            &seed[..seed_len],
+            name_bytes,
+            body,
+            true,
+        )?;
+
+        let mut outer_mac = [0u8; tpm2::TpmiAlgHash::MAX_DIGEST_BYTES];
+        let outer_mac_len = engine.compute_outer_integrity(
+            new_name_alg,
+            &seed[..seed_len],
+            &final_duplicate[hash_size..hash_size + private_blob_len],
+            name_bytes,
+            &mut outer_mac,
+        )?;
+        final_duplicate[..2].copy_from_slice(&(outer_mac_len as u16).to_be_bytes());
+        final_duplicate[2..2 + outer_mac_len].copy_from_slice(&outer_mac[..outer_mac_len]);
+
+        out_duplicate = Tpm2bPrivate::from_bytes(&final_duplicate[..hash_size + private_blob_len])
+            .map_err(|_| TpmRc::VALUE.with(Position::parameter(1)))?;
+    } else {
+        out_sym_seed = Tpm2bEncryptedSecret::default();
+        out_duplicate = Tpm2bPrivate::from_bytes(&private_blob[..private_blob_len])
+            .map_err(|_| TpmRc::VALUE.with(Position::parameter(1)))?;
+    }
+
+    let resp = responses::Rewrap {
+        out_duplicate,
+        out_sym_seed,
+    };
+
+    let response = request.into_response();
+    engine.write_response_message(response, &resp, &session_responses[..num_sessions])?;
+    Ok(())
+}
+
+impl<P: Platform> TpmEngine<P> {
     /// Resolves a Rewrap parent handle (transient or persistent) and checks that it is a
     /// storage key (`TPM_RC_TYPE + RC_Hn` otherwise, including for sequence objects).
     fn resolve_storage_parent(&mut self, handle: u32, index: u8) -> Result<TransientObject, TpmRc> {
         let pos = Position::handle(index);
-        if self.context.state.find_active_sequence(handle).is_some() {
+        if self.state.find_active_sequence(handle).is_some() {
             return Err(TpmRc::TYPE.with(pos));
         }
         let obj = self.resolve_object(handle, pos)?;
@@ -399,7 +402,7 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
                     .ok_or(TpmRc::VALUE.to_rc())?;
                 let mut plaintext = [0u8; 512];
                 let decrypted = crate::rsa::rsa_decrypt::<P::Crypto>(
-                    &mut self.context.crypto_rng,
+                    &mut self.crypto_rng,
                     &key,
                     Alg::OAEP,
                     Alg::from(hash),
@@ -486,8 +489,7 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
         let digest_size = name_alg.digest_size();
         match &parent.public.parms_and_id {
             OwnedPublicParmsAndId::Rsa(parms, unique) => {
-                self.context
-                    .crypt_random_generate(&mut seed[..digest_size])?;
+                self.crypt_random_generate(&mut seed[..digest_size])?;
                 // `CryptRsaEncrypt()` tests OAEP (drawing from the TPM's DRBG) after the seed
                 // was drawn and before it is encoded.
                 self.do_self_test(Alg::OAEP)?;
@@ -497,7 +499,7 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
                 let encrypted =
                     match crate::handler::rsa_public_key::<P::Crypto>(parms, unique.get_buffer()) {
                         Ok(Some(key)) => crate::rsa::rsa_encrypt::<P::Crypto>(
-                            &mut self.context.crypto_rng,
+                            &mut self.crypto_rng,
                             &key,
                             Alg::OAEP,
                             Alg::from(name_alg),

@@ -89,8 +89,12 @@ fn spdm_session_names(sim: &mut Tpm) -> (Vec<u8>, Vec<u8>) {
         panic!("expected one SPDM session");
     };
     (
-        crate::_common::name_bytes(info.req_key_name).as_slice().to_vec(),
-        crate::_common::name_bytes(info.tpm_key_name).as_slice().to_vec(),
+        crate::_common::name_bytes(info.req_key_name)
+            .as_slice()
+            .to_vec(),
+        crate::_common::name_bytes(info.tpm_key_name)
+            .as_slice()
+            .to_vec(),
     )
 }
 

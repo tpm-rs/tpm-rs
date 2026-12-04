@@ -118,7 +118,10 @@ fn qualified_signer_matches_read_public() {
     let resp = execute_with_password_sessions(&mut sim, &cmd, 1, &[])
         .unwrap_or_else(|rc| panic!("Quote failed: {rc:#x}"));
     let attest = resp.quoted.0;
-    assert_eq!(crate::_common::name_bytes(attest.qualified_signer).as_slice(), crate::_common::name_bytes(signer_qn).as_slice());
+    assert_eq!(
+        crate::_common::name_bytes(attest.qualified_signer).as_slice(),
+        crate::_common::name_bytes(signer_qn).as_slice()
+    );
 }
 
 /// An RSASSA quote attests the expected PCR 0 digest and verifies with the signer's public key.

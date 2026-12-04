@@ -68,10 +68,15 @@ fn test_nv_auth_write() {
     execute_with_password_sessions(&mut sim, &prewrite, 1, b"p@ssw0rd")
         .expect("Calling TPM2_NV_Write");
 
-    let read_pub = NVReadPublic { nv_index: crate::_common::nv_handle(NV_INDEX) };
+    let read_pub = NVReadPublic {
+        nv_index: crate::_common::nv_handle(NV_INDEX),
+    };
     let read_pub_rsp = execute_with_password_sessions(&mut sim, &read_pub, 0, &[])
         .expect("Calling TPM2_NV_ReadPublic");
-    println!("Name: {:x?}", crate::_common::name_bytes(read_pub_rsp.nv_name).as_slice());
+    println!(
+        "Name: {:x?}",
+        crate::_common::name_bytes(read_pub_rsp.nv_name).as_slice()
+    );
 
     // Write with owner authorization through a one-shot HMAC session, using
     // the (now NV_WRITTEN) name returned by the TPM.
@@ -138,14 +143,19 @@ fn test_nv_auth_increment() {
     execute_with_hmac_sessions(
         &mut sim,
         &incr,
-        &[&owner_name, crate::_common::name_bytes(initial_nv_name).as_slice()],
+        &[
+            &owner_name,
+            crate::_common::name_bytes(initial_nv_name).as_slice(),
+        ],
         &mut sessions,
         &[&[]],
     )
     .expect("Calling TPM2_NV_Increment");
 
     // The NV index's Name has changed. Ask the TPM for it.
-    let read_pub = NVReadPublic { nv_index: crate::_common::nv_handle(NV_INDEX) };
+    let read_pub = NVReadPublic {
+        nv_index: crate::_common::nv_handle(NV_INDEX),
+    };
     let read_pub_rsp = execute_with_password_sessions(&mut sim, &read_pub, 0, &[])
         .expect("Calling TPM2_NV_ReadPublic");
     let written_nv_name_bytes = crate::_common::name_bytes(read_pub_rsp.nv_name);

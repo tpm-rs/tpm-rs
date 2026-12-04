@@ -1,6 +1,6 @@
 use crate::Platform;
 use crate::storage::IndexState;
-use crate::{handler::CommandHandler, req_resp::RequestThenResponse};
+use crate::{TpmEngine, req_resp::RequestThenResponse};
 #[allow(unused_imports)]
 use tpm2::TpmCc;
 use tpm2::commands::responses;
@@ -433,61 +433,260 @@ pub(crate) fn is_unmarshalable_capability(capability: u32) -> bool {
     capability <= LAST_CAP as u32 || capability == CAP_VENDOR_PROPERTY
 }
 
-impl<'b, P: Platform> CommandHandler<'b, P> {
-    /// Handles the [TpmCc::GetCapability] (`0x17A`) command.
-    ///
-    /// # Description
-    /// This command returns various information about the TPM, including its properties,
-    /// supported algorithms, current PCR allocations, and handles of loaded entities.
-    ///
-    /// # Spec Citation
-    /// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 30.1 (TPM2_GetCapability).
-    ///
-    /// # Relationships
-    /// - Clients query [TpmCc::GetCapability] to check capabilities before running commands that might depend on them.
-    /// - Can be used to list handles of objects loaded by [TpmCc::Load](load.rs)
-    ///   or active sessions created by [TpmCc::StartAuthSession](session.rs).
-    pub fn get_capability(
-        &mut self,
-        request_response: RequestThenResponse<'_, '_>,
-    ) -> Result<(), TpmRc> {
-        let mut request = request_response;
+/// Handles the [TpmCc::GetCapability] (`0x17A`) command.
+///
+/// # Description
+/// This command returns various information about the TPM, including its properties,
+/// supported algorithms, current PCR allocations, and handles of loaded entities.
+///
+/// # Spec Citation
+/// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 30.1 (TPM2_GetCapability).
+///
+/// # Relationships
+/// - Clients query [TpmCc::GetCapability] to check capabilities before running commands that might depend on them.
+/// - Can be used to list handles of objects loaded by [TpmCc::Load](load.rs)
+///   or active sessions created by [TpmCc::StartAuthSession](session.rs).
+pub(crate) fn get_capability<P: Platform>(
+    engine: &mut TpmEngine<P>,
+    request_response: RequestThenResponse<'_, '_>,
+) -> Result<(), TpmRc> {
+    let mut request = request_response;
 
-        let (session_responses, num_sessions) = self.parse_and_validate_sessions(&mut request)?;
+    let (session_responses, num_sessions) = engine.parse_and_validate_sessions(&mut request)?;
 
-        // TPM 2.0 Part 2, TPM_CAP, Table "Definition of (UINT32) TPM_CAP Constants" ends with
-        // "#TPM_RC_VALUE": the capability is validated while it is unmarshaled, before the
-        // later parameters and the trailing-bytes check. The table also lists
-        // `TPM_CAP_PUB_KEYS` and `TPM_CAP_SPDM_SESSION_INFO` (added in version 184), which are
-        // implemented with secure channel support (the `sec-channel` feature); the spec is
-        // silent on capabilities a TPM does not implement, so like the TCG reference (whose
-        // `TPM_CAP` unmarshaler accepts `TPM_CAP_FIRST`..`TPM_CAP_ACT`, the two SPDM
-        // capabilities with `SEC_CHANNEL_SUPPORT`, and `TPM_CAP_VENDOR_PROPERTY`) they fail
-        // here without it.
-        if let Some(b) = request.remaining_slice().get(..4)
-            && !is_unmarshalable_capability(u32::from_be_bytes([b[0], b[1], b[2], b[3]]))
-        {
-            return Err(TpmRc::VALUE.with(Position::parameter(1)));
-        }
-        let cmd = request.try_unmarshal_command::<GetCapability>([])?;
-        if request.remaining_bytes() != 0 {
-            return Err(TpmRc::SIZE.to_rc());
-        }
-
-        let response = request.into_response();
-        self.with_capability_data(
-            &cmd,
-            Position::parameter(2),
-            |this, capability_data, more_data| {
-                let rsp = responses::GetCapability {
-                    more_data,
-                    capability_data,
-                };
-                this.write_response_message(response, &rsp, &session_responses[..num_sessions])
-            },
-        )
+    // TPM 2.0 Part 2, TPM_CAP, Table "Definition of (UINT32) TPM_CAP Constants" ends with
+    // "#TPM_RC_VALUE": the capability is validated while it is unmarshaled, before the
+    // later parameters and the trailing-bytes check. The table also lists
+    // `TPM_CAP_PUB_KEYS` and `TPM_CAP_SPDM_SESSION_INFO` (added in version 184), which are
+    // implemented with secure channel support (the `sec-channel` feature); the spec is
+    // silent on capabilities a TPM does not implement, so like the TCG reference (whose
+    // `TPM_CAP` unmarshaler accepts `TPM_CAP_FIRST`..`TPM_CAP_ACT`, the two SPDM
+    // capabilities with `SEC_CHANNEL_SUPPORT`, and `TPM_CAP_VENDOR_PROPERTY`) they fail
+    // here without it.
+    if let Some(b) = request.remaining_slice().get(..4)
+        && !is_unmarshalable_capability(u32::from_be_bytes([b[0], b[1], b[2], b[3]]))
+    {
+        return Err(TpmRc::VALUE.with(Position::parameter(1)));
+    }
+    let cmd = request.try_unmarshal_command::<GetCapability>([])?;
+    if request.remaining_bytes() != 0 {
+        return Err(TpmRc::SIZE.to_rc());
     }
 
+    let response = request.into_response();
+    engine.with_capability_data(
+        &cmd,
+        Position::parameter(2),
+        |this, capability_data, more_data| {
+            let rsp = responses::GetCapability {
+                more_data,
+                capability_data,
+            };
+            this.write_response_message(response, &rsp, &session_responses[..num_sessions])
+        },
+    )
+}
+/// Handles the [TpmCc::TestParms] (`0x18A`) command.
+///
+/// # Description
+/// This command is used to determine if a TPM supports a particular configuration
+/// of algorithm, key size, mode, and scheme without actually creating or loading a key.
+///
+/// # Spec Citation
+/// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 30.3 (TPM2_TestParms).
+///
+/// # Relationships
+/// - Call this command to test parameters before trying to create objects with [TpmCc::Create](create.rs)
+///   or [TpmCc::CreatePrimary](create_primary.rs).
+pub(crate) fn test_parms<P: Platform>(
+    engine: &mut TpmEngine<P>,
+    request_response: RequestThenResponse<'_, '_>,
+) -> Result<(), TpmRc> {
+    let mut request = request_response;
+
+    let (session_responses, num_sessions) = engine.parse_and_validate_sessions(&mut request)?;
+
+    // The parameters are unmarshaled field by field, in wire order, by the profile-aware
+    // `TPMT_PUBLIC_PARMS` unmarshaler, whose first failing field gives the response code.
+    // TPM 2.0 Part 3, TPM2_TestParms, General Description: "This command is used to check
+    // to see if specific combinations of algorithm parameters are supported." and "The TPM
+    // will unmarshal the provided `TPMT_PUBLIC_PARMS`. If the parameters unmarshal
+    // correctly, then the TPM will return `TPM_RC_SUCCESS`, indicating that the parameters
+    // are valid for the TPM. The TPM will return the appropriate unmarshaling error if a
+    // parameter is not valid."
+    let cmd = request.try_unmarshal_command::<TestParms>([])?;
+    // Leftover parameter bytes: `TPM_RC_SIZE` (`CommandDispatcher`).
+    if request.remaining_bytes() != 0 {
+        return Err(TpmRc::SIZE.to_rc());
+    }
+
+    match cmd.parameters {
+        tpm2::TpmtPublicParms::Rsa(parms) => {
+            // Checked in `TPMS_RSA_PARMS` unmarshaling order: symmetric, scheme, keyBits.
+            validate_symmetric(parms.symmetric)?;
+            if let Some(scheme) = parms.scheme {
+                match scheme {
+                    tpm2::TpmtRsaScheme::Rsapss(hash)
+                    | tpm2::TpmtRsaScheme::Rsassa(hash)
+                    | tpm2::TpmtRsaScheme::Oaep(hash) => {
+                        validate_hash_alg(Some(hash))?;
+                    }
+                    tpm2::TpmtRsaScheme::Rsaes => {}
+                }
+            }
+            // Only the key sizes of this TPM's profile (`TPMI_RSA_KEY_BITS`: RSA-1024 and
+            // RSA-2048, plus RSA-3072/4096 with the `rsa3072`/`rsa4096` features); the
+            // go-tpm parity tests (`TestTestParms/rsa3072|rsa4096 - unsupported`) require
+            // `TPM_RC_VALUE` for the others.
+            if tpm2::TpmiRsaKeyBits::try_from(u16::from(parms.key_bits)).is_err() {
+                return Err(TpmRc::VALUE.with(Position::parameter(1)));
+            }
+            // `exponent` is a plain UINT32 that always unmarshals; TPM2_TestParms reports
+            // only unmarshaling errors (Part 3, TPM2_TestParms), so any exponent is accepted
+            // here (an unusable one is rejected when a key is created or loaded).
+        }
+        tpm2::TpmtPublicParms::Ecc(parms) => {
+            // Checked in `TPMS_ECC_PARMS` unmarshaling order: symmetric, scheme, curveID, kdf.
+            validate_symmetric(parms.symmetric)?;
+            if let Some(scheme) = parms.scheme {
+                match scheme {
+                    tpm2::TpmtEccScheme::Ecdsa(hash) | tpm2::TpmtEccScheme::Ecdh(hash) => {
+                        validate_hash_alg(Some(hash))?;
+                    }
+                    tpm2::TpmtEccScheme::Ecdaa(scheme) => {
+                        validate_hash_alg(Some(scheme.hash_alg))?;
+                    }
+                    #[cfg(feature = "sm2")]
+                    tpm2::TpmtEccScheme::Sm2(hash) => {
+                        validate_hash_alg(Some(hash))?;
+                    }
+                    #[cfg(feature = "ecschnorr")]
+                    tpm2::TpmtEccScheme::Ecschnorr(hash) => {
+                        validate_hash_alg(Some(hash))?;
+                    }
+                    #[cfg(feature = "ecmqv")]
+                    tpm2::TpmtEccScheme::Ecmqv(hash) => {
+                        validate_hash_alg(Some(hash))?;
+                    }
+                    // `TPMI_ALG_ECC_SCHEME` only includes implemented schemes; the other
+                    // schemes (e.g. EdDSA) are not implemented by this TPM (not in
+                    // TPM_CAP_ALGS).
+                    #[allow(unreachable_patterns)]
+                    _ => {
+                        return Err(TpmRc::SCHEME.with(Position::parameter(1)));
+                    }
+                }
+            }
+            if crate::ecc_curves::curve_params(parms.curve_id).is_none() {
+                return Err(TpmRc::CURVE.with(Position::parameter(1)));
+            }
+            if let Some(kdf) = parms.kdf {
+                match kdf {
+                    // `TPMI_ALG_KDF` includes every implemented KDF/MGF, MGF1 included; that
+                    // an ECC key needs a NULL KDF is checked at object creation, not here.
+                    tpm2::TpmtKdfScheme::Kdf1Sp800_56a(hash_alg)
+                    | tpm2::TpmtKdfScheme::Kdf2(hash_alg)
+                    | tpm2::TpmtKdfScheme::Kdf1Sp800_108(hash_alg)
+                    | tpm2::TpmtKdfScheme::Mgf1(hash_alg) => {
+                        validate_hash_alg(Some(hash_alg))?;
+                    }
+                    tpm2::TpmtKdfScheme::Hkdf(_) => {
+                        return Err(TpmRc::KDF.with(Position::parameter(1)));
+                    }
+                }
+            }
+        }
+        tpm2::TpmtPublicParms::KeyedHash(parms) => {
+            if let Some(scheme) = parms {
+                match scheme {
+                    tpm2::TpmtKeyedHashScheme::Hmac(hash_alg) => {
+                        validate_hash_alg(Some(hash_alg))?;
+                    }
+                    tpm2::TpmtKeyedHashScheme::ExclusiveOr(scheme) => {
+                        validate_hash_alg(Some(scheme.hash_alg))?;
+                        // `TPMS_SCHEME_XOR.kdf` is `+TPMI_ALG_KDF`: TPM_ALG_NULL is allowed.
+                        if scheme.kdf == Some(tpm2::TpmiAlgKdf::Hkdf) {
+                            return Err(TpmRc::KDF.with(Position::parameter(1)));
+                        }
+                    }
+                }
+            }
+        }
+        tpm2::TpmtPublicParms::Sym(parms) => {
+            validate_symmetric(Some(parms))?;
+        }
+        // The `TPMT_PUBLIC_PARMS` unmarshaler accepts these types only with their features
+        // (`mlkem`, `mldsa`, `hash_mldsa`); their parameter sets and `allowExternalMu`
+        // (`TPMI_YES_NO`) are checked when unmarshaled.
+        tpm2::TpmtPublicParms::Mlkem(parms) => {
+            validate_symmetric(parms.symmetric)?;
+        }
+        tpm2::TpmtPublicParms::Mldsa(_) => {}
+        tpm2::TpmtPublicParms::HashMldsa(parms) => {
+            validate_hash_alg(Some(parms.hash_alg))?;
+        }
+    }
+
+    let response = request.into_response();
+    engine.write_response_message(response, &(), &session_responses[..num_sessions])?;
+
+    Ok(())
+}
+/// Handles the [TpmCc::ECCParameters] (`0x178`) command.
+///
+/// # Description
+/// This command returns the parameters of an ECC curve identified by its TCG-assigned `curveID`.
+///
+/// # Spec Citation
+/// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 15.4 (TPM2_ECC_Parameters).
+pub(crate) fn ecc_parameters<P: Platform>(
+    engine: &mut TpmEngine<P>,
+    request_response: RequestThenResponse<'_, '_>,
+) -> Result<(), TpmRc> {
+    let mut request = request_response;
+    let (session_responses, num_sessions) = engine.parse_and_validate_sessions(&mut request)?;
+    let cmd = request.try_unmarshal_command::<ECCParameters>([])?;
+
+    // An unimplemented curve fails while unmarshaling `TPMI_ECC_CURVE` (`TPM_RC_CURVE + RC_P1`),
+    // i.e. before the dispatcher checks for trailing parameter bytes (`TPM_RC_SIZE`).
+    let curve_id = cmd.curve_id;
+    let curve = crate::ecc_curves::curve_params(curve_id)
+        .ok_or_else(|| TpmRc::CURVE.with(Position::parameter(1)))?;
+    fn parameter(value: &'static [u8]) -> Result<Tpm2bEccParameter<'static>, TpmRc> {
+        Tpm2bEccParameter::from_bytes(value).map_err(|_| TpmRc::FAILURE)
+    }
+    #[allow(unused_mut)]
+    let mut parameters = tpm2::TpmsAlgorithmDetailEcc {
+        curve_id,
+        key_size: curve.key_bits,
+        kdf: recommended_kdf(curve_id),
+        sign: None,
+        curve_p: parameter(curve.p)?,
+        curve_a: parameter(curve.a)?,
+        curve_b: parameter(curve.b)?,
+        g_x: parameter(curve.gx)?,
+        g_y: parameter(curve.gy)?,
+        n: parameter(curve.n)?,
+        h: parameter(curve.h)?,
+    };
+    // The `kdf` of `TPMS_ALGORITHM_DETAIL_ECC` is an informative recommendation that may be
+    // `TPM_ALG_NULL` (TPM 2.0 Part 2; deprecated in version 185, whose reference reports
+    // `TPM_ALG_NULL` for every curve).
+    #[cfg(feature = "ecc-parameters-null-kdf")]
+    {
+        parameters.kdf = None;
+    }
+    if request.remaining_bytes() != 0 {
+        return Err(TpmRc::SIZE.to_rc());
+    }
+
+    let rsp = responses::ECCParameters { parameters };
+    let response = request.into_response();
+    engine.write_response_message(response, &rsp, &session_responses[..num_sessions])?;
+    Ok(())
+}
+
+impl<P: Platform> TpmEngine<P> {
     /// Computes the capability data `TPM2_GetCapability(cmd.capability, cmd.property,
     /// cmd.propertyCount)` reports and its `moreData`, and passes them to `f` (the data may
     /// borrow from the TPM state). Errors about `property` are reported at `property_pos`
@@ -505,42 +704,28 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
         // `TPM_CAP_SPDM_SESSION_INFO` (with its reserved property 0).
         #[cfg(feature = "sec-channel")]
         let spdm_session_names = if cmd.capability == TpmCap::SpdmSessionInfo && cmd.property == 0 {
-            self.context.spdm_session_names()?
+            self.spdm_session_names()?
         } else {
             None
         };
 
         let capability_data = match cmd.capability {
             TpmCap::TPMProperties => {
-                let active_sessions_count =
-                    (self.context.state.active_sessions.iter().flatten().count()
-                        + self
-                            .context
-                            .state
-                            .nv
-                            .reset
-                            .saved_sessions
-                            .iter()
-                            .flatten()
-                            .count()) as u32;
+                let active_sessions_count = (self.state.active_sessions.iter().flatten().count()
+                    + self.state.nv.reset.saved_sessions.iter().flatten().count())
+                    as u32;
                 // Authorization sessions currently held in TPM RAM (`SessionCapGetLoadedNumber`).
                 let loaded_session_count =
-                    self.context.state.active_sessions.iter().flatten().count() as u32;
+                    self.state.active_sessions.iter().flatten().count() as u32;
                 // Free object slots, shared by transient objects and sequence objects
                 // (`ObjectCapGetTransientAvail`).
                 let transient_avail = (crate::engine::MAX_LOADED_OBJECTS as u32).saturating_sub(
-                    (self
-                        .context
-                        .state
-                        .transient_objects
-                        .iter()
-                        .flatten()
-                        .count()
-                        + self.context.state.active_sequences.iter().flatten().count())
+                    (self.state.transient_objects.iter().flatten().count()
+                        + self.state.active_sequences.iter().flatten().count())
                         as u32,
                 );
                 let (persistent_count, nv_index_count) = {
-                    let storage = &mut self.context.state.nv.index;
+                    let storage = &mut self.state.nv.index;
                     if let Ok(toc) = storage.items() {
                         let p = toc
                             .iter()
@@ -558,26 +743,24 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
                 // The reference's NV space ledger (`NvCapGetPersistentAvail()`,
                 // `NvCapGetCounterNumber()`, `NvCapGetCounterAvail()`), see
                 // `storage::nv_capacity`.
-                let nv_usage = crate::storage::nv_capacity::scan(&self.context.state.nv.index)
-                    .unwrap_or_default();
+                let nv_usage =
+                    crate::storage::nv_capacity::scan(&self.state.nv.index).unwrap_or_default();
 
                 let mut permanent_attr = tpm2::TpmaPermanent::empty();
-                if self.context.state.nv.persistent.owner_auth.get_size() > 0 {
+                if self.state.nv.persistent.owner_auth.get_size() > 0 {
                     permanent_attr |= tpm2::TpmaPermanent::OWNER_AUTH_SET;
                 }
-                if self.context.state.nv.persistent.endorsement_auth.get_size() > 0 {
+                if self.state.nv.persistent.endorsement_auth.get_size() > 0 {
                     permanent_attr |= tpm2::TpmaPermanent::ENDORSEMENT_AUTH_SET;
                 }
-                if self.context.state.nv.persistent.lockout_auth.get_size() > 0 {
+                if self.state.nv.persistent.lockout_auth.get_size() > 0 {
                     permanent_attr |= tpm2::TpmaPermanent::LOCKOUT_AUTH_SET;
                 }
-                if self.context.state.nv.persistent.disable_clear {
+                if self.state.nv.persistent.disable_clear {
                     permanent_attr |= tpm2::TpmaPermanent::DISABLE_CLEAR;
                 }
                 // `gp.failedTries >= gp.maxTries`: with `maxTries == 0` the TPM is in lockout.
-                if self.context.state.nv.persistent.failed_tries
-                    >= self.context.state.nv.persistent.max_tries
-                {
+                if self.state.nv.persistent.failed_tries >= self.state.nv.persistent.max_tries {
                     permanent_attr |= tpm2::TpmaPermanent::IN_LOCKOUT;
                 }
                 // In this implementation the EPS is always generated by the TPM.
@@ -586,28 +769,28 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
                 let mut startup_clear_attr = tpm2::TpmaStartupClear::empty();
                 // `orderly` is set iff the previous shutdown was orderly
                 // (`g_prevOrderlyState != SU_NONE_VALUE`).
-                if self.context.state.prev_orderly_state != 0xFFFF {
+                if self.state.prev_orderly_state != 0xFFFF {
                     startup_clear_attr |= tpm2::TpmaStartupClear::ORDERLY;
                 }
-                if self.context.state.ph_enable {
+                if self.state.ph_enable {
                     startup_clear_attr |= tpm2::TpmaStartupClear::PH_ENABLE;
                 }
-                if self.context.state.nv.clear.sh_enable {
+                if self.state.nv.clear.sh_enable {
                     startup_clear_attr |= tpm2::TpmaStartupClear::SH_ENABLE;
                 }
-                if self.context.state.nv.clear.eh_enable {
+                if self.state.nv.clear.eh_enable {
                     startup_clear_attr |= tpm2::TpmaStartupClear::EH_ENABLE;
                 }
-                if self.context.state.nv.clear.ph_enable_nv {
+                if self.state.nv.clear.ph_enable_nv {
                     startup_clear_attr |= tpm2::TpmaStartupClear::PH_ENABLE_NV;
                 }
                 // Part 2, TPMA_STARTUP_CLEAR: "readOnly | SET (1): All enabled hierarchies,
                 // including the NULL hierarchy, are Read-Only." (`TPM2_ReadOnlyControl`).
-                if self.context.state.nv.clear.read_only {
+                if self.state.nv.clear.read_only {
                     startup_clear_attr |= tpm2::TpmaStartupClear::READ_ONLY;
                 }
 
-                let info = *self.context.platform.info();
+                let info = *self.platform.info();
                 let (firmware_svn, firmware_max_svn) = (
                     u32::from(info.firmware.svn),
                     u32::from(info.firmware.max_svn),
@@ -694,7 +877,7 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
                     (TpmPt::SPLIT_MAX, 128),
                     (
                         TpmPt::TOTAL_COMMANDS,
-                        self.context.implemented_commands().total() as u32,
+                        self.implemented_commands().total() as u32,
                     ),
                     (
                         TpmPt::LIBRARY_COMMANDS,
@@ -702,7 +885,7 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
                     ),
                     (
                         TpmPt::VENDOR_COMMANDS,
-                        self.context.implemented_commands().vendor().len() as u32,
+                        self.implemented_commands().vendor().len() as u32,
                     ),
                     (TpmPt::NV_BUFFER_MAX, tpm2::TPM2_MAX_NV_BUFFER_SIZE),
                     (TpmPt::MODES, tpm2::TpmaModes::empty().bits()),
@@ -740,33 +923,27 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
                     (TpmPt::NV_COUNTERS_AVAIL, nv_usage.counter_avail()),
                     (
                         TpmPt::LOCKOUT_COUNTER,
-                        self.context.state.nv.persistent.failed_tries,
+                        self.state.nv.persistent.failed_tries,
                     ),
-                    (
-                        TpmPt::MAX_AUTH_FAIL,
-                        self.context.state.nv.persistent.max_tries,
-                    ),
+                    (TpmPt::MAX_AUTH_FAIL, self.state.nv.persistent.max_tries),
                     (
                         TpmPt::LOCKOUT_INTERVAL,
-                        self.context.state.nv.persistent.recovery_time,
+                        self.state.nv.persistent.recovery_time,
                     ),
                     (
                         TpmPt::LOCKOUT_RECOVERY,
-                        self.context.state.nv.persistent.lockout_recovery,
+                        self.state.nv.persistent.lockout_recovery,
                     ),
                     (TpmPt::NV_WRITE_RECOVERY, 0),
                     (
                         TpmPt::AUDIT_COUNTER_0,
-                        (self.context.state.nv.persistent.audit_counter >> 32) as u32,
+                        (self.state.nv.persistent.audit_counter >> 32) as u32,
                     ),
                     (
                         TpmPt::AUDIT_COUNTER_1,
-                        self.context.state.nv.persistent.audit_counter as u32,
+                        self.state.nv.persistent.audit_counter as u32,
                     ),
-                    (
-                        TpmPt::ALGORITHM_SET,
-                        self.context.state.nv.persistent.algorithm_set,
-                    ),
+                    (TpmPt::ALGORITHM_SET, self.state.nv.persistent.algorithm_set),
                     // TPM 2.0 Part 2, TPM_PT: "TPM_PT_LOADED_CURVES | PT_VAR + 13 | the number
                     // of loaded ECC curves". Every implemented curve is always loaded (as in
                     // the TCG reference, which reports `ECC_CURVE_COUNT`).
@@ -831,13 +1008,13 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
                     }
                     let mut matching = [0u32; 272];
                     let mut match_count = 0;
-                    for obj in self.context.state.transient_objects.iter().flatten() {
+                    for obj in self.state.transient_objects.iter().flatten() {
                         if obj.handle >= cmd.property && match_count < matching.len() {
                             matching[match_count] = obj.handle;
                             match_count += 1;
                         }
                     }
-                    for seq in self.context.state.active_sequences.iter().flatten() {
+                    for seq in self.state.active_sequences.iter().flatten() {
                         if seq.handle >= cmd.property && match_count < matching.len() {
                             matching[match_count] = seq.handle;
                             match_count += 1;
@@ -862,7 +1039,7 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
                     let mut matching = [0u32; tpm2::TPM2_MAX_CAP_HANDLES];
                     let mut match_count = 0;
                     if mso == tpm2::TpmHt::LOADED_SESSION as u32 {
-                        for sess in self.context.state.active_sessions.iter().flatten() {
+                        for sess in self.state.active_sessions.iter().flatten() {
                             if (sess.session_handle & 0x00FF_FFFF) >= (cmd.property & 0x00FF_FFFF)
                                 && match_count < matching.len()
                             {
@@ -871,9 +1048,7 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
                             }
                         }
                     } else if mso == tpm2::TpmHt::SAVED_SESSION as u32 {
-                        for saved_handle in
-                            self.context.state.nv.reset.saved_sessions.iter().flatten()
-                        {
+                        for saved_handle in self.state.nv.reset.saved_sessions.iter().flatten() {
                             if (*saved_handle & 0x00FF_FFFF) >= (cmd.property & 0x00FF_FFFF)
                                 && match_count < matching.len()
                             {
@@ -902,7 +1077,7 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
                     {
                         return Err(TpmRc::VALUE.with(property_pos));
                     }
-                    let storage = &mut self.context.state.nv.index;
+                    let storage = &mut self.state.nv.index;
                     if let Ok(toc) = storage.items() {
                         let mut matching = [0u32; crate::storage::manager::MAX_ITEMS];
                         let mut match_count = 0;
@@ -931,7 +1106,7 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
                 } else if mso == 0x00 {
                     // A start handle beyond `PCR_LAST` simply yields an empty list
                     // (`PCRCapGetHandles`).
-                    let pcr_count = self.context.state.pcrs.sha256.len() as u32;
+                    let pcr_count = self.state.pcrs.sha256.len() as u32;
                     let mut item = if cmd.property < pcr_count {
                         cmd.property
                     } else {
@@ -965,7 +1140,7 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
                     ];
                     // The firmware-limited and SVN-limited hierarchies of a TPM that supports
                     // them follow (in ascending handle order).
-                    let limited: &[u32] = if self.context.supports_limited_hierarchies() {
+                    let limited: &[u32] = if self.supports_limited_hierarchies() {
                         &LIMITED_HIERARCHY_HANDLES
                     } else {
                         &[]
@@ -1000,7 +1175,7 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
                     more_data = true;
                     TpmsCapabilityData::AssignedPcr(tpm2::TpmlPcrSelection::default())
                 } else {
-                    TpmsCapabilityData::AssignedPcr(self.context.state.pcrs.pcr_allocation)
+                    TpmsCapabilityData::AssignedPcr(self.state.pcrs.pcr_allocation)
                 }
             }
             TpmCap::Commands => {
@@ -1009,10 +1184,10 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
                 // `CommandCapGetCCList`: the library commands, then the vendor commands, from
                 // the first one at or after `property` (see `command_list_start`).
                 let first = crate::engine::command_list_start(cmd.property);
-                for cc in self.context.implemented_commands().in_order() {
+                for cc in self.implemented_commands().in_order() {
                     if first.is_some_and(|first| cc.code() >= first) {
                         if count < cmd.property_count as usize && count < tpm2::TPM2_MAX_CAP_CC {
-                            command_attributes[count] = self.context.command_attributes(cc);
+                            command_attributes[count] = self.command_attributes(cc);
                             count += 1;
                         } else {
                             more_data = true;
@@ -1096,7 +1271,7 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
                 // The firmware-limited and SVN-limited hierarchies have the policy of their base
                 // hierarchy (C `EntityGetAuthPolicy` → `HierarchyNormalizeHandle`); those of
                 // `TPM_RH_NULL` have none and are skipped (`TPM_ALG_ERROR`).
-                let limited: &[u32] = if self.context.supports_limited_hierarchies() {
+                let limited: &[u32] = if self.supports_limited_hierarchies() {
                     &LIMITED_HIERARCHY_HANDLES
                 } else {
                     &[]
@@ -1112,24 +1287,24 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
                         {
                             let (policy_digest, policy_alg) = match crate::hierarchy::normalize(h) {
                                 0x40000001 => (
-                                    &self.context.state.nv.persistent.owner_policy,
-                                    self.context.state.nv.persistent.owner_alg,
+                                    &self.state.nv.persistent.owner_policy,
+                                    self.state.nv.persistent.owner_alg,
                                 ),
                                 0x4000000A => (
-                                    &self.context.state.nv.persistent.lockout_policy,
-                                    self.context.state.nv.persistent.lockout_alg,
+                                    &self.state.nv.persistent.lockout_policy,
+                                    self.state.nv.persistent.lockout_alg,
                                 ),
                                 0x4000000B => (
-                                    &self.context.state.nv.persistent.endorsement_policy,
-                                    self.context.state.nv.persistent.endorsement_alg,
+                                    &self.state.nv.persistent.endorsement_policy,
+                                    self.state.nv.persistent.endorsement_alg,
                                 ),
                                 0x4000000C => (
-                                    &self.context.state.nv.clear.platform_policy,
-                                    self.context.state.nv.clear.platform_alg,
+                                    &self.state.nv.clear.platform_policy,
+                                    self.state.nv.clear.platform_alg,
                                 ),
                                 _ => match crate::act::act_index(h) {
                                     Some(index) => {
-                                        let policy = &self.context.state.act.policies[index];
+                                        let policy = &self.state.act.policies[index];
                                         (&policy.auth_policy, policy.hash_alg)
                                     }
                                     None => continue,
@@ -1172,7 +1347,7 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
                         continue;
                     }
                     if act_data.count() < max {
-                        let _ = act_data.add(&self.context.state.act.act_data(index));
+                        let _ = act_data.add(&self.state.act.act_data(index));
                     } else {
                         more_data = true;
                         break;
@@ -1191,12 +1366,12 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
                 // (propertyCount)", and `moreData` is YES if a key is left out.
                 let first = u8::try_from(cmd.property)
                     .ok()
-                    .filter(|&index| self.context.tpm_spdm_public_key(index).is_some())
+                    .filter(|&index| self.tpm_spdm_public_key(index).is_some())
                     .ok_or(TpmRc::VALUE.with(property_pos))?;
                 let max = (cmd.property_count as usize).min(tpm2::TPM2_MAX_PUB_KEYS);
                 let mut keys = tpm2::TpmlPubKey::default();
                 for index in first..=u8::MAX {
-                    let Some(public) = self.context.tpm_spdm_public_key(index) else {
+                    let Some(public) = self.tpm_spdm_public_key(index) else {
                         break;
                     };
                     if keys.count() < max {
@@ -1294,8 +1469,8 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
                 let max = (cmd.property_count as usize).min(tpm2::TPM2_MAX_CAP_CC);
                 let mut list = tpm2::TpmlCc::default();
                 let first = crate::engine::command_list_start(cmd.property);
-                let pp_list = self.context.state.nv.persistent.pp_list;
-                for cc in self.context.implemented_commands().in_order() {
+                let pp_list = self.state.nv.persistent.pp_list;
+                for cc in self.implemented_commands().in_order() {
                     if !first.is_some_and(|first| cc.code() >= first) || !pp_list.is_required(cc) {
                         continue;
                     }
@@ -1315,15 +1490,8 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
                 let max = (cmd.property_count as usize).min(tpm2::TPM2_MAX_CAP_CC);
                 let mut list = tpm2::TpmlCc::default();
                 let first = crate::engine::command_list_start(cmd.property);
-                let commands = self.context.implemented_commands();
-                for cc in self
-                    .context
-                    .state
-                    .nv
-                    .persistent
-                    .audit_commands
-                    .iter(&commands)
-                {
+                let commands = self.implemented_commands();
+                for cc in self.state.nv.persistent.audit_commands.iter(&commands) {
                     if !first.is_some_and(|first| cc.code() >= first) {
                         continue;
                     }
@@ -1342,207 +1510,6 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
         };
 
         f(self, capability_data, more_data)
-    }
-
-    /// Handles the [TpmCc::TestParms] (`0x18A`) command.
-    ///
-    /// # Description
-    /// This command is used to determine if a TPM supports a particular configuration
-    /// of algorithm, key size, mode, and scheme without actually creating or loading a key.
-    ///
-    /// # Spec Citation
-    /// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 30.3 (TPM2_TestParms).
-    ///
-    /// # Relationships
-    /// - Call this command to test parameters before trying to create objects with [TpmCc::Create](create.rs)
-    ///   or [TpmCc::CreatePrimary](create_primary.rs).
-    pub fn test_parms(
-        &mut self,
-        request_response: RequestThenResponse<'_, '_>,
-    ) -> Result<(), TpmRc> {
-        let mut request = request_response;
-
-        let (session_responses, num_sessions) = self.parse_and_validate_sessions(&mut request)?;
-
-        // The parameters are unmarshaled field by field, in wire order, by the profile-aware
-        // `TPMT_PUBLIC_PARMS` unmarshaler, whose first failing field gives the response code.
-        // TPM 2.0 Part 3, TPM2_TestParms, General Description: "This command is used to check
-        // to see if specific combinations of algorithm parameters are supported." and "The TPM
-        // will unmarshal the provided `TPMT_PUBLIC_PARMS`. If the parameters unmarshal
-        // correctly, then the TPM will return `TPM_RC_SUCCESS`, indicating that the parameters
-        // are valid for the TPM. The TPM will return the appropriate unmarshaling error if a
-        // parameter is not valid."
-        let cmd = request.try_unmarshal_command::<TestParms>([])?;
-        // Leftover parameter bytes: `TPM_RC_SIZE` (`CommandDispatcher`).
-        if request.remaining_bytes() != 0 {
-            return Err(TpmRc::SIZE.to_rc());
-        }
-
-        match cmd.parameters {
-            tpm2::TpmtPublicParms::Rsa(parms) => {
-                // Checked in `TPMS_RSA_PARMS` unmarshaling order: symmetric, scheme, keyBits.
-                validate_symmetric(parms.symmetric)?;
-                if let Some(scheme) = parms.scheme {
-                    match scheme {
-                        tpm2::TpmtRsaScheme::Rsapss(hash)
-                        | tpm2::TpmtRsaScheme::Rsassa(hash)
-                        | tpm2::TpmtRsaScheme::Oaep(hash) => {
-                            validate_hash_alg(Some(hash))?;
-                        }
-                        tpm2::TpmtRsaScheme::Rsaes => {}
-                    }
-                }
-                // Only the key sizes of this TPM's profile (`TPMI_RSA_KEY_BITS`: RSA-1024 and
-                // RSA-2048, plus RSA-3072/4096 with the `rsa3072`/`rsa4096` features); the
-                // go-tpm parity tests (`TestTestParms/rsa3072|rsa4096 - unsupported`) require
-                // `TPM_RC_VALUE` for the others.
-                if tpm2::TpmiRsaKeyBits::try_from(u16::from(parms.key_bits)).is_err() {
-                    return Err(TpmRc::VALUE.with(Position::parameter(1)));
-                }
-                // `exponent` is a plain UINT32 that always unmarshals; TPM2_TestParms reports
-                // only unmarshaling errors (Part 3, TPM2_TestParms), so any exponent is accepted
-                // here (an unusable one is rejected when a key is created or loaded).
-            }
-            tpm2::TpmtPublicParms::Ecc(parms) => {
-                // Checked in `TPMS_ECC_PARMS` unmarshaling order: symmetric, scheme, curveID, kdf.
-                validate_symmetric(parms.symmetric)?;
-                if let Some(scheme) = parms.scheme {
-                    match scheme {
-                        tpm2::TpmtEccScheme::Ecdsa(hash) | tpm2::TpmtEccScheme::Ecdh(hash) => {
-                            validate_hash_alg(Some(hash))?;
-                        }
-                        tpm2::TpmtEccScheme::Ecdaa(scheme) => {
-                            validate_hash_alg(Some(scheme.hash_alg))?;
-                        }
-                        #[cfg(feature = "sm2")]
-                        tpm2::TpmtEccScheme::Sm2(hash) => {
-                            validate_hash_alg(Some(hash))?;
-                        }
-                        #[cfg(feature = "ecschnorr")]
-                        tpm2::TpmtEccScheme::Ecschnorr(hash) => {
-                            validate_hash_alg(Some(hash))?;
-                        }
-                        #[cfg(feature = "ecmqv")]
-                        tpm2::TpmtEccScheme::Ecmqv(hash) => {
-                            validate_hash_alg(Some(hash))?;
-                        }
-                        // `TPMI_ALG_ECC_SCHEME` only includes implemented schemes; the other
-                        // schemes (e.g. EdDSA) are not implemented by this TPM (not in
-                        // TPM_CAP_ALGS).
-                        #[allow(unreachable_patterns)]
-                        _ => {
-                            return Err(TpmRc::SCHEME.with(Position::parameter(1)));
-                        }
-                    }
-                }
-                if crate::ecc_curves::curve_params(parms.curve_id).is_none() {
-                    return Err(TpmRc::CURVE.with(Position::parameter(1)));
-                }
-                if let Some(kdf) = parms.kdf {
-                    match kdf {
-                        // `TPMI_ALG_KDF` includes every implemented KDF/MGF, MGF1 included; that
-                        // an ECC key needs a NULL KDF is checked at object creation, not here.
-                        tpm2::TpmtKdfScheme::Kdf1Sp800_56a(hash_alg)
-                        | tpm2::TpmtKdfScheme::Kdf2(hash_alg)
-                        | tpm2::TpmtKdfScheme::Kdf1Sp800_108(hash_alg)
-                        | tpm2::TpmtKdfScheme::Mgf1(hash_alg) => {
-                            validate_hash_alg(Some(hash_alg))?;
-                        }
-                        tpm2::TpmtKdfScheme::Hkdf(_) => {
-                            return Err(TpmRc::KDF.with(Position::parameter(1)));
-                        }
-                    }
-                }
-            }
-            tpm2::TpmtPublicParms::KeyedHash(parms) => {
-                if let Some(scheme) = parms {
-                    match scheme {
-                        tpm2::TpmtKeyedHashScheme::Hmac(hash_alg) => {
-                            validate_hash_alg(Some(hash_alg))?;
-                        }
-                        tpm2::TpmtKeyedHashScheme::ExclusiveOr(scheme) => {
-                            validate_hash_alg(Some(scheme.hash_alg))?;
-                            // `TPMS_SCHEME_XOR.kdf` is `+TPMI_ALG_KDF`: TPM_ALG_NULL is allowed.
-                            if scheme.kdf == Some(tpm2::TpmiAlgKdf::Hkdf) {
-                                return Err(TpmRc::KDF.with(Position::parameter(1)));
-                            }
-                        }
-                    }
-                }
-            }
-            tpm2::TpmtPublicParms::Sym(parms) => {
-                validate_symmetric(Some(parms))?;
-            }
-            // The `TPMT_PUBLIC_PARMS` unmarshaler accepts these types only with their features
-            // (`mlkem`, `mldsa`, `hash_mldsa`); their parameter sets and `allowExternalMu`
-            // (`TPMI_YES_NO`) are checked when unmarshaled.
-            tpm2::TpmtPublicParms::Mlkem(parms) => {
-                validate_symmetric(parms.symmetric)?;
-            }
-            tpm2::TpmtPublicParms::Mldsa(_) => {}
-            tpm2::TpmtPublicParms::HashMldsa(parms) => {
-                validate_hash_alg(Some(parms.hash_alg))?;
-            }
-        }
-
-        let response = request.into_response();
-        self.write_response_message(response, &(), &session_responses[..num_sessions])?;
-
-        Ok(())
-    }
-
-    /// Handles the [TpmCc::ECCParameters] (`0x178`) command.
-    ///
-    /// # Description
-    /// This command returns the parameters of an ECC curve identified by its TCG-assigned `curveID`.
-    ///
-    /// # Spec Citation
-    /// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 15.4 (TPM2_ECC_Parameters).
-    pub fn ecc_parameters(
-        &mut self,
-        request_response: RequestThenResponse<'_, '_>,
-    ) -> Result<(), TpmRc> {
-        let mut request = request_response;
-        let (session_responses, num_sessions) = self.parse_and_validate_sessions(&mut request)?;
-        let cmd = request.try_unmarshal_command::<ECCParameters>([])?;
-
-        // An unimplemented curve fails while unmarshaling `TPMI_ECC_CURVE` (`TPM_RC_CURVE + RC_P1`),
-        // i.e. before the dispatcher checks for trailing parameter bytes (`TPM_RC_SIZE`).
-        let curve_id = cmd.curve_id;
-        let curve = crate::ecc_curves::curve_params(curve_id)
-            .ok_or_else(|| TpmRc::CURVE.with(Position::parameter(1)))?;
-        fn parameter(value: &'static [u8]) -> Result<Tpm2bEccParameter<'static>, TpmRc> {
-            Tpm2bEccParameter::from_bytes(value).map_err(|_| TpmRc::FAILURE)
-        }
-        #[allow(unused_mut)]
-        let mut parameters = tpm2::TpmsAlgorithmDetailEcc {
-            curve_id,
-            key_size: curve.key_bits,
-            kdf: recommended_kdf(curve_id),
-            sign: None,
-            curve_p: parameter(curve.p)?,
-            curve_a: parameter(curve.a)?,
-            curve_b: parameter(curve.b)?,
-            g_x: parameter(curve.gx)?,
-            g_y: parameter(curve.gy)?,
-            n: parameter(curve.n)?,
-            h: parameter(curve.h)?,
-        };
-        // The `kdf` of `TPMS_ALGORITHM_DETAIL_ECC` is an informative recommendation that may be
-        // `TPM_ALG_NULL` (TPM 2.0 Part 2; deprecated in version 185, whose reference reports
-        // `TPM_ALG_NULL` for every curve).
-        #[cfg(feature = "ecc-parameters-null-kdf")]
-        {
-            parameters.kdf = None;
-        }
-        if request.remaining_bytes() != 0 {
-            return Err(TpmRc::SIZE.to_rc());
-        }
-
-        let rsp = responses::ECCParameters { parameters };
-        let response = request.into_response();
-        self.write_response_message(response, &rsp, &session_responses[..num_sessions])?;
-        Ok(())
     }
 }
 

@@ -38,7 +38,7 @@
 //!
 //! This module converts between those structures and the state of `tpm-rs` with free functions
 //! ([`object_image`], [`object_from_image`], [`sequence_image`], [`sequence_from_image`],
-//! [`session_image`], [`session_from_image`]) that need no `CommandHandler`. An image is the
+//! [`session_image`], [`session_from_image`]) that need no `TpmEngine`. An image is the
 //! entity as the reference keeps it in memory (its object slot or session), which
 //! `TPM2_ContextSave()` copies unchanged, except that the exported hash states of a sequence have
 //! a zero `HASH_STATE.def` (see below). Every octet the reference does not write is zero: object
@@ -50,7 +50,8 @@
 //! zeroed by the `harness-context-no-pointers.patch` of each reference.
 
 use crate::Platform;
-use crate::handler::{CommandHandler, SecChannelPolicy, SessionState, TransientObject};
+use crate::TpmEngine;
+use crate::handler::{SecChannelPolicy, SessionState, TransientObject};
 use crate::hash_state::StreamingHashState;
 use crate::owned::{OwnedAuth, OwnedName, OwnedNonce, OwnedPublic, OwnedSensitiveData};
 use crate::req_resp::RequestThenResponse;
@@ -840,7 +841,7 @@ fn hmac_key_from_block(block_bytes: &[u8]) -> Option<OwnedSensitiveData> {
     OwnedSensitiveData::new(&key[..len])
 }
 
-impl<P: Platform> CommandHandler<'_, P> {
+impl<P: Platform> TpmEngine<P> {
     // -----------------------------------------------------------------------------------------
     // Protection.
     // -----------------------------------------------------------------------------------------
@@ -901,11 +902,11 @@ impl<P: Platform> CommandHandler<'_, P> {
             .crypto()
             .hmac_stream(crate::handler::context_integrity_hash_alg(), proof)
             .map_err(|_| TpmRc::FAILURE)?;
-        let reset_count = self.context.state.nv.persistent.total_reset_count;
+        let reset_count = self.state.nv.persistent.total_reset_count;
         mac.update(&reset_count.to_be_bytes())
             .map_err(|_| TpmRc::FAILURE)?;
         if saved_handle == 0x8000_0002 {
-            mac.update(&self.context.state.nv.reset.clear_count.to_be_bytes())
+            mac.update(&self.state.nv.reset.clear_count.to_be_bytes())
                 .map_err(|_| TpmRc::FAILURE)?;
         }
         mac.update(&sequence.to_be_bytes())
@@ -937,7 +938,7 @@ impl<P: Platform> CommandHandler<'_, P> {
         let mut blob = [0u8; INTEGRITY_SIZE + FINGERPRINT_SIZE + OBJECT_SIZE];
         let entity_at = INTEGRITY_SIZE + FINGERPRINT_SIZE;
         let (hierarchy, saved_handle, entity_len, is_session) =
-            if let Some(obj) = self.context.state.find_transient_object(save_handle) {
+            if let Some(obj) = self.state.find_transient_object(save_handle) {
                 let obj = obj.clone();
                 object_image::<P::Crypto>(&obj, &mut blob[entity_at..])?;
                 let st_clear = obj.st_clear
@@ -947,10 +948,10 @@ impl<P: Platform> CommandHandler<'_, P> {
                         .contains(tpm2::TpmaObject::ST_CLEAR);
                 let saved = if st_clear { 0x8000_0002 } else { 0x8000_0000 };
                 (obj.hierarchy, saved, OBJECT_SIZE, false)
-            } else if let Some(sess) = self.context.state.session(save_handle) {
+            } else if let Some(sess) = self.state.session(save_handle) {
                 session_image(sess, &mut blob[entity_at..])?;
                 (Handle::RH_NULL.0, save_handle, SESSION_SIZE, true)
-            } else if let Some(seq) = self.context.state.find_active_sequence(save_handle) {
+            } else if let Some(seq) = self.state.find_active_sequence(save_handle) {
                 let seq = seq.clone();
                 sequence_image::<P::Crypto>(&seq, &mut blob[entity_at..], |h| {
                     self.resolve_hierarchy_proof(h).map(|(proof, _)| proof)
@@ -968,9 +969,9 @@ impl<P: Platform> CommandHandler<'_, P> {
 
         let (proof, _) = self.resolve_hierarchy_proof(hierarchy)?;
         let sequence = if is_session {
-            self.context.state.save_session_context(save_handle)?
+            self.state.save_session_context(save_handle)?
         } else {
-            let state = &mut self.context.state.nv.reset;
+            let state = &mut self.state.nv.reset;
             state.object_context_counter = state
                 .object_context_counter
                 .checked_add(1)
@@ -1067,14 +1068,12 @@ impl<P: Platform> CommandHandler<'_, P> {
                 }
                 self.nv_clear_orderly()?;
                 if !self
-                    .context
                     .state
                     .saved_session_sequence_is_valid(saved_handle.0, sequence)
                 {
                     return Err(TpmRc::HANDLE.with(Position::parameter(1)));
                 }
                 let free_slots = self
-                    .context
                     .state
                     .active_sessions
                     .iter()
@@ -1085,22 +1084,22 @@ impl<P: Platform> CommandHandler<'_, P> {
                 }
                 let slot = (saved_handle.0 & 0x00FF_FFFF) as usize;
                 if free_slots == 1
-                    && self.context.state.context_gap_exhausted()
-                    && self.context.state.oldest_saved_session_slot() != Some(slot)
+                    && self.state.context_gap_exhausted()
+                    && self.state.oldest_saved_session_slot() != Some(slot)
                 {
                     return Err(TpmRc::CONTEXT_GAP);
                 }
                 let sess = session_from_image(entity, saved_handle.0)
                     .ok_or(TpmRc::INTEGRITY.with(Position::parameter(1)))?;
-                self.context.state.remove_saved_session(saved_handle.0);
-                self.context.state.add_session(sess)?;
+                self.state.remove_saved_session(saved_handle.0);
+                self.state.add_session(sess)?;
                 saved_handle.0
             }
             _ => {
                 if entity.len() > OBJECT_SIZE {
                     return Err(TpmRc::FAILURE);
                 }
-                if !self.context.hierarchy_is_enabled(hierarchy.0) {
+                if !self.hierarchy_is_enabled(hierarchy.0) {
                     return Err(TpmRc::HIERARCHY.with(Position::parameter(1)));
                 }
                 // The reference reads a whole `OBJECT` from the buffer (zero beyond the
@@ -1110,16 +1109,16 @@ impl<P: Platform> CommandHandler<'_, P> {
                 if image_is_sequence(&img) {
                     let mut seq = sequence_from_image(&img)
                         .ok_or(TpmRc::INTEGRITY.with(Position::parameter(1)))?;
-                    let (slot, handle) = self.context.state.find_empty_sequence_slot()?;
+                    let (slot, handle) = self.state.find_empty_sequence_slot()?;
                     seq.handle = handle;
-                    self.context.state.active_sequences[slot] = Some(seq);
+                    self.state.active_sequences[slot] = Some(seq);
                     handle
                 } else {
                     let mut obj = object_from_image::<P::Crypto>(&img)
                         .ok_or(TpmRc::INTEGRITY.with(Position::parameter(1)))?;
-                    let (slot, handle) = self.context.state.find_empty_transient_slot(true)?;
+                    let (slot, handle) = self.state.find_empty_transient_slot(true)?;
                     obj.handle = handle;
-                    self.context.state.transient_objects[slot] = Some(obj);
+                    self.state.transient_objects[slot] = Some(obj);
                     handle
                 }
             }

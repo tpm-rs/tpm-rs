@@ -10,11 +10,11 @@
 //! same.
 //!
 //! The ML-KEM Labeled KEM of restricted decryption keys (Part 1, "ML-KEM Labeled KEM") is
-//! [`CommandHandler::mlkem_secret_encrypt`] / [`CommandHandler::mlkem_secret_decrypt`].
+//! [`TpmEngine::mlkem_secret_encrypt`] / [`TpmEngine::mlkem_secret_decrypt`].
 
 #![cfg_attr(not(any(feature = "mlkem", feature = "mldsa")), allow(dead_code))]
 
-use crate::Platform;
+use crate::{Platform, TpmEngine};
 use tpm2::crypto::{Crypto, CryptoError};
 #[cfg(feature = "mldsa")]
 use tpm2::crypto::{MldsaPrivateKey, MldsaPublicKey};
@@ -23,7 +23,7 @@ use tpm2::crypto::{MlkemPrivateKey, MlkemPublicKey};
 use tpm2::errors::TpmRc;
 use tpm2::{Alg, TpmiMldsaParms, TpmiMlkemParms};
 
-use crate::handler::{CommandHandler, TransientObject};
+use crate::handler::TransientObject;
 use crate::owned::OwnedPublicParmsAndId;
 use crate::self_test::kdfa_bits;
 
@@ -303,7 +303,7 @@ fn crypto_rc(error: CryptoError) -> TpmRc {
     }
 }
 
-impl<'b, P: Platform> CommandHandler<'b, P> {
+impl<P: Platform> TpmEngine<P> {
     /// The encapsulation key of the ML-KEM key with private seed `seed`
     /// (`CryptoMlkem_Internal_GenerateKeyFromSeed()`), written to the start of `out`. Returns
     /// its length.
@@ -344,7 +344,7 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
     ) -> Result<usize, TpmRc> {
         self.do_self_test(Alg::MLKEM)?;
         let mut entropy = [0u8; MLKEM_ENTROPY_SIZE];
-        self.context.crypt_random_generate(&mut entropy)?;
+        self.crypt_random_generate(&mut entropy)?;
         mlkem_encapsulate_with::<P::Crypto>(
             param_set,
             public_key,
@@ -455,7 +455,7 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
         self.do_self_test(Alg::MLDSA)?;
         let seed: [u8; MLDSA_SEED_SIZE] = seed_of(key)?;
         let mut rnd = [0u8; MLDSA_RND_SIZE];
-        self.context.crypt_random_generate(&mut rnd)?;
+        self.crypt_random_generate(&mut rnd)?;
         mldsa_sign_mu_with::<P::Crypto>(param_set, &seed, mu, &rnd, signature_out)
     }
 
@@ -519,7 +519,7 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
     }
 }
 
-impl<'b, P: Platform> CommandHandler<'b, P> {
+impl<P: Platform> TpmEngine<P> {
     /// The self test of `CryptoMlkem_GenerateKey()`/`CryptoMldsa_GenerateKey()` before the key
     /// of `parms_and_id` is generated (nothing for the other types).
     pub(crate) fn pqc_key_generation_self_test(

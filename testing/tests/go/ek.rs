@@ -654,7 +654,10 @@ fn ek_test(ek_template: TpmtPublic<'static>, case: EkTestCase) {
         ),
         _ => {}
     }
-    println!("EK name: {:02x?}", crate::_common::name_bytes(ek_name).as_slice());
+    println!(
+        "EK name: {:02x?}",
+        crate::_common::name_bytes(ek_name).as_slice()
+    );
 
     // Exercise the EK's auth policy (PolicySecret[RH_ENDORSEMENT])
     // by creating an object under it

@@ -147,10 +147,7 @@ fn test_marshalling_stress_buffer_sizes() {
         let mut buf1 = [0u8; Hash::MAX_SIZE];
         let len1 = hash_cmd.marshal(&mut buf1);
         let mut slice1 = &buf1[..len1];
-        assert_eq!(
-            Hash::unmarshal_command(&[], &mut slice1).unwrap(),
-            hash_cmd
-        );
+        assert_eq!(Hash::unmarshal_command(&[], &mut slice1).unwrap(), hash_cmd);
         assert!(slice1.is_empty());
 
         // 2. HashSequenceStart

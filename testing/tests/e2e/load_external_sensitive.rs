@@ -8,9 +8,8 @@ use sha2::{Digest as _, Sha256};
 use testing::tpm::Tpm;
 use tpm2::commands::LoadExternal;
 use tpm2::{
-    Handle, Name, PublicParmsAndId, Tpm2bAuth, Tpm2bDigest, Tpm2bPrivateKeyRsa,
-    Tpm2bSensitiveData, Tpm2bSymKey, TpmaObject, TpmiAlgHash, TpmtPublic, TpmtSensitive,
-    TpmuSensitiveComposite,
+    Handle, Name, PublicParmsAndId, Tpm2bAuth, Tpm2bDigest, Tpm2bPrivateKeyRsa, Tpm2bSensitiveData,
+    Tpm2bSymKey, TpmaObject, TpmiAlgHash, TpmtPublic, TpmtSensitive, TpmuSensitiveComposite,
 };
 
 /// Loads an ECC key with nameAlg TPM_ALG_NULL (no sensitive area).

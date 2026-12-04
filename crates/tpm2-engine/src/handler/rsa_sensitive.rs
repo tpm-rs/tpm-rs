@@ -31,7 +31,7 @@ use tpm2::crypto::{CryptoError, RsaPrivateKey};
 use tpm2::errors::TpmRc;
 use tpm2::{Tpm2bPrivateKeyRsa, TpmsRsaParms};
 
-use crate::handler::CommandHandler;
+use crate::TpmEngine;
 
 /// The number of prime-sized values in the CRT form (`P`, `Q`, `dP`, `dQ`, `qInv`).
 pub(crate) const CRT_VALUES: usize = 5;
@@ -122,7 +122,7 @@ fn square_bit_length(x: &[u8]) -> usize {
     bit_length(&bytes)
 }
 
-impl<'b, P: Platform> CommandHandler<'b, P> {
+impl<P: Platform> TpmEngine<P> {
     /// Writes the sensitive value (`TPMU_SENSITIVE_COMPOSITE.rsa`) of the RSA key with the
     /// parameters `parms`, the modulus `modulus` and the prime `prime` (the private value of the
     /// object, [`TransientObject::private`](crate::handler::TransientObject::private)) to `out`

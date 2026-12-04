@@ -15,37 +15,37 @@ use tpm2::TpmCc;
 use tpm2::commands::{VendorTcgTest, responses};
 use tpm2::errors::TpmRc;
 
-use crate::{handler::CommandHandler, req_resp::RequestThenResponse};
+use crate::{TpmEngine, req_resp::RequestThenResponse};
 
-impl<'b, P: Platform> CommandHandler<'b, P> {
-    /// Handles the [TpmCc::VendorTcgTest] (`0x20000000`) command.
-    ///
-    /// # Description
-    /// A placeholder vendor command that tests the dispatch of vendor-specific commands: it
-    /// returns its `inputData` as `outputData`.
-    ///
-    /// # Spec Citation
-    /// TCG TPM 2.0 Library Specification, Part 3: Commands, "Vendor Specific",
-    /// TPM2_Vendor_TCG_Test.
-    pub fn vendor_tcg_test(
-        &mut self,
-        request_response: RequestThenResponse<'_, '_>,
-    ) -> Result<(), TpmRc> {
-        let mut request = request_response;
-        let handles = request.try_unmarshal_handles::<VendorTcgTest>()?;
-        let (session_responses, num_sessions) = self.parse_and_validate_sessions(&mut request)?;
-        let cmd = request.try_unmarshal_command::<VendorTcgTest>(handles)?;
-        if request.remaining_bytes() != 0 {
-            return Err(TpmRc::SIZE.to_rc());
-        }
-
-        let rsp = responses::VendorTcgTest {
-            output_data: cmd.input_data,
-        };
-        let response = request.into_response();
-        self.write_response_message(response, &rsp, &session_responses[..num_sessions])
+/// Handles the [TpmCc::VendorTcgTest] (`0x20000000`) command.
+///
+/// # Description
+/// A placeholder vendor command that tests the dispatch of vendor-specific commands: it
+/// returns its `inputData` as `outputData`.
+///
+/// # Spec Citation
+/// TCG TPM 2.0 Library Specification, Part 3: Commands, "Vendor Specific",
+/// TPM2_Vendor_TCG_Test.
+pub(crate) fn vendor_tcg_test<P: Platform>(
+    engine: &mut TpmEngine<P>,
+    request_response: RequestThenResponse<'_, '_>,
+) -> Result<(), TpmRc> {
+    let mut request = request_response;
+    let handles = request.try_unmarshal_handles::<VendorTcgTest>()?;
+    let (session_responses, num_sessions) = engine.parse_and_validate_sessions(&mut request)?;
+    let cmd = request.try_unmarshal_command::<VendorTcgTest>(handles)?;
+    if request.remaining_bytes() != 0 {
+        return Err(TpmRc::SIZE.to_rc());
     }
 
+    let rsp = responses::VendorTcgTest {
+        output_data: cmd.input_data,
+    };
+    let response = request.into_response();
+    engine.write_response_message(response, &rsp, &session_responses[..num_sessions])
+}
+
+impl<P: Platform> TpmEngine<P> {
     /// Handles a vendor command of the platform ([`Platform::vendor_commands`]): its whole
     /// parameter area goes to [`Platform::execute_vendor_command`], whose response parameters
     /// become the response (the command has no handles and no sessions).
@@ -62,7 +62,6 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
 
         let mut rsp = [0u8; MAX_RESPONSE_SIZE];
         let written = self
-            .context
             .platform
             .execute_vendor_command(cc, parameters, &mut rsp)?;
         let rsp = rsp.get(..written).ok_or(TpmRc::FAILURE)?;

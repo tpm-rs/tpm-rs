@@ -91,9 +91,9 @@ impl Default for CruxRng {
 impl Rng for CruxRng {
     fn from_seed(seed: &[u8]) -> Result<Self, CryptoError> {
         use rand_chacha::rand_core::SeedableRng as _;
-        Ok(Self(RngInner::Seeded(
-            rand_chacha::ChaCha20Rng::from_seed(sha256(&[seed])),
-        )))
+        Ok(Self(RngInner::Seeded(rand_chacha::ChaCha20Rng::from_seed(
+            sha256(&[seed]),
+        ))))
     }
 
     /// Returns [`CryptoError::Internal`] if the operating system RNG fails.
@@ -212,7 +212,11 @@ mod tests {
         assert_ne!(x, y);
         rng.fill_bytes(&mut []).unwrap();
         assert_eq!(rng.stir_bytes(b"additional input"), Ok(()));
-        tpm2::crypto::Rng::fill_bytes(&mut <CruxCryptoProvider as tpm2::crypto::backend::Random>::Rng::default(), &mut x).unwrap();
+        tpm2::crypto::Rng::fill_bytes(
+            &mut <CruxCryptoProvider as tpm2::crypto::backend::Random>::Rng::default(),
+            &mut x,
+        )
+        .unwrap();
         assert_ne!(x, y);
     }
 

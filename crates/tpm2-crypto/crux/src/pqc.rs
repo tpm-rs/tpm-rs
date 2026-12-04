@@ -421,7 +421,6 @@ mldsa_key!(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tpm2::crypto::backend::Random as _;
 
     fn rng(seed: &[u8]) -> CruxRng {
         <<CruxCryptoProvider as tpm2::crypto::backend::Random>::Rng as tpm2::crypto::Rng>::from_seed(seed).unwrap()

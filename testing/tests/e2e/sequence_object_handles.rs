@@ -121,7 +121,13 @@ fn object_commands_reject_sequence_handles() {
     );
 
     // Unseal: a sequence object is not a KEYEDHASH object.
-    let rc = command_rc(&mut sim, &Unseal { item_handle: crate::_common::obj_handle(seq) }, 1);
+    let rc = command_rc(
+        &mut sim,
+        &Unseal {
+            item_handle: crate::_common::obj_handle(seq),
+        },
+        1,
+    );
     assert_eq!(rc, rc_h(TpmRc::TYPE, 1));
 
     // MakeCredential: a sequence object is not an asymmetric key.

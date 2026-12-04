@@ -267,8 +267,8 @@ fn test_command_parameter_positions_on_unmarshal() {
     // Truncated buffer at parameter 1 -> INSUFFICIENT + P1
     let empty: [u8; 0] = [];
     let mut slice = &empty[..];
-    let err = PCRExtend::unmarshal_command(&[EntityHandle::Handle(Handle(0))], &mut slice)
-        .unwrap_err();
+    let err =
+        PCRExtend::unmarshal_command(&[EntityHandle::Handle(Handle(0))], &mut slice).unwrap_err();
     assert_eq!(
         err.to_rc(),
         TpmRc::INSUFFICIENT.with(Position::parameter(1))
@@ -1028,8 +1028,8 @@ fn test_tpmt_signature_unmarshal_rejects_null_and_option_handles_attestation() {
     let attest_rsp_bytes = &attest_rsp_buf[..attest_len + 2];
 
     let mut s = attest_rsp_bytes;
-    let certify_rsp = Certify::unmarshal_response((), &mut s)
-        .expect("CertifyRsp with null signature");
+    let certify_rsp =
+        Certify::unmarshal_response((), &mut s).expect("CertifyRsp with null signature");
     assert_eq!(certify_rsp.signature, None);
     assert_eq!(certify_rsp.certify_info, default_attest);
 

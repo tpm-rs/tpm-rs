@@ -1,6 +1,7 @@
 use crate::Platform;
+use crate::TpmEngine;
 use crate::handle_checks::{Tpmi, check};
-use crate::handler::{CommandHandler, SessionState};
+use crate::handler::SessionState;
 use crate::req_resp::RequestThenResponse;
 use crate::self_test::kdfa_bits;
 use crate::storage::IndexState;
@@ -16,207 +17,415 @@ use tpm2::{
     TpmsAuthCommand, TpmsAuthResponse, Unmarshal,
 };
 
-impl<'b, P: Platform> CommandHandler<'b, P> {
-    /// Handles the [TpmCc::StartAuthSession] (`0x11F`) command.
-    ///
-    /// # Description
-    /// This command starts an authorization session (either HMAC, Policy, or Trial policy session)
-    /// and returns the session handle and a TPM nonce.
-    ///
-    /// # Spec Citation
-    /// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 11.1 (TPM2_StartAuthSession).
-    ///
-    /// # Relationships
-    /// - Starts a session that can be used for HMAC authorization, parameter encryption/decryption,
-    ///   or policy building via commands like [TpmCc::PolicyPCR](policy_pcr.rs)
-    ///   and [TpmCc::PolicySigned](policy_signed.rs).
-    /// - Policy sessions can be restarted using [TpmCc::PolicyRestart](session.rs).
-    pub fn start_auth_session(
-        &mut self,
-        request_response: RequestThenResponse<'_, '_>,
-    ) -> Result<(), TpmRc> {
-        let mut request = request_response;
+/// Handles the [TpmCc::StartAuthSession] (`0x11F`) command.
+///
+/// # Description
+/// This command starts an authorization session (either HMAC, Policy, or Trial policy session)
+/// and returns the session handle and a TPM nonce.
+///
+/// # Spec Citation
+/// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 11.1 (TPM2_StartAuthSession).
+///
+/// # Relationships
+/// - Starts a session that can be used for HMAC authorization, parameter encryption/decryption,
+///   or policy building via commands like [TpmCc::PolicyPCR](policy_pcr.rs)
+///   and [TpmCc::PolicySigned](policy_signed.rs).
+/// - Policy sessions can be restarted using [TpmCc::PolicyRestart](session.rs).
+pub(crate) fn start_auth_session<P: Platform>(
+    engine: &mut TpmEngine<P>,
+    request_response: RequestThenResponse<'_, '_>,
+) -> Result<(), TpmRc> {
+    let mut request = request_response;
 
-        let handles = request.try_unmarshal_handles::<StartAuthSession>()?;
-        let [tpm_key, bind] = handles;
-        check(tpm_key, Tpmi::DhObjectOrNull, Position::handle(1))?;
-        check(bind, Tpmi::DhEntityOrNull, Position::handle(2))?;
+    let handles = request.try_unmarshal_handles::<StartAuthSession>()?;
+    let [tpm_key, bind] = handles;
+    check(tpm_key, Tpmi::DhObjectOrNull, Position::handle(1))?;
+    check(bind, Tpmi::DhEntityOrNull, Position::handle(2))?;
 
-        let mut session_responses = [TpmsAuthResponse::default(); 3];
-        // Parse authorization sessions if present.
-        let num_sessions =
-            self.parse_auth_sessions_for_start_session(&mut request, &mut session_responses)?;
+    let mut session_responses = [TpmsAuthResponse::default(); 3];
+    // Parse authorization sessions if present.
+    let num_sessions =
+        engine.parse_auth_sessions_for_start_session(&mut request, &mut session_responses)?;
 
-        let cmd = match request.try_unmarshal_command::<StartAuthSession>(handles) {
-            Ok(cmd) => cmd,
-            Err(e) => {
-                let mut slice = request.remaining_slice();
-                if let Ok(_nonce) = tpm2::Tpm2bNonce::unmarshal(&mut slice)
-                    && let Ok(_salt) = tpm2::Tpm2bEncryptedSecret::unmarshal(&mut slice)
-                    && let Ok(_st) = tpm2::TpmSe::unmarshal(&mut slice)
-                    && slice.len() >= 2
-                {
-                    // `symmetric` is a `TPMT_SYM_DEF+`, whose `algorithm` is a `TPMI_ALG_SYM+`:
-                    // any value that is not a symmetric algorithm (including values beyond
-                    // the algorithm IDs) is `TPM_RC_SYMMETRIC`. TPM 2.0 Part 2, Table
-                    // "Definition of (TPM_ALG_ID) TPMI_ALG_SYM Type": "#TPM_RC_SYMMETRIC".
-                    let alg = u16::from_be_bytes([slice[0], slice[1]]);
-                    if alg > 0x0080 {
-                        return Err(TpmRc::SYMMETRIC.with(Position::parameter(4)));
-                    }
+    let cmd = match request.try_unmarshal_command::<StartAuthSession>(handles) {
+        Ok(cmd) => cmd,
+        Err(e) => {
+            let mut slice = request.remaining_slice();
+            if let Ok(_nonce) = tpm2::Tpm2bNonce::unmarshal(&mut slice)
+                && let Ok(_salt) = tpm2::Tpm2bEncryptedSecret::unmarshal(&mut slice)
+                && let Ok(_st) = tpm2::TpmSe::unmarshal(&mut slice)
+                && slice.len() >= 2
+            {
+                // `symmetric` is a `TPMT_SYM_DEF+`, whose `algorithm` is a `TPMI_ALG_SYM+`:
+                // any value that is not a symmetric algorithm (including values beyond
+                // the algorithm IDs) is `TPM_RC_SYMMETRIC`. TPM 2.0 Part 2, Table
+                // "Definition of (TPM_ALG_ID) TPMI_ALG_SYM Type": "#TPM_RC_SYMMETRIC".
+                let alg = u16::from_be_bytes([slice[0], slice[1]]);
+                if alg > 0x0080 {
+                    return Err(TpmRc::SYMMETRIC.with(Position::parameter(4)));
                 }
-                return Err(e);
             }
-        };
-
-        if request.remaining_bytes() != 0 {
-            return Err(TpmRc::SIZE.to_rc());
+            return Err(e);
         }
+    };
 
-        // Generate nonceTPM
-        let auth_hash_digest_size = cmd.auth_hash.digest_size();
-        if auth_hash_digest_size == 0 {
-            return Err(TpmRc::HASH.with(Position::parameter(5)));
-        }
-
-        let nonce_caller_len = cmd.nonce_caller.get_buffer().len();
-        if nonce_caller_len < 16 || nonce_caller_len > auth_hash_digest_size {
-            return Err(TpmRc::SIZE.with(Position::parameter(1)));
-        }
-
-        // Decrypt salt
-        let mut decrypted_salt = [0u8; 64];
-        let decrypted_salt_len = self.decrypt_session_salt(
-            tpm_key,
-            cmd.encrypted_salt.get_buffer(),
-            &mut decrypted_salt,
-        )?;
-
-        // Retrieve auth value of bind entity
-        let mut bind_auth = [0u8; 64];
-        let bind_auth_len = self.retrieve_bind_auth(bind, &mut bind_auth)?;
-        let bind_auth_stripped = crate::util::strip_trailing_zeros(&bind_auth[..bind_auth_len]);
-
-        // TPM 2.0 Part 3, TPM2_StartAuthSession: "If *symmetric* specifies a block cipher, then
-        // `TPM_ALG_CFB` is the only allowed value for the *mode* field in the *symmetric*
-        // parameter (`TPM_RC_MODE`)." The spec gives no order relative to the `encryptedSalt`
-        // and `bind` checks; like the TCG reference (`TPM2_StartAuthSession()`), the mode is
-        // checked after them, so an undecryptable salt is `TPM_RC_VALUE + RC_encryptedSalt`
-        // even with a non-CFB mode.
-        if let Some(tpm2::TpmtSymDef::Cipher(sym_obj)) = cmd.symmetric
-            && sym_obj.mode() != Some(TpmiAlgSymMode::Cipher(TpmiAlgCipherMode::Cfb))
-        {
-            return Err(TpmRc::MODE.with(Position::parameter(4)));
-        }
-
-        // Generate unique session handle
-        let session_handle = self.generate_session_handle(cmd.session_type)?;
-
-        // Generate nonceTPM (`SessionCreate()`): after the salt is decrypted and a session slot
-        // is allocated, so that a failing command draws no random value (as in the reference).
-        if self
-            .context
-            .state
-            .active_sessions
-            .iter()
-            .all(Option::is_some)
-        {
-            return Err(TpmRc::SESSION_MEMORY);
-        }
-        let mut nonce_tpm_bytes = [0u8; 64];
-        self.context
-            .crypt_random_generate(&mut nonce_tpm_bytes[..nonce_caller_len])?;
-        let nonce_tpm = Tpm2bNonce::from_bytes(&nonce_tpm_bytes[..nonce_caller_len])
-            .map_err(|_| TpmRc::FAILURE)?;
-
-        // Derive session key (if not Trial session)
-        let (session_key, session_key_len) = self.derive_session_key(
-            cmd.session_type,
-            tpm_key,
-            bind,
-            bind_auth_stripped,
-            &decrypted_salt[..decrypted_salt_len],
-            cmd.auth_hash,
-            &nonce_tpm,
-            &cmd.nonce_caller,
-            &cmd.symmetric,
-        )?;
-
-        // Only HMAC sessions are bound to an entity; a policy (or trial) session is never bound
-        // (C `SessionCreate`, Session.c: `bind != TPM_RH_NULL && sessionType == TPM_SE_HMAC`).
-        // The bind entity's authValue still contributes to the session key of every session type.
-        let is_bound_session = bind != Handle::RH_NULL && cmd.session_type == TpmSe::HMAC;
-        let mut bound_entity = crate::owned::OwnedName::default();
-        if is_bound_session {
-            let bind_name = self.context.handle_name(bind.0);
-            bound_entity = compute_bound_entity(bind_name.get_buffer(), bind_auth_stripped)?;
-        }
-        // A DA-protected bind entity makes every use of the session subject to DA, for all
-        // session types (C `SessionCreate`: `isDaBound`, `isLockoutBound`).
-        let is_da_bound = bind != Handle::RH_NULL && self.context.has_da_protection(bind.0);
-        let is_lockout_bound = is_da_bound && bind == Handle::RH_LOCKOUT;
-
-        let is_policy_session = cmd.session_type != TpmSe::HMAC;
-        // Add to active sessions
-        let session_state = SessionState {
-            session_handle,
-            session_type: cmd.session_type,
-            auth_hash: cmd.auth_hash,
-            nonce_tpm: crate::owned::OwnedNonce::from(nonce_tpm),
-            session_key,
-            session_key_len,
-            symmetric: cmd.symmetric,
-            bound_entity,
-            audit_digest: None,
-            audit_digest_len: 0,
-            policy_hash: [0u8; 64],
-            policy_hash_len: 0,
-            is_cp_hash_defined: false,
-            is_template_hash_defined: false,
-            is_parameters_hash_defined: false,
-            is_pp_required: false,
-            policy_digest: [0u8; 64],
-            policy_digest_len: auth_hash_digest_size,
-            command_code: 0,
-            // Only a policy session starts a timing interval (C `SessionCreate()`:
-            // `SessionSetStartTime()` for policy and trial sessions); an HMAC session keeps 0.
-            start_time: if is_policy_session {
-                self.context.state.tpm_time_ms
-            } else {
-                0
-            },
-            timeout: 0,
-            epoch: if is_policy_session {
-                self.context.state.nv.persistent.time_epoch
-            } else {
-                0
-            },
-            is_auth_value_needed: false,
-            is_password_needed: false,
-            pcr_counter: None,
-            check_nv_written: false,
-            nv_written_state: false,
-            command_locality: 0,
-            include_auth: false,
-            is_da_bound,
-            is_lockout_bound,
-            sec_channel: Default::default(),
-        };
-        self.context.state.add_session(session_state)?;
-
-        // Write response
-        let rsp = responses::StartAuthSession {
-            session_handle: Handle(session_handle),
-            nonce_tpm,
-        };
-
-        let response = request.into_response();
-
-        self.write_response_message(response, &rsp, &session_responses[..num_sessions])?;
-
-        Ok(())
+    if request.remaining_bytes() != 0 {
+        return Err(TpmRc::SIZE.to_rc());
     }
 
+    // Generate nonceTPM
+    let auth_hash_digest_size = cmd.auth_hash.digest_size();
+    if auth_hash_digest_size == 0 {
+        return Err(TpmRc::HASH.with(Position::parameter(5)));
+    }
+
+    let nonce_caller_len = cmd.nonce_caller.get_buffer().len();
+    if nonce_caller_len < 16 || nonce_caller_len > auth_hash_digest_size {
+        return Err(TpmRc::SIZE.with(Position::parameter(1)));
+    }
+
+    // Decrypt salt
+    let mut decrypted_salt = [0u8; 64];
+    let decrypted_salt_len = engine.decrypt_session_salt(
+        tpm_key,
+        cmd.encrypted_salt.get_buffer(),
+        &mut decrypted_salt,
+    )?;
+
+    // Retrieve auth value of bind entity
+    let mut bind_auth = [0u8; 64];
+    let bind_auth_len = engine.retrieve_bind_auth(bind, &mut bind_auth)?;
+    let bind_auth_stripped = crate::util::strip_trailing_zeros(&bind_auth[..bind_auth_len]);
+
+    // TPM 2.0 Part 3, TPM2_StartAuthSession: "If *symmetric* specifies a block cipher, then
+    // `TPM_ALG_CFB` is the only allowed value for the *mode* field in the *symmetric*
+    // parameter (`TPM_RC_MODE`)." The spec gives no order relative to the `encryptedSalt`
+    // and `bind` checks; like the TCG reference (`TPM2_StartAuthSession()`), the mode is
+    // checked after them, so an undecryptable salt is `TPM_RC_VALUE + RC_encryptedSalt`
+    // even with a non-CFB mode.
+    if let Some(tpm2::TpmtSymDef::Cipher(sym_obj)) = cmd.symmetric
+        && sym_obj.mode() != Some(TpmiAlgSymMode::Cipher(TpmiAlgCipherMode::Cfb))
+    {
+        return Err(TpmRc::MODE.with(Position::parameter(4)));
+    }
+
+    // Generate unique session handle
+    let session_handle = engine.generate_session_handle(cmd.session_type)?;
+
+    // Generate nonceTPM (`SessionCreate()`): after the salt is decrypted and a session slot
+    // is allocated, so that a failing command draws no random value (as in the reference).
+    if engine.state.active_sessions.iter().all(Option::is_some) {
+        return Err(TpmRc::SESSION_MEMORY);
+    }
+    let mut nonce_tpm_bytes = [0u8; 64];
+    engine.crypt_random_generate(&mut nonce_tpm_bytes[..nonce_caller_len])?;
+    let nonce_tpm =
+        Tpm2bNonce::from_bytes(&nonce_tpm_bytes[..nonce_caller_len]).map_err(|_| TpmRc::FAILURE)?;
+
+    // Derive session key (if not Trial session)
+    let (session_key, session_key_len) = engine.derive_session_key(
+        cmd.session_type,
+        tpm_key,
+        bind,
+        bind_auth_stripped,
+        &decrypted_salt[..decrypted_salt_len],
+        cmd.auth_hash,
+        &nonce_tpm,
+        &cmd.nonce_caller,
+        &cmd.symmetric,
+    )?;
+
+    // Only HMAC sessions are bound to an entity; a policy (or trial) session is never bound
+    // (C `SessionCreate`, Session.c: `bind != TPM_RH_NULL && sessionType == TPM_SE_HMAC`).
+    // The bind entity's authValue still contributes to the session key of every session type.
+    let is_bound_session = bind != Handle::RH_NULL && cmd.session_type == TpmSe::HMAC;
+    let mut bound_entity = crate::owned::OwnedName::default();
+    if is_bound_session {
+        let bind_name = engine.handle_name(bind.0);
+        bound_entity = compute_bound_entity(bind_name.get_buffer(), bind_auth_stripped)?;
+    }
+    // A DA-protected bind entity makes every use of the session subject to DA, for all
+    // session types (C `SessionCreate`: `isDaBound`, `isLockoutBound`).
+    let is_da_bound = bind != Handle::RH_NULL && engine.has_da_protection(bind.0);
+    let is_lockout_bound = is_da_bound && bind == Handle::RH_LOCKOUT;
+
+    let is_policy_session = cmd.session_type != TpmSe::HMAC;
+    // Add to active sessions
+    let session_state = SessionState {
+        session_handle,
+        session_type: cmd.session_type,
+        auth_hash: cmd.auth_hash,
+        nonce_tpm: crate::owned::OwnedNonce::from(nonce_tpm),
+        session_key,
+        session_key_len,
+        symmetric: cmd.symmetric,
+        bound_entity,
+        audit_digest: None,
+        audit_digest_len: 0,
+        policy_hash: [0u8; 64],
+        policy_hash_len: 0,
+        is_cp_hash_defined: false,
+        is_template_hash_defined: false,
+        is_parameters_hash_defined: false,
+        is_pp_required: false,
+        policy_digest: [0u8; 64],
+        policy_digest_len: auth_hash_digest_size,
+        command_code: 0,
+        // Only a policy session starts a timing interval (C `SessionCreate()`:
+        // `SessionSetStartTime()` for policy and trial sessions); an HMAC session keeps 0.
+        start_time: if is_policy_session {
+            engine.state.tpm_time_ms
+        } else {
+            0
+        },
+        timeout: 0,
+        epoch: if is_policy_session {
+            engine.state.nv.persistent.time_epoch
+        } else {
+            0
+        },
+        is_auth_value_needed: false,
+        is_password_needed: false,
+        pcr_counter: None,
+        check_nv_written: false,
+        nv_written_state: false,
+        command_locality: 0,
+        include_auth: false,
+        is_da_bound,
+        is_lockout_bound,
+        sec_channel: Default::default(),
+    };
+    engine.state.add_session(session_state)?;
+
+    // Write response
+    let rsp = responses::StartAuthSession {
+        session_handle: Handle(session_handle),
+        nonce_tpm,
+    };
+
+    let response = request.into_response();
+
+    engine.write_response_message(response, &rsp, &session_responses[..num_sessions])?;
+
+    Ok(())
+}
+/// Handles the [TpmCc::PolicyCommandCode] (`0x16C`) command.
+///
+/// # Description
+/// This command binds a requirement to the policy session that it can only be used to authorize
+/// a command with the specified command code (`code`).
+///
+/// # Spec Citation
+/// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 23.11 (TPM2_PolicyCommandCode).
+///
+/// # Relationships
+/// - Extends the policy digest of an active policy session created via [TpmCc::StartAuthSession](session.rs).
+pub(crate) fn policy_command_code<P: Platform>(
+    engine: &mut TpmEngine<P>,
+    request_response: RequestThenResponse<'_, '_>,
+) -> Result<(), TpmRc> {
+    let mut request = request_response;
+    let handles = request.try_unmarshal_handles::<PolicyCommandCode>()?;
+    let [policy_session] = handles;
+    check(policy_session, Tpmi::ShPolicy, Position::handle(1))?;
+    let mut session_responses = [TpmsAuthResponse::default(); 3];
+    let num_sessions =
+        engine.parse_auth_sessions_for_start_session(&mut request, &mut session_responses)?;
+    let cmd = request.try_unmarshal_command::<PolicyCommandCode>(handles)?;
+
+    if request.remaining_bytes() != 0 {
+        return Err(TpmRc::SIZE.to_rc());
+    }
+
+    // 1. Retrieve session state details.
+    let session_handle = policy_session.0;
+    let (auth_hash, policy_digest, policy_digest_len) = {
+        let session_state = engine
+            .state
+            .session(session_handle)
+            .ok_or(TpmRc::HANDLE.with(Position::handle(1)))?;
+        if session_state.session_type != TpmSe::Policy && session_state.session_type != TpmSe::Trial
+        {
+            return Err(TpmRc::VALUE.with(Position::handle(1)));
+        }
+        // 2. A different command code must not already be set
+        //    (`TPM_RCS_VALUE + RC_PolicyCommandCode_code`).
+        if session_state.command_code != 0 && session_state.command_code != cmd.code.code() {
+            return Err(TpmRc::VALUE.with(Position::parameter(1)));
+        }
+        (
+            session_state.auth_hash,
+            session_state.policy_digest,
+            session_state.policy_digest_len,
+        )
+    };
+
+    // 3. The code must be implemented (`TPM_RCS_POLICY_CC + RC_PolicyCommandCode_code`).
+    //    Checked after the command code conflict, as in C `TPM2_PolicyCommandCode`.
+    if !engine.implemented_commands().is_supported(cmd.code) {
+        return Err(TpmRc::POLICY_CC.with(Position::parameter(1)));
+    }
+
+    // 5. Update policy digest.
+    let mut updates = [0u8; 128];
+    let mut offset = 0;
+    if policy_digest_len > 0 {
+        updates[..policy_digest_len].copy_from_slice(&policy_digest[..policy_digest_len]);
+        offset += policy_digest_len;
+    }
+    let cc_val = tpm2::TpmCc::PolicyCommandCode.code();
+    updates[offset..offset + 4].copy_from_slice(&cc_val.to_be_bytes());
+    offset += 4;
+    updates[offset..offset + 4].copy_from_slice(&cmd.code.code().to_be_bytes());
+    offset += 4;
+
+    let mut new_digest = [0u8; 64];
+    let new_digest_len = compute_hash(
+        &engine.crypto(),
+        auth_hash,
+        &updates[..offset],
+        &mut new_digest,
+    )?;
+
+    // Now mutate the session state.
+    {
+        let session_state = engine
+            .state
+            .session_mut(session_handle)
+            .ok_or(TpmRc::HANDLE.with(Position::handle(1)))?;
+        session_state.policy_digest[..new_digest_len]
+            .copy_from_slice(&new_digest[..new_digest_len]);
+        session_state.policy_digest_len = new_digest_len;
+        session_state.command_code = cmd.code.code();
+    }
+
+    let response = request.into_response();
+    engine.write_response_message(response, &(), &session_responses[..num_sessions])?;
+    Ok(())
+}
+/// Handles the [TpmCc::PolicyGetDigest] (`0x18A`) command.
+///
+/// # Description
+/// This command returns the current policy digest value of the active policy session.
+///
+/// # Spec Citation
+/// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 23.19 (TPM2_PolicyGetDigest).
+///
+/// # Relationships
+/// - Reads the accumulated policy digest of a session created via [TpmCc::StartAuthSession](session.rs).
+pub(crate) fn policy_get_digest<P: Platform>(
+    engine: &mut TpmEngine<P>,
+    request_response: RequestThenResponse<'_, '_>,
+) -> Result<(), TpmRc> {
+    let mut request = request_response;
+    let handles = request.try_unmarshal_handles::<PolicyGetDigest>()?;
+    let [policy_session] = handles;
+    check(policy_session, Tpmi::ShPolicy, Position::handle(1))?;
+    let (session_responses, num_sessions) = engine.parse_and_validate_sessions(&mut request)?;
+
+    if request.remaining_bytes() != 0 {
+        return Err(TpmRc::SIZE.to_rc());
+    }
+
+    // 1. Retrieve session state.
+    let session_handle = policy_session.0;
+    let global_state = &engine.state;
+    let session_state = global_state
+        .session(session_handle)
+        .ok_or(TpmRc::VALUE.with(Position::handle(1)))?;
+
+    // 2. Verify session type is Policy.
+    if session_state.session_type != TpmSe::Policy && session_state.session_type != TpmSe::Trial {
+        return Err(TpmRc::VALUE.with(Position::handle(1)));
+    }
+
+    // 3. Construct response.
+    let policy_digest = tpm2::Tpm2bDigest::from_bytes(
+        &session_state.policy_digest[..session_state.policy_digest_len],
+    )
+    .map_err(|_| TpmRc::FAILURE)?;
+    let rsp = responses::PolicyGetDigest { policy_digest };
+
+    let response = request.into_response();
+    engine.write_response_message(response, &rsp, &session_responses[..num_sessions])?;
+    Ok(())
+}
+/// Handles the [TpmCc::PolicyRestart] (`0x13F`) command.
+///
+/// # Description
+/// This command resets the policy digest of the active session back to the zero digest and clears
+/// any bound constraints (such as cpHash, nameHash, or authValue requirement flags).
+///
+/// # Spec Citation
+/// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 11.2 (TPM2_PolicyRestart).
+///
+/// # Relationships
+/// - Resets a policy session started by [TpmCc::StartAuthSession](session.rs).
+/// - Allows reusing an existing policy session handle for a fresh policy evaluation.
+pub(crate) fn policy_restart<P: Platform>(
+    engine: &mut TpmEngine<P>,
+    request_response: RequestThenResponse<'_, '_>,
+) -> Result<(), TpmRc> {
+    let mut request = request_response;
+    let handles = request.try_unmarshal_handles::<PolicyRestart>()?;
+    let [session_handle] = handles;
+    check(session_handle, Tpmi::ShPolicy, Position::handle(1))?;
+    let (session_responses, num_sessions) = engine.parse_and_validate_sessions(&mut request)?;
+
+    let _cmd = request.try_unmarshal_command::<PolicyRestart>(handles)?;
+    if request.remaining_bytes() != 0 {
+        return Err(TpmRc::SIZE.to_rc());
+    }
+
+    let session_handle = session_handle.0;
+
+    let auth_hash = {
+        let session_state = engine
+            .state
+            .session(session_handle)
+            .ok_or(TpmRc::REFERENCE_H0)?;
+        if session_state.session_type != TpmSe::Policy && session_state.session_type != TpmSe::Trial
+        {
+            return Err(TpmRc::VALUE.with(Position::handle(1)));
+        }
+        session_state.auth_hash
+    };
+
+    let auth_hash_digest_size = auth_hash.digest_size();
+
+    // Mutate session state to initial state
+    {
+        let session_state = engine
+            .state
+            .session_mut(session_handle)
+            .ok_or(TpmRc::HANDLE.with(Position::handle(1)))?;
+
+        session_state.policy_digest = [0u8; 64];
+        session_state.policy_digest_len = auth_hash_digest_size;
+        session_state.command_code = 0;
+        session_state.is_auth_value_needed = false;
+        session_state.is_password_needed = false;
+        session_state.is_cp_hash_defined = false;
+        session_state.is_template_hash_defined = false;
+        session_state.is_parameters_hash_defined = false;
+        session_state.is_pp_required = false;
+        // `u1.cpHash.b.size = 0` and `timeout = 0` in C `SessionResetPolicyData`.
+        session_state.policy_hash = [0u8; 64];
+        session_state.policy_hash_len = 0;
+        session_state.timeout = 0;
+        session_state.check_nv_written = false;
+        session_state.nv_written_state = false;
+        session_state.pcr_counter = None;
+        session_state.command_locality = 0;
+        session_state.sec_channel = Default::default();
+    }
+
+    let response = request.into_response();
+    engine.write_response_message(response, &(), &session_responses[..num_sessions])?;
+    Ok(())
+}
+
+impl<P: Platform> TpmEngine<P> {
     /// Helper function to parse authorization sessions for start session command.
     fn parse_auth_sessions_for_start_session(
         &self,
@@ -267,12 +476,7 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
             // A sequence object is a loaded object but not an asymmetric key. TPM 2.0 Part 3,
             // TPM2_StartAuthSession: "The TPM shall return `TPM_RC_KEY` if *tpmKey* does not
             // reference an asymmetric key."
-            if self
-                .context
-                .state
-                .find_active_sequence(handle_val)
-                .is_some()
-            {
+            if self.state.find_active_sequence(handle_val).is_some() {
                 return Err(TpmRc::KEY.with(Position::handle(1)));
             }
             let key_obj = self.resolve_object(handle_val, Position::handle(1))?;
@@ -349,19 +553,15 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
                 // TPMI_DH_ENTITY: "The TPMI_DH_ENTITY interface type is TPM-defined values that
                 // are used to indicate that the handle refers to an *authValue*." with the row
                 // "{TRANSIENT_FIRST : TRANSIENT_LAST} range of object handles".
-                let is_sequence = self
-                    .context
-                    .state
-                    .find_active_sequence(bind_handle)
-                    .is_some();
-                match self.context.state.find_transient_object(bind_handle) {
+                let is_sequence = self.state.find_active_sequence(bind_handle).is_some();
+                match self.state.find_transient_object(bind_handle) {
                     None if is_sequence => {}
                     None => return Err(TpmRc::REFERENCE_H1),
                     Some(obj) if obj.public_only => return Err(handle_err),
                     Some(_) => {}
                 }
             } else if (bind_handle >> 24) == 0x81 {
-                if self.context.load_persistent_object(bind_handle).is_err() {
+                if self.load_persistent_object(bind_handle).is_err() {
                     return Err(TpmRc::REFERENCE_H1);
                 }
             } else if (bind_handle >> 24) == 0x00 {
@@ -386,7 +586,7 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
             {
                 return Err(handle_err);
             }
-            let auth_buf_struct = self.context.handle_auth(bind_handle);
+            let auth_buf_struct = self.handle_auth(bind_handle);
             let auth_buf = auth_buf_struct.get_buffer();
             bind_auth[..auth_buf.len()].copy_from_slice(auth_buf);
             Ok(auth_buf.len())
@@ -399,7 +599,7 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
     ///
     /// Returns `None` when `nv_index` is not defined (or its stored header cannot be parsed).
     pub(crate) fn read_nv_public(&mut self, nv_index: u32) -> Option<crate::owned::OwnedNvPublic> {
-        let storage_mgr = &mut self.context.state.nv.index;
+        let storage_mgr = &mut self.state.nv.index;
         let metadata = storage_mgr.get_metadata(nv_index).ok()?;
         let mut read_buf = [0u8; 1536];
         let read_len = core::cmp::min(metadata.data_size as usize, read_buf.len());
@@ -422,17 +622,15 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
         for offset in 0..TPM2_MAX_ACTIVE_SESSIONS {
             let hmac_candidate = 0x02000000 | offset;
             let policy_candidate = 0x03000000 | offset;
-            if self.context.state.session(hmac_candidate).is_none()
-                && self.context.state.session(policy_candidate).is_none()
+            if self.state.session(hmac_candidate).is_none()
+                && self.state.session(policy_candidate).is_none()
                 && !self
-                    .context
                     .state
                     .nv
                     .reset
                     .saved_sessions
                     .contains(&Some(hmac_candidate))
                 && !self
-                    .context
                     .state
                     .nv
                     .reset
@@ -496,231 +694,6 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
         } else {
             Ok(([0u8; 128], 0))
         }
-    }
-
-    /// Handles the [TpmCc::PolicyCommandCode] (`0x16C`) command.
-    ///
-    /// # Description
-    /// This command binds a requirement to the policy session that it can only be used to authorize
-    /// a command with the specified command code (`code`).
-    ///
-    /// # Spec Citation
-    /// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 23.11 (TPM2_PolicyCommandCode).
-    ///
-    /// # Relationships
-    /// - Extends the policy digest of an active policy session created via [TpmCc::StartAuthSession](session.rs).
-    pub fn policy_command_code(
-        &mut self,
-        request_response: RequestThenResponse<'_, '_>,
-    ) -> Result<(), TpmRc> {
-        let mut request = request_response;
-        let handles = request.try_unmarshal_handles::<PolicyCommandCode>()?;
-        let [policy_session] = handles;
-        check(policy_session, Tpmi::ShPolicy, Position::handle(1))?;
-        let mut session_responses = [TpmsAuthResponse::default(); 3];
-        let num_sessions =
-            self.parse_auth_sessions_for_start_session(&mut request, &mut session_responses)?;
-        let cmd = request.try_unmarshal_command::<PolicyCommandCode>(handles)?;
-
-        if request.remaining_bytes() != 0 {
-            return Err(TpmRc::SIZE.to_rc());
-        }
-
-        // 1. Retrieve session state details.
-        let session_handle = policy_session.0;
-        let (auth_hash, policy_digest, policy_digest_len) = {
-            let session_state = self
-                .context
-                .state
-                .session(session_handle)
-                .ok_or(TpmRc::HANDLE.with(Position::handle(1)))?;
-            if session_state.session_type != TpmSe::Policy
-                && session_state.session_type != TpmSe::Trial
-            {
-                return Err(TpmRc::VALUE.with(Position::handle(1)));
-            }
-            // 2. A different command code must not already be set
-            //    (`TPM_RCS_VALUE + RC_PolicyCommandCode_code`).
-            if session_state.command_code != 0 && session_state.command_code != cmd.code.code() {
-                return Err(TpmRc::VALUE.with(Position::parameter(1)));
-            }
-            (
-                session_state.auth_hash,
-                session_state.policy_digest,
-                session_state.policy_digest_len,
-            )
-        };
-
-        // 3. The code must be implemented (`TPM_RCS_POLICY_CC + RC_PolicyCommandCode_code`).
-        //    Checked after the command code conflict, as in C `TPM2_PolicyCommandCode`.
-        if !self.context.implemented_commands().is_supported(cmd.code) {
-            return Err(TpmRc::POLICY_CC.with(Position::parameter(1)));
-        }
-
-        // 5. Update policy digest.
-        let mut updates = [0u8; 128];
-        let mut offset = 0;
-        if policy_digest_len > 0 {
-            updates[..policy_digest_len].copy_from_slice(&policy_digest[..policy_digest_len]);
-            offset += policy_digest_len;
-        }
-        let cc_val = tpm2::TpmCc::PolicyCommandCode.code();
-        updates[offset..offset + 4].copy_from_slice(&cc_val.to_be_bytes());
-        offset += 4;
-        updates[offset..offset + 4].copy_from_slice(&cmd.code.code().to_be_bytes());
-        offset += 4;
-
-        let mut new_digest = [0u8; 64];
-        let new_digest_len = compute_hash(
-            &self.crypto(),
-            auth_hash,
-            &updates[..offset],
-            &mut new_digest,
-        )?;
-
-        // Now mutate the session state.
-        {
-            let session_state = self
-                .context
-                .state
-                .session_mut(session_handle)
-                .ok_or(TpmRc::HANDLE.with(Position::handle(1)))?;
-            session_state.policy_digest[..new_digest_len]
-                .copy_from_slice(&new_digest[..new_digest_len]);
-            session_state.policy_digest_len = new_digest_len;
-            session_state.command_code = cmd.code.code();
-        }
-
-        let response = request.into_response();
-        self.write_response_message(response, &(), &session_responses[..num_sessions])?;
-        Ok(())
-    }
-
-    /// Handles the [TpmCc::PolicyGetDigest] (`0x18A`) command.
-    ///
-    /// # Description
-    /// This command returns the current policy digest value of the active policy session.
-    ///
-    /// # Spec Citation
-    /// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 23.19 (TPM2_PolicyGetDigest).
-    ///
-    /// # Relationships
-    /// - Reads the accumulated policy digest of a session created via [TpmCc::StartAuthSession](session.rs).
-    pub fn policy_get_digest(
-        &mut self,
-        request_response: RequestThenResponse<'_, '_>,
-    ) -> Result<(), TpmRc> {
-        let mut request = request_response;
-        let handles = request.try_unmarshal_handles::<PolicyGetDigest>()?;
-        let [policy_session] = handles;
-        check(policy_session, Tpmi::ShPolicy, Position::handle(1))?;
-        let (session_responses, num_sessions) = self.parse_and_validate_sessions(&mut request)?;
-
-        if request.remaining_bytes() != 0 {
-            return Err(TpmRc::SIZE.to_rc());
-        }
-
-        // 1. Retrieve session state.
-        let session_handle = policy_session.0;
-        let global_state = &self.context.state;
-        let session_state = global_state
-            .session(session_handle)
-            .ok_or(TpmRc::VALUE.with(Position::handle(1)))?;
-
-        // 2. Verify session type is Policy.
-        if session_state.session_type != TpmSe::Policy && session_state.session_type != TpmSe::Trial
-        {
-            return Err(TpmRc::VALUE.with(Position::handle(1)));
-        }
-
-        // 3. Construct response.
-        let policy_digest = tpm2::Tpm2bDigest::from_bytes(
-            &session_state.policy_digest[..session_state.policy_digest_len],
-        )
-        .map_err(|_| TpmRc::FAILURE)?;
-        let rsp = responses::PolicyGetDigest { policy_digest };
-
-        let response = request.into_response();
-        self.write_response_message(response, &rsp, &session_responses[..num_sessions])?;
-        Ok(())
-    }
-
-    /// Handles the [TpmCc::PolicyRestart] (`0x13F`) command.
-    ///
-    /// # Description
-    /// This command resets the policy digest of the active session back to the zero digest and clears
-    /// any bound constraints (such as cpHash, nameHash, or authValue requirement flags).
-    ///
-    /// # Spec Citation
-    /// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 11.2 (TPM2_PolicyRestart).
-    ///
-    /// # Relationships
-    /// - Resets a policy session started by [TpmCc::StartAuthSession](session.rs).
-    /// - Allows reusing an existing policy session handle for a fresh policy evaluation.
-    pub fn policy_restart(
-        &mut self,
-        request_response: RequestThenResponse<'_, '_>,
-    ) -> Result<(), TpmRc> {
-        let mut request = request_response;
-        let handles = request.try_unmarshal_handles::<PolicyRestart>()?;
-        let [session_handle] = handles;
-        check(session_handle, Tpmi::ShPolicy, Position::handle(1))?;
-        let (session_responses, num_sessions) = self.parse_and_validate_sessions(&mut request)?;
-
-        let _cmd = request.try_unmarshal_command::<PolicyRestart>(handles)?;
-        if request.remaining_bytes() != 0 {
-            return Err(TpmRc::SIZE.to_rc());
-        }
-
-        let session_handle = session_handle.0;
-
-        let auth_hash = {
-            let session_state = self
-                .context
-                .state
-                .session(session_handle)
-                .ok_or(TpmRc::REFERENCE_H0)?;
-            if session_state.session_type != TpmSe::Policy
-                && session_state.session_type != TpmSe::Trial
-            {
-                return Err(TpmRc::VALUE.with(Position::handle(1)));
-            }
-            session_state.auth_hash
-        };
-
-        let auth_hash_digest_size = auth_hash.digest_size();
-
-        // Mutate session state to initial state
-        {
-            let session_state = self
-                .context
-                .state
-                .session_mut(session_handle)
-                .ok_or(TpmRc::HANDLE.with(Position::handle(1)))?;
-
-            session_state.policy_digest = [0u8; 64];
-            session_state.policy_digest_len = auth_hash_digest_size;
-            session_state.command_code = 0;
-            session_state.is_auth_value_needed = false;
-            session_state.is_password_needed = false;
-            session_state.is_cp_hash_defined = false;
-            session_state.is_template_hash_defined = false;
-            session_state.is_parameters_hash_defined = false;
-            session_state.is_pp_required = false;
-            // `u1.cpHash.b.size = 0` and `timeout = 0` in C `SessionResetPolicyData`.
-            session_state.policy_hash = [0u8; 64];
-            session_state.policy_hash_len = 0;
-            session_state.timeout = 0;
-            session_state.check_nv_written = false;
-            session_state.nv_written_state = false;
-            session_state.pcr_counter = None;
-            session_state.command_locality = 0;
-            session_state.sec_channel = Default::default();
-        }
-
-        let response = request.into_response();
-        self.write_response_message(response, &(), &session_responses[..num_sessions])?;
-        Ok(())
     }
 }
 

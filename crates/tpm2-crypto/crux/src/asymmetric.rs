@@ -464,7 +464,6 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> RsaKey<MOD_SIZE, PRIME_SIZE
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tpm2::crypto::backend::Random as _;
 
     type Rsa1024 = CruxRsaKey<128, 64>;
 

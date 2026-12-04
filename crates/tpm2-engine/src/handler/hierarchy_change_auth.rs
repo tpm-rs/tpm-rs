@@ -1,6 +1,6 @@
 use crate::Platform;
+use crate::TpmEngine;
 use crate::handle_checks::{Tpmi, check};
-use crate::handler::CommandHandler;
 use crate::req_resp::RequestThenResponse;
 use tpm2::Handle;
 #[allow(unused_imports)]
@@ -8,72 +8,70 @@ use tpm2::TpmCc;
 use tpm2::commands::HierarchyChangeAuth;
 use tpm2::errors::{Position, TpmRc};
 
-impl<'b, P: Platform> CommandHandler<'b, P> {
-    /// Handles the [TpmCc::HierarchyChangeAuth] (`0x129`) command.
-    ///
-    /// # Description
-    /// This command allows changing the authorization value of Owner, Endorsement, Platform, or Lockout hierarchies.
-    ///
-    /// # Spec Citation
-    /// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 24.3 (TPM2_HierarchyChangeAuth).
-    ///
-    /// # Relationships
-    /// - Modifies the authorization requirements for commands that operate under the target hierarchy (such as [TpmCc::CreatePrimary](create_primary.rs)
-    ///   or [TpmCc::Clear](clear.rs)).
-    /// - The new authorization value is saved persistently on the TPM.
-    pub fn hierarchy_change_auth(
-        &mut self,
-        mut request: RequestThenResponse<'_, '_>,
-    ) -> Result<(), TpmRc> {
-        let handles = request.try_unmarshal_handles::<HierarchyChangeAuth>()?;
-        let [auth_handle] = handles;
-        check(auth_handle, Tpmi::RhHierarchyAuth, Position::handle(1))?;
-        let auth_handle = auth_handle.0;
-        if auth_handle != Handle::RH_OWNER.0
-            && auth_handle != Handle::RH_ENDORSEMENT.0
-            && auth_handle != Handle::RH_PLATFORM.0
-            && auth_handle != Handle::RH_LOCKOUT.0
-        {
-            return Err(TpmRc::VALUE.with(Position::handle(1)));
-        }
-
-        let (session_responses, num_sessions) = self.parse_and_validate_sessions(&mut request)?;
-        if num_sessions == 0 {
-            return Err(TpmRc::AUTH_MISSING);
-        }
-        let cmd = request.try_unmarshal_command::<HierarchyChangeAuth>(handles)?;
-        if request.remaining_bytes() != 0 {
-            return Err(TpmRc::SIZE.to_rc());
-        }
-
-        // The command needs NV update for every hierarchy (`RETURN_IF_NV_IS_NOT_AVAILABLE`).
-        self.return_if_nv_is_not_available()?;
-
-        let new_auth_slice = cmd.new_auth.get_buffer();
-        let new_auth_stripped = crate::util::strip_trailing_zeros(new_auth_slice);
-        if new_auth_stripped.len() > crate::handler::context_integrity_hash_alg().digest_size() {
-            return Err(TpmRc::SIZE.with(Position::parameter(1)));
-        }
-
-        let new_auth = crate::owned::OwnedAuth::from_bytes(new_auth_stripped)
-            .map_err(|_| TpmRc::SIZE.with(Position::parameter(1)))?;
-
-        if auth_handle == Handle::RH_OWNER.0 {
-            self.context.state.nv.persistent.owner_auth = new_auth;
-        } else if auth_handle == Handle::RH_ENDORSEMENT.0 {
-            self.context.state.nv.persistent.endorsement_auth = new_auth;
-        } else if auth_handle == Handle::RH_PLATFORM.0 {
-            self.nv_clear_orderly()?;
-            self.context.state.nv.clear.platform_auth = new_auth;
-        } else if auth_handle == Handle::RH_LOCKOUT.0 {
-            self.context.state.nv.persistent.lockout_auth = new_auth;
-        }
-
-        self.context.save_hierarchy_auths();
-
-        let response = request.into_response();
-        self.write_response_none(response, &session_responses[..num_sessions])?;
-
-        Ok(())
+/// Handles the [TpmCc::HierarchyChangeAuth] (`0x129`) command.
+///
+/// # Description
+/// This command allows changing the authorization value of Owner, Endorsement, Platform, or Lockout hierarchies.
+///
+/// # Spec Citation
+/// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 24.3 (TPM2_HierarchyChangeAuth).
+///
+/// # Relationships
+/// - Modifies the authorization requirements for commands that operate under the target hierarchy (such as [TpmCc::CreatePrimary](create_primary.rs)
+///   or [TpmCc::Clear](clear.rs)).
+/// - The new authorization value is saved persistently on the TPM.
+pub(crate) fn hierarchy_change_auth<P: Platform>(
+    engine: &mut TpmEngine<P>,
+    mut request: RequestThenResponse<'_, '_>,
+) -> Result<(), TpmRc> {
+    let handles = request.try_unmarshal_handles::<HierarchyChangeAuth>()?;
+    let [auth_handle] = handles;
+    check(auth_handle, Tpmi::RhHierarchyAuth, Position::handle(1))?;
+    let auth_handle = auth_handle.0;
+    if auth_handle != Handle::RH_OWNER.0
+        && auth_handle != Handle::RH_ENDORSEMENT.0
+        && auth_handle != Handle::RH_PLATFORM.0
+        && auth_handle != Handle::RH_LOCKOUT.0
+    {
+        return Err(TpmRc::VALUE.with(Position::handle(1)));
     }
+
+    let (session_responses, num_sessions) = engine.parse_and_validate_sessions(&mut request)?;
+    if num_sessions == 0 {
+        return Err(TpmRc::AUTH_MISSING);
+    }
+    let cmd = request.try_unmarshal_command::<HierarchyChangeAuth>(handles)?;
+    if request.remaining_bytes() != 0 {
+        return Err(TpmRc::SIZE.to_rc());
+    }
+
+    // The command needs NV update for every hierarchy (`RETURN_IF_NV_IS_NOT_AVAILABLE`).
+    engine.return_if_nv_is_not_available()?;
+
+    let new_auth_slice = cmd.new_auth.get_buffer();
+    let new_auth_stripped = crate::util::strip_trailing_zeros(new_auth_slice);
+    if new_auth_stripped.len() > crate::handler::context_integrity_hash_alg().digest_size() {
+        return Err(TpmRc::SIZE.with(Position::parameter(1)));
+    }
+
+    let new_auth = crate::owned::OwnedAuth::from_bytes(new_auth_stripped)
+        .map_err(|_| TpmRc::SIZE.with(Position::parameter(1)))?;
+
+    if auth_handle == Handle::RH_OWNER.0 {
+        engine.state.nv.persistent.owner_auth = new_auth;
+    } else if auth_handle == Handle::RH_ENDORSEMENT.0 {
+        engine.state.nv.persistent.endorsement_auth = new_auth;
+    } else if auth_handle == Handle::RH_PLATFORM.0 {
+        engine.nv_clear_orderly()?;
+        engine.state.nv.clear.platform_auth = new_auth;
+    } else if auth_handle == Handle::RH_LOCKOUT.0 {
+        engine.state.nv.persistent.lockout_auth = new_auth;
+    }
+
+    engine.save_hierarchy_auths();
+
+    let response = request.into_response();
+    engine.write_response_none(response, &session_responses[..num_sessions])?;
+
+    Ok(())
 }

@@ -719,7 +719,10 @@ fn whole_index_produces_nv_digest_attestation() {
     .expect("NV_Certify failed");
     match attest.attested {
         TpmuAttest::NvDigest(info) => {
-            assert_eq!(crate::_common::name_bytes(info.index_name).as_slice(), name.as_slice());
+            assert_eq!(
+                crate::_common::name_bytes(info.index_name).as_slice(),
+                name.as_slice()
+            );
             assert_eq!(info.nv_digest.get_buffer(), sha256(&[&data]).as_slice());
         }
         other => panic!("expected TPM_ST_ATTEST_NV_DIGEST, got {other:?}"),
@@ -753,7 +756,10 @@ fn whole_index_produces_nv_digest_attestation() {
     .expect("NV_Certify failed");
     match attest.attested {
         TpmuAttest::NvDigest(info) => {
-            assert_eq!(crate::_common::name_bytes(info.index_name).as_slice(), name.as_slice());
+            assert_eq!(
+                crate::_common::name_bytes(info.index_name).as_slice(),
+                name.as_slice()
+            );
             assert_eq!(
                 info.nv_digest.get_buffer(),
                 sha(TpmiAlgHash::Sha384, &[&data]).as_slice()
@@ -780,16 +786,30 @@ fn written_index_certifies_data() {
     .expect("Failed to define Ordinary NV space");
 
     // Check that WRITTEN is NOT set originally
-    let initial_pub = execute_with_password_sessions(&mut sim, &NVReadPublic { nv_index: crate::_common::nv_handle(nv_index) }, 0, &[])
-        .expect("Failed to read public info of unwritten index");
+    let initial_pub = execute_with_password_sessions(
+        &mut sim,
+        &NVReadPublic {
+            nv_index: crate::_common::nv_handle(nv_index),
+        },
+        0,
+        &[],
+    )
+    .expect("Failed to read public info of unwritten index");
     assert!(!initial_pub.nv_public.0.attributes.contains(TpmaNv::WRITTEN));
 
     // Write data to the NV index
     nv_write(&mut sim, nv_index, &[0xaau8; 16]).expect("Failed to write data to NV index");
 
     // Check that WRITTEN is now set
-    let after_pub = execute_with_password_sessions(&mut sim, &NVReadPublic { nv_index: crate::_common::nv_handle(nv_index) }, 0, &[])
-        .expect("Failed to read public info of written index");
+    let after_pub = execute_with_password_sessions(
+        &mut sim,
+        &NVReadPublic {
+            nv_index: crate::_common::nv_handle(nv_index),
+        },
+        0,
+        &[],
+    )
+    .expect("Failed to read public info of written index");
     assert!(after_pub.nv_public.0.attributes.contains(TpmaNv::WRITTEN));
 
     // Certify the NV index should now succeed

@@ -638,7 +638,9 @@ fn unlock_disk(rm: &mut ResourceManager, sealed: Obj) -> Vec<u8> {
     rm.command(&[sealed], |rm, h| {
         let rsp = crate::_common::execute_with_hmac_sessions(
             &mut rm.tpm,
-            &tpm2::commands::Unseal { item_handle: crate::_common::obj_handle(h[0]) },
+            &tpm2::commands::Unseal {
+                item_handle: crate::_common::obj_handle(h[0]),
+            },
             &[&name],
             core::slice::from_mut(&mut session),
             &[b""],
@@ -714,7 +716,10 @@ fn vtpm_guest_trace_with_contexts_handed_over_before_every_command() {
             creation_pcr: Default::default(),
         };
         let rsp = run(&mut rm.tpm, &create, &[password_auth(b"")]);
-        rm.adopt_object(rsp.object_handle, crate::_common::name_bytes(rsp.name).as_slice())
+        rm.adopt_object(
+            rsp.object_handle,
+            crate::_common::name_bytes(rsp.name).as_slice(),
+        )
     });
     // The policy digest of PCR 7, with a trial session (`tpm2_createpolicy`).
     let trial = rm.command(&[], |rm, _| {
@@ -821,7 +826,10 @@ fn vtpm_guest_trace_with_contexts_handed_over_before_every_command() {
             in_public: sealed_blob.1,
         };
         let rsp = run(&mut rm.tpm, &cmd, &[password_auth(b"")]);
-        rm.adopt_object(rsp.object_handle, crate::_common::name_bytes(rsp.name).as_slice())
+        rm.adopt_object(
+            rsp.object_handle,
+            crate::_common::name_bytes(rsp.name).as_slice(),
+        )
     });
     assert_eq!(unlock_disk(&mut rm, sealed), disk_key, "unsealed disk key");
 
@@ -835,7 +843,10 @@ fn vtpm_guest_trace_with_contexts_handed_over_before_every_command() {
             creation_pcr: Default::default(),
         };
         let rsp = run(&mut rm.tpm, &create, &[password_auth(b"")]);
-        rm.adopt_object(rsp.object_handle, crate::_common::name_bytes(rsp.name).as_slice())
+        rm.adopt_object(
+            rsp.object_handle,
+            crate::_common::name_bytes(rsp.name).as_slice(),
+        )
     });
     let ek_name = rm.name(ek);
     rm.command(&[ek], |rm, h| {
@@ -859,7 +870,10 @@ fn vtpm_guest_trace_with_contexts_handed_over_before_every_command() {
             in_public: ak_blob.1,
         };
         let rsp = run(&mut rm.tpm, &cmd, &[password_auth(b"")]);
-        rm.adopt_object(rsp.object_handle, crate::_common::name_bytes(rsp.name).as_slice())
+        rm.adopt_object(
+            rsp.object_handle,
+            crate::_common::name_bytes(rsp.name).as_slice(),
+        )
     });
     let ak_name = rm.name(ak);
     // The attestation server's challenge for the AK, encrypted to the EK.
@@ -993,7 +1007,10 @@ fn vtpm_guest_trace_with_contexts_handed_over_before_every_command() {
             in_public: app_key_blob.1,
         };
         let rsp = run(&mut rm.tpm, &cmd, &[password_auth(b"")]);
-        rm.adopt_object(rsp.object_handle, crate::_common::name_bytes(rsp.name).as_slice())
+        rm.adopt_object(
+            rsp.object_handle,
+            crate::_common::name_bytes(rsp.name).as_slice(),
+        )
     });
     let app_key_name = rm.name(app_key);
     // Signs `digest` (with the hash check ticket `validation`) with the PIN through the HMAC

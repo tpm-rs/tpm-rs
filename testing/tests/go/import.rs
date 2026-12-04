@@ -472,8 +472,12 @@ fn run_sw_duplicate_import(sim: &mut Tpm, pub_template: TpmtPublic<'static>) {
 
     // 4. Create duplication blob in software
     let mut rng = crate::test_utils::client_rng();
-    let (duplicate, enc_secret) =
-        create_duplicate(&mut rng, &key, crate::_common::name_bytes(sealed_name).as_slice(), &sealed_priv);
+    let (duplicate, enc_secret) = create_duplicate(
+        &mut rng,
+        &key,
+        crate::_common::name_bytes(sealed_name).as_slice(),
+        &sealed_priv,
+    );
 
     // 5. Execute Import under primary parent key
     let import_cmd = Import {

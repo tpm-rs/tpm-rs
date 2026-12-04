@@ -1,135 +1,130 @@
 use crate::Platform;
 use crate::handle_checks::{Tpmi, check};
-use crate::{handler::CommandHandler, req_resp::RequestThenResponse};
+use crate::{TpmEngine, req_resp::RequestThenResponse};
 use tpm2::commands::PolicyDuplicationSelect;
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{TpmCc, TpmSe};
 
-impl<'b, P: Platform> CommandHandler<'b, P> {
-    /// Handles the [TpmCc::PolicyDuplicationSelect] (`0x197`) command.
-    ///
-    /// # Description
-    /// This command binds a target object Name (`object_name`) and a new parent Name (`new_parent_name`) to the policy session,
-    /// restricting any subsequent duplication operation to the specified targets.
-    ///
-    /// # Spec Citation
-    /// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 23.15 (TPM2_PolicyDuplicationSelect).
-    ///
-    /// # Relationships
-    /// - Used in conjunction with [TpmCc::Duplicate](duplicate.rs) to restrict which key can be duplicated to which new parent.
-    /// - Extends the policy digest of an active policy session created via [TpmCc::StartAuthSession](session.rs).
-    pub fn policy_duplication_select(
-        &mut self,
-        request_response: RequestThenResponse<'_, '_>,
-    ) -> Result<(), TpmRc> {
-        let mut request = request_response;
+/// Handles the [TpmCc::PolicyDuplicationSelect] (`0x197`) command.
+///
+/// # Description
+/// This command binds a target object Name (`object_name`) and a new parent Name (`new_parent_name`) to the policy session,
+/// restricting any subsequent duplication operation to the specified targets.
+///
+/// # Spec Citation
+/// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 23.15 (TPM2_PolicyDuplicationSelect).
+///
+/// # Relationships
+/// - Used in conjunction with [TpmCc::Duplicate](duplicate.rs) to restrict which key can be duplicated to which new parent.
+/// - Extends the policy digest of an active policy session created via [TpmCc::StartAuthSession](session.rs).
+pub(crate) fn policy_duplication_select<P: Platform>(
+    engine: &mut TpmEngine<P>,
+    request_response: RequestThenResponse<'_, '_>,
+) -> Result<(), TpmRc> {
+    let mut request = request_response;
 
-        let handles = request.try_unmarshal_handles::<PolicyDuplicationSelect>()?;
-        let [policy_session] = handles;
-        check(policy_session, Tpmi::ShPolicy, Position::handle(1))?;
-        let policy_session = policy_session.0;
+    let handles = request.try_unmarshal_handles::<PolicyDuplicationSelect>()?;
+    let [policy_session] = handles;
+    check(policy_session, Tpmi::ShPolicy, Position::handle(1))?;
+    let policy_session = policy_session.0;
 
-        let (session_responses, num_sessions) = self.parse_and_validate_sessions(&mut request)?;
+    let (session_responses, num_sessions) = engine.parse_and_validate_sessions(&mut request)?;
 
-        let object_name: tpm2::Tpm2bData<'_> = request.try_unmarshal_param(1)?;
-        let new_parent_name: tpm2::Tpm2bData<'_> = request.try_unmarshal_param(2)?;
-        let include_object: bool = request.try_unmarshal_param(3)?;
-        if request.remaining_bytes() != 0 {
-            return Err(TpmRc::SIZE.to_rc());
-        }
-
-        // `objectName` and `newParentName` are opaque TPM2B_NAME values (their size is bounded by
-        // unmarshaling); C `TPM2_PolicyDuplicationSelect` never inspects their structure.
-
-        // Validate session expiration
-        self.validate_policy_session(policy_session, Position::handle(1))?;
-
-        // 1. Retrieve policy session state details
-        let (auth_hash, policy_digest, policy_digest_len, command_code, policy_hash_len) = {
-            let session_state = self
-                .context
-                .state
-                .session(policy_session)
-                .ok_or(TpmRc::HANDLE.with(Position::handle(1)))?;
-            if session_state.session_type != TpmSe::Policy
-                && session_state.session_type != TpmSe::Trial
-            {
-                return Err(TpmRc::HANDLE.with(Position::handle(1)));
-            }
-            (
-                session_state.auth_hash,
-                session_state.policy_digest,
-                session_state.policy_digest_len,
-                session_state.command_code,
-                session_state.policy_hash_len,
-            )
-        };
-
-        // nameHash in session context must be empty (i.e. policy_hash_len == 0). Policy sessions
-        // are never bound, so the shared `u1` union can only hold cpHash/nameHash/templateHash.
-        if policy_hash_len != 0 {
-            return Err(TpmRc::CPHASH);
-        }
-
-        // commandCode in session context must be empty
-        if command_code != 0 {
-            return Err(TpmRc::COMMAND_CODE);
-        }
-
-        let obj_name_bytes = object_name.get_buffer();
-        let parent_name_bytes = new_parent_name.get_buffer();
-
-        // 2. Compute nameHash = hash(objectName || newParentName)
-        let (name_hash, name_hash_len) =
-            self.compute_hash(auth_hash, &[obj_name_bytes, parent_name_bytes])?;
-
-        // 3. Compute new policy digest
-        // policyDigest_new = hash(policyDigest_old || TPM_CC_PolicyDuplicationSelect || objectName (if includeObject) || newParentName || includeObject)
-        let include_obj = include_object;
-        let include_obj_byte = include_object as u8;
-
-        let (new_digest, new_digest_len) = if include_obj {
-            self.compute_hash(
-                auth_hash,
-                &[
-                    &policy_digest[..policy_digest_len],
-                    &(TpmCc::PolicyDuplicationSelect.code()).to_be_bytes(),
-                    obj_name_bytes,
-                    parent_name_bytes,
-                    &[include_obj_byte],
-                ],
-            )?
-        } else {
-            self.compute_hash(
-                auth_hash,
-                &[
-                    &policy_digest[..policy_digest_len],
-                    &(TpmCc::PolicyDuplicationSelect.code()).to_be_bytes(),
-                    parent_name_bytes,
-                    &[include_obj_byte],
-                ],
-            )?
-        };
-
-        // 4. Update session state
-        {
-            let session_state = self
-                .context
-                .state
-                .session_mut(policy_session)
-                .ok_or(TpmRc::HANDLE.with(Position::handle(1)))?;
-            session_state.policy_digest[..new_digest_len]
-                .copy_from_slice(&new_digest[..new_digest_len]);
-            session_state.policy_digest_len = new_digest_len;
-            session_state.policy_hash[..name_hash_len].copy_from_slice(&name_hash[..name_hash_len]);
-            session_state.policy_hash_len = name_hash_len;
-            session_state.command_code = TpmCc::Duplicate.code();
-        }
-
-        // 5. Write response
-        let response = request.into_response();
-        self.write_response_none(response, &session_responses[..num_sessions])?;
-
-        Ok(())
+    let object_name: tpm2::Tpm2bData<'_> = request.try_unmarshal_param(1)?;
+    let new_parent_name: tpm2::Tpm2bData<'_> = request.try_unmarshal_param(2)?;
+    let include_object: bool = request.try_unmarshal_param(3)?;
+    if request.remaining_bytes() != 0 {
+        return Err(TpmRc::SIZE.to_rc());
     }
+
+    // `objectName` and `newParentName` are opaque TPM2B_NAME values (their size is bounded by
+    // unmarshaling); C `TPM2_PolicyDuplicationSelect` never inspects their structure.
+
+    // Validate session expiration
+    engine.validate_policy_session(policy_session, Position::handle(1))?;
+
+    // 1. Retrieve policy session state details
+    let (auth_hash, policy_digest, policy_digest_len, command_code, policy_hash_len) = {
+        let session_state = engine
+            .state
+            .session(policy_session)
+            .ok_or(TpmRc::HANDLE.with(Position::handle(1)))?;
+        if session_state.session_type != TpmSe::Policy && session_state.session_type != TpmSe::Trial
+        {
+            return Err(TpmRc::HANDLE.with(Position::handle(1)));
+        }
+        (
+            session_state.auth_hash,
+            session_state.policy_digest,
+            session_state.policy_digest_len,
+            session_state.command_code,
+            session_state.policy_hash_len,
+        )
+    };
+
+    // nameHash in session context must be empty (i.e. policy_hash_len == 0). Policy sessions
+    // are never bound, so the shared `u1` union can only hold cpHash/nameHash/templateHash.
+    if policy_hash_len != 0 {
+        return Err(TpmRc::CPHASH);
+    }
+
+    // commandCode in session context must be empty
+    if command_code != 0 {
+        return Err(TpmRc::COMMAND_CODE);
+    }
+
+    let obj_name_bytes = object_name.get_buffer();
+    let parent_name_bytes = new_parent_name.get_buffer();
+
+    // 2. Compute nameHash = hash(objectName || newParentName)
+    let (name_hash, name_hash_len) =
+        engine.compute_hash(auth_hash, &[obj_name_bytes, parent_name_bytes])?;
+
+    // 3. Compute new policy digest
+    // policyDigest_new = hash(policyDigest_old || TPM_CC_PolicyDuplicationSelect || objectName (if includeObject) || newParentName || includeObject)
+    let include_obj = include_object;
+    let include_obj_byte = include_object as u8;
+
+    let (new_digest, new_digest_len) = if include_obj {
+        engine.compute_hash(
+            auth_hash,
+            &[
+                &policy_digest[..policy_digest_len],
+                &(TpmCc::PolicyDuplicationSelect.code()).to_be_bytes(),
+                obj_name_bytes,
+                parent_name_bytes,
+                &[include_obj_byte],
+            ],
+        )?
+    } else {
+        engine.compute_hash(
+            auth_hash,
+            &[
+                &policy_digest[..policy_digest_len],
+                &(TpmCc::PolicyDuplicationSelect.code()).to_be_bytes(),
+                parent_name_bytes,
+                &[include_obj_byte],
+            ],
+        )?
+    };
+
+    // 4. Update session state
+    {
+        let session_state = engine
+            .state
+            .session_mut(policy_session)
+            .ok_or(TpmRc::HANDLE.with(Position::handle(1)))?;
+        session_state.policy_digest[..new_digest_len]
+            .copy_from_slice(&new_digest[..new_digest_len]);
+        session_state.policy_digest_len = new_digest_len;
+        session_state.policy_hash[..name_hash_len].copy_from_slice(&name_hash[..name_hash_len]);
+        session_state.policy_hash_len = name_hash_len;
+        session_state.command_code = TpmCc::Duplicate.code();
+    }
+
+    // 5. Write response
+    let response = request.into_response();
+    engine.write_response_none(response, &session_responses[..num_sessions])?;
+
+    Ok(())
 }

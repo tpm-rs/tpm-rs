@@ -8,7 +8,7 @@ use crate::Platform;
 use crate::cmac::CmacState;
 use crate::handle_checks::{Tpmi, check};
 use crate::owned::{OwnedPublicParmsAndId, OwnedSensitiveData};
-use crate::{handler::CommandHandler, req_resp::RequestThenResponse};
+use crate::{TpmEngine, req_resp::RequestThenResponse};
 use tpm2::commands::responses;
 use tpm2::commands::{MAC, MACStart};
 use tpm2::errors::{Position, TpmRc};
@@ -17,7 +17,7 @@ use tpm2::{
     TpmtKeyedHashScheme,
 };
 
-/// The MAC algorithm selected for a key ([`CommandHandler::select_mac`]).
+/// The MAC algorithm selected for a key ([`TpmEngine::select_mac`]).
 #[derive(Clone, Copy)]
 enum SelectedMac {
     /// An HMAC with this hash (KEYEDHASH key).
@@ -26,7 +26,116 @@ enum SelectedMac {
     Cmac(AlgSym),
 }
 
-impl<'b, P: Platform> CommandHandler<'b, P> {
+/// Handles [`tpm2::TpmCc::MAC`] (`0x155`) as `TPM2_MAC` (the `cmac` feature; without it this
+/// TPM implements `TPM2_HMAC`, see [`Self::mac`]).
+///
+/// # Description
+/// Computes an HMAC (KEYEDHASH key) or a CMAC (SYMCIPHER key) over `buffer` with a loaded
+/// unrestricted signing key.
+///
+/// # Spec Citation
+/// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 15.6 (TPM2_MAC).
+pub(crate) fn mac_with_scheme<P: Platform>(
+    engine: &mut TpmEngine<P>,
+    request_response: RequestThenResponse<'_, '_>,
+) -> Result<(), TpmRc> {
+    let mut request = request_response;
+    let handles = request.try_unmarshal_handles::<MAC>()?;
+    let [handle] = handles;
+    check(handle, Tpmi::DhObject, Position::handle(1))?;
+    let (session_responses, num_sessions) = engine.parse_and_validate_sessions(&mut request)?;
+    let cmd = request.try_unmarshal_command::<MAC>(handles)?;
+    if request.remaining_bytes() != 0 {
+        return Err(TpmRc::SIZE.to_rc());
+    }
+
+    let (mac, key_obj) = engine.select_mac(handle.0, cmd.in_scheme, Position::parameter(2))?;
+    TpmEngine::<P>::check_mac_key(&key_obj)?;
+
+    let key = &key_obj.private[..key_obj.private_len];
+    let mut out = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
+    let len = match mac {
+        SelectedMac::Hmac(hash) => {
+            let digest = engine
+                .crypto()
+                .hmac(hash, key, &[cmd.buffer.get_buffer()], &mut out)
+                .map_err(|_| TpmRc::FAILURE)?;
+            digest.digest().len()
+        }
+        SelectedMac::Cmac(alg) => {
+            let mut state = engine.start_cmac(alg, &key_obj)?;
+            state
+                .update(&engine.crypto(), cmd.buffer.get_buffer())
+                .map_err(|_| TpmRc::FAILURE)?;
+            let tag = state
+                .finalize(&engine.crypto())
+                .map_err(|_| TpmRc::FAILURE)?;
+            out[..tag.len()].copy_from_slice(&tag);
+            tag.len()
+        }
+    };
+    let rsp = responses::MAC {
+        out_hmac: Tpm2bDigest::from_bytes(&out[..len]).map_err(|_| TpmRc::FAILURE)?,
+    };
+    let response = request.into_response();
+    engine.write_response_message(response, &rsp, &session_responses[..num_sessions])?;
+    Ok(())
+}
+/// Handles [`tpm2::TpmCc::MACStart`] (`0x15B`) as `TPM2_MAC_Start` (the `cmac` feature;
+/// without it this TPM implements `TPM2_HMAC_Start`, see [`Self::mac_start`]).
+///
+/// # Description
+/// Starts an HMAC (KEYEDHASH key) or CMAC (SYMCIPHER key) sequence with a loaded
+/// unrestricted signing key; the sequence is completed by `TPM2_SequenceComplete`.
+///
+/// # Spec Citation
+/// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 17.3 (TPM2_MAC_Start).
+pub(crate) fn mac_start_with_scheme<P: Platform>(
+    engine: &mut TpmEngine<P>,
+    request_response: RequestThenResponse<'_, '_>,
+) -> Result<(), TpmRc> {
+    let mut request = request_response;
+    let handles = request.try_unmarshal_handles::<MACStart>()?;
+    let [key_handle] = handles;
+    check(key_handle, Tpmi::DhObject, Position::handle(1))?;
+    let (session_responses, num_sessions) = engine.parse_and_validate_sessions(&mut request)?;
+    let cmd = request.try_unmarshal_command::<MACStart>(handles)?;
+    if request.remaining_bytes() != 0 {
+        return Err(TpmRc::SIZE.to_rc());
+    }
+
+    let (mac, key_obj) = engine.select_mac(key_handle.0, cmd.in_scheme, Position::parameter(2))?;
+    TpmEngine::<P>::check_mac_key(&key_obj)?;
+
+    // `ObjectCreateHMACSequence()`: the sequence slot (`TPM_RC_OBJECT_MEMORY`), then the MAC.
+    let (index, handle) = engine.state.find_empty_sequence_slot()?;
+    let sequence_type = match mac {
+        SelectedMac::Hmac(hash_alg) => crate::SequenceType::Hmac {
+            hash_alg,
+            key: OwnedSensitiveData::from_bytes(&key_obj.private[..key_obj.private_len])
+                .map_err(|_| TpmRc::FAILURE)?,
+        },
+        SelectedMac::Cmac(alg) => crate::SequenceType::Cmac {
+            state: CmacState::new(alg, &key_obj.private[..key_obj.private_len])
+                .ok_or(TpmRc::FAILURE)?,
+        },
+    };
+    engine.self_test_sequence_start(&sequence_type)?;
+    engine.state.active_sequences[index] = Some(crate::ActiveSequence::new(
+        handle,
+        crate::owned::OwnedAuth::from(cmd.auth),
+        sequence_type,
+    ));
+
+    let rsp = responses::MACStart {
+        sequence_handle: tpm2::SequenceHandle(Handle(handle)),
+    };
+    let response = request.into_response();
+    engine.write_response_message(response, &rsp, &session_responses[..num_sessions])?;
+    Ok(())
+}
+
+impl<P: Platform> TpmEngine<P> {
     /// `CryptSelectMac()`: the MAC algorithm of the key `key_handle` (already checked to be a
     /// loaded object) for `in_scheme`, together with the key's attributes.
     ///
@@ -49,12 +158,7 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
     ) -> Result<(SelectedMac, crate::handler::TransientObject), TpmRc> {
         // A sequence object is a loaded object of type `TPM_ALG_NULL` (C
         // `AllocateSequenceSlot()`), not a MAC key.
-        if self
-            .context
-            .state
-            .find_active_sequence(key_handle)
-            .is_some()
-        {
+        if self.state.find_active_sequence(key_handle).is_some() {
             return Err(TpmRc::TYPE.with(Position::handle(1)));
         }
         let key_obj = self.resolve_object(key_handle, Position::handle(1))?;
@@ -141,114 +245,5 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
             .do_self_test(alg.algorithm())
             .map_err(|_| TpmRc::FAILURE)?;
         CmacState::new(alg, &key_obj.private[..key_obj.private_len]).ok_or(TpmRc::FAILURE)
-    }
-
-    /// Handles [`tpm2::TpmCc::MAC`] (`0x155`) as `TPM2_MAC` (the `cmac` feature; without it this
-    /// TPM implements `TPM2_HMAC`, see [`Self::mac`]).
-    ///
-    /// # Description
-    /// Computes an HMAC (KEYEDHASH key) or a CMAC (SYMCIPHER key) over `buffer` with a loaded
-    /// unrestricted signing key.
-    ///
-    /// # Spec Citation
-    /// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 15.6 (TPM2_MAC).
-    pub fn mac_with_scheme(
-        &mut self,
-        request_response: RequestThenResponse<'_, '_>,
-    ) -> Result<(), TpmRc> {
-        let mut request = request_response;
-        let handles = request.try_unmarshal_handles::<MAC>()?;
-        let [handle] = handles;
-        check(handle, Tpmi::DhObject, Position::handle(1))?;
-        let (session_responses, num_sessions) = self.parse_and_validate_sessions(&mut request)?;
-        let cmd = request.try_unmarshal_command::<MAC>(handles)?;
-        if request.remaining_bytes() != 0 {
-            return Err(TpmRc::SIZE.to_rc());
-        }
-
-        let (mac, key_obj) = self.select_mac(handle.0, cmd.in_scheme, Position::parameter(2))?;
-        Self::check_mac_key(&key_obj)?;
-
-        let key = &key_obj.private[..key_obj.private_len];
-        let mut out = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
-        let len = match mac {
-            SelectedMac::Hmac(hash) => {
-                let digest = self
-                    .crypto()
-                    .hmac(hash, key, &[cmd.buffer.get_buffer()], &mut out)
-                    .map_err(|_| TpmRc::FAILURE)?;
-                digest.digest().len()
-            }
-            SelectedMac::Cmac(alg) => {
-                let mut state = self.start_cmac(alg, &key_obj)?;
-                state
-                    .update(&self.crypto(), cmd.buffer.get_buffer())
-                    .map_err(|_| TpmRc::FAILURE)?;
-                let tag = state.finalize(&self.crypto()).map_err(|_| TpmRc::FAILURE)?;
-                out[..tag.len()].copy_from_slice(&tag);
-                tag.len()
-            }
-        };
-        let rsp = responses::MAC {
-            out_hmac: Tpm2bDigest::from_bytes(&out[..len]).map_err(|_| TpmRc::FAILURE)?,
-        };
-        let response = request.into_response();
-        self.write_response_message(response, &rsp, &session_responses[..num_sessions])?;
-        Ok(())
-    }
-
-    /// Handles [`tpm2::TpmCc::MACStart`] (`0x15B`) as `TPM2_MAC_Start` (the `cmac` feature;
-    /// without it this TPM implements `TPM2_HMAC_Start`, see [`Self::mac_start`]).
-    ///
-    /// # Description
-    /// Starts an HMAC (KEYEDHASH key) or CMAC (SYMCIPHER key) sequence with a loaded
-    /// unrestricted signing key; the sequence is completed by `TPM2_SequenceComplete`.
-    ///
-    /// # Spec Citation
-    /// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 17.3 (TPM2_MAC_Start).
-    pub fn mac_start_with_scheme(
-        &mut self,
-        request_response: RequestThenResponse<'_, '_>,
-    ) -> Result<(), TpmRc> {
-        let mut request = request_response;
-        let handles = request.try_unmarshal_handles::<MACStart>()?;
-        let [key_handle] = handles;
-        check(key_handle, Tpmi::DhObject, Position::handle(1))?;
-        let (session_responses, num_sessions) = self.parse_and_validate_sessions(&mut request)?;
-        let cmd = request.try_unmarshal_command::<MACStart>(handles)?;
-        if request.remaining_bytes() != 0 {
-            return Err(TpmRc::SIZE.to_rc());
-        }
-
-        let (mac, key_obj) =
-            self.select_mac(key_handle.0, cmd.in_scheme, Position::parameter(2))?;
-        Self::check_mac_key(&key_obj)?;
-
-        // `ObjectCreateHMACSequence()`: the sequence slot (`TPM_RC_OBJECT_MEMORY`), then the MAC.
-        let (index, handle) = self.context.state.find_empty_sequence_slot()?;
-        let sequence_type = match mac {
-            SelectedMac::Hmac(hash_alg) => crate::SequenceType::Hmac {
-                hash_alg,
-                key: OwnedSensitiveData::from_bytes(&key_obj.private[..key_obj.private_len])
-                    .map_err(|_| TpmRc::FAILURE)?,
-            },
-            SelectedMac::Cmac(alg) => crate::SequenceType::Cmac {
-                state: CmacState::new(alg, &key_obj.private[..key_obj.private_len])
-                    .ok_or(TpmRc::FAILURE)?,
-            },
-        };
-        self.context.self_test_sequence_start(&sequence_type)?;
-        self.context.state.active_sequences[index] = Some(crate::ActiveSequence::new(
-            handle,
-            crate::owned::OwnedAuth::from(cmd.auth),
-            sequence_type,
-        ));
-
-        let rsp = responses::MACStart {
-            sequence_handle: Handle(handle),
-        };
-        let response = request.into_response();
-        self.write_response_message(response, &rsp, &session_responses[..num_sessions])?;
-        Ok(())
     }
 }

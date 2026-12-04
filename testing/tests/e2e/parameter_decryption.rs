@@ -91,7 +91,9 @@ fn decrypt_on_read_public_rejected() {
     // Set decrypt on the second session (index 1), which is invalid
     session2.attributes.insert(TpmaSession::DECRYPT);
 
-    let read_cmd = ReadPublic { object_handle: crate::_common::obj_handle(object_handle) };
+    let read_cmd = ReadPublic {
+        object_handle: crate::_common::obj_handle(object_handle),
+    };
     let err = match execute_with_hmac_sessions(
         &mut sim,
         &read_cmd,

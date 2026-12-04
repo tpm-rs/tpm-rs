@@ -66,7 +66,9 @@ fn context_save_load_preserves_qualified_name() {
     };
     let read_pub_resp1 =
         execute_with_password_sessions(&mut sim, &read_public_cmd, 0, &[]).unwrap();
-    let qn1 = crate::_common::name_bytes(read_pub_resp1.qualified_name).as_slice().to_vec();
+    let qn1 = crate::_common::name_bytes(read_pub_resp1.qualified_name)
+        .as_slice()
+        .to_vec();
 
     // ContextSave
     let save_cmd = ContextSave {
@@ -89,7 +91,9 @@ fn context_save_load_preserves_qualified_name() {
     };
     let read_pub_resp2 =
         execute_with_password_sessions(&mut sim, &read_public_cmd, 0, &[]).unwrap();
-    let qn2 = crate::_common::name_bytes(read_pub_resp2.qualified_name).as_slice().to_vec();
+    let qn2 = crate::_common::name_bytes(read_pub_resp2.qualified_name)
+        .as_slice()
+        .to_vec();
 
     assert_eq!(
         qn1, qn2,
@@ -274,22 +278,14 @@ fn flush_reload_corrupt_and_flushed_save() {
         (crate::_common::name_bytes(cl_name).len() as u16),
         "Mismatch in name size"
     );
-    assert_eq!(
-        cp_name,
-        cl_name,
-        "Mismatch in name contents"
-    );
+    assert_eq!(cp_name, cl_name, "Mismatch in name contents");
 
     assert_eq!(
         (crate::_common::name_bytes(cp_resp.name).len() as u16),
         (crate::_common::name_bytes(cp_name).len() as u16),
         "CreatePrimary name size mismatch"
     );
-    assert_eq!(
-        cp_resp.name,
-        cp_name,
-        "CreatePrimary name content mismatch"
-    );
+    assert_eq!(cp_resp.name, cp_name, "CreatePrimary name content mismatch");
 
     let _ = flush_context(&mut sim, cl_handle);
 
@@ -301,11 +297,11 @@ fn flush_reload_corrupt_and_flushed_save() {
     );
 
     let cl_name2 = read_public_name(&mut sim, cl_handle2);
-    assert_eq!((crate::_common::name_bytes(cl_name).len() as u16), (crate::_common::name_bytes(cl_name2).len() as u16));
     assert_eq!(
-        cl_name,
-        cl_name2
+        (crate::_common::name_bytes(cl_name).len() as u16),
+        (crate::_common::name_bytes(cl_name2).len() as u16)
     );
+    assert_eq!(cl_name, cl_name2);
 
     let _ = flush_context(&mut sim, cl_handle2);
 }
@@ -384,11 +380,7 @@ fn load_after_flush_keeps_name() {
         (crate::_common::name_bytes(cl_name).len() as u16),
         "Mismatch in name size"
     );
-    assert_eq!(
-        cp_name,
-        cl_name,
-        "Mismatch in name contents"
-    );
+    assert_eq!(cp_name, cl_name, "Mismatch in name contents");
 
     flush_context(&mut sim, cl_handle).unwrap();
 }
@@ -468,12 +460,7 @@ fn multiple_objects_round_trip() {
             "Mismatch in name size at iter {}",
             i
         );
-        assert_eq!(
-            cp_name,
-            cl_name,
-            "Mismatch in name contents at iter {}",
-            i
-        );
+        assert_eq!(cp_name, cl_name, "Mismatch in name contents at iter {}", i);
 
         flush_context(&mut sim, cl_handle).unwrap();
     }
@@ -646,11 +633,7 @@ fn saved_object_reloads_with_same_name() {
         (crate::_common::name_bytes(cl_name).len() as u16),
         "Mismatch in name size"
     );
-    assert_eq!(
-        cp_name,
-        cl_name,
-        "Mismatch in name contents"
-    );
+    assert_eq!(cp_name, cl_name, "Mismatch in name contents");
 
     // Load it again, should work and give a different handle
     let load_resp_handles2 = execute_with_password_sessions(&mut sim, &load_cmd, 0, &[]).unwrap();

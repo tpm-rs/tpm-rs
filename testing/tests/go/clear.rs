@@ -63,7 +63,8 @@ fn test_clear() {
 
     // Go's `t.Errorf` does not abort the test, so the deferred flush still
     // runs before the test is reported as failed.
-    let names_equal = crate::_common::name_bytes(srk_name1).as_slice() == crate::_common::name_bytes(srk_name2).as_slice();
+    let names_equal = crate::_common::name_bytes(srk_name1).as_slice()
+        == crate::_common::name_bytes(srk_name2).as_slice();
 
     flush_context(&mut sim, srk_create_rsp.object_handle).expect("could not flush SRK");
 

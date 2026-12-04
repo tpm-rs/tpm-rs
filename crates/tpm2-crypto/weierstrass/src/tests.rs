@@ -203,9 +203,16 @@ fn mismatched_curve_is_rejected() {
 }
 
 /// A deterministic random number generator: SplitMix64 from a seed.
+#[derive(Default)]
 struct TestRng(u64);
 
 impl Rng for TestRng {
+    fn from_seed(seed: &[u8]) -> Result<Self, CryptoError> {
+        let mut rng = Self(0);
+        rng.stir_bytes(seed)?;
+        Ok(rng)
+    }
+
     fn fill_bytes(&mut self, out: &mut [u8]) -> Result<(), CryptoError> {
         for byte in out {
             self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
@@ -226,9 +233,14 @@ impl Rng for TestRng {
 }
 
 /// A random number generator that only yields zeros.
+#[derive(Default)]
 struct Zeros;
 
 impl Rng for Zeros {
+    fn from_seed(_: &[u8]) -> Result<Self, CryptoError> {
+        Ok(Self)
+    }
+
     fn fill_bytes(&mut self, out: &mut [u8]) -> Result<(), CryptoError> {
         out.fill(0);
         Ok(())
@@ -240,9 +252,14 @@ impl Rng for Zeros {
 }
 
 /// A random number generator that fails.
+#[derive(Default)]
 struct Failing;
 
 impl Rng for Failing {
+    fn from_seed(_: &[u8]) -> Result<Self, CryptoError> {
+        Err(CryptoError::Internal)
+    }
+
     fn fill_bytes(&mut self, _: &mut [u8]) -> Result<(), CryptoError> {
         Err(CryptoError::Internal)
     }
@@ -412,9 +429,14 @@ fn key_types() {
 }
 
 /// Yields `k` (once) as the per-message secret of a signature.
+#[derive(Default)]
 struct FixedK<'a>(&'a [u8]);
 
 impl Rng for FixedK<'_> {
+    fn from_seed(_: &[u8]) -> Result<Self, CryptoError> {
+        Err(CryptoError::Unsupported)
+    }
+
     fn fill_bytes(&mut self, out: &mut [u8]) -> Result<(), CryptoError> {
         out.copy_from_slice(self.0);
         Ok(())

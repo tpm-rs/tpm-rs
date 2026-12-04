@@ -4,7 +4,7 @@
 //!
 //! ## Role and Scope
 //!
-//! Each handler is an extension of the [CommandHandler](mod.rs#L130-L133) struct. The handler infrastructure is responsible for:
+//! Each handler is a free function dispatched from [dispatch](../dispatch.rs) taking `&mut TpmEngine<P>`. The handler infrastructure is responsible for:
 //! - **Parameter Extraction**: Unmarshaling command-specific input arguments from the [RequestThenResponse](../req_resp.rs#L7-L9) buffer.
 //! - **Core Action**: Implementing the specific logical steps, algorithm validations, and cryptographic transformations required for the command.
 //! - **Response Assembly**: Marshaling command-specific output arguments back to the [Response](../req_resp.rs#L111-L113) buffer.
@@ -14,7 +14,7 @@
 //! - **No Direct Session Management**: Handlers do not directly handle session HMAC validation, session parameter encryption, or session parameter decryption.
 //!   These tasks are performed by the outer [TpmEngine](../engine.rs) before and after dispatching to the handler.
 //! - **State Mutations via Engine**: Handlers do not directly mutate internal global state tables. Instead, they interact with the TPM state via safe methods
-//!   on the mutable [TpmEngine](../engine.rs) reference (`self.context`).
+//!   on the mutable [TpmEngine](../engine.rs) reference (`self`).
 //!
 //! ## Handlers with Cryptographic Payload Responsibilities
 //!
@@ -24,103 +24,117 @@
 //! - **Signature Validation**: [crypt_ops::verify_signature](crypt_ops.rs) (validates signature integrity).
 //! - **Key Management Security**: [duplicate::duplicate](duplicate.rs) (encrypts object payloads for migration), [import::import](import.rs) (decrypts imported objects).
 
-mod act_set_timeout;
-mod activate_credential;
+pub(crate) mod act_set_timeout;
+pub(crate) mod activate_credential;
 pub(crate) mod capability;
-mod certify;
-mod change_eps;
-mod change_pps;
-mod clear;
-mod clear_control;
-mod clock_ops;
+pub(crate) mod certify;
+pub(crate) mod change_eps;
+pub(crate) mod change_pps;
+pub(crate) mod clear;
+pub(crate) mod clear_control;
+pub(crate) mod clock_ops;
 pub(crate) mod commit;
-mod context_format;
-mod context_load;
-mod context_save;
-mod create;
-mod create_loaded;
-mod create_primary;
+pub(crate) mod context_format;
+pub(crate) mod context_load;
+pub(crate) mod context_save;
+pub(crate) mod create;
+pub(crate) mod create_loaded;
+pub(crate) mod create_primary;
 pub(crate) mod crypt_ops;
-mod da;
-mod duplicate;
+pub(crate) mod da;
+pub(crate) mod duplicate;
 #[cfg(any(feature = "cc-ecc-encrypt", feature = "cc-ecc-decrypt"))]
-mod ecc_encrypt_decrypt;
+pub(crate) mod ecc_encrypt_decrypt;
 #[cfg(any(
     feature = "cc-ec-ephemeral",
     feature = "cc-zgen-2phase",
     feature = "cc-ecc-encrypt",
     feature = "cc-ecc-decrypt"
 ))]
-mod ecc_key_exchange;
-mod ecdh;
-mod encrypt_decrypt;
-mod evict_control;
-mod flush_context;
-mod get_command_audit_digest;
-mod get_session_audit_digest;
-mod get_time;
-mod hierarchy_change_auth;
-mod hierarchy_control;
-mod import;
+pub(crate) mod ecc_key_exchange;
+pub(crate) mod ecdh;
+pub(crate) mod encrypt_decrypt;
+pub(crate) mod evict_control;
+pub(crate) mod flush_context;
+pub(crate) mod get_command_audit_digest;
+pub(crate) mod get_session_audit_digest;
+pub(crate) mod get_time;
+pub(crate) mod hierarchy_change_auth;
+pub(crate) mod hierarchy_control;
+pub(crate) mod import;
 #[cfg(any(feature = "cc-encapsulate", feature = "cc-decapsulate"))]
-mod kem;
-mod load;
-mod load_external;
+pub(crate) mod kem;
+pub(crate) mod load;
+pub(crate) mod load_external;
 #[cfg(feature = "cmac")]
-mod mac;
-mod make_credential;
+pub(crate) mod mac;
+pub(crate) mod make_credential;
 pub(crate) mod nv_storage;
-mod object_change_auth;
+pub(crate) mod object_change_auth;
 pub(crate) mod pcr;
 #[cfg(any(feature = "cc-pp-commands", feature = "cc-set-algorithm-set"))]
-mod platform_settings;
+pub(crate) mod platform_settings;
 #[cfg(feature = "cc-policy-ac-send-select")]
-mod policy_ac_send_select;
-mod policy_auth_value;
-mod policy_authorize;
-mod policy_authorize_nv;
+pub(crate) mod policy_ac_send_select;
+pub(crate) mod policy_auth_value;
+pub(crate) mod policy_authorize;
+pub(crate) mod policy_authorize_nv;
 #[cfg(feature = "cc-policy-capability")]
-mod policy_capability;
-mod policy_counter_timer;
-mod policy_cp_hash;
-mod policy_duplication_select;
-mod policy_locality;
-mod policy_name_hash;
-mod policy_nv;
-mod policy_nv_written;
-mod policy_or;
+pub(crate) mod policy_capability;
+pub(crate) mod policy_counter_timer;
+pub(crate) mod policy_cp_hash;
+pub(crate) mod policy_duplication_select;
+pub(crate) mod policy_locality;
+pub(crate) mod policy_name_hash;
+pub(crate) mod policy_nv;
+pub(crate) mod policy_nv_written;
+pub(crate) mod policy_or;
 #[cfg(feature = "cc-policy-parameters")]
-mod policy_parameters;
-mod policy_password;
-mod policy_pcr;
+pub(crate) mod policy_parameters;
+pub(crate) mod policy_password;
+pub(crate) mod policy_pcr;
 #[cfg(feature = "cc-policy-physical-presence")]
-mod policy_physical_presence;
-mod policy_secret;
-mod policy_signed;
-mod policy_template;
-mod policy_ticket;
+pub(crate) mod policy_physical_presence;
+pub(crate) mod policy_secret;
+pub(crate) mod policy_signed;
+pub(crate) mod policy_template;
+pub(crate) mod policy_ticket;
 #[cfg(feature = "cc-policy-transport-spdm")]
-mod policy_transport_spdm;
+pub(crate) mod policy_transport_spdm;
 pub(crate) mod pqc;
-mod quote;
-mod random;
+pub(crate) mod quote;
+pub(crate) mod random;
 pub(crate) mod random_ops;
-mod read_clock;
+pub(crate) mod read_clock;
 #[cfg(feature = "cc-read-only-control")]
-mod read_only_control;
-mod read_public;
-mod rewrap;
+pub(crate) mod read_only_control;
+pub(crate) mod read_public;
+pub(crate) mod rewrap;
 pub(crate) mod rsa_sensitive;
-mod sequence;
+pub(crate) mod sequence;
 pub(crate) mod session;
-mod set_command_code_audit_status;
-mod set_primary_policy;
-mod shutdown;
-mod sign_digest;
-mod signature_sequence;
-mod startup;
-mod testing;
-mod unseal;
+pub(crate) mod set_command_code_audit_status;
+pub(crate) mod set_primary_policy;
+pub(crate) mod shutdown;
+#[cfg(any(
+    feature = "cc-sign-digest",
+    feature = "cc-verify-digest-signature",
+    feature = "cc-sign-sequence-start",
+    feature = "cc-sign-sequence-complete",
+    feature = "cc-verify-sequence-start",
+    feature = "cc-verify-sequence-complete",
+))]
+pub(crate) mod sign_digest;
+#[cfg(any(
+    feature = "cc-sign-sequence-start",
+    feature = "cc-sign-sequence-complete",
+    feature = "cc-verify-sequence-start",
+    feature = "cc-verify-sequence-complete",
+))]
+pub(crate) mod signature_sequence;
+pub(crate) mod startup;
+pub(crate) mod testing;
+pub(crate) mod unseal;
 pub(crate) mod vendor;
 
 use crate::Platform;
@@ -163,7 +177,7 @@ impl WriteResponseHandle for Handle {
 
 /// The common header fields of an attestation structure (`TPMS_ATTEST`), as filled in by
 /// `FillInAttestInfo()` in the reference implementation. Produced by
-/// [`CommandHandler::compute_attest_fields`].
+/// [`TpmEngine::compute_attest_fields`].
 pub struct AttestHeader<'c> {
     /// `TPMS_ATTEST.qualifiedSigner`.
     pub qualified_signer: tpm2::Name<'c>,
@@ -537,13 +551,6 @@ pub fn sym_encrypt_decrypt<C: Crypto>(
     crypto.crypt(key, dir, input)
 }
 
-/// The context that all command handler functions are given access to in order for them to process
-/// their given command.
-pub struct CommandHandler<'b, P: Platform> {
-    /// The engine (platform and TPM state) the command operates on.
-    pub context: &'b mut TpmEngine<P>,
-}
-
 /// `sizeof(TPMU_HA)`: the largest digest of the implemented hashes (64 octets, or 48 without
 /// SHA-512), which bounds every `TPM2B_DIGEST` ("buffer\[size\]{:sizeof(TPMU_HA)}", TPM 2.0
 /// Part 2). A larger *size* is `TPM_RC_SIZE` ("the value of a size parameter is larger or
@@ -632,45 +639,15 @@ pub(crate) const TICKET_DIGEST_SIZE: usize = 64;
 /// A ticket digest: an HMAC with [`context_integrity_hash_alg`].
 pub(crate) type TicketDigest = crate::owned::OwnedTpm2b<TICKET_DIGEST_SIZE>;
 
-impl<'b, P: Platform> CommandHandler<'b, P> {
-    /// Creates a new `CommandHandler` object.
-    pub fn new(context: &'b mut TpmEngine<P>) -> Self {
-        Self { context }
-    }
-
+impl<P: Platform> TpmEngine<P> {
     #[inline]
     pub fn state(&self) -> &State<P> {
-        &self.context.state
+        &self.state
     }
 
     #[inline]
     pub fn state_mut(&mut self) -> &mut State<P> {
-        &mut self.context.state
-    }
-
-    #[inline]
-    pub fn crypto(&self) -> crate::self_test::Tested<'_, P::Crypto> {
-        self.context.crypto()
-    }
-
-    /// `TPM_DO_SELF_TEST(alg)`: see [`TpmEngine::do_self_test`].
-    pub(crate) fn do_self_test(&mut self, alg: tpm2::Alg) -> Result<(), TpmRc> {
-        self.context.do_self_test(alg)
-    }
-
-    #[inline]
-    pub fn get_clock(&self) -> u64 {
-        self.context.get_clock()
-    }
-
-    #[inline]
-    pub fn get_clock_info(&self) -> tpm2::TpmsClockInfo {
-        self.context.get_clock_info()
-    }
-
-    #[inline]
-    pub fn get_time_info(&self) -> tpm2::TpmsTimeInfo {
-        self.context.get_time_info()
+        &mut self.state
     }
 
     /// Verifies that `auth_handle` is either `TPM_RH_OWNER` or `TPM_RH_PLATFORM` and that the
@@ -707,7 +684,7 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
             return Err(TpmRc::VALUE.with(Position::handle(1)));
         }
 
-        if !self.context.state.ph_enable {
+        if !self.state.ph_enable {
             return Err(TpmRc::HIERARCHY.with(Position::handle(1)));
         }
 
@@ -971,7 +948,7 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
     /// mask of the bank. The returned list keeps the caller's hash order and `sizeofSelect`, so
     /// it can be reported as `pcrSelect` in creation data and quotes.
     pub fn filter_pcr_selection(&self, pcr_select: &TpmlPcrSelection) -> TpmlPcrSelection {
-        let allocation = &self.context.state.pcrs.pcr_allocation;
+        let allocation = &self.state.pcrs.pcr_allocation;
         let mut filtered = TpmlPcrSelection::default();
         for in_sel in pcr_select.pcr_selections() {
             let mut bytes = [0u8; tpm2::TPM2_PCR_SELECT_MAX as usize];
@@ -1017,7 +994,7 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
                 let byte_idx = pcr / 8;
                 let bit_idx = pcr % 8;
                 if byte_idx < selected.len() && (selected[byte_idx] & (1 << bit_idx)) != 0 {
-                    let pcrs = &self.context.state.pcrs;
+                    let pcrs = &self.state.pcrs;
                     let digest_bytes = match select_hash_alg {
                         TpmiAlgHash::Sha1 => &pcrs.sha1[pcr][..],
                         TpmiAlgHash::Sha256 => &pcrs.sha256[pcr][..],
@@ -1104,18 +1081,17 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
 
     pub fn resolve_object(&mut self, handle: u32, pos: Position) -> Result<TransientObject, TpmRc> {
         if handle >> 24 == 0x80 {
-            if self.context.state.find_active_sequence(handle).is_some() {
+            if self.state.find_active_sequence(handle).is_some() {
                 return Err(TpmRc::KEY.with(pos));
             }
-            if let Ok(obj) = self.context.lookup_transient_object(handle, pos) {
+            if let Ok(obj) = self.lookup_transient_object(handle, pos) {
                 return Ok(obj.clone());
             }
-            self.context.lookup_transient_object(handle, pos).cloned()
+            self.lookup_transient_object(handle, pos).cloned()
         } else if handle >> 24 == 0x81 {
             // `ObjectLoadEvict`: an undefined persistent handle, or one whose hierarchy is
             // disabled, is `TPM_RC_HANDLE` at its position (never `TPM_RC_REFERENCE_Hx`).
-            self.context
-                .load_persistent_object(handle)
+            self.load_persistent_object(handle)
                 .map_err(|_| TpmRc::HANDLE.with(pos))
         } else {
             Err(TpmRc::VALUE.with(pos))
@@ -1132,7 +1108,7 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
             0
         } else {
             let expiration_abs = expiration.unsigned_abs() as u64;
-            let clock = self.context.state.tpm_time_ms;
+            let clock = self.state.tpm_time_ms;
             if nonce_tpm.get_buffer().is_empty() {
                 expiration_abs * 1000 + (clock % 1000)
             } else {
@@ -1161,10 +1137,8 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
             // Time cannot be compared while Clock is stopped (NV unavailable):
             // `RETURN_IF_NV_IS_NOT_AVAILABLE` in C `PolicyParameterChecks`.
             self.return_if_nv_is_not_available()?;
-            let current_time = self.context.state.tpm_time_ms;
-            if auth_timeout < current_time
-                || session.epoch != self.context.state.nv.persistent.time_epoch
-            {
+            let current_time = self.state.tpm_time_ms;
+            if auth_timeout < current_time || session.epoch != self.state.nv.persistent.time_epoch {
                 return Err(TpmRc::EXPIRED.with(blame_expiration));
             }
         }
@@ -1223,7 +1197,7 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
         let mut clock_info = self.get_clock_info();
         // The plain-text firmware version (`FillInAttestInfo()`), which agrees with
         // `TPM_PT_FIRMWARE_VERSION_1`/`_2` of `TPM2_GetCapability` (the platform's `Info`).
-        let mut firmware_version = self.context.platform.info().firmware.attest_version();
+        let mut firmware_version = self.platform.info().firmware.attest_version();
 
         // Signers outside the Endorsement and Platform hierarchies (and TPM_RH_NULL) must not
         // reveal the plain reset/restart counts and firmware version. A signer in a
@@ -1243,8 +1217,8 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
                 &self.crypto(),
                 context_integrity_hash_alg(),
                 provisioned_secret(
-                    &self.context.state.nv.persistent.sh_proof,
-                    self.context.state.nv.persistent.sh_proof_size,
+                    &self.state.nv.persistent.sh_proof,
+                    self.state.nv.persistent.sh_proof_size,
                 )?,
                 b"OBFUSCATE",
                 qualified_signer.to_bytes(&mut signer_name_buf),
@@ -1289,7 +1263,7 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
         &self,
         hierarchy: u32,
     ) -> Result<(crate::hierarchy::HierarchySecret, u32), TpmRc> {
-        let proof = self.context.hierarchy_proof(hierarchy)?;
+        let proof = self.hierarchy_proof(hierarchy)?;
         let handle = if crate::hierarchy::is_limited(hierarchy)
             || matches!(hierarchy, 0x40000001 | 0x4000000B | 0x4000000C)
         {
@@ -1409,7 +1383,7 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
         if (session_handle >> 24) != 0x03 {
             return Err(TpmRc::VALUE.with(pos));
         }
-        let Some(session) = self.context.state.session_by_slot(session_handle) else {
+        let Some(session) = self.state.session_by_slot(session_handle) else {
             return Err(match pos.handle_num() {
                 Some(2) => TpmRc::REFERENCE_H1,
                 Some(3) => TpmRc::REFERENCE_H2,
@@ -1465,28 +1439,27 @@ mod tests {
         crate::self_test::Tested::new(&ALL_TESTED)
     }
 
-    type TestHandler<'a, 'b> =
-        CommandHandler<'b, FakePlatform<'a, FakeCrypto, &'a mut FakeStorage, FakeTimer>>;
+    type TestEngine<'a> =
+        crate::TpmEngine<FakePlatform<'a, FakeCrypto, &'a mut FakeStorage, FakeTimer>>;
 
     /// Where the response handle area starts (after the 10-byte response header).
     const RESPONSE_OFFSET: usize = 10;
 
-    /// Runs `f` with a handler on fresh fake platform state.
-    fn with_handler<T>(in_shadow_execution: bool, f: impl FnOnce(&TestHandler<'_, '_>) -> T) -> T {
+    /// Runs `f` with an engine on fresh fake platform state.
+    fn with_handler<T>(in_shadow_execution: bool, f: impl FnOnce(&TestEngine<'_>) -> T) -> T {
         let mut crypto = FakeCrypto;
         let mut storage = FakeStorage::default();
         let mut timer = FakeTimer;
         let platform = FakePlatform::new(&mut crypto, &mut timer);
         let mut engine = crate::TpmEngine::new(platform, &mut storage).unwrap();
         engine.state.in_shadow_execution = in_shadow_execution;
-        let handler = CommandHandler::new(&mut engine);
-        f(&handler)
+        f(&engine)
     }
 
     /// Returns the bytes that `write` writes after the response header.
     fn written(
         in_shadow_execution: bool,
-        write: impl FnOnce(&TestHandler<'_, '_>, Response<'_, '_>) -> Result<(), TpmRc>,
+        write: impl FnOnce(&TestEngine<'_>, Response<'_, '_>) -> Result<(), TpmRc>,
     ) -> Vec<u8> {
         with_handler(in_shadow_execution, |handler| {
             let mut resp = [0u8; 512];

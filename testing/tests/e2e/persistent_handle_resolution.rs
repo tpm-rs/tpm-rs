@@ -69,7 +69,8 @@ fn persistent_object_uses_real_name() {
 
     // 3. Flush the transient key so it's only accessible via persistent_handle
     flush_context(&mut sim, key_handle).unwrap();
-    let real_name = crate::_common::name_bytes(read_public_name(&mut sim, persistent_handle)).as_slice()
+    let real_name = crate::_common::name_bytes(read_public_name(&mut sim, persistent_handle))
+        .as_slice()
         .to_vec();
 
     // 4. Authorize Certify of the persistent key with an HMAC session.

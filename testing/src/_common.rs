@@ -251,7 +251,10 @@ pub fn client_random(dest: &mut [u8]) -> Result<(), CryptoError> {
     if seeded {
         Ok(())
     } else {
-        Rng::fill_bytes(&mut <ClientCrypto as tpm2::crypto::backend::Random>::Rng::default(), dest)
+        Rng::fill_bytes(
+            &mut <ClientCrypto as tpm2::crypto::backend::Random>::Rng::default(),
+            dest,
+        )
     }
 }
 
@@ -1072,7 +1075,9 @@ pub fn entity_name(tpm: &mut Tpm, handle: Handle) -> Vec<u8> {
     }
     // NV Indices are named by nameAlg || H(nvPublic), as reported by TPM2_NV_ReadPublic.
     if handle.0 >> 24 == 0x01
-        && let Ok(resp) = tpm.execute(tpm2::commands::NVReadPublic { nv_index: nv_handle(handle) })
+        && let Ok(resp) = tpm.execute(tpm2::commands::NVReadPublic {
+            nv_index: nv_handle(handle),
+        })
     {
         return name_bytes(resp.nv_name);
     }
@@ -7033,12 +7038,10 @@ pub fn run_policy_dup_select_for_alg(alg: TpmiAlgHash, include_obj: bool) {
 
     let object_name = name_from_bytes(crate::test_utils::leak_bytes(
         &[[0x00, 0x0b].as_slice(), [0x11; 32].as_slice()].concat(),
-    ))
-    ;
+    ));
     let new_parent_name = name_from_bytes(crate::test_utils::leak_bytes(
         &[[0x00, 0x0b].as_slice(), [0x22; 32].as_slice()].concat(),
-    ))
-    ;
+    ));
 
     let dup_cmd = PolicyDuplicationSelect {
         policy_session: sess.session_handle,
@@ -7642,7 +7645,7 @@ pub fn empty_sensitive() -> tpm2::Tpm2b<TpmsSensitiveCreate<'static>> {
 
 /// Sends `TPM2_TestParms(parameters)` and returns its response code as a `Result`.
 pub fn execute_test_parms(sim: &mut Tpm, parameters: TpmtPublicParms) -> Result<(), u32> {
-    execute_with_password_sessions_status(sim, &TestParms { parameters }, 0, &[]).map(|()| ())
+    execute_with_password_sessions_status(sim, &TestParms { parameters }, 0, &[])
 }
 
 /// Sends `TPM2_TestParms(parameters)` after `corrupt_fn` has modified the marshaled
@@ -7653,7 +7656,6 @@ pub fn execute_test_parms_corrupted(
     corrupt_fn: impl FnOnce(&mut [u8]),
 ) -> Result<(), u32> {
     execute_with_corrupted_bytes_status(sim, &TestParms { parameters }, 0, &[], corrupt_fn)
-        .map(|()| ())
 }
 
 /// A public-only RSA-2048 storage key public area with a fake (but well-formed) modulus.
@@ -12303,10 +12305,7 @@ pub fn create_signing_key_name_bytes(sim: &mut Tpm) -> (Handle, Vec<u8>) {
 
 /// Creates an ECDSA P-256 signing primary key under the owner hierarchy whose `unique.x` is
 /// `unique_id`, returning its handle and Name; panics on failure.
-pub fn create_signing_key_with_unique(
-    sim: &mut Tpm,
-    unique_id: &[u8],
-) -> (Handle, Name<'static>) {
+pub fn create_signing_key_with_unique(sim: &mut Tpm, unique_id: &[u8]) -> (Handle, Name<'static>) {
     let ecc_parms = TpmsEccParms {
         symmetric: None,
         scheme: Some(TpmtEccScheme::Ecdsa(TpmiAlgHash::Sha256)),

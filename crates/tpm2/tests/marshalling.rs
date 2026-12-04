@@ -377,11 +377,9 @@ fn test_hash_and_sequence_marshalling() {
     let mut seq_update_cmd_buf = [0u8; SequenceUpdate::MAX_SIZE];
     let seq_update_cmd_len = seq_update_cmd.marshal(&mut seq_update_cmd_buf);
     let mut seq_update_cmd_slice = &seq_update_cmd_buf[..seq_update_cmd_len];
-    let unmarshalled_seq_update_cmd = SequenceUpdate::unmarshal_command(
-        &seq_update_cmd.handles(),
-        &mut seq_update_cmd_slice,
-    )
-    .unwrap();
+    let unmarshalled_seq_update_cmd =
+        SequenceUpdate::unmarshal_command(&seq_update_cmd.handles(), &mut seq_update_cmd_slice)
+            .unwrap();
     assert_eq!(unmarshalled_seq_update_cmd, seq_update_cmd);
 
     // ---- Test TPM2_SequenceComplete ----

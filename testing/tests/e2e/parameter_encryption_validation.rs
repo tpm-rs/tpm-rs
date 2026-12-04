@@ -156,7 +156,9 @@ fn encrypt_on_both_read_public_sessions_rejected() {
     session1.attributes.insert(TpmaSession::ENCRYPT);
     session2.attributes.insert(TpmaSession::ENCRYPT);
 
-    let read_cmd = ReadPublic { object_handle: crate::_common::obj_handle(object_handle) };
+    let read_cmd = ReadPublic {
+        object_handle: crate::_common::obj_handle(object_handle),
+    };
     let err = match execute_with_hmac_sessions(
         &mut sim,
         &read_cmd,

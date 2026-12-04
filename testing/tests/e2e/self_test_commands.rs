@@ -41,11 +41,9 @@ fn all_commands_execute() {
     let (rsp_hdr, params) = send_no_sessions(&mut sim, &gtr_cmd);
     assert_eq!(rsp_hdr.rc, Ok(()));
     let mut slice = &params[..];
-    let gtr_rsp = <GetTestResultRsp as tpm2::commands::UnmarshalResponse>::unmarshal_response(
-        (),
-        &mut slice,
-    )
-    .unwrap();
+    let gtr_rsp =
+        <GetTestResultRsp as tpm2::commands::UnmarshalResponse>::unmarshal_response((), &mut slice)
+            .unwrap();
     assert!(slice.is_empty());
     assert_eq!(gtr_rsp.test_result, Ok(()));
 

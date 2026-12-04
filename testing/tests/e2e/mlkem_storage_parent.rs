@@ -11,9 +11,9 @@ use testing::tpm::Tpm;
 use tpm2::commands::{ActivateCredential, Create, Import, MakeCredential};
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{
-    Handle, Tpm2b, Tpm2bAuth, Tpm2bData, Tpm2bDigest, Tpm2bEncryptedSecret, Tpm2bIdObject,
-    Name, Tpm2bPrivate, Tpm2bSensitiveData, TpmaObject, TpmiAlgHash, TpmiMlkemParms,
-    TpmlPcrSelection, TpmsSensitiveCreate, TpmtEccScheme, TpmtPublic, TpmtSensitive, TpmtSigScheme,
+    Handle, Name, Tpm2b, Tpm2bAuth, Tpm2bData, Tpm2bDigest, Tpm2bEncryptedSecret, Tpm2bIdObject,
+    Tpm2bPrivate, Tpm2bSensitiveData, TpmaObject, TpmiAlgHash, TpmiMlkemParms, TpmlPcrSelection,
+    TpmsSensitiveCreate, TpmtEccScheme, TpmtPublic, TpmtSensitive, TpmtSigScheme,
     TpmuSensitiveComposite,
 };
 

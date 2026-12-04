@@ -224,8 +224,16 @@ fn hmac_start_attributes_checked_before_hash() {
         ),
     ] {
         assert_eq!(
-            execute_with_password_sessions(&mut sim, &HMACStart { handle: crate::_common::obj_handle(handle), ..start }, 1, &[])
-                .unwrap_err(),
+            execute_with_password_sessions(
+                &mut sim,
+                &HMACStart {
+                    handle: crate::_common::obj_handle(handle),
+                    ..start
+                },
+                1,
+                &[]
+            )
+            .unwrap_err(),
             expected
         );
     }
@@ -283,7 +291,11 @@ fn persistent_hmac_key_starts_sequence() {
         object_handle: crate::_common::obj_handle(persistent_handle),
     };
     let rp_resp = execute_tpm_command(&mut sim, &rp_cmd_p, &[]).unwrap();
-    assert!(!crate::_common::name_bytes(rp_resp.name).as_slice().is_empty());
+    assert!(
+        !crate::_common::name_bytes(rp_resp.name)
+            .as_slice()
+            .is_empty()
+    );
 
     let mac_cmd = HMAC {
         handle: crate::_common::obj_handle(persistent_handle),

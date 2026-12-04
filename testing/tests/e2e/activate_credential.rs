@@ -11,8 +11,8 @@ use testing::tpm::Tpm;
 use tpm2::commands::{ActivateCredential, CreatePrimary, MakeCredential, PolicySecret};
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{
-    Handle, PublicParmsAndId, Tpm2bAuth, Tpm2bDigest, Tpm2bEncryptedSecret, Tpm2bIdObject,
-    Name, Tpm2bSensitiveData, TpmSe, TpmaObject, TpmiAlgHash, TpmsSensitiveCreate, TpmtPublic,
+    Handle, Name, PublicParmsAndId, Tpm2bAuth, Tpm2bDigest, Tpm2bEncryptedSecret, Tpm2bIdObject,
+    Tpm2bSensitiveData, TpmSe, TpmaObject, TpmiAlgHash, TpmsSensitiveCreate, TpmtPublic,
 };
 
 /// ActivateCredential of a credential blob with a flipped byte (EK policy session) fails with TPM_RC_INTEGRITY.
@@ -113,7 +113,10 @@ fn corrupted_credential_blob_integrity() {
     let res = execute_with_hmac_sessions(
         &mut sim,
         &ac_cmd,
-        &[crate::_common::name_bytes(srk_resp.name).as_slice(), crate::_common::name_bytes(ek_resp.name).as_slice()], // Names
+        &[
+            crate::_common::name_bytes(srk_resp.name).as_slice(),
+            crate::_common::name_bytes(ek_resp.name).as_slice(),
+        ], // Names
         &mut sessions,
         &[&[], &[]],
     );

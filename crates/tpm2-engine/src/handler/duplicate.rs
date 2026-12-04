@@ -1,6 +1,6 @@
 use crate::Platform;
+use crate::TpmEngine;
 use crate::handle_checks::{Tpmi, check};
-use crate::handler::CommandHandler;
 use crate::owned::OwnedPublicParmsAndId;
 use crate::req_resp::RequestThenResponse;
 use crate::self_test::kdfa_bits;
@@ -17,304 +17,289 @@ use tpm2::{
     TpmuSensitiveComposite,
 };
 
-impl<'b, P: Platform> CommandHandler<'b, P> {
-    /// Handles the [TpmCc::Duplicate] (`0x14B`) command.
-    ///
-    /// # Description
-    /// This command is used to copy a transient key from the current TPM to a new parent key
-    /// (which may reside on another TPM), encrypting the key's sensitive area so that it can only
-    /// be loaded under the new parent key.
-    ///
-    /// # Spec Citation
-    /// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 13.1 (TPM2_Duplicate).
-    ///
-    /// # Relationships
-    /// - The target object (`object_handle`) to duplicate must be transient and must NOT have the `fixedParent` or `fixedTPM` attributes set.
-    /// - The output `duplicate` private blob and `out_sym_seed` are designed to be imported into the new parent key's TPM using [TpmCc::Import](import.rs).
-    pub fn duplicate(
-        &mut self,
-        request_response: RequestThenResponse<'_, '_>,
-    ) -> Result<(), TpmRc> {
-        let mut request = request_response;
+/// Handles the [TpmCc::Duplicate] (`0x14B`) command.
+///
+/// # Description
+/// This command is used to copy a transient key from the current TPM to a new parent key
+/// (which may reside on another TPM), encrypting the key's sensitive area so that it can only
+/// be loaded under the new parent key.
+///
+/// # Spec Citation
+/// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 13.1 (TPM2_Duplicate).
+///
+/// # Relationships
+/// - The target object (`object_handle`) to duplicate must be transient and must NOT have the `fixedParent` or `fixedTPM` attributes set.
+/// - The output `duplicate` private blob and `out_sym_seed` are designed to be imported into the new parent key's TPM using [TpmCc::Import](import.rs).
+pub(crate) fn duplicate<P: Platform>(
+    engine: &mut TpmEngine<P>,
+    request_response: RequestThenResponse<'_, '_>,
+) -> Result<(), TpmRc> {
+    let mut request = request_response;
 
-        let handles = request.try_unmarshal_handles::<Duplicate>()?;
-        let [object, new_parent] = handles;
-        check(object, Tpmi::DhObject, Position::handle(1))?;
-        check(new_parent, Tpmi::DhObjectOrNull, Position::handle(2))?;
-        let object_handle = object.0;
-        let new_parent_handle = new_parent.0;
+    let handles = request.try_unmarshal_handles::<Duplicate>()?;
+    let [object, new_parent] = handles;
+    check(object, Tpmi::DhObject, Position::handle(1))?;
+    check(new_parent, Tpmi::DhObjectOrNull, Position::handle(2))?;
+    let object_handle = object.0;
+    let new_parent_handle = new_parent.0;
 
-        let (session_responses, num_sessions) = self.parse_and_validate_sessions(&mut request)?;
+    let (session_responses, num_sessions) = engine.parse_and_validate_sessions(&mut request)?;
 
-        let cmd = request.try_unmarshal_command::<Duplicate>(handles)?;
-        if request.remaining_bytes() != 0 {
-            return Err(TpmRc::SIZE.to_rc());
-        }
+    let cmd = request.try_unmarshal_command::<Duplicate>(handles)?;
+    if request.remaining_bytes() != 0 {
+        return Err(TpmRc::SIZE.to_rc());
+    }
 
-        // 1. Retrieve the target object to duplicate (transient or persistent). Sequence
-        // objects have a NULL nameAlg in C and are rejected as `TPM_RC_TYPE + RC_H1`.
-        if self
-            .context
-            .state
-            .find_active_sequence(object_handle)
-            .is_some()
-        {
-            return Err(TpmRc::TYPE.with(Position::handle(1)));
-        }
-        let target_obj = &self.resolve_object(object_handle, Position::handle(1))?;
+    // 1. Retrieve the target object to duplicate (transient or persistent). Sequence
+    // objects have a NULL nameAlg in C and are rejected as `TPM_RC_TYPE + RC_H1`.
+    if engine.state.find_active_sequence(object_handle).is_some() {
+        return Err(TpmRc::TYPE.with(Position::handle(1)));
+    }
+    let target_obj = &engine.resolve_object(object_handle, Position::handle(1))?;
 
-        // 2. Check fixedParent and fixedTPM attributes
-        if target_obj
+    // 2. Check fixedParent and fixedTPM attributes
+    if target_obj
+        .public
+        .object_attributes
+        .contains(TpmaObject::FIXED_PARENT)
+        || target_obj
             .public
             .object_attributes
-            .contains(TpmaObject::FIXED_PARENT)
-            || target_obj
+            .contains(TpmaObject::FIXED_TPM)
+    {
+        return Err(TpmRc::ATTRIBUTES.with(Position::handle(1)));
+    }
+
+    // Do not duplicate an object with a NULL nameAlg (C `Duplicate.c`).
+    if target_obj.public.name_alg.is_none() {
+        return Err(TpmRc::TYPE.with(Position::handle(1)));
+    }
+
+    // The new parent must be a storage key (`ObjectIsStorage`: restricted, decrypt,
+    // not sign, RSA or ECC) or TPM_RH_NULL; it may be transient or persistent.
+    let new_parent_obj = if new_parent_handle != Handle::RH_NULL.0 {
+        if engine
+            .state
+            .find_active_sequence(new_parent_handle)
+            .is_some()
+        {
+            return Err(TpmRc::TYPE.with(Position::handle(2)));
+        }
+        let obj = engine.resolve_object(new_parent_handle, Position::handle(2))?;
+        let attrs = obj.public.object_attributes;
+        if !attrs.contains(TpmaObject::RESTRICTED)
+            || !attrs.contains(TpmaObject::DECRYPT)
+            || attrs.contains(TpmaObject::SIGN_ENCRYPT)
+            || !matches!(
+                obj.public.parms_and_id,
+                OwnedPublicParmsAndId::Rsa(_, _)
+                    | OwnedPublicParmsAndId::Ecc(_, _)
+                    | OwnedPublicParmsAndId::Mlkem(_, _)
+            )
+        {
+            return Err(TpmRc::TYPE.with(Position::handle(2)));
+        }
+        Some(obj)
+    } else {
+        None
+    };
+
+    if target_obj
+        .public
+        .object_attributes
+        .contains(TpmaObject::ENCRYPTED_DUPLICATION)
+    {
+        if cmd.symmetric_alg.is_none() {
+            return Err(TpmRc::SYMMETRIC.with(Position::parameter(2)));
+        }
+        if new_parent_handle == Handle::RH_NULL.0 {
+            return Err(TpmRc::HIERARCHY.with(Position::handle(2)));
+        }
+    }
+
+    // 3. Resolve the new parent key public key modulus/parameters
+    let mut parent_name_alg = TpmiAlgHash::Sha256;
+
+    let mut parent_obj = None;
+
+    if let Some(obj) = new_parent_obj.as_ref() {
+        if !obj
+            .public
+            .object_attributes
+            .contains(tpm2::TpmaObject::DECRYPT)
+            || !obj
                 .public
                 .object_attributes
-                .contains(TpmaObject::FIXED_TPM)
+                .contains(tpm2::TpmaObject::RESTRICTED)
+            || obj
+                .public
+                .object_attributes
+                .contains(tpm2::TpmaObject::SIGN_ENCRYPT)
         {
-            return Err(TpmRc::ATTRIBUTES.with(Position::handle(1)));
+            return Err(TpmRc::TYPE.with(Position::handle(2)));
         }
 
-        // Do not duplicate an object with a NULL nameAlg (C `Duplicate.c`).
-        if target_obj.public.name_alg.is_none() {
-            return Err(TpmRc::TYPE.with(Position::handle(1)));
-        }
+        // Parent must be an asymmetric key
+        match &obj.public.parms_and_id {
+            OwnedPublicParmsAndId::Rsa(..) => {
+                parent_name_alg = obj.public.name_alg.ok_or(TpmRc::HASH.to_rc())?;
+            }
+            OwnedPublicParmsAndId::Ecc(parms, unique) => {
+                parent_name_alg = obj.public.name_alg.ok_or(TpmRc::HASH.to_rc())?;
+                let curve = parms.curve_id;
+                let param_size = match crate::ecc_curves::param_size(curve) {
+                    Some(size) => size,
+                    None => return Err(TpmRc::VALUE.to_rc()),
+                };
 
-        // The new parent must be a storage key (`ObjectIsStorage`: restricted, decrypt,
-        // not sign, RSA or ECC) or TPM_RH_NULL; it may be transient or persistent.
-        let new_parent_obj = if new_parent_handle != Handle::RH_NULL.0 {
-            if self
-                .context
-                .state
-                .find_active_sequence(new_parent_handle)
-                .is_some()
-            {
+                let px_buf = unique.x.get_buffer();
+                let py_buf = unique.y.get_buffer();
+                if px_buf.len() > param_size || py_buf.len() > param_size {
+                    return Err(TpmRc::VALUE.to_rc());
+                }
+            }
+            // The seed of an ML-KEM parent is encapsulated below (`precomputed_seed`).
+            OwnedPublicParmsAndId::Mlkem(_, _) => {
+                parent_name_alg = obj.public.name_alg.ok_or(TpmRc::HASH.to_rc())?;
+            }
+            _ => {
                 return Err(TpmRc::TYPE.with(Position::handle(2)));
             }
-            let obj = self.resolve_object(new_parent_handle, Position::handle(2))?;
-            let attrs = obj.public.object_attributes;
-            if !attrs.contains(TpmaObject::RESTRICTED)
-                || !attrs.contains(TpmaObject::DECRYPT)
-                || attrs.contains(TpmaObject::SIGN_ENCRYPT)
-                || !matches!(
-                    obj.public.parms_and_id,
-                    OwnedPublicParmsAndId::Rsa(_, _)
-                        | OwnedPublicParmsAndId::Ecc(_, _)
-                        | OwnedPublicParmsAndId::Mlkem(_, _)
-                )
-            {
-                return Err(TpmRc::TYPE.with(Position::handle(2)));
-            }
-            Some(obj)
+        }
+        parent_obj = Some(obj);
+    }
+
+    let parent_symmetric_is_null = if new_parent_handle != Handle::RH_NULL.0 {
+        match &parent_obj.as_ref().unwrap().public.parms_and_id {
+            OwnedPublicParmsAndId::Rsa(parms, _) => parms.symmetric.is_none(),
+            OwnedPublicParmsAndId::Ecc(parms, _) => parms.symmetric.is_none(),
+            OwnedPublicParmsAndId::Mlkem(parms, _) => parms.symmetric.is_none(),
+            _ => true,
+        }
+    } else {
+        true
+    };
+
+    // Reconstruct TpmtSensitive for target object
+    let sensitive_comp = match target_obj.public.parms_and_id {
+        OwnedPublicParmsAndId::Ecc(_, _) => TpmuSensitiveComposite::Ecc(
+            Tpm2bEccParameter::from_bytes(&target_obj.private[..target_obj.private_len]).unwrap(),
+        ),
+        // The private value of an RSA object is its prime `p`.
+        OwnedPublicParmsAndId::Rsa(_, _) => TpmuSensitiveComposite::Rsa(
+            Tpm2bPrivateKeyRsa::from_bytes(target_obj.private_bytes())
+                .map_err(|_| TpmRc::FAILURE)?,
+        ),
+        OwnedPublicParmsAndId::KeyedHash(_, _) => TpmuSensitiveComposite::KeyedHash(
+            Tpm2bSensitiveData::from_bytes(&target_obj.private[..target_obj.private_len]).unwrap(),
+        ),
+        OwnedPublicParmsAndId::Sym(_, _) => TpmuSensitiveComposite::Sym(
+            Tpm2bSymKey::from_bytes(&target_obj.private[..target_obj.private_len]).unwrap(),
+        ),
+        OwnedPublicParmsAndId::Mldsa(_, _) => TpmuSensitiveComposite::Mldsa(
+            tpm2::Tpm2bPrivateKeyMldsa::from_bytes(&target_obj.private[..target_obj.private_len])
+                .unwrap(),
+        ),
+        OwnedPublicParmsAndId::HashMldsa(_, _) => TpmuSensitiveComposite::HashMldsa(
+            tpm2::Tpm2bPrivateKeyMldsa::from_bytes(&target_obj.private[..target_obj.private_len])
+                .unwrap(),
+        ),
+        OwnedPublicParmsAndId::Mlkem(_, _) => TpmuSensitiveComposite::Mlkem(
+            tpm2::Tpm2bPrivateKeyMlkem::from_bytes(&target_obj.private[..target_obj.private_len])
+                .unwrap(),
+        ),
+    };
+    // MarshalSensitive: zero-pad the authValue to the nameAlg digest size.
+    let target_digest_len = target_obj.public.name_alg.map_or(0, |a| a.digest_size());
+    let auth = crate::util::strip_trailing_zeros(target_obj.auth.get_buffer());
+    let mut padded_auth = [0u8; 64];
+    padded_auth[..auth.len()].copy_from_slice(auth);
+    let auth_len = core::cmp::max(auth.len(), target_digest_len);
+    let tpmt_sensitive = TpmtSensitive {
+        auth_value: tpm2::Tpm2bAuth::from_bytes(&padded_auth[..auth_len])
+            .map_err(|_| TpmRc::FAILURE)?,
+        seed_value: Tpm2bDigest::from_bytes(target_obj.seed_bytes()).unwrap(),
+        sensitive: sensitive_comp,
+    };
+
+    if let Some(sym_def) = cmd.symmetric_alg {
+        let sym_key_len = sym_def.key_bits() as usize / 8;
+        if cmd.encryption_key_in.get_size() != 0
+            && cmd.encryption_key_in.get_size() as usize != sym_key_len
+        {
+            return Err(TpmRc::SIZE.with(Position::parameter(1)));
+        }
+    } else if cmd.encryption_key_in.get_size() != 0 {
+        return Err(TpmRc::SIZE.with(Position::parameter(1)));
+    }
+
+    // The seed of the outer wrapper is generated and encrypted to the new parent first
+    // (`CryptSecretEncrypt()`), and only then the inner wrapper key, as in the reference
+    // `Duplicate.c`.
+    let mut precomputed_seed =
+        if new_parent_handle != Handle::RH_NULL.0 && !parent_symmetric_is_null {
+            let parent = parent_obj.as_ref().ok_or(TpmRc::FAILURE)?;
+            let mut seed = [0u8; 64];
+            let mut secret = [0u8; tpm2::Tpm2bEncryptedSecret::CAP];
+            // An unusable parent point is `TPM_RC_FAILURE` here, as in the default path.
+            let (seed_len, secret_len) = engine
+                .crypt_secret_encrypt(parent, b"DUPLICATE", &mut seed, &mut secret)
+                .map_err(|e| {
+                    if e == TpmRc::KEY.to_rc() {
+                        TpmRc::FAILURE
+                    } else {
+                        e
+                    }
+                })?;
+            Some((seed, seed_len, secret, secret_len))
         } else {
             None
         };
 
-        if target_obj
-            .public
-            .object_attributes
-            .contains(TpmaObject::ENCRYPTED_DUPLICATION)
-        {
-            if cmd.symmetric_alg.is_none() {
-                return Err(TpmRc::SYMMETRIC.with(Position::parameter(2)));
-            }
-            if new_parent_handle == Handle::RH_NULL.0 {
-                return Err(TpmRc::HIERARCHY.with(Position::handle(2)));
-            }
-        }
+    // 4. Inner wrapper encryption
+    let mut inner_blob = [0u8; 2048];
+    let mut sym_key = [0u8; 32];
+    let mut encryption_key_out = Tpm2bData::default();
 
-        // 3. Resolve the new parent key public key modulus/parameters
-        let mut parent_name_alg = TpmiAlgHash::Sha256;
-
-        let mut parent_obj = None;
-
-        if let Some(obj) = new_parent_obj.as_ref() {
-            if !obj
-                .public
-                .object_attributes
-                .contains(tpm2::TpmaObject::DECRYPT)
-                || !obj
-                    .public
-                    .object_attributes
-                    .contains(tpm2::TpmaObject::RESTRICTED)
-                || obj
-                    .public
-                    .object_attributes
-                    .contains(tpm2::TpmaObject::SIGN_ENCRYPT)
-            {
-                return Err(TpmRc::TYPE.with(Position::handle(2)));
-            }
-
-            // Parent must be an asymmetric key
-            match &obj.public.parms_and_id {
-                OwnedPublicParmsAndId::Rsa(..) => {
-                    parent_name_alg = obj.public.name_alg.ok_or(TpmRc::HASH.to_rc())?;
-                }
-                OwnedPublicParmsAndId::Ecc(parms, unique) => {
-                    parent_name_alg = obj.public.name_alg.ok_or(TpmRc::HASH.to_rc())?;
-                    let curve = parms.curve_id;
-                    let param_size = match crate::ecc_curves::param_size(curve) {
-                        Some(size) => size,
-                        None => return Err(TpmRc::VALUE.to_rc()),
-                    };
-
-                    let px_buf = unique.x.get_buffer();
-                    let py_buf = unique.y.get_buffer();
-                    if px_buf.len() > param_size || py_buf.len() > param_size {
-                        return Err(TpmRc::VALUE.to_rc());
-                    }
-                }
-                // The seed of an ML-KEM parent is encapsulated below (`precomputed_seed`).
-                OwnedPublicParmsAndId::Mlkem(_, _) => {
-                    parent_name_alg = obj.public.name_alg.ok_or(TpmRc::HASH.to_rc())?;
-                }
-                _ => {
-                    return Err(TpmRc::TYPE.with(Position::handle(2)));
-                }
-            }
-            parent_obj = Some(obj);
-        }
-
-        let parent_symmetric_is_null = if new_parent_handle != Handle::RH_NULL.0 {
-            match &parent_obj.as_ref().unwrap().public.parms_and_id {
-                OwnedPublicParmsAndId::Rsa(parms, _) => parms.symmetric.is_none(),
-                OwnedPublicParmsAndId::Ecc(parms, _) => parms.symmetric.is_none(),
-                OwnedPublicParmsAndId::Mlkem(parms, _) => parms.symmetric.is_none(),
-                _ => true,
-            }
+    let inner_blob_len = if let Some(sym_def) = cmd.symmetric_alg {
+        // Determine symmetric key
+        let sym_key_len = sym_def.key_bits() as usize / 8;
+        if cmd.encryption_key_in.get_size() > 0 {
+            sym_key[..sym_key_len].copy_from_slice(cmd.encryption_key_in.get_buffer());
         } else {
-            true
-        };
-
-        // Reconstruct TpmtSensitive for target object
-        let sensitive_comp = match target_obj.public.parms_and_id {
-            OwnedPublicParmsAndId::Ecc(_, _) => TpmuSensitiveComposite::Ecc(
-                Tpm2bEccParameter::from_bytes(&target_obj.private[..target_obj.private_len])
-                    .unwrap(),
-            ),
-            // The private value of an RSA object is its prime `p`.
-            OwnedPublicParmsAndId::Rsa(_, _) => TpmuSensitiveComposite::Rsa(
-                Tpm2bPrivateKeyRsa::from_bytes(target_obj.private_bytes())
-                    .map_err(|_| TpmRc::FAILURE)?,
-            ),
-            OwnedPublicParmsAndId::KeyedHash(_, _) => TpmuSensitiveComposite::KeyedHash(
-                Tpm2bSensitiveData::from_bytes(&target_obj.private[..target_obj.private_len])
-                    .unwrap(),
-            ),
-            OwnedPublicParmsAndId::Sym(_, _) => TpmuSensitiveComposite::Sym(
-                Tpm2bSymKey::from_bytes(&target_obj.private[..target_obj.private_len]).unwrap(),
-            ),
-            OwnedPublicParmsAndId::Mldsa(_, _) => TpmuSensitiveComposite::Mldsa(
-                tpm2::Tpm2bPrivateKeyMldsa::from_bytes(
-                    &target_obj.private[..target_obj.private_len],
-                )
-                .unwrap(),
-            ),
-            OwnedPublicParmsAndId::HashMldsa(_, _) => TpmuSensitiveComposite::HashMldsa(
-                tpm2::Tpm2bPrivateKeyMldsa::from_bytes(
-                    &target_obj.private[..target_obj.private_len],
-                )
-                .unwrap(),
-            ),
-            OwnedPublicParmsAndId::Mlkem(_, _) => TpmuSensitiveComposite::Mlkem(
-                tpm2::Tpm2bPrivateKeyMlkem::from_bytes(
-                    &target_obj.private[..target_obj.private_len],
-                )
-                .unwrap(),
-            ),
-        };
-        // MarshalSensitive: zero-pad the authValue to the nameAlg digest size.
-        let target_digest_len = target_obj.public.name_alg.map_or(0, |a| a.digest_size());
-        let auth = crate::util::strip_trailing_zeros(target_obj.auth.get_buffer());
-        let mut padded_auth = [0u8; 64];
-        padded_auth[..auth.len()].copy_from_slice(auth);
-        let auth_len = core::cmp::max(auth.len(), target_digest_len);
-        let tpmt_sensitive = TpmtSensitive {
-            auth_value: tpm2::Tpm2bAuth::from_bytes(&padded_auth[..auth_len])
-                .map_err(|_| TpmRc::FAILURE)?,
-            seed_value: Tpm2bDigest::from_bytes(target_obj.seed_bytes()).unwrap(),
-            sensitive: sensitive_comp,
-        };
-
-        if let Some(sym_def) = cmd.symmetric_alg {
-            let sym_key_len = sym_def.key_bits() as usize / 8;
-            if cmd.encryption_key_in.get_size() != 0
-                && cmd.encryption_key_in.get_size() as usize != sym_key_len
-            {
-                return Err(TpmRc::SIZE.with(Position::parameter(1)));
-            }
-        } else if cmd.encryption_key_in.get_size() != 0 {
-            return Err(TpmRc::SIZE.with(Position::parameter(1)));
+            // Generate a random key
+            engine.crypt_random_generate(&mut sym_key[..sym_key_len])?;
+            encryption_key_out = Tpm2bData::from_bytes(&sym_key[..sym_key_len]).unwrap();
         }
 
-        // The seed of the outer wrapper is generated and encrypted to the new parent first
-        // (`CryptSecretEncrypt()`), and only then the inner wrapper key, as in the reference
-        // `Duplicate.c`.
-        let mut precomputed_seed =
-            if new_parent_handle != Handle::RH_NULL.0 && !parent_symmetric_is_null {
-                let parent = parent_obj.as_ref().ok_or(TpmRc::FAILURE)?;
-                let mut seed = [0u8; 64];
-                let mut secret = [0u8; tpm2::Tpm2bEncryptedSecret::CAP];
-                // An unusable parent point is `TPM_RC_FAILURE` here, as in the default path.
-                let (seed_len, secret_len) = self
-                    .crypt_secret_encrypt(parent, b"DUPLICATE", &mut seed, &mut secret)
-                    .map_err(|e| {
-                        if e == TpmRc::KEY.to_rc() {
-                            TpmRc::FAILURE
-                        } else {
-                            e
-                        }
-                    })?;
-                Some((seed, seed_len, secret, secret_len))
-            } else {
-                None
-            };
+        // Marshal sensitive area
+        let mut sens_buf = [0u8; 2048];
+        let sens_len = tpmt_sensitive.marshal(
+            (&mut sens_buf[2..2 + tpm2::TpmtSensitive::MAX_SIZE])
+                .try_into()
+                .unwrap(),
+        );
+        sens_buf[0..2].copy_from_slice(&(sens_len as u16).to_be_bytes());
+        let total_sens_len = 2 + sens_len;
 
-        // 4. Inner wrapper encryption
-        let mut inner_blob = [0u8; 2048];
-        let mut sym_key = [0u8; 32];
-        let mut encryption_key_out = Tpm2bData::default();
+        // Inner integrity digest
+        let name_alg = target_obj.public.name_alg.ok_or(TpmRc::HASH.to_rc())?;
+        let (hash_bytes, hash_len) = engine.compute_hash(
+            name_alg,
+            &[&sens_buf[..total_sens_len], target_obj.name.get_buffer()],
+        )?;
+        let mut unencrypted_inner = [0u8; 2048];
+        unencrypted_inner[0..2].copy_from_slice(&(hash_len as u16).to_be_bytes());
+        unencrypted_inner[2..2 + hash_len].copy_from_slice(&hash_bytes[..hash_len]);
+        unencrypted_inner[2 + hash_len..2 + hash_len + total_sens_len]
+            .copy_from_slice(&sens_buf[..total_sens_len]);
+        let unencrypted_inner_len = 2 + hash_len + total_sens_len;
 
-        let inner_blob_len = if let Some(sym_def) = cmd.symmetric_alg {
-            // Determine symmetric key
-            let sym_key_len = sym_def.key_bits() as usize / 8;
-            if cmd.encryption_key_in.get_size() > 0 {
-                sym_key[..sym_key_len].copy_from_slice(cmd.encryption_key_in.get_buffer());
-            } else {
-                // Generate a random key
-                self.context
-                    .crypt_random_generate(&mut sym_key[..sym_key_len])?;
-                encryption_key_out = Tpm2bData::from_bytes(&sym_key[..sym_key_len]).unwrap();
-            }
-
-            // Marshal sensitive area
-            let mut sens_buf = [0u8; 2048];
-            let sens_len = tpmt_sensitive.marshal(
-                (&mut sens_buf[2..2 + tpm2::TpmtSensitive::MAX_SIZE])
-                    .try_into()
-                    .unwrap(),
-            );
-            sens_buf[0..2].copy_from_slice(&(sens_len as u16).to_be_bytes());
-            let total_sens_len = 2 + sens_len;
-
-            // Inner integrity digest
-            let name_alg = target_obj.public.name_alg.ok_or(TpmRc::HASH.to_rc())?;
-            let (hash_bytes, hash_len) = self.compute_hash(
-                name_alg,
-                &[&sens_buf[..total_sens_len], target_obj.name.get_buffer()],
-            )?;
-            let mut unencrypted_inner = [0u8; 2048];
-            unencrypted_inner[0..2].copy_from_slice(&(hash_len as u16).to_be_bytes());
-            unencrypted_inner[2..2 + hash_len].copy_from_slice(&hash_bytes[..hash_len]);
-            unencrypted_inner[2 + hash_len..2 + hash_len + total_sens_len]
-                .copy_from_slice(&sens_buf[..total_sens_len]);
-            let unencrypted_inner_len = 2 + hash_len + total_sens_len;
-
-            // Encrypt with the block cipher of `symmetricAlg` in CFB mode (whatever its mode)
-            let mut iv = [0u8; 16];
-            let sym_alg = crate::handler::protection_cfb(sym_def.alg);
-            self.sym_encrypt_decrypt(
+        // Encrypt with the block cipher of `symmetricAlg` in CFB mode (whatever its mode)
+        let mut iv = [0u8; 16];
+        let sym_alg = crate::handler::protection_cfb(sym_def.alg);
+        engine
+            .sym_encrypt_decrypt(
                 sym_alg,
                 &sym_key[..sym_key_len],
                 &mut iv,
@@ -323,79 +308,78 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
             )
             .map_err(|_| TpmRc::FAILURE)?;
 
-            inner_blob[..unencrypted_inner_len]
-                .copy_from_slice(&unencrypted_inner[..unencrypted_inner_len]);
-            unencrypted_inner_len
-        } else {
-            // No inner wrapper
-            let sens_len = tpmt_sensitive.marshal(
-                (&mut inner_blob[2..2 + tpm2::TpmtSensitive::MAX_SIZE])
-                    .try_into()
-                    .unwrap(),
-            );
-            inner_blob[0..2].copy_from_slice(&(sens_len as u16).to_be_bytes());
-            2 + sens_len
-        };
+        inner_blob[..unencrypted_inner_len]
+            .copy_from_slice(&unencrypted_inner[..unencrypted_inner_len]);
+        unencrypted_inner_len
+    } else {
+        // No inner wrapper
+        let sens_len = tpmt_sensitive.marshal(
+            (&mut inner_blob[2..2 + tpm2::TpmtSensitive::MAX_SIZE])
+                .try_into()
+                .unwrap(),
+        );
+        inner_blob[0..2].copy_from_slice(&(sens_len as u16).to_be_bytes());
+        2 + sens_len
+    };
 
-        // 5. Outer wrapper encryption
-        let mut duplicate_buf = [0u8; 2048];
-        let mut encrypted_seed = [0u8; tpm2::Tpm2bEncryptedSecret::CAP];
-        let mut out_sym_seed = Tpm2bEncryptedSecret::default();
+    // 5. Outer wrapper encryption
+    let mut duplicate_buf = [0u8; 2048];
+    let mut encrypted_seed = [0u8; tpm2::Tpm2bEncryptedSecret::CAP];
+    let mut out_sym_seed = Tpm2bEncryptedSecret::default();
 
-        let duplicate_len = if new_parent_handle != Handle::RH_NULL.0 && !parent_symmetric_is_null {
-            // The seed, generated and encrypted to the new parent before the inner wrapper.
-            let (seed, seed_len, secret, secret_len) =
-                precomputed_seed.take().ok_or(TpmRc::FAILURE)?;
-            encrypted_seed[..secret_len].copy_from_slice(&secret[..secret_len]);
-            out_sym_seed = Tpm2bEncryptedSecret::from_bytes(&encrypted_seed[..secret_len])
-                .map_err(|_| TpmRc::FAILURE)?;
-
-            let outer_sym_alg = crate::handler::protection_sym_alg(
-                &parent_obj.as_ref().unwrap().public.parms_and_id,
-            );
-            let sym_key_bits = u32::from(outer_sym_alg.key_bits());
-            let outer_key_len = (sym_key_bits / 8) as usize;
-            let total_sym_bits = sym_key_bits;
-
-            let mut sym_key_iv = [0u8; 64];
-            let mut integrity_key = [0u8; 64];
-            let mut hmac_bytes = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
-
-            // 1. Compute KDFs. The outer wrapper uses the new parent's nameAlg
-            // (`outerHash` in `SensitiveToDuplicate`), not the duplicated object's.
-            let target_name_alg = parent_name_alg;
-            let target_digest_size = target_name_alg.digest_size();
-            let target_bits = (target_digest_size * 8) as u32;
-            kdfa_bits(
-                &self.crypto(),
-                target_name_alg,
-                &seed[..seed_len],
-                b"STORAGE",
-                target_obj.name.get_buffer(),
-                &[],
-                total_sym_bits,
-                &mut sym_key_iv,
-            )
-            .map_err(|_| TpmRc::FAILURE)?;
-            kdfa_bits(
-                &self.crypto(),
-                target_name_alg,
-                &seed[..seed_len],
-                b"INTEGRITY",
-                &[],
-                &[],
-                target_bits,
-                &mut integrity_key,
-            )
+    let duplicate_len = if new_parent_handle != Handle::RH_NULL.0 && !parent_symmetric_is_null {
+        // The seed, generated and encrypted to the new parent before the inner wrapper.
+        let (seed, seed_len, secret, secret_len) = precomputed_seed.take().ok_or(TpmRc::FAILURE)?;
+        encrypted_seed[..secret_len].copy_from_slice(&secret[..secret_len]);
+        out_sym_seed = Tpm2bEncryptedSecret::from_bytes(&encrypted_seed[..secret_len])
             .map_err(|_| TpmRc::FAILURE)?;
 
-            // 2. Encrypt inner blob using outer symmetric key
-            let mut outer_key = [0u8; 32];
-            outer_key[..outer_key_len].copy_from_slice(&sym_key_iv[..outer_key_len]);
-            let mut outer_iv = [0u8; 16]; // IV is all zeros for CFB mode duplication
+        let outer_sym_alg =
+            crate::handler::protection_sym_alg(&parent_obj.as_ref().unwrap().public.parms_and_id);
+        let sym_key_bits = u32::from(outer_sym_alg.key_bits());
+        let outer_key_len = (sym_key_bits / 8) as usize;
+        let total_sym_bits = sym_key_bits;
 
-            let sym_alg = crate::handler::protection_cfb(outer_sym_alg);
-            self.sym_encrypt_decrypt(
+        let mut sym_key_iv = [0u8; 64];
+        let mut integrity_key = [0u8; 64];
+        let mut hmac_bytes = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
+
+        // 1. Compute KDFs. The outer wrapper uses the new parent's nameAlg
+        // (`outerHash` in `SensitiveToDuplicate`), not the duplicated object's.
+        let target_name_alg = parent_name_alg;
+        let target_digest_size = target_name_alg.digest_size();
+        let target_bits = (target_digest_size * 8) as u32;
+        kdfa_bits(
+            &engine.crypto(),
+            target_name_alg,
+            &seed[..seed_len],
+            b"STORAGE",
+            target_obj.name.get_buffer(),
+            &[],
+            total_sym_bits,
+            &mut sym_key_iv,
+        )
+        .map_err(|_| TpmRc::FAILURE)?;
+        kdfa_bits(
+            &engine.crypto(),
+            target_name_alg,
+            &seed[..seed_len],
+            b"INTEGRITY",
+            &[],
+            &[],
+            target_bits,
+            &mut integrity_key,
+        )
+        .map_err(|_| TpmRc::FAILURE)?;
+
+        // 2. Encrypt inner blob using outer symmetric key
+        let mut outer_key = [0u8; 32];
+        outer_key[..outer_key_len].copy_from_slice(&sym_key_iv[..outer_key_len]);
+        let mut outer_iv = [0u8; 16]; // IV is all zeros for CFB mode duplication
+
+        let sym_alg = crate::handler::protection_cfb(outer_sym_alg);
+        engine
+            .sym_encrypt_decrypt(
                 sym_alg,
                 &outer_key[..outer_key_len],
                 &mut outer_iv,
@@ -404,45 +388,44 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
             )
             .map_err(|_| TpmRc::FAILURE)?;
 
-            // 3. Compute outer HMAC dynamically over the ENCRYPTED inner_blob ciphertext
-            let mut hmac_ctx = self
-                .crypto()
-                .hmac_stream(target_name_alg, &integrity_key[..target_digest_size])
-                .map_err(|_| TpmRc::FAILURE)?;
-            hmac_ctx
-                .update(&inner_blob[..inner_blob_len])
-                .map_err(|_| TpmRc::FAILURE)?;
-            hmac_ctx
-                .update(target_obj.name.get_buffer())
-                .map_err(|_| TpmRc::FAILURE)?;
-            let hmac_res = hmac_ctx
-                .finalize(&mut hmac_bytes)
-                .map_err(|_| TpmRc::FAILURE)?;
-            let hmac_len = hmac_res.digest().len();
+        // 3. Compute outer HMAC dynamically over the ENCRYPTED inner_blob ciphertext
+        let mut hmac_ctx = engine
+            .crypto()
+            .hmac_stream(target_name_alg, &integrity_key[..target_digest_size])
+            .map_err(|_| TpmRc::FAILURE)?;
+        hmac_ctx
+            .update(&inner_blob[..inner_blob_len])
+            .map_err(|_| TpmRc::FAILURE)?;
+        hmac_ctx
+            .update(target_obj.name.get_buffer())
+            .map_err(|_| TpmRc::FAILURE)?;
+        let hmac_res = hmac_ctx
+            .finalize(&mut hmac_bytes)
+            .map_err(|_| TpmRc::FAILURE)?;
+        let hmac_len = hmac_res.digest().len();
 
-            // Format duplicate blob
-            duplicate_buf[0..2].copy_from_slice(&(hmac_len as u16).to_be_bytes());
-            duplicate_buf[2..2 + hmac_len].copy_from_slice(&hmac_bytes[..hmac_len]);
-            let mac_total_len = 2 + hmac_len;
-            duplicate_buf[mac_total_len..mac_total_len + inner_blob_len]
-                .copy_from_slice(&inner_blob[..inner_blob_len]);
-            mac_total_len + inner_blob_len
-        } else {
-            // No outer wrapper
-            duplicate_buf[..inner_blob_len].copy_from_slice(&inner_blob[..inner_blob_len]);
-            inner_blob_len
-        };
+        // Format duplicate blob
+        duplicate_buf[0..2].copy_from_slice(&(hmac_len as u16).to_be_bytes());
+        duplicate_buf[2..2 + hmac_len].copy_from_slice(&hmac_bytes[..hmac_len]);
+        let mac_total_len = 2 + hmac_len;
+        duplicate_buf[mac_total_len..mac_total_len + inner_blob_len]
+            .copy_from_slice(&inner_blob[..inner_blob_len]);
+        mac_total_len + inner_blob_len
+    } else {
+        // No outer wrapper
+        duplicate_buf[..inner_blob_len].copy_from_slice(&inner_blob[..inner_blob_len]);
+        inner_blob_len
+    };
 
-        let duplicate = Tpm2bPrivate::from_bytes(&duplicate_buf[..duplicate_len]).unwrap();
-        let rsp = responses::Duplicate {
-            encryption_key_out,
-            duplicate,
-            out_sym_seed,
-        };
+    let duplicate = Tpm2bPrivate::from_bytes(&duplicate_buf[..duplicate_len]).unwrap();
+    let rsp = responses::Duplicate {
+        encryption_key_out,
+        duplicate,
+        out_sym_seed,
+    };
 
-        // Write response
-        let response = request.into_response();
-        self.write_response_message(response, &rsp, &session_responses[..num_sessions])?;
-        Ok(())
-    }
+    // Write response
+    let response = request.into_response();
+    engine.write_response_message(response, &rsp, &session_responses[..num_sessions])?;
+    Ok(())
 }

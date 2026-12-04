@@ -1,6 +1,5 @@
 use super::*;
 use hex_literal::hex;
-use tpm2::crypto::backend::Random as _;
 use tpm2::crypto::ecc_params::{
     BN_P256, BN_P638, EccCurveParams, NIST_P192, NIST_P224, NIST_P256, NIST_P384, NIST_P521,
     SM2_P256,
@@ -11,7 +10,10 @@ type P384 = <CruxCryptoProvider as Ecc>::NistP384;
 type P521 = <CruxCryptoProvider as Ecc>::NistP521;
 
 fn rng(seed: &[u8]) -> CruxRng {
-    <<CruxCryptoProvider as tpm2::crypto::backend::Random>::Rng as tpm2::crypto::Rng>::from_seed(seed).unwrap()
+    <<CruxCryptoProvider as tpm2::crypto::backend::Random>::Rng as tpm2::crypto::Rng>::from_seed(
+        seed,
+    )
+    .unwrap()
 }
 
 /// Left-pads the big-endian integer `bytes` to `N` bytes.

@@ -8,8 +8,8 @@ use testing::tpm::Tpm;
 use tpm2::commands::{PolicyAuthorize, PolicyGetDigest, Sign, StartAuthSession, VerifySignature};
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{
-    Alg, Handle, Tpm2bDigest, Tpm2bNonce, TpmSe, TpmiAlgHash, TpmtSigScheme,
-    TpmtTkHashcheck, TpmtTkVerified, *,
+    Alg, Handle, Tpm2bDigest, Tpm2bNonce, TpmSe, TpmiAlgHash, TpmtSigScheme, TpmtTkHashcheck,
+    TpmtTkVerified, *,
 };
 
 /// PolicyAuthorize whose checkTicket tag is not a `TPM_ST` constant (0x0303) fails with

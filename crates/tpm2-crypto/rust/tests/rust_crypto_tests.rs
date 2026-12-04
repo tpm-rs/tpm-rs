@@ -8,8 +8,7 @@ use tpm2::crypto::backend::{
 };
 use tpm2::crypto::{
     CipherInput, Crypto, CryptoError, Direction, EccPrivateKey, EccPublicKey, HashContext,
-    HmacContext, backend::Random, Rng, SignatureBuffer, SymmetricKey, digest_eq, ecc_mul_generator, hash,
-    hmac,
+    HmacContext, Rng, SignatureBuffer, SymmetricKey, digest_eq, ecc_mul_generator, hash, hmac,
 };
 use tpm2::{
     AlgSym, Tpm2bEccParameter, TpmEccCurve, TpmiAlgCipherMode, TpmiAlgHash, TpmsEccPoint, TpmtHa,
@@ -35,15 +34,31 @@ fn random() {
     assert_ne!(a, b);
     // The OS entropy source cannot be stirred: the data is ignored.
     assert_eq!(rng.stir_bytes(b"additional entropy"), Ok(()));
-    tpm2::crypto::Rng::fill_bytes(&mut <C as tpm2::crypto::backend::Random>::Rng::default(), &mut a).unwrap();
-    tpm2::crypto::Rng::fill_bytes(&mut <C as tpm2::crypto::backend::Random>::Rng::default(), &mut b).unwrap();
+    tpm2::crypto::Rng::fill_bytes(
+        &mut <C as tpm2::crypto::backend::Random>::Rng::default(),
+        &mut a,
+    )
+    .unwrap();
+    tpm2::crypto::Rng::fill_bytes(
+        &mut <C as tpm2::crypto::backend::Random>::Rng::default(),
+        &mut b,
+    )
+    .unwrap();
     assert_ne!(a, b);
-    assert_eq!(tpm2::crypto::Rng::fill_bytes(&mut <C as tpm2::crypto::backend::Random>::Rng::default(), &mut []), Ok(()));
+    assert_eq!(
+        tpm2::crypto::Rng::fill_bytes(
+            &mut <C as tpm2::crypto::backend::Random>::Rng::default(),
+            &mut []
+        ),
+        Ok(())
+    );
 
     // A seeded generator is deterministic, also after stirring, and depends on the seed and the
     // stirred data.
     let output = |seed: &[u8], stir: Option<&[u8]>| {
-        let mut rng = <<C as tpm2::crypto::backend::Random>::Rng as tpm2::crypto::Rng>::from_seed(seed).unwrap();
+        let mut rng =
+            <<C as tpm2::crypto::backend::Random>::Rng as tpm2::crypto::Rng>::from_seed(seed)
+                .unwrap();
         let mut out = [0u8; 64];
         rng.fill_bytes(&mut out[..10]).unwrap();
         if let Some(data) = stir {
@@ -593,7 +608,9 @@ fn ecc_point_multiplication() {
 /// ECDSA signatures and ECDH, through the dispatch enums.
 #[test]
 fn ecc_keys() {
-    let mut rng = <<C as tpm2::crypto::backend::Random>::Rng as tpm2::crypto::Rng>::from_seed(b"ecc seed").unwrap();
+    let mut rng =
+        <<C as tpm2::crypto::backend::Random>::Rng as tpm2::crypto::Rng>::from_seed(b"ecc seed")
+            .unwrap();
     let digest = [0x42u8; 32];
     for (curve, n, _) in ecc_double_generator_vectors() {
         let key = EccPrivateKey::<C>::generate(&mut rng, curve, None).unwrap();
@@ -635,7 +652,10 @@ fn check_ecc_key_type<K, const COORD: usize, const POINT: usize>()
 where
     K: EccCurve<COORD, POINT, R>,
 {
-    let mut rng = <<C as tpm2::crypto::backend::Random>::Rng as tpm2::crypto::Rng>::from_seed(b"ecc key type").unwrap();
+    let mut rng = <<C as tpm2::crypto::backend::Random>::Rng as tpm2::crypto::Rng>::from_seed(
+        b"ecc key type",
+    )
+    .unwrap();
     let key = K::generate(&mut rng, ()).unwrap();
     let (mut d, mut q) = ([0u8; COORD], [0u8; POINT]);
     key.store(&mut d).unwrap();
@@ -693,7 +713,9 @@ fn weierstrass_ecdsa_matches_p256() {
     const LIMBS: usize = 32 / core::mem::size_of::<usize>();
     type Generic = tpm2_crypto_weierstrass::EcPrivateKey<P256Id, LIMBS, 32>;
 
-    let mut rng = <<C as tpm2::crypto::backend::Random>::Rng as tpm2::crypto::Rng>::from_seed(b"cross check").unwrap();
+    let mut rng =
+        <<C as tpm2::crypto::backend::Random>::Rng as tpm2::crypto::Rng>::from_seed(b"cross check")
+            .unwrap();
     let key = <Generic as PrivateKey<64, 32, R>>::generate(&mut rng, ()).unwrap();
     let (mut d, mut q) = ([0u8; 32], [0u8; 64]);
     PrivateKey::<64, 32, R>::store(&key, &mut d).unwrap();
@@ -739,7 +761,10 @@ type Rsa1024 = RustCryptoRsa1024;
 /// Generates a deterministic RSA-1024 key and returns it with its modulus.
 fn rsa1024_key() -> (Rsa1024, [u8; 128]) {
     let key = <Rsa1024 as PrivateKey<128, 64, R, u32>>::generate(
-        &mut <<C as tpm2::crypto::backend::Random>::Rng as tpm2::crypto::Rng>::from_seed(b"rsa seed").unwrap(),
+        &mut <<C as tpm2::crypto::backend::Random>::Rng as tpm2::crypto::Rng>::from_seed(
+            b"rsa seed",
+        )
+        .unwrap(),
         65537,
     )
     .unwrap();
@@ -1069,9 +1094,12 @@ fn rsa_signatures() {
 #[test]
 fn rsa_public_exponent() {
     use rsa::traits::PublicKeyParts as _;
-    let key =
-        <Rsa1024 as PrivateKey<128, 64, R, u32>>::generate(&mut <<C as tpm2::crypto::backend::Random>::Rng as tpm2::crypto::Rng>::from_seed(b"e3").unwrap(), 3)
-            .unwrap();
+    let key = <Rsa1024 as PrivateKey<128, 64, R, u32>>::generate(
+        &mut <<C as tpm2::crypto::backend::Random>::Rng as tpm2::crypto::Rng>::from_seed(b"e3")
+            .unwrap(),
+        3,
+    )
+    .unwrap();
     let public = PrivateKey::<128, 64, R, u32>::as_public(&key);
     assert_eq!(<Rsa1024 as RsaKey<128, 64, R>>::exponent(public), 3);
     let mut m = [0u8; 128];
@@ -1090,7 +1118,9 @@ fn rsa_public_exponent() {
 fn rsa_dispatch() {
     use tpm2::crypto::{RsaEncryptScheme, RsaPrivateKey, RsaPublicKey};
     let _: Option<RustCryptoRsa2048> = None;
-    let mut rng = <<C as tpm2::crypto::backend::Random>::Rng as tpm2::crypto::Rng>::from_seed(b"rsa 2048").unwrap();
+    let mut rng =
+        <<C as tpm2::crypto::backend::Random>::Rng as tpm2::crypto::Rng>::from_seed(b"rsa 2048")
+            .unwrap();
     let key = RsaPrivateKey::<C>::generate(&mut rng, tpm2::TpmiRsaKeyBits::Rsa2048, 0).unwrap();
     assert_eq!(key.exponent(), 65537);
     let mut n_buf = [0u8; 512];

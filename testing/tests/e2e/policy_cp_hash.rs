@@ -8,8 +8,8 @@ use tpm2::commands::{
 };
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{
-    Handle, Tpm2bAuth, Tpm2bDigest, Tpm2bEncryptedSecret, Tpm2bNonce,
-    Tpm2bSensitiveData, TpmSe, TpmiAlgHash, TpmlDigest, TpmsSensitiveCreate,
+    Handle, Tpm2bAuth, Tpm2bDigest, Tpm2bEncryptedSecret, Tpm2bNonce, Tpm2bSensitiveData, TpmSe,
+    TpmiAlgHash, TpmlDigest, TpmsSensitiveCreate,
 };
 
 /// A trial/policy session started with a bind entity is not bound, so PolicyCpHash succeeds on it

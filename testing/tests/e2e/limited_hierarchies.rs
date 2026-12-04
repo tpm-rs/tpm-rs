@@ -88,8 +88,12 @@ fn create_primary(
     hierarchy: Handle,
     template: TpmtPublic<'static>,
 ) -> Result<(Handle, Vec<u8>), u32> {
-    try_create_primary_in(tpm, hierarchy, template, &[])
-        .map(|(handle, rsp)| (handle, crate::_common::name_bytes(rsp.name).as_slice().to_vec()))
+    try_create_primary_in(tpm, hierarchy, template, &[]).map(|(handle, rsp)| {
+        (
+            handle,
+            crate::_common::name_bytes(rsp.name).as_slice().to_vec(),
+        )
+    })
 }
 
 /// `TPM2_CreateLoaded(parent, template)`; returns the handle and the Name.
@@ -106,7 +110,12 @@ fn create_loaded(
         in_sensitive: crate::_common::sensitive_create(&[], &[]),
         in_public: Tpm2bTemplate::from_bytes(leak_bytes(&buf[..len])).unwrap(),
     };
-    run(tpm, &cmd, 1).map(|rsp| (rsp.object_handle, crate::_common::name_bytes(rsp.name).as_slice().to_vec()))
+    run(tpm, &cmd, 1).map(|rsp| {
+        (
+            rsp.object_handle,
+            crate::_common::name_bytes(rsp.name).as_slice().to_vec(),
+        )
+    })
 }
 
 /// A Primary Object of a limited hierarchy is derived from a seed of its own: the same template

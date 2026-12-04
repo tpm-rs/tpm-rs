@@ -4,7 +4,7 @@ use crate::Platform;
 use crate::handle_checks::{Tpmi, check};
 use crate::handler::MAX_PRIVATE_KEY_SIZE;
 use crate::self_test::kdfa_bits;
-use crate::{handler::CommandHandler, req_resp::RequestThenResponse};
+use crate::{TpmEngine, req_resp::RequestThenResponse};
 use tpm2::Alg;
 use tpm2::Handle;
 use tpm2::Marshal;
@@ -23,203 +23,202 @@ use tpm2::{
     TpmuSensitiveComposite,
 };
 
-impl<'b, P: Platform> CommandHandler<'b, P> {
-    /// Handles the [TpmCc::CreateLoaded] (`0x197`) command.
-    ///
-    /// # Description
-    /// This command creates an object and loads it into the TPM's volatile memory in a single step.
-    /// It can either create a new random key (like [TpmCc::Create] + [TpmCc::Load]) or derive a child key
-    /// from a parent key using a KDF (derivation).
-    ///
-    /// # Spec Citation
-    /// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 12.9 (TPM2_CreateLoaded).
-    ///
-    /// # Relationships
-    /// - Behaves as a combined [TpmCc::Create](create.rs)
-    ///   and [TpmCc::Load](load.rs) sequence.
-    /// - The parent key (`parent_handle`) can be a hierarchy root (`TPM_RH_OWNER`, `TPM_RH_PLATFORM`, etc.) or a loaded Restricted Decryption Key.
-    /// - Returns a loaded transient handle that can be used directly in signing or cryptographic operations.
-    #[allow(deprecated)] // `TPM2_CreateLoaded` is deprecated, but this TPM still implements it.
-    pub fn create_loaded(
-        &mut self,
-        request_response: RequestThenResponse<'_, '_>,
-    ) -> Result<(), TpmRc> {
-        let mut request = request_response;
+/// Handles the [TpmCc::CreateLoaded] (`0x197`) command.
+///
+/// # Description
+/// This command creates an object and loads it into the TPM's volatile memory in a single step.
+/// It can either create a new random key (like [TpmCc::Create] + [TpmCc::Load]) or derive a child key
+/// from a parent key using a KDF (derivation).
+///
+/// # Spec Citation
+/// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 12.9 (TPM2_CreateLoaded).
+///
+/// # Relationships
+/// - Behaves as a combined [TpmCc::Create](create.rs)
+///   and [TpmCc::Load](load.rs) sequence.
+/// - The parent key (`parent_handle`) can be a hierarchy root (`TPM_RH_OWNER`, `TPM_RH_PLATFORM`, etc.) or a loaded Restricted Decryption Key.
+/// - Returns a loaded transient handle that can be used directly in signing or cryptographic operations.
+#[allow(deprecated)] // `TPM2_CreateLoaded` is deprecated, but this TPM still implements it.
+pub(crate) fn create_loaded<P: Platform>(
+    engine: &mut TpmEngine<P>,
+    request_response: RequestThenResponse<'_, '_>,
+) -> Result<(), TpmRc> {
+    let mut request = request_response;
 
-        // 1. Unmarshal handles and command parameters from the request buffer.
-        let (parent_handle, in_sensitive_struct, in_public_template) =
-            self.unmarshal_create_loaded_cmd(&mut request)?;
-        let parent_handle = parent_handle.0;
-        let mut parent_seed_val = [0u8; 64];
-        let mut parent_qn_buf = [0u8; 66];
+    // 1. Unmarshal handles and command parameters from the request buffer.
+    let (parent_handle, in_sensitive_struct, in_public_template) =
+        engine.unmarshal_create_loaded_cmd(&mut request)?;
+    let parent_handle = parent_handle.0;
+    let mut parent_seed_val = [0u8; 64];
+    let mut parent_qn_buf = [0u8; 66];
 
-        // 2. Resolve parent object or hierarchy seed and parameters
-        let parent_info = self.resolve_parent_object_or_hierarchy(
-            parent_handle,
-            &mut parent_seed_val,
-            &mut parent_qn_buf,
-            true, // allow_derivation_parent
-        )?;
+    // 2. Resolve parent object or hierarchy seed and parameters
+    let parent_info = engine.resolve_parent_object_or_hierarchy(
+        parent_handle,
+        &mut parent_seed_val,
+        &mut parent_qn_buf,
+        true, // allow_derivation_parent
+    )?;
 
-        // Ensure we actually have an empty slot in the transient object table
-        let (index, handle) = self.context.state.find_empty_transient_slot(false)?;
+    // Ensure we actually have an empty slot in the transient object table
+    let (index, handle) = engine.state.find_empty_transient_slot(false)?;
 
-        let (session_responses, num_sessions) = self.parse_and_validate_sessions(&mut request)?;
+    let (session_responses, num_sessions) = engine.parse_and_validate_sessions(&mut request)?;
 
-        // 3. Unmarshal embedded template structure in action code (Part 2 Section 12.2.6 (Table 213))
-        // and validate template properties and attributes.
-        let (raw_in_public_struct, template_derive) = in_public_template
-            .unmarshal_to_public(parent_info.is_derivation_parent)
-            .map_err(|e| e.in_parameter(2).to_rc())?;
-        let mut in_public_struct = crate::owned::OwnedPublic::from(raw_in_public_struct);
-        let (is_primary, is_derived) = self.validate_create_loaded_parameters(
-            &in_public_struct.as_tpmt(),
-            &in_sensitive_struct,
-            parent_handle,
-            parent_info.hierarchy_val,
-            Some(parent_info.attributes),
-            parent_info.is_derivation_parent,
-            parent_info.scheme,
-            true, // auth_size_first: before the template checks (C `CreateLoaded.c`)
-        )?;
+    // 3. Unmarshal embedded template structure in action code (Part 2 Section 12.2.6 (Table 213))
+    // and validate template properties and attributes.
+    let (raw_in_public_struct, template_derive) = in_public_template
+        .unmarshal_to_public(parent_info.is_derivation_parent)
+        .map_err(|e| e.in_parameter(2).to_rc())?;
+    let mut in_public_struct = crate::owned::OwnedPublic::from(raw_in_public_struct);
+    let (is_primary, is_derived) = engine.validate_create_loaded_parameters(
+        &in_public_struct.as_tpmt(),
+        &in_sensitive_struct,
+        parent_handle,
+        parent_info.hierarchy_val,
+        Some(parent_info.attributes),
+        parent_info.is_derivation_parent,
+        parent_info.scheme,
+        true, // auth_size_first: before the template checks (C `CreateLoaded.c`)
+    )?;
 
-        // A NULL or unimplemented nameAlg is rejected as `TPM_RC_HASH + RC_CreateLoaded_inPublic`.
-        let name_alg = in_public_struct
-            .name_alg
-            .ok_or(TpmRc::HASH.with(Position::parameter(2)))?;
-        if !crate::handler::capability::is_implemented_algorithm(tpm2::Alg::from(name_alg)) {
-            return Err(TpmRc::HASH.with(Position::parameter(2)));
+    // A NULL or unimplemented nameAlg is rejected as `TPM_RC_HASH + RC_CreateLoaded_inPublic`.
+    let name_alg = in_public_struct
+        .name_alg
+        .ok_or(TpmRc::HASH.with(Position::parameter(2)))?;
+    if !crate::handler::capability::is_implemented_algorithm(tpm2::Alg::from(name_alg)) {
+        return Err(TpmRc::HASH.with(Position::parameter(2)));
+    }
+
+    let mut obj_seed = [0u8; 64];
+    let mut actual_private_key = [0u8; MAX_PRIVATE_KEY_SIZE];
+    let (obj_seed_len, actual_private_key_len) = if is_derived {
+        // 4-5. Derived Object: sensitive value and seedValue come from the KDFa stream of
+        // the derivation parent (Part 1, "Entropy for Derived Objects"). An ECC key is
+        // generated by `CryptEccGenerateKey()`, which first runs the ECDSA self test (drawing
+        // from the TPM's DRBG).
+        if matches!(
+            in_public_struct.parms_and_id,
+            crate::owned::OwnedPublicParmsAndId::Ecc(..)
+        ) {
+            engine.do_self_test(tpm2::Alg::ECDSA)?;
         }
-
-        let mut obj_seed = [0u8; 64];
-        let mut actual_private_key = [0u8; MAX_PRIVATE_KEY_SIZE];
-        let (obj_seed_len, actual_private_key_len) = if is_derived {
-            // 4-5. Derived Object: sensitive value and seedValue come from the KDFa stream of
-            // the derivation parent (Part 1, "Entropy for Derived Objects"). An ECC key is
-            // generated by `CryptEccGenerateKey()`, which first runs the ECDSA self test (drawing
-            // from the TPM's DRBG).
-            if matches!(
-                in_public_struct.parms_and_id,
-                crate::owned::OwnedPublicParmsAndId::Ecc(..)
-            ) {
-                self.do_self_test(tpm2::Alg::ECDSA)?;
+        // `CryptoMlkem_GenerateKey()`/`CryptoMldsa_GenerateKey()` test the algorithm before
+        // they draw the seed (the tests draw from the TPM's DRBG).
+        engine.pqc_key_generation_self_test(&in_public_struct.parms_and_id)?;
+        let lens = engine.derive_object_material(
+            &parent_seed_val[..parent_info.seed_len],
+            parent_info.name_alg,
+            &in_sensitive_struct,
+            template_derive,
+            name_alg,
+            &mut in_public_struct.parms_and_id,
+            &mut actual_private_key,
+            &mut obj_seed,
+        )?;
+        // The FIPS pairwise test of a signing ECC key draws from the TPM's DRBG.
+        if let crate::owned::OwnedPublicParmsAndId::Ecc(parms, point) =
+            &in_public_struct.parms_and_id
+            && in_public_struct
+                .object_attributes
+                .contains(TpmaObject::SIGN_ENCRYPT)
+        {
+            let curve = parms.curve_id;
+            let size = curve.key_bytes();
+            let mut q = [0u8; 2 * tpm2::TpmEccCurve::MAX_ECC_KEY_BYTES];
+            for (half, coordinate) in q[..2 * size]
+                .chunks_mut(size)
+                .zip([point.x.get_buffer(), point.y.get_buffer()])
+            {
+                let offset = size.checked_sub(coordinate.len()).ok_or(TpmRc::FAILURE)?;
+                half[offset..].copy_from_slice(coordinate);
             }
-            // `CryptoMlkem_GenerateKey()`/`CryptoMldsa_GenerateKey()` test the algorithm before
-            // they draw the seed (the tests draw from the TPM's DRBG).
-            self.pqc_key_generation_self_test(&in_public_struct.parms_and_id)?;
-            let lens = self.derive_object_material(
-                &parent_seed_val[..parent_info.seed_len],
-                parent_info.name_alg,
-                &in_sensitive_struct,
-                template_derive,
-                name_alg,
+            engine.ecc_pairwise_test(curve, &actual_private_key[..lens.1], &q[..2 * size])?;
+        }
+        lens
+    } else {
+        // 4-5. As the reference's `CryptCreateObject()`: from the TPM's DRBG, or for a
+        // Primary Object from the DRBG seeded with the hierarchy's seed.
+        {
+            let template = in_public_struct;
+            let primary = is_primary.then(|| super::random_ops::PrimaryCreation {
+                seed: &parent_seed_val[..parent_info.seed_len],
+                // C `HierarchyNormalizeHandle(in->parentHandle) == TPM_RH_ENDORSEMENT`.
+                endorsement: crate::hierarchy::normalize(parent_handle) == Handle::RH_ENDORSEMENT.0,
+            });
+            engine.create_object(
+                primary,
+                &template.as_tpmt(),
+                in_sensitive_struct.data.get_buffer(),
                 &mut in_public_struct.parms_and_id,
                 &mut actual_private_key,
                 &mut obj_seed,
-            )?;
-            // The FIPS pairwise test of a signing ECC key draws from the TPM's DRBG.
-            if let crate::owned::OwnedPublicParmsAndId::Ecc(parms, point) =
-                &in_public_struct.parms_and_id
-                && in_public_struct
-                    .object_attributes
-                    .contains(TpmaObject::SIGN_ENCRYPT)
-            {
-                let curve = parms.curve_id;
-                let size = curve.key_bytes();
-                let mut q = [0u8; 2 * tpm2::TpmEccCurve::MAX_ECC_KEY_BYTES];
-                for (half, coordinate) in q[..2 * size]
-                    .chunks_mut(size)
-                    .zip([point.x.get_buffer(), point.y.get_buffer()])
-                {
-                    let offset = size.checked_sub(coordinate.len()).ok_or(TpmRc::FAILURE)?;
-                    half[offset..].copy_from_slice(coordinate);
-                }
-                self.ecc_pairwise_test(curve, &actual_private_key[..lens.1], &q[..2 * size])?;
-            }
-            lens
-        } else {
-            // 4-5. As the reference's `CryptCreateObject()`: from the TPM's DRBG, or for a
-            // Primary Object from the DRBG seeded with the hierarchy's seed.
-            {
-                let template = in_public_struct;
-                let primary = is_primary.then(|| super::random_ops::PrimaryCreation {
-                    seed: &parent_seed_val[..parent_info.seed_len],
-                    // C `HierarchyNormalizeHandle(in->parentHandle) == TPM_RH_ENDORSEMENT`.
-                    endorsement: crate::hierarchy::normalize(parent_handle)
-                        == Handle::RH_ENDORSEMENT.0,
-                });
-                self.create_object(
-                    primary,
-                    &template.as_tpmt(),
-                    in_sensitive_struct.data.get_buffer(),
-                    &mut in_public_struct.parms_and_id,
-                    &mut actual_private_key,
-                    &mut obj_seed,
-                )?
-            }
-        };
+            )?
+        }
+    };
 
-        let mut pub_buf = [0u8; tpm2::TpmtPublic::MAX_SIZE];
-        let pub_len = in_public_struct.marshal(&mut pub_buf);
-        let object_name = self.compute_name(in_public_struct.name_alg, &pub_buf[..pub_len])?;
+    let mut pub_buf = [0u8; tpm2::TpmtPublic::MAX_SIZE];
+    let pub_len = in_public_struct.marshal(&mut pub_buf);
+    let object_name = engine.compute_name(in_public_struct.name_alg, &pub_buf[..pub_len])?;
 
-        let qualified_name = self.compute_qualified_name(
+    let qualified_name = engine.compute_qualified_name(
+        in_public_struct.name_alg,
+        &parent_qn_buf[..parent_info.qn_len],
+        object_name.get_buffer(),
+    )?;
+
+    let out_public = in_public_struct.as_tpm2b();
+
+    // 7. Build and encrypt the sensitive area (out_private)
+    let mut private_buf = [0u8; 2048];
+    let out_private = engine.create_and_encrypt_private_area(
+        &in_public_struct.as_tpmt(),
+        &in_sensitive_struct,
+        &actual_private_key[..actual_private_key_len],
+        &obj_seed[..obj_seed_len],
+        &parent_seed_val[..parent_info.seed_len],
+        &object_name,
+        is_primary,
+        is_derived,
+        parent_info.name_alg,
+        parent_info.sym_alg,
+        parent_info.attributes.contains(TpmaObject::FIXED_TPM),
+        &mut private_buf,
+    )?;
+
+    let rsp = responses::CreateLoaded {
+        object_handle: Handle(handle),
+        name: object_name.as_name(),
+        out_public,
+        out_private,
+    };
+
+    // 9. Write the response buffers
+    let response = request.into_response();
+    engine.write_response_message(response, &rsp, &session_responses[..num_sessions])?;
+
+    // 10. Save the loaded object in the transient objects slot
+    engine.store_transient_object(
+        index,
+        handle,
+        TpmEngine::<P>::object_seed_value(&in_public_struct.as_tpmt(), &obj_seed[..obj_seed_len]),
+        object_name,
+        crate::util::adjust_auth_size(
+            in_sensitive_struct.user_auth.get_buffer(),
             in_public_struct.name_alg,
-            &parent_qn_buf[..parent_info.qn_len],
-            object_name.get_buffer(),
-        )?;
+        ),
+        in_public_struct,
+        actual_private_key,
+        actual_private_key_len,
+        qualified_name,
+        parent_info.hierarchy_val,
+        parent_info.has_st_clear,
+    );
 
-        let out_public = in_public_struct.as_tpm2b();
+    Ok(())
+}
 
-        // 7. Build and encrypt the sensitive area (out_private)
-        let mut private_buf = [0u8; 2048];
-        let out_private = self.create_and_encrypt_private_area(
-            &in_public_struct.as_tpmt(),
-            &in_sensitive_struct,
-            &actual_private_key[..actual_private_key_len],
-            &obj_seed[..obj_seed_len],
-            &parent_seed_val[..parent_info.seed_len],
-            &object_name,
-            is_primary,
-            is_derived,
-            parent_info.name_alg,
-            parent_info.sym_alg,
-            parent_info.attributes.contains(TpmaObject::FIXED_TPM),
-            &mut private_buf,
-        )?;
-
-        let rsp = responses::CreateLoaded {
-            object_handle: Handle(handle),
-            name: object_name.as_name(),
-            out_public,
-            out_private,
-        };
-
-        // 9. Write the response buffers
-        let response = request.into_response();
-        self.write_response_message(response, &rsp, &session_responses[..num_sessions])?;
-
-        // 10. Save the loaded object in the transient objects slot
-        self.store_transient_object(
-            index,
-            handle,
-            Self::object_seed_value(&in_public_struct.as_tpmt(), &obj_seed[..obj_seed_len]),
-            object_name,
-            crate::util::adjust_auth_size(
-                in_sensitive_struct.user_auth.get_buffer(),
-                in_public_struct.name_alg,
-            ),
-            in_public_struct,
-            actual_private_key,
-            actual_private_key_len,
-            qualified_name,
-            parent_info.hierarchy_val,
-            parent_info.has_st_clear,
-        );
-
-        Ok(())
-    }
-
+impl<P: Platform> TpmEngine<P> {
     /// Helper function to unmarshal command parameters and sensitive structure from request.
     ///
     /// Returns the (range-checked) `parentHandle`, the unmarshaled `inSensitive` and the
@@ -438,7 +437,7 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
     ) {
         let (stored_seed, seed_len) = TransientObject::seed_from_bytes(obj_seed);
 
-        self.context.state.transient_objects[index] = Some(TransientObject {
+        self.state.transient_objects[index] = Some(TransientObject {
             handle,
             seed: stored_seed,
             seed_len,
@@ -480,7 +479,7 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
             // seed derived from its base hierarchy's seed and its additional secret, C
             // `HierarchyGetPrimarySeed`), and the hierarchy handle as the qualified name.
             parent_qn_buf[..4].copy_from_slice(&parent_handle.to_be_bytes());
-            let seed = self.context.hierarchy_primary_seed(parent_handle)?;
+            let seed = self.hierarchy_primary_seed(parent_handle)?;
             let seed = seed.as_bytes();
             let seed_len = seed.len();
             parent_seed_val[..seed_len].copy_from_slice(seed);
@@ -499,23 +498,17 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
         } else if parent_handle >> 24 == 0x80 || parent_handle >> 24 == 0x81 {
             // Sequence objects are never parents (C: `ObjectIsParent()` is FALSE).
             if parent_handle >> 24 == 0x80
-                && self
-                    .context
-                    .state
-                    .find_active_sequence(parent_handle)
-                    .is_some()
+                && self.state.find_active_sequence(parent_handle).is_some()
             {
                 return Err(TpmRc::TYPE.with(Position::handle(1)));
             }
             let obj = if parent_handle >> 24 == 0x80 {
-                self.context
-                    .state
+                self.state
                     .find_transient_object(parent_handle)
                     .cloned()
                     .ok_or(TpmRc::REFERENCE_H0)?
             } else {
-                self.context
-                    .load_persistent_object(parent_handle)
+                self.load_persistent_object(parent_handle)
                     .map_err(|_| TpmRc::REFERENCE_H0)?
             };
             let attrs = obj.public.object_attributes;
@@ -1178,7 +1171,7 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
         .map_err(|_| TpmRc::FAILURE)?;
 
         let mut iv = [0u8; 16];
-        self.context.crypt_random_generate(&mut iv)?;
+        self.crypt_random_generate(&mut iv)?;
         let orig_iv = iv;
 
         let sym_alg = crate::handler::protection_cfb(sym_alg);

@@ -9,8 +9,8 @@ use tpm2::commands::{
 };
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{
-    Alg, Handle, PublicParmsAndId, Tpm2bAuth, Tpm2bData, Tpm2bDigest, Tpm2bEncryptedSecret,
-    Name, Tpm2bNonce, Tpm2bSensitiveData, TpmCc, TpmEccCurve, TpmSe, TpmaObject, TpmiAlgHash,
+    Alg, Handle, Name, PublicParmsAndId, Tpm2bAuth, Tpm2bData, Tpm2bDigest, Tpm2bEncryptedSecret,
+    Tpm2bNonce, Tpm2bSensitiveData, TpmCc, TpmEccCurve, TpmSe, TpmaObject, TpmiAlgHash,
     TpmsEccParms, TpmsEccPoint, TpmsSensitiveCreate, TpmtPublic, *,
 };
 
@@ -396,7 +396,11 @@ fn policy_duplication_select_authorizes_duplicate() {
     // Let's do that!
     // Let's compute policy digest for `PolicyDuplicationSelect(new_parent_name, includeObject = NO)`:
     let mut calc = PolicyCalculator::new(TpmiAlgHash::Sha256);
-    calc.policy_duplication_select(&[], crate::_common::name_bytes(new_parent_name).as_slice(), false);
+    calc.policy_duplication_select(
+        &[],
+        crate::_common::name_bytes(new_parent_name).as_slice(),
+        false,
+    );
     let policy_digest = Tpm2bDigest::from_bytes(&calc.policy_digest).unwrap();
 
     // Now create the object with this policy

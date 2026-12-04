@@ -17,10 +17,9 @@ use tpm2::commands::{
 use tpm2::commands::{Sign, VerifySignature};
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{
-    Handle, PublicParmsAndId, Tpm2bAuth, Tpm2bData, Tpm2bDigest, Tpm2bEncryptedSecret,
-    Tpm2bNonce, Tpm2bSensitiveData, TpmEccCurve, TpmSe, TpmSt, TpmSu, TpmaObject, TpmiAlgHash,
-    TpmsEccParms, TpmsSensitiveCreate, TpmtPublic, TpmtSigScheme, TpmtTkHashcheck, TpmtTkVerified,
-    *,
+    Handle, PublicParmsAndId, Tpm2bAuth, Tpm2bData, Tpm2bDigest, Tpm2bEncryptedSecret, Tpm2bNonce,
+    Tpm2bSensitiveData, TpmEccCurve, TpmSe, TpmSt, TpmSu, TpmaObject, TpmiAlgHash, TpmsEccParms,
+    TpmsSensitiveCreate, TpmtPublic, TpmtSigScheme, TpmtTkHashcheck, TpmtTkVerified, *,
 };
 
 /// PolicySigned/PolicySecret auth tickets: NULL tickets rejected, owner/NULL-hierarchy tickets accepted or rejected by PolicyTicket as specified.

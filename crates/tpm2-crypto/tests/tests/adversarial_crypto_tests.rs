@@ -1,7 +1,7 @@
 use hex_literal::hex;
 use tpm2::crypto::backend::{Cmac, CmacState, Symmetric, SymmetricState};
 use tpm2::crypto::{
-    CipherInput, CryptoError, Direction, EccPrivateKey, EccPublicKey, backend::Random, RsaEncryptScheme,
+    CipherInput, CryptoError, Direction, EccPrivateKey, EccPublicKey, RsaEncryptScheme,
     RsaPrivateKey, RsaPublicKey, SymmetricKey, ecc_mul_generator,
 };
 use tpm2::errors::UnmarshalError;

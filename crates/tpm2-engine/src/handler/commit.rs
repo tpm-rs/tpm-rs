@@ -2,7 +2,7 @@ use super::encrypt_decrypt::{crypto_check, crypto_len};
 use crate::Platform;
 use crate::handle_checks::{Tpmi, check};
 use crate::handler::MAX_PRIVATE_KEY_SIZE;
-use crate::{handler::CommandHandler, req_resp::RequestThenResponse};
+use crate::{TpmEngine, req_resp::RequestThenResponse};
 use tpm2::Handle;
 #[allow(unused_imports)]
 use tpm2::TpmCc;
@@ -10,117 +10,120 @@ use tpm2::commands::{Commit, responses};
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{Tpm2bEccParameter, TpmEccCurve, TpmaObject, TpmsEccPoint};
 
-impl<'b, P: Platform> CommandHandler<'b, P> {
-    /// Handles the [TpmCc::Commit] (`0x18B`) command.
-    ///
-    /// # Description
-    /// This command is used with ECC keys in signature schemes (like ECDAA) that require a commit step.
-    /// It performs point multiplications using a TPM-internal random scalar `r` to generate points K, L, and E,
-    /// and increments the commit counter.
-    ///
-    /// # Spec Citation
-    /// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 19.2 (TPM2_Commit).
-    ///
-    /// # Relationships
-    /// - The `sign_handle` must reference a loaded ECC signing-only key created by [TpmCc::Create](create.rs)
-    ///   or [TpmCc::CreatePrimary](create_primary.rs).
-    /// - The outputs and the returned `counter` are subsequently used in [TpmCc::Sign] to construct the signature.
-    pub fn commit(&mut self, request_response: RequestThenResponse<'_, '_>) -> Result<(), TpmRc> {
-        let mut request = request_response;
+/// Handles the [TpmCc::Commit] (`0x18B`) command.
+///
+/// # Description
+/// This command is used with ECC keys in signature schemes (like ECDAA) that require a commit step.
+/// It performs point multiplications using a TPM-internal random scalar `r` to generate points K, L, and E,
+/// and increments the commit counter.
+///
+/// # Spec Citation
+/// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 19.2 (TPM2_Commit).
+///
+/// # Relationships
+/// - The `sign_handle` must reference a loaded ECC signing-only key created by [TpmCc::Create](create.rs)
+///   or [TpmCc::CreatePrimary](create_primary.rs).
+/// - The outputs and the returned `counter` are subsequently used in [TpmCc::Sign] to construct the signature.
+pub(crate) fn commit<P: Platform>(
+    engine: &mut TpmEngine<P>,
+    request_response: RequestThenResponse<'_, '_>,
+) -> Result<(), TpmRc> {
+    let mut request = request_response;
 
-        let handles = request.try_unmarshal_handles::<Commit>()?;
-        let [sign_handle] = handles;
-        check(sign_handle, Tpmi::DhObject, Position::handle(1))?;
+    let handles = request.try_unmarshal_handles::<Commit>()?;
+    let [sign_handle] = handles;
+    check(sign_handle, Tpmi::DhObject, Position::handle(1))?;
 
-        let (session_responses, num_sessions) = self.parse_and_validate_sessions(&mut request)?;
+    let (session_responses, num_sessions) = engine.parse_and_validate_sessions(&mut request)?;
 
-        // Parameters are unmarshaled before any command-specific validation (as in C, where
-        // `Commit_In_Unmarshal` runs before `TPM2_Commit`).
-        let cmd = request.try_unmarshal_command::<Commit>(handles)?;
-        if request.remaining_bytes() != 0 {
-            return Err(TpmRc::SIZE.to_rc());
-        }
-
-        // 1. Lookup signing key and validate attributes
-        let (in_public, actual_private_key, curve, hash_alg, key_name) =
-            self.validate_commit_object_attributes(cmd.sign_handle.handle, num_sessions)?;
-
-        // 2. Validate input point P1 and parameters S2/Y2
-        let param_size = match crate::ecc_curves::param_size(curve) {
-            Some(size) => size,
-            None => return Err(TpmRc::KEY.with(Position::handle(1))),
-        };
-        let mut p1_buf = [0u8; 256];
-        let (p1_is_empty, xy2_opt) = self.validate_commit_inputs(
-            &in_public,
-            &cmd,
-            curve,
-            hash_alg,
-            param_size,
-            &mut p1_buf,
-        )?;
-
-        // 3. Execute ECC point multiplication algorithms
-        let mut k_buf = [0u8; 256];
-        let mut l_buf = [0u8; 256];
-        let mut e_buf = [0u8; 256];
-        let old_counter = self.context.state.nv.reset.commit_counter;
-        self.execute_commit_multiplications(
-            curve,
-            &actual_private_key,
-            &p1_buf,
-            p1_is_empty,
-            xy2_opt.as_ref(),
-            &mut k_buf,
-            &mut l_buf,
-            &mut e_buf,
-            param_size,
-            old_counter,
-            key_name.get_buffer(),
-        )?;
-
-        // The commit computation succeeded, so complete the commitment (`CryptCommit`): mark
-        // the counter value as outstanding and advance the counter.
-        let committed = self.crypt_commit();
-        debug_assert_eq!(committed, old_counter as u16);
-
-        let mut k_x = Tpm2bEccParameter::default();
-        let mut k_y = Tpm2bEccParameter::default();
-        let mut l_x = Tpm2bEccParameter::default();
-        let mut l_y = Tpm2bEccParameter::default();
-        if xy2_opt.is_some() {
-            k_x = Tpm2bEccParameter::from_bytes(&k_buf[..param_size])
-                .expect("k_buf has size param_size");
-            k_y = Tpm2bEccParameter::from_bytes(&k_buf[param_size..param_size * 2])
-                .expect("k_buf has size param_size");
-            l_x = Tpm2bEccParameter::from_bytes(&l_buf[..param_size])
-                .expect("l_buf has size param_size");
-            l_y = Tpm2bEccParameter::from_bytes(&l_buf[param_size..param_size * 2])
-                .expect("l_buf has size param_size");
-        }
-
-        let mut e_x = Tpm2bEccParameter::default();
-        let mut e_y = Tpm2bEccParameter::default();
-        if !p1_is_empty || xy2_opt.is_none() {
-            e_x = Tpm2bEccParameter::from_bytes(&e_buf[..param_size])
-                .expect("e_buf has size param_size");
-            e_y = Tpm2bEccParameter::from_bytes(&e_buf[param_size..param_size * 2])
-                .expect("e_buf has size param_size");
-        }
-
-        let rsp = responses::Commit {
-            k: tpm2::Tpm2b(TpmsEccPoint { x: k_x, y: k_y }),
-            l: tpm2::Tpm2b(TpmsEccPoint { x: l_x, y: l_y }),
-            e: tpm2::Tpm2b(TpmsEccPoint { x: e_x, y: e_y }),
-            counter: committed,
-        };
-
-        let response = request.into_response();
-        self.write_response_message(response, &rsp, &session_responses[..num_sessions])?;
-
-        Ok(())
+    // Parameters are unmarshaled before any command-specific validation (as in C, where
+    // `Commit_In_Unmarshal` runs before `TPM2_Commit`).
+    let cmd = request.try_unmarshal_command::<Commit>(handles)?;
+    if request.remaining_bytes() != 0 {
+        return Err(TpmRc::SIZE.to_rc());
     }
 
+    // 1. Lookup signing key and validate attributes
+    let (in_public, actual_private_key, curve, hash_alg, key_name) =
+        engine.validate_commit_object_attributes(cmd.sign_handle.handle, num_sessions)?;
+
+    // 2. Validate input point P1 and parameters S2/Y2
+    let param_size = match crate::ecc_curves::param_size(curve) {
+        Some(size) => size,
+        None => return Err(TpmRc::KEY.with(Position::handle(1))),
+    };
+    let mut p1_buf = [0u8; 256];
+    let (p1_is_empty, xy2_opt) = engine.validate_commit_inputs(
+        &in_public,
+        &cmd,
+        curve,
+        hash_alg,
+        param_size,
+        &mut p1_buf,
+    )?;
+
+    // 3. Execute ECC point multiplication algorithms
+    let mut k_buf = [0u8; 256];
+    let mut l_buf = [0u8; 256];
+    let mut e_buf = [0u8; 256];
+    let old_counter = engine.state.nv.reset.commit_counter;
+    engine.execute_commit_multiplications(
+        curve,
+        &actual_private_key,
+        &p1_buf,
+        p1_is_empty,
+        xy2_opt.as_ref(),
+        &mut k_buf,
+        &mut l_buf,
+        &mut e_buf,
+        param_size,
+        old_counter,
+        key_name.get_buffer(),
+    )?;
+
+    // The commit computation succeeded, so complete the commitment (`CryptCommit`): mark
+    // the counter value as outstanding and advance the counter.
+    let committed = engine.crypt_commit();
+    debug_assert_eq!(committed, old_counter as u16);
+
+    let mut k_x = Tpm2bEccParameter::default();
+    let mut k_y = Tpm2bEccParameter::default();
+    let mut l_x = Tpm2bEccParameter::default();
+    let mut l_y = Tpm2bEccParameter::default();
+    if xy2_opt.is_some() {
+        k_x =
+            Tpm2bEccParameter::from_bytes(&k_buf[..param_size]).expect("k_buf has size param_size");
+        k_y = Tpm2bEccParameter::from_bytes(&k_buf[param_size..param_size * 2])
+            .expect("k_buf has size param_size");
+        l_x =
+            Tpm2bEccParameter::from_bytes(&l_buf[..param_size]).expect("l_buf has size param_size");
+        l_y = Tpm2bEccParameter::from_bytes(&l_buf[param_size..param_size * 2])
+            .expect("l_buf has size param_size");
+    }
+
+    let mut e_x = Tpm2bEccParameter::default();
+    let mut e_y = Tpm2bEccParameter::default();
+    if !p1_is_empty || xy2_opt.is_none() {
+        e_x =
+            Tpm2bEccParameter::from_bytes(&e_buf[..param_size]).expect("e_buf has size param_size");
+        e_y = Tpm2bEccParameter::from_bytes(&e_buf[param_size..param_size * 2])
+            .expect("e_buf has size param_size");
+    }
+
+    let rsp = responses::Commit {
+        k: tpm2::Tpm2b(TpmsEccPoint { x: k_x, y: k_y }),
+        l: tpm2::Tpm2b(TpmsEccPoint { x: l_x, y: l_y }),
+        e: tpm2::Tpm2b(TpmsEccPoint { x: e_x, y: e_y }),
+        counter: committed,
+    };
+
+    let response = request.into_response();
+    engine.write_response_message(response, &rsp, &session_responses[..num_sessions])?;
+
+    Ok(())
+}
+
+impl<P: Platform> TpmEngine<P> {
     /// Resolves the signing object and validates it for `TPM2_Commit` (`Commit.c`).
     ///
     /// Mirrors the C reference order:
@@ -354,11 +357,10 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
     /// value is returned to the caller of `TPM2_Commit` and later passed as
     /// `inScheme.details.ecdaa.count` to consume the commitment.
     pub(crate) fn crypt_commit(&mut self) -> u16 {
-        let old_count = self.context.state.nv.reset.commit_counter as u16;
-        self.context.state.nv.reset.commit_counter =
-            self.context.state.nv.reset.commit_counter.wrapping_add(1);
+        let old_count = self.state.nv.reset.commit_counter as u16;
+        self.state.nv.reset.commit_counter = self.state.nv.reset.commit_counter.wrapping_add(1);
         let bit = usize::from(old_count & COMMIT_INDEX_MASK);
-        self.context.state.nv.reset.commit_array[bit / 8] |= 1 << (bit % 8);
+        self.state.nv.reset.commit_array[bit / 8] |= 1 << (bit % 8);
         old_count
     }
 
@@ -370,7 +372,7 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
     /// state is not modified by a failing command.
     pub(crate) fn end_commit(&mut self, count: u16) {
         let bit = usize::from(count & COMMIT_INDEX_MASK);
-        self.context.state.nv.reset.commit_array[bit / 8] &= !(1 << (bit % 8));
+        self.state.nv.reset.commit_array[bit / 8] &= !(1 << (bit % 8));
     }
 
     /// Recomputes the `r` value of an outstanding commitment for the signing phase of a split
@@ -391,13 +393,13 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
         curve: TpmEccCurve,
     ) -> Result<([u8; MAX_ECC_ORDER_SIZE], usize), TpmRc> {
         let bit = usize::from(count & COMMIT_INDEX_MASK);
-        if self.context.state.nv.reset.commit_array[bit / 8] & (1 << (bit % 8)) == 0 {
+        if self.state.nv.reset.commit_array[bit / 8] & (1 << (bit % 8)) == 0 {
             return Err(TpmRc::VALUE.to_rc());
         }
         // Figure out what the counter value was when the commitment was made. If the low bits
         // of `count` are greater than or equal to the low bits of the current counter, the
         // counter has wrapped the window since then.
-        let mut current = self.context.state.nv.reset.commit_counter;
+        let mut current = self.state.nv.reset.commit_counter;
         if (count & COMMIT_INDEX_MASK) >= (current as u16 & COMMIT_INDEX_MASK) {
             current = current.wrapping_sub(u64::from(COMMIT_INDEX_MASK) + 1);
         }
@@ -446,7 +448,7 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
         for _ in 0..1000 {
             let mut c = [0u8; MAX_ECC_ORDER_SIZE + 8];
             // `TpmEcc_GenPrivateScalar()` with the TPM's random source.
-            self.context.crypt_random_generate(&mut c[..n_len + 8])?;
+            self.crypt_random_generate(&mut c[..n_len + 8])?;
             let mut k = [0u8; MAX_ECC_ORDER_SIZE];
             crate::modular::ecc_scalar_from_extra_bits(&c[..n_len + 8], n, &mut k[..n_len]);
             let skip = k[..n_len].iter().take_while(|&&b| b == 0).count();
@@ -503,7 +505,7 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
                 iterations += 1;
                 let mut hmac = self
                     .crypto()
-                    .hmac_stream(commit_kdf_hash(), &self.context.state.nv.reset.commit_nonce)
+                    .hmac_stream(commit_kdf_hash(), &self.state.nv.reset.commit_nonce)
                     .ok()?;
                 hmac.update(&iterations.to_be_bytes()).ok()?;
                 hmac.update(COMMIT_STRING).ok()?;

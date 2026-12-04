@@ -40,7 +40,12 @@ struct Key<K> {
 /// Generates a key with `seed` (or the backend's RNG).
 fn generate<K: RsaKey<M, P, R>, const M: usize, const P: usize>(seed: Option<&[u8]>) -> Key<K> {
     let mut rng = match seed {
-        Some(seed) => <<TestProvider as tpm2::crypto::backend::Random>::Rng as tpm2::crypto::Rng>::from_seed(seed).unwrap(),
+        Some(seed) => {
+            <<TestProvider as tpm2::crypto::backend::Random>::Rng as tpm2::crypto::Rng>::from_seed(
+                seed,
+            )
+            .unwrap()
+        }
         None => <TestProvider as tpm2::crypto::backend::Random>::Rng::default(),
     };
     let key = K::generate(&mut rng, 65537).unwrap();

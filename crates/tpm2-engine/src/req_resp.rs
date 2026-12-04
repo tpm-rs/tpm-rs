@@ -202,8 +202,8 @@ impl<'a, 'b> RequestThenResponse<'a, 'b> {
         for (dst, &h) in entity_handles.iter_mut().zip(raw_slice.iter()) {
             *dst = raw_handle_to_entity(h);
         }
-        let result =
-            M::unmarshal_command(&entity_handles[..raw_slice.len()], &mut slice).map_err(TpmRc::from)?;
+        let result = M::unmarshal_command(&entity_handles[..raw_slice.len()], &mut slice)
+            .map_err(TpmRc::from)?;
         self.buffers.request_offset += original_len - slice.len();
         Ok(result)
     }

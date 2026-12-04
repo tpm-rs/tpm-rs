@@ -83,8 +83,7 @@ where
     let param_start = resp_buffer.len() - slice.len();
     let mut params: &'static [u8] =
         leak_bytes(&resp_buffer[param_start..resp_header.size as usize]);
-    let resp =
-        <CmdT::Response<'static>>::unmarshal_response(resp_handles, &mut params).unwrap();
+    let resp = <CmdT::Response<'static>>::unmarshal_response(resp_handles, &mut params).unwrap();
     Ok(resp)
 }
 

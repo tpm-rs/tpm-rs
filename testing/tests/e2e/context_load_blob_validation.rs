@@ -245,7 +245,11 @@ fn tampered_object_blob_returns_integrity() {
         &[],
     )
     .unwrap();
-    assert!(!crate::_common::name_bytes(read_pub.name).as_slice().is_empty());
+    assert!(
+        !crate::_common::name_bytes(read_pub.name)
+            .as_slice()
+            .is_empty()
+    );
 }
 
 /// A context blob with trailing bytes fails with TPM_RC_INTEGRITY.

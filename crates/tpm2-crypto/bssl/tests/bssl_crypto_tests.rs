@@ -6,7 +6,7 @@ use tpm2::crypto::backend::{
     CmacState, EccCurve, HashState, HmacState, MldsaKey, MlkemKey, PrivateKey, RsaKey,
     SymmetricState,
 };
-use tpm2::crypto::{Crypto, CryptoError, Direction, backend::Random, Rng};
+use tpm2::crypto::{Crypto, CryptoError, Direction, Rng, backend::Random};
 use tpm2::{Alg, TpmiAlgHash, TpmtHa};
 use tpm2_crypto_bssl::*;
 
@@ -27,7 +27,11 @@ fn test_random_and_constant_time_eq() {
     assert_ne!(a, b);
     assert_eq!(rng.stir_bytes(b"additional entropy"), Ok(()));
     assert!(!rng.is_seeded());
-    tpm2::crypto::Rng::fill_bytes(&mut <C as tpm2::crypto::backend::Random>::Rng::default(), &mut b).unwrap();
+    tpm2::crypto::Rng::fill_bytes(
+        &mut <C as tpm2::crypto::backend::Random>::Rng::default(),
+        &mut b,
+    )
+    .unwrap();
     assert_ne!(a, b);
 
     assert!(C::ct_eq(&a, &a));
@@ -44,7 +48,9 @@ fn test_random_and_constant_time_eq() {
 #[test]
 fn test_seeded_rng_is_deterministic() {
     let draw = |seed: &[u8], stir: Option<&[u8]>| {
-        let mut rng = <<C as tpm2::crypto::backend::Random>::Rng as tpm2::crypto::Rng>::from_seed(seed).unwrap();
+        let mut rng =
+            <<C as tpm2::crypto::backend::Random>::Rng as tpm2::crypto::Rng>::from_seed(seed)
+                .unwrap();
         assert!(rng.is_seeded());
         let mut out = [0u8; 64];
         rng.fill_bytes(&mut out[..32]).unwrap();
@@ -553,7 +559,9 @@ fn test_rsa_load_store_and_crt() {
 #[test]
 fn test_rsa_seeded_generation_and_exponents() {
     let generate = |seed: &[u8], exponent: u32| {
-        let mut rng = <<C as tpm2::crypto::backend::Random>::Rng as tpm2::crypto::Rng>::from_seed(seed).unwrap();
+        let mut rng =
+            <<C as tpm2::crypto::backend::Random>::Rng as tpm2::crypto::Rng>::from_seed(seed)
+                .unwrap();
         let key = Rsa1024::generate(&mut rng, exponent).unwrap();
         let mut n = [0u8; 128];
         Rsa1024::store_public(key.as_public(), &mut n).unwrap();
@@ -567,7 +575,8 @@ fn test_rsa_seeded_generation_and_exponents() {
     assert_ne!(generate(b"test_seed", 3).0, n);
 
     // Raw RSA under exponent 3 of `m` with `m^3 < n` is exactly `m^3`.
-    let mut rng = <<C as tpm2::crypto::backend::Random>::Rng as tpm2::crypto::Rng>::from_seed(b"e3").unwrap();
+    let mut rng =
+        <<C as tpm2::crypto::backend::Random>::Rng as tpm2::crypto::Rng>::from_seed(b"e3").unwrap();
     let key = Rsa1024::generate(&mut rng, 3).unwrap();
     assert_eq!(Rsa1024::exponent(key.as_public()), 3);
     let mut m = [0u8; 128];
@@ -738,7 +747,12 @@ where
 
     // Keys from the RNG of `from_seed` are deterministic.
     let seeded = |seed: &[u8]| {
-        let key = K::generate(&mut <<C as tpm2::crypto::backend::Random>::Rng as tpm2::crypto::Rng>::from_seed(seed).unwrap(), ()).unwrap();
+        let key = K::generate(
+            &mut <<C as tpm2::crypto::backend::Random>::Rng as tpm2::crypto::Rng>::from_seed(seed)
+                .unwrap(),
+            (),
+        )
+        .unwrap();
         let mut point = [0u8; POINT];
         K::store_public(key.as_public(), &mut point).unwrap();
         point
@@ -996,5 +1010,9 @@ fn test_provider_with_another_rng_draws_its_keys_from_it() {
 
     // The default RNG generates RSA keys with BoringSSL's own randomness.
     assert!(<C as tpm2::crypto::backend::Random>::Rng::default().is_system_rng());
-    assert!(!<<C as tpm2::crypto::backend::Random>::Rng as tpm2::crypto::Rng>::from_seed(b"seed").unwrap().is_system_rng());
+    assert!(
+        !<<C as tpm2::crypto::backend::Random>::Rng as tpm2::crypto::Rng>::from_seed(b"seed")
+            .unwrap()
+            .is_system_rng()
+    );
 }

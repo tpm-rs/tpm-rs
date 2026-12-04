@@ -11,7 +11,7 @@ use tpm2::errors::{Position, TpmRc};
 use tpm2::{Alg, Tpm2bIv, Tpm2bMaxBuffer, TpmaObject, TpmiAlgCipherMode, TpmiAlgSymMode};
 
 use crate::handle_checks::{Tpmi, check};
-use crate::{handler::CommandHandler, req_resp::RequestThenResponse};
+use crate::{TpmEngine, req_resp::RequestThenResponse};
 
 /// Maps the result of a crypto operation that reports a semantic failure as `Ok(None)` (an
 /// invalid input such as a point at infinity, a bad ciphertext / padding, or an inconsistent key)
@@ -39,104 +39,103 @@ pub(super) fn crypto_check(result: Result<bool, CryptoError>, rc: TpmRc) -> Resu
     }
 }
 
-impl<'b, P: Platform> CommandHandler<'b, P> {
-    /// Handles the [TpmCc::EncryptDecrypt] (`0x162`) command.
-    ///
-    /// # Description
-    /// This command is used to encrypt or decrypt data using a loaded symmetric key.
-    ///
-    /// # Spec Citation
-    /// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 15.1 (TPM2_EncryptDecrypt).
-    ///
-    /// # Relationships
-    /// - The key referenced by `key_handle` must be a loaded unrestricted symmetric key (created by [TpmCc::Create] or [TpmCc::CreatePrimary]).
-    /// - For a similar command with different parameter layout, see [TpmCc::EncryptDecrypt2](encrypt_decrypt.rs).
-    #[allow(deprecated)] // `TPM2_EncryptDecrypt` is deprecated, but this TPM still implements it.
-    pub fn encrypt_decrypt(
-        &mut self,
-        request_response: RequestThenResponse<'_, '_>,
-    ) -> Result<(), TpmRc> {
-        let mut request = request_response;
-        let handles = request.try_unmarshal_handles::<EncryptDecrypt>()?;
-        let [key_handle] = handles;
-        check(key_handle, Tpmi::DhObject, Position::handle(1))?;
-        let (session_responses, num_sessions) = self.parse_and_validate_sessions(&mut request)?;
-        let cmd = request.try_unmarshal_command::<EncryptDecrypt>(handles)?;
-        if request.remaining_bytes() != 0 {
-            return Err(TpmRc::SIZE.to_rc());
-        }
-
-        let mut out_data_buf = [0u8; 1024];
-        let mut iv_buf = [0u8; 16];
-        let rsp = self.encrypt_decrypt_shared(
-            cmd.key_handle.handle,
-            cmd.decrypt,
-            cmd.mode,
-            cmd.iv_in,
-            cmd.in_data,
-            Position::parameter(2), // decrypt is Pos1, mode is Pos2
-            Position::parameter(3), // iv_in is Pos3
-            Position::parameter(4), // in_data is Pos4
-            &mut out_data_buf,
-            &mut iv_buf,
-        )?;
-
-        let rsp = responses::EncryptDecrypt {
-            out_data: rsp.out_data,
-            iv_out: rsp.iv_out,
-        };
-
-        let response = request.into_response();
-        self.write_response_message(response, &rsp, &session_responses[..num_sessions])?;
-        Ok(())
+/// Handles the [TpmCc::EncryptDecrypt] (`0x162`) command.
+///
+/// # Description
+/// This command is used to encrypt or decrypt data using a loaded symmetric key.
+///
+/// # Spec Citation
+/// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 15.1 (TPM2_EncryptDecrypt).
+///
+/// # Relationships
+/// - The key referenced by `key_handle` must be a loaded unrestricted symmetric key (created by [TpmCc::Create] or [TpmCc::CreatePrimary]).
+/// - For a similar command with different parameter layout, see [TpmCc::EncryptDecrypt2](encrypt_decrypt.rs).
+#[allow(deprecated)] // `TPM2_EncryptDecrypt` is deprecated, but this TPM still implements it.
+pub(crate) fn encrypt_decrypt<P: Platform>(
+    engine: &mut TpmEngine<P>,
+    request_response: RequestThenResponse<'_, '_>,
+) -> Result<(), TpmRc> {
+    let mut request = request_response;
+    let handles = request.try_unmarshal_handles::<EncryptDecrypt>()?;
+    let [key_handle] = handles;
+    check(key_handle, Tpmi::DhObject, Position::handle(1))?;
+    let (session_responses, num_sessions) = engine.parse_and_validate_sessions(&mut request)?;
+    let cmd = request.try_unmarshal_command::<EncryptDecrypt>(handles)?;
+    if request.remaining_bytes() != 0 {
+        return Err(TpmRc::SIZE.to_rc());
     }
 
-    /// Handles the [TpmCc::EncryptDecrypt2] (`0x193`) command.
-    ///
-    /// # Description
-    /// This command performs the same symmetric encryption/decryption as [TpmCc::EncryptDecrypt]
-    /// but has a different command/response parameter layout where the data block is the first parameter.
-    ///
-    /// # Spec Citation
-    /// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 15.2 (TPM2_EncryptDecrypt2).
-    ///
-    /// # Relationships
-    /// - Behaves identically to [TpmCc::EncryptDecrypt](encrypt_decrypt.rs) in cryptographic actions.
-    /// - Designed to allow parameter decryption of the data buffer in cases where the client wants to hide the plaintext message over the bus.
-    pub fn encrypt_decrypt_2(
-        &mut self,
-        request_response: RequestThenResponse<'_, '_>,
-    ) -> Result<(), TpmRc> {
-        let mut request = request_response;
-        let handles = request.try_unmarshal_handles::<EncryptDecrypt2>()?;
-        let [key_handle] = handles;
-        check(key_handle, Tpmi::DhObject, Position::handle(1))?;
-        let (session_responses, num_sessions) = self.parse_and_validate_sessions(&mut request)?;
-        let cmd = request.try_unmarshal_command::<EncryptDecrypt2>(handles)?;
-        if request.remaining_bytes() != 0 {
-            return Err(TpmRc::SIZE.to_rc());
-        }
+    let mut out_data_buf = [0u8; 1024];
+    let mut iv_buf = [0u8; 16];
+    let rsp = engine.encrypt_decrypt_shared(
+        cmd.key_handle.handle,
+        cmd.decrypt,
+        cmd.mode,
+        cmd.iv_in,
+        cmd.in_data,
+        Position::parameter(2), // decrypt is Pos1, mode is Pos2
+        Position::parameter(3), // iv_in is Pos3
+        Position::parameter(4), // in_data is Pos4
+        &mut out_data_buf,
+        &mut iv_buf,
+    )?;
 
-        let mut out_data_buf = [0u8; 1024];
-        let mut iv_buf = [0u8; 16];
-        let rsp_2 = self.encrypt_decrypt_shared(
-            cmd.key_handle.handle,
-            cmd.decrypt,
-            cmd.mode,
-            cmd.iv_in,
-            cmd.in_data,
-            Position::parameter(3), // in_data is Pos1, decrypt is Pos2, mode is Pos3
-            Position::parameter(4), // iv_in is Pos4
-            Position::parameter(1), // in_data is Pos1
-            &mut out_data_buf,
-            &mut iv_buf,
-        )?;
+    let rsp = responses::EncryptDecrypt {
+        out_data: rsp.out_data,
+        iv_out: rsp.iv_out,
+    };
 
-        let response = request.into_response();
-        self.write_response_message(response, &rsp_2, &session_responses[..num_sessions])?;
-        Ok(())
+    let response = request.into_response();
+    engine.write_response_message(response, &rsp, &session_responses[..num_sessions])?;
+    Ok(())
+}
+/// Handles the [TpmCc::EncryptDecrypt2] (`0x193`) command.
+///
+/// # Description
+/// This command performs the same symmetric encryption/decryption as [TpmCc::EncryptDecrypt]
+/// but has a different command/response parameter layout where the data block is the first parameter.
+///
+/// # Spec Citation
+/// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 15.2 (TPM2_EncryptDecrypt2).
+///
+/// # Relationships
+/// - Behaves identically to [TpmCc::EncryptDecrypt](encrypt_decrypt.rs) in cryptographic actions.
+/// - Designed to allow parameter decryption of the data buffer in cases where the client wants to hide the plaintext message over the bus.
+pub(crate) fn encrypt_decrypt_2<P: Platform>(
+    engine: &mut TpmEngine<P>,
+    request_response: RequestThenResponse<'_, '_>,
+) -> Result<(), TpmRc> {
+    let mut request = request_response;
+    let handles = request.try_unmarshal_handles::<EncryptDecrypt2>()?;
+    let [key_handle] = handles;
+    check(key_handle, Tpmi::DhObject, Position::handle(1))?;
+    let (session_responses, num_sessions) = engine.parse_and_validate_sessions(&mut request)?;
+    let cmd = request.try_unmarshal_command::<EncryptDecrypt2>(handles)?;
+    if request.remaining_bytes() != 0 {
+        return Err(TpmRc::SIZE.to_rc());
     }
 
+    let mut out_data_buf = [0u8; 1024];
+    let mut iv_buf = [0u8; 16];
+    let rsp_2 = engine.encrypt_decrypt_shared(
+        cmd.key_handle.handle,
+        cmd.decrypt,
+        cmd.mode,
+        cmd.iv_in,
+        cmd.in_data,
+        Position::parameter(3), // in_data is Pos1, decrypt is Pos2, mode is Pos3
+        Position::parameter(4), // iv_in is Pos4
+        Position::parameter(1), // in_data is Pos1
+        &mut out_data_buf,
+        &mut iv_buf,
+    )?;
+
+    let response = request.into_response();
+    engine.write_response_message(response, &rsp_2, &session_responses[..num_sessions])?;
+    Ok(())
+}
+
+impl<P: Platform> TpmEngine<P> {
     /// Shared implementation of [TpmCc::EncryptDecrypt] and [TpmCc::EncryptDecrypt2].
     ///
     /// Returns the response parameters in the `TPM2_EncryptDecrypt2` response layout, which is

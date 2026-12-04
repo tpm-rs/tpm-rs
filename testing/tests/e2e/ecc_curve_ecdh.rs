@@ -47,7 +47,9 @@ fn key_gen_and_zgen_agree() {
         let template = ecc_curve_template(curve, base_attrs() | TpmaObject::DECRYPT, None);
         let (key, _) = create_primary_returning_public(&mut sim, template, b"");
         let rsp = sim
-            .execute(ECDHKeyGen { key_handle: crate::_common::obj_handle(key) })
+            .execute(ECDHKeyGen {
+                key_handle: crate::_common::obj_handle(key),
+            })
             .unwrap_or_else(|rc| panic!("ECDH_KeyGen on {curve:?}: {rc:?}"));
         let (z, q_e) = (rsp.z_point.0, rsp.pub_point.0);
         for p in [&z, &q_e] {
@@ -99,7 +101,9 @@ fn shared_points_match_client_scalar_multiplication() {
         );
 
         let rsp = sim
-            .execute(ECDHKeyGen { key_handle: crate::_common::obj_handle(key) })
+            .execute(ECDHKeyGen {
+                key_handle: crate::_common::obj_handle(key),
+            })
             .expect("ECDH_KeyGen");
         let q_e = (
             rsa::BigUint::from_bytes_be(rsp.pub_point.0.x.get_buffer()),

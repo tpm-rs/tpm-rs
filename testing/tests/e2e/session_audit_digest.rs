@@ -217,7 +217,7 @@ fn handle_and_session_type_errors() {
     assert_ne!(missing_key, signer_handle);
     let cmd = GetSessionAuditDigest {
         privacy_admin_handle: Handle(0x4000000B), // TPM_RH_ENDORSEMENT
-        sign_handle: crate::_common::opt_obj_handle(missing_key),                 // Non-existent key
+        sign_handle: crate::_common::opt_obj_handle(missing_key), // Non-existent key
         session_handle: Handle(audit_session.handle),
         ..cmd
     };

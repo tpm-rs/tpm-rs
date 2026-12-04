@@ -12,12 +12,12 @@ use tpm2::commands::{
 };
 use tpm2::{AlgSym, Handle, TpmCc, TpmSe};
 use tpm2::{
-    Name, PublicParmsAndId, Tpm2bAuth, Tpm2bDigest, Tpm2bEncryptedSecret, Tpm2bNonce,
-    Tpm2bOperand, Tpm2bPublicKeyRsa, Tpm2bSensitiveData, TpmaNv, TpmaObject, TpmaSession,
-    TpmiAlgCipherMode, TpmiAlgHash, TpmiRsaKeyBits, TpmlDigest, TpmlPcrSelection, TpmsEccParms,
-    TpmsNvPublic, TpmsPcrSelection, TpmsRsaParms, TpmsSensitiveCreate, TpmsSignatureEcc,
-    TpmtEccScheme, TpmtPublic, TpmtRsaScheme, TpmtSigScheme, TpmtSignature, TpmtSymDefObject,
-    TpmtTkHashcheck, TpmtTkVerified,
+    Name, PublicParmsAndId, Tpm2bAuth, Tpm2bDigest, Tpm2bEncryptedSecret, Tpm2bNonce, Tpm2bOperand,
+    Tpm2bPublicKeyRsa, Tpm2bSensitiveData, TpmaNv, TpmaObject, TpmaSession, TpmiAlgCipherMode,
+    TpmiAlgHash, TpmiRsaKeyBits, TpmlDigest, TpmlPcrSelection, TpmsEccParms, TpmsNvPublic,
+    TpmsPcrSelection, TpmsRsaParms, TpmsSensitiveCreate, TpmsSignatureEcc, TpmtEccScheme,
+    TpmtPublic, TpmtRsaScheme, TpmtSigScheme, TpmtSignature, TpmtSymDefObject, TpmtTkHashcheck,
+    TpmtTkVerified,
 };
 
 /// Computes `hashAlg(data)` with the platform crypto provider.
@@ -112,7 +112,9 @@ fn nv_index(sim: &mut Tpm) -> (Handle, Name<'static>) {
     };
     execute_with_password_sessions(sim, &def_space, 1, &[]).expect("could not create NV index");
 
-    let read_pub = NVReadPublic { nv_index: crate::_common::nv_handle(NV_INDEX) };
+    let read_pub = NVReadPublic {
+        nv_index: crate::_common::nv_handle(NV_INDEX),
+    };
     let read_rsp = execute_with_password_sessions(sim, &read_pub, 0, &[])
         .expect("could not read NV index public info");
 

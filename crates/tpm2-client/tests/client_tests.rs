@@ -381,10 +381,7 @@ impl Marshal for TestHandlesRsp {
     }
 }
 impl<'a> UnmarshalResponse<'a> for TestHandlesRsp {
-    fn unmarshal_response(
-        handle: Self::Handle,
-        _: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
+    fn unmarshal_response(handle: Self::Handle, _: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(Self { handle })
     }
 }

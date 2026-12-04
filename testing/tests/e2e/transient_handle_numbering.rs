@@ -27,7 +27,8 @@ fn hmac_start(tpm: &mut Tpm, key: Handle) -> Handle {
     };
     (execute_with_password_sessions(tpm, &cmd, 1, &[])
         .unwrap_or_else(|rc| panic!("TPM2_HMAC_Start failed: {rc:#x}"))
-        .sequence_handle).0
+        .sequence_handle)
+        .0
 }
 
 /// An HMAC key made persistent at [`PERSISTENT`]; its transient copy stays loaded at

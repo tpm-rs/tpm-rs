@@ -527,8 +527,7 @@ fn test_tpm2b_nv_public_2_spec_structures_and_bounds() {
     let mut rsp_buf = [0u8; responses::NVReadPublic2::MAX_SIZE];
     let rsp_len = rsp.marshal(&mut rsp_buf);
     let mut rsp_slice = &rsp_buf[..rsp_len];
-    let unmarshaled_rsp =
-        responses::NVReadPublic2::unmarshal_response(rsp.handle(), &mut rsp_slice).unwrap();
+    let unmarshaled_rsp = responses::NVReadPublic2::unmarshal_response((), &mut rsp_slice).unwrap();
     assert!(rsp_slice.is_empty());
     assert_eq!(unmarshaled_rsp, rsp);
 }

@@ -58,7 +58,9 @@ fn matches_create_primary_output() {
     let create_rsp = execute_with_password_sessions(&mut sim, &create_cmd, 1, &[]).unwrap();
     let object_handle = create_rsp.object_handle;
 
-    let read_cmd = ReadPublic { object_handle: crate::_common::obj_handle(object_handle) };
+    let read_cmd = ReadPublic {
+        object_handle: crate::_common::obj_handle(object_handle),
+    };
     let read_rsp = execute_with_password_sessions(&mut sim, &read_cmd, 0, &[]).unwrap();
 
     let out_pub_create = create_rsp.out_public.0;

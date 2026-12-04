@@ -80,7 +80,9 @@ fn decrypt_on_command_without_parameter_returns_attributes() {
     )
     .unwrap();
     session.attributes.insert(TpmaSession::DECRYPT); // attribute not validated correctly
-    let read_cmd = ReadPublic { object_handle: crate::_common::obj_handle(object_handle) };
+    let read_cmd = ReadPublic {
+        object_handle: crate::_common::obj_handle(object_handle),
+    };
     let err = match execute_with_hmac_sessions(&mut sim, &read_cmd, &[], &mut [session], &[&[]]) {
         Ok(_) => panic!("expected error"),
         Err(e) => e,
@@ -104,7 +106,9 @@ fn encrypt_without_symmetric_returns_symmetric() {
     )
     .unwrap();
     session.attributes.insert(TpmaSession::ENCRYPT);
-    let read_cmd = ReadPublic { object_handle: crate::_common::obj_handle(object_handle) };
+    let read_cmd = ReadPublic {
+        object_handle: crate::_common::obj_handle(object_handle),
+    };
     let err = match execute_with_hmac_sessions(&mut sim, &read_cmd, &[], &mut [session], &[&[]]) {
         Ok(_) => panic!("expected error"),
         Err(e) => e,

@@ -11,7 +11,7 @@
 //! copy (both seeded DRBGs, or both the TPM's DRBG of the same reference process), then compares
 //! the outputs and the two DRBG states.
 
-use tpm2::crypto::{Random, Rng, rsa_oaep_encode, rsa_pkcs1v15_encode, rsa_pss_encode};
+use tpm2::crypto::{Rng, rsa_oaep_encode, rsa_pkcs1v15_encode, rsa_pss_encode};
 use tpm2::errors::TpmRc;
 use tpm2::{Alg, TpmEccCurve, TpmiAlgHash, TpmiRsaKeyBits};
 use tpm2_engine::asymmetric;

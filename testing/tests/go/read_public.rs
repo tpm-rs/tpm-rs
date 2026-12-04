@@ -91,7 +91,9 @@ fn test_read_public_key() {
 
     let object_handle = create_rsp.object_handle;
 
-    let read_cmd = ReadPublic { object_handle: crate::_common::obj_handle(object_handle) };
+    let read_cmd = ReadPublic {
+        object_handle: crate::_common::obj_handle(object_handle),
+    };
 
     let read_rsp =
         execute_with_password_sessions(&mut sim, &read_cmd, 0, &[]).expect("ReadPublic failed");
@@ -158,7 +160,9 @@ fn test_read_public_with_hmac_session_read_public_with_hmac_session() {
 
     session.attributes.insert(TpmaSession::ENCRYPT); // Encrypt output parameter (response)
 
-    let read_cmd = ReadPublic { object_handle: crate::_common::obj_handle(object_handle) };
+    let read_cmd = ReadPublic {
+        object_handle: crate::_common::obj_handle(object_handle),
+    };
 
     execute_with_hmac_sessions(
         &mut sim,
@@ -178,7 +182,9 @@ fn test_read_public_with_hmac_session_read_public_without_hmac_session() {
     let mut sim = Tpm::new();
     let (object_handle, _name) = read_public_with_hmac_session_setup(&mut sim);
 
-    let read_cmd = ReadPublic { object_handle: crate::_common::obj_handle(object_handle) };
+    let read_cmd = ReadPublic {
+        object_handle: crate::_common::obj_handle(object_handle),
+    };
 
     execute_with_password_sessions(&mut sim, &read_cmd, 0, &[]).expect("ReadPublic failed");
 

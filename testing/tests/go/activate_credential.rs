@@ -346,8 +346,13 @@ fn test_activate_tpm_credential() {
         credential: secret,
         object_name: srk_create_rsp.name,
     };
-    let mc_rsp = execute_mixed(&mut sim, &mc, &[crate::_common::name_bytes(ek_create_rsp.name).as_slice()], &mut [])
-        .expect("could not make credential");
+    let mc_rsp = execute_mixed(
+        &mut sim,
+        &mc,
+        &[crate::_common::name_bytes(ek_create_rsp.name).as_slice()],
+        &mut [],
+    )
+    .expect("could not make credential");
 
     // KeyHandle auth: Policy(TPMAlgSHA256, 16, ekPolicy). go-tpm starts a
     // one-off (no continueSession) unbound, unsalted policy session and runs
@@ -457,8 +462,11 @@ fn run_activate_sw_credential_test(pub_template: TpmtPublic, sub_template: TpmtP
 
     // Create the challenge.
     let plaintext: &[u8] = b"hello, credential";
-    let (id_object, enc_secret) =
-        create_credential_software(&public, crate::_common::name_bytes(subject.name).as_slice(), plaintext);
+    let (id_object, enc_secret) = create_credential_software(
+        &public,
+        crate::_common::name_bytes(subject.name).as_slice(),
+        plaintext,
+    );
 
     // Get the challenge decrypted. Both handles are NamedHandles, so go-tpm
     // authorizes each with PasswordAuth(nil).
@@ -470,7 +478,10 @@ fn run_activate_sw_credential_test(pub_template: TpmtPublic, sub_template: TpmtP
             credential_blob: id_object,
             secret: enc_secret,
         },
-        &[crate::_common::name_bytes(subject.name).as_slice(), crate::_common::name_bytes(primary.name).as_slice()],
+        &[
+            crate::_common::name_bytes(subject.name).as_slice(),
+            crate::_common::name_bytes(primary.name).as_slice(),
+        ],
         &mut [SessionAuth::Password(&[]), SessionAuth::Password(&[])],
     )
     .expect("ActivateCredential() failed");

@@ -26,7 +26,7 @@ use super::encrypt_decrypt::crypto_len;
 use crate::Platform;
 use crate::ecc_curves::{CurveParams, curve_params};
 use crate::handle_checks::{Tpmi, check};
-use crate::{handler::CommandHandler, req_resp::RequestThenResponse};
+use crate::{TpmEngine, req_resp::RequestThenResponse};
 #[allow(unused_imports)]
 use tpm2::TpmCc;
 use tpm2::errors::{Position, TpmRc};
@@ -140,228 +140,227 @@ fn times_cofactor(params: &CurveParams, t: &[u8], out: &mut [u8]) {
     }
 }
 
-impl<'b, P: Platform> CommandHandler<'b, P> {
-    /// Handles the [TpmCc::ECEphemeral] (`0x18E`) command.
-    ///
-    /// # Description
-    /// Creates an ephemeral key for a two-phase key exchange with the commit mechanism: derives
-    /// the random value `r` from the current commit counter, computes `Q := [r]G` on `curveID`
-    /// and commits the counter value, which is returned as `counter`.
-    ///
-    /// # Spec Citation
-    /// TCG TPM 2.0 Library Specification, Part 3: Commands, TPM2_EC_Ephemeral; Part 1,
-    /// "TPM2_EC_Ephemeral()" and "Two-Phase Key Exchange Protocols".
-    ///
-    /// # Relationships
-    /// - `counter` selects `r` again in a later [TpmCc::ZGen2Phase], which retires it.
-    /// - Shares the commit counter and the commit array with [TpmCc::Commit](commit.rs).
-    #[cfg(feature = "cc-ec-ephemeral")]
-    pub fn ec_ephemeral(
-        &mut self,
-        request_response: RequestThenResponse<'_, '_>,
-    ) -> Result<(), TpmRc> {
-        use tpm2::commands::{ECEphemeral, responses};
+/// Handles the [TpmCc::ECEphemeral] (`0x18E`) command.
+///
+/// # Description
+/// Creates an ephemeral key for a two-phase key exchange with the commit mechanism: derives
+/// the random value `r` from the current commit counter, computes `Q := [r]G` on `curveID`
+/// and commits the counter value, which is returned as `counter`.
+///
+/// # Spec Citation
+/// TCG TPM 2.0 Library Specification, Part 3: Commands, TPM2_EC_Ephemeral; Part 1,
+/// "TPM2_EC_Ephemeral()" and "Two-Phase Key Exchange Protocols".
+///
+/// # Relationships
+/// - `counter` selects `r` again in a later [TpmCc::ZGen2Phase], which retires it.
+/// - Shares the commit counter and the commit array with [TpmCc::Commit](commit.rs).
+#[cfg(feature = "cc-ec-ephemeral")]
+pub(crate) fn ec_ephemeral<P: Platform>(
+    engine: &mut TpmEngine<P>,
+    request_response: RequestThenResponse<'_, '_>,
+) -> Result<(), TpmRc> {
+    use tpm2::commands::{ECEphemeral, responses};
 
-        let mut request = request_response;
-        let (session_responses, num_sessions) = self.parse_and_validate_sessions(&mut request)?;
-        // An unimplemented curve fails while unmarshaling `TPMI_ECC_CURVE` (`TPM_RC_CURVE + RC_P1`).
-        let cmd = request.try_unmarshal_command::<ECEphemeral>([])?;
-        if request.remaining_bytes() != 0 {
-            return Err(TpmRc::SIZE.to_rc());
-        }
-        let curve = cmd.curve_id;
-        let size = curve_params(curve)
-            .ok_or(TpmRc::CURVE.with(Position::parameter(1)))?
-            .p
-            .len();
+    let mut request = request_response;
+    let (session_responses, num_sessions) = engine.parse_and_validate_sessions(&mut request)?;
+    // An unimplemented curve fails while unmarshaling `TPMI_ECC_CURVE` (`TPM_RC_CURVE + RC_P1`).
+    let cmd = request.try_unmarshal_command::<ECEphemeral>([])?;
+    if request.remaining_bytes() != 0 {
+        return Err(TpmRc::SIZE.to_rc());
+    }
+    let curve = cmd.curve_id;
+    let size = curve_params(curve)
+        .ok_or(TpmRc::CURVE.with(Position::parameter(1)))?
+        .p
+        .len();
 
-        let mut q = [0u8; 2 * MAX_COORDINATE_SIZE];
-        let counter = loop {
-            // `CryptGenerateR()` without a counter: `r` for the current commit counter value
-            // (this does not commit it).
-            let (r, r_len) = self
-                .generate_r(self.context.state.nv.reset.commit_counter, &[], curve)
-                .ok_or(TpmRc::NO_RESULT)?;
-            let result =
-                self.crypto()
-                    .point_multiply_generator(curve, &r[..r_len], &mut q[..2 * size]);
-            match result {
-                Ok(Some(_)) => break self.crypt_commit(),
-                // A point at infinity also commits the counter value, so that this `r` is
-                // skipped (as in the references; it cannot occur for 0 < r < n).
-                Ok(None) => {
-                    self.crypt_commit();
-                }
-                Err(_) => return Err(TpmRc::FAILURE),
+    let mut q = [0u8; 2 * MAX_COORDINATE_SIZE];
+    let counter = loop {
+        // `CryptGenerateR()` without a counter: `r` for the current commit counter value
+        // (this does not commit it).
+        let (r, r_len) = engine
+            .generate_r(engine.state.nv.reset.commit_counter, &[], curve)
+            .ok_or(TpmRc::NO_RESULT)?;
+        let result =
+            engine
+                .crypto()
+                .point_multiply_generator(curve, &r[..r_len], &mut q[..2 * size]);
+        match result {
+            Ok(Some(_)) => break engine.crypt_commit(),
+            // A point at infinity also commits the counter value, so that this `r` is
+            // skipped (as in the references; it cannot occur for 0 < r < n).
+            Ok(None) => {
+                engine.crypt_commit();
             }
-        };
+            Err(_) => return Err(TpmRc::FAILURE),
+        }
+    };
 
-        let rsp = responses::ECEphemeral {
-            q: response_point(Some(&q), size)?,
-            counter,
-        };
-        let response = request.into_response();
-        self.write_response_message(response, &rsp, &session_responses[..num_sessions])?;
-        Ok(())
+    let rsp = responses::ECEphemeral {
+        q: response_point(Some(&q), size)?,
+        counter,
+    };
+    let response = request.into_response();
+    engine.write_response_message(response, &rsp, &session_responses[..num_sessions])?;
+    Ok(())
+}
+/// Handles the [TpmCc::ZGen2Phase] (`0x18D`) command.
+///
+/// # Description
+/// The second phase of a two-phase key exchange: recovers the ephemeral private key
+/// `d_e,A = r` of `counter` (from [TpmCc::ECEphemeral]) and computes, with the static private
+/// key `d_s,A` of `keyA` and the other party's static and ephemeral public keys `Q_s,B`
+/// (`inQsB`) and `Q_e,B` (`inQeB`), the values of the selected scheme:
+/// - `TPM_ALG_ECDH`: `outZ1 := [d_s,A]Q_s,B` and `outZ2 := [d_e,A]Q_e,B`;
+/// - `TPM_ALG_ECMQV`: `outZ1 := [h · t_A](Q_e,B + [avf(Q_e,B)]Q_s,B)` with
+///   `t_A := (d_e,A + d_s,A · avf(Q_e,A)) mod n`, and an Empty Point `outZ2`;
+/// - `TPM_ALG_SM2`: `outZ1 := [h · t_A](Q_s,B + [avfSM2(Q_e,B)]Q_e,B)` with
+///   `t_A := (d_s,A + d_e,A · avfSM2(Q_e,A)) mod n`, and an Empty Point `outZ2`.
+///
+/// A Z value that is the point at infinity is an Empty Point (Part 3: "If a computation of
+/// either Z produces the point at infinity, then the corresponding Z value will be an Empty
+/// Point"). For SM2, Part 1 ("SM2 Key Exchange Protocol", step 6) says "if Z is the point at
+/// infinity, return failure"; Part 3 wins: it defines the command's response for every
+/// scheme it supports, while Part 1 describes the protocol without a response code. When the
+/// command succeeds, the commitment of `counter` is retired.
+///
+/// # Spec Citation
+/// TCG TPM 2.0 Library Specification, Part 3: Commands, TPM2_ZGen_2Phase; Part 1,
+/// "Two-Phase Key Exchange Protocols", "Recovering the Private Ephemeral Key" and "SM2 Key
+/// Exchange".
+#[cfg(feature = "cc-zgen-2phase")]
+pub(crate) fn zgen_2phase<P: Platform>(
+    engine: &mut TpmEngine<P>,
+    request_response: RequestThenResponse<'_, '_>,
+) -> Result<(), TpmRc> {
+    use crate::owned::OwnedPublicParmsAndId;
+    use tpm2::TpmaObject;
+    use tpm2::commands::{ZGen2Phase, responses};
+
+    let mut request = request_response;
+    let handles = request.try_unmarshal_handles::<ZGen2Phase>()?;
+    let [key_a] = handles;
+    check(key_a, Tpmi::DhObject, Position::handle(1))?;
+    let (session_responses, num_sessions) = engine.parse_and_validate_sessions(&mut request)?;
+    let cmd = request.try_unmarshal_command::<ZGen2Phase>(handles)?;
+    if request.remaining_bytes() != 0 {
+        return Err(TpmRc::SIZE.to_rc());
     }
 
-    /// Handles the [TpmCc::ZGen2Phase] (`0x18D`) command.
-    ///
-    /// # Description
-    /// The second phase of a two-phase key exchange: recovers the ephemeral private key
-    /// `d_e,A = r` of `counter` (from [TpmCc::ECEphemeral]) and computes, with the static private
-    /// key `d_s,A` of `keyA` and the other party's static and ephemeral public keys `Q_s,B`
-    /// (`inQsB`) and `Q_e,B` (`inQeB`), the values of the selected scheme:
-    /// - `TPM_ALG_ECDH`: `outZ1 := [d_s,A]Q_s,B` and `outZ2 := [d_e,A]Q_e,B`;
-    /// - `TPM_ALG_ECMQV`: `outZ1 := [h · t_A](Q_e,B + [avf(Q_e,B)]Q_s,B)` with
-    ///   `t_A := (d_e,A + d_s,A · avf(Q_e,A)) mod n`, and an Empty Point `outZ2`;
-    /// - `TPM_ALG_SM2`: `outZ1 := [h · t_A](Q_s,B + [avfSM2(Q_e,B)]Q_e,B)` with
-    ///   `t_A := (d_s,A + d_e,A · avfSM2(Q_e,A)) mod n`, and an Empty Point `outZ2`.
-    ///
-    /// A Z value that is the point at infinity is an Empty Point (Part 3: "If a computation of
-    /// either Z produces the point at infinity, then the corresponding Z value will be an Empty
-    /// Point"). For SM2, Part 1 ("SM2 Key Exchange Protocol", step 6) says "if Z is the point at
-    /// infinity, return failure"; Part 3 wins: it defines the command's response for every
-    /// scheme it supports, while Part 1 describes the protocol without a response code. When the
-    /// command succeeds, the commitment of `counter` is retired.
-    ///
-    /// # Spec Citation
-    /// TCG TPM 2.0 Library Specification, Part 3: Commands, TPM2_ZGen_2Phase; Part 1,
-    /// "Two-Phase Key Exchange Protocols", "Recovering the Private Ephemeral Key" and "SM2 Key
-    /// Exchange".
-    #[cfg(feature = "cc-zgen-2phase")]
-    pub fn zgen_2phase(
-        &mut self,
-        request_response: RequestThenResponse<'_, '_>,
-    ) -> Result<(), TpmRc> {
-        use crate::owned::OwnedPublicParmsAndId;
-        use tpm2::TpmaObject;
-        use tpm2::commands::{ZGen2Phase, responses};
+    let obj = engine.resolve_object(key_a.0, Position::handle(1))?;
 
-        let mut request = request_response;
-        let handles = request.try_unmarshal_handles::<ZGen2Phase>()?;
-        let [key_a] = handles;
-        check(key_a, Tpmi::DhObject, Position::handle(1))?;
-        let (session_responses, num_sessions) = self.parse_and_validate_sessions(&mut request)?;
-        let cmd = request.try_unmarshal_command::<ZGen2Phase>(handles)?;
-        if request.remaining_bytes() != 0 {
-            return Err(TpmRc::SIZE.to_rc());
-        }
-
-        let obj = self.resolve_object(key_a.0, Position::handle(1))?;
-
-        // `keyA` is "an unrestricted ECC decryption key" (Part 3): an ECC key (`TPM_RC_KEY`),
-        // then `restricted` CLEAR and `decrypt` SET (`TPM_RC_ATTRIBUTES`).
-        let (curve, key_scheme) = match &obj.public.parms_and_id {
-            OwnedPublicParmsAndId::Ecc(parms, _) => (parms.curve_id, parms.scheme),
-            _ => return Err(TpmRc::KEY.with(Position::handle(1))),
-        };
-        let attributes = obj.public.object_attributes;
-        if attributes.contains(TpmaObject::RESTRICTED) || !attributes.contains(TpmaObject::DECRYPT)
-        {
-            return Err(TpmRc::ATTRIBUTES.with(Position::handle(1)));
-        }
-        // A key scheme other than `TPM_ALG_NULL` must be the scheme of the command
-        // (`TPM_RC_SCHEME`); `inScheme` itself cannot be `TPM_ALG_NULL` (`TPMI_ECC_KEY_EXCHANGE`
-        // without `+`, rejected while unmarshaling).
-        let scheme = cmd.in_scheme;
-        if let Some(key_scheme) = key_scheme
-            && key_scheme.scheme() != tpm2::Alg::from(scheme)
-        {
-            return Err(TpmRc::SCHEME.with(Position::parameter(3)));
-        }
-        // Defense in depth: a public-only key cannot be authorized (its USER role needs the
-        // authValue or authPolicy), so it never gets here.
-        if obj.private_len == 0 {
-            return Err(TpmRc::KEY.with(Position::handle(1)));
-        }
-
-        let params = curve_params(curve).ok_or(TpmRc::CURVE.with(Position::handle(1)))?;
-        let size = params.p.len();
-        let n_len = params.n.len();
-
-        // `inQsB` and `inQeB` must be on the curve of `keyA` (`TPM_RC_ECC_POINT`).
-        let mut qs_b = [0u8; 2 * MAX_COORDINATE_SIZE];
-        let mut qe_b = [0u8; 2 * MAX_COORDINATE_SIZE];
-        for (point, buf, pos) in [
-            (&cmd.in_qs_b, &mut qs_b, Position::parameter(1)),
-            (&cmd.in_qe_b, &mut qe_b, Position::parameter(2)),
-        ] {
-            let on_curve = point.to_struct().is_ok_and(|p| pad_point(&p, size, buf))
-                && matches!(
-                    crate::ecc_curves::validate_point::<P::Crypto>(curve, &buf[..2 * size]),
-                    Ok(true)
-                );
-            if !on_curve {
-                return Err(TpmRc::ECC_POINT.with(pos));
-            }
-        }
-
-        // Recover d_e,A = r (Part 1, "Recovering the Private Ephemeral Key"): a counter that was
-        // not committed, was already used, or lies outside the window of the commit counter is
-        // `TPM_RC_VALUE`.
-        let (r, r_len) = self
-            .generate_committed_r(cmd.counter, &[], curve)
-            .map_err(|_| TpmRc::VALUE.with(Position::parameter(4)))?;
-        let de_a = &r[..r_len];
-        let mut ds_a = [0u8; MAX_COORDINATE_SIZE];
-        if !pad_scalar(&obj.private[..obj.private_len], &mut ds_a[..n_len]) {
-            return Err(TpmRc::FAILURE);
-        }
-        let ds_a = &ds_a[..n_len];
-
-        let mut z1 = [0u8; 2 * MAX_COORDINATE_SIZE];
-        let mut z2 = [0u8; 2 * MAX_COORDINATE_SIZE];
-        let (z1_is_point, z2_is_point) = match scheme {
-            tpm2::TpmiEccKeyExchange::Ecdh => (
-                self.ecc_multiply(curve, ds_a, &qs_b[..2 * size], &mut z1[..2 * size])?,
-                self.ecc_multiply(curve, de_a, &qe_b[..2 * size], &mut z2[..2 * size])?,
-            ),
-            #[cfg(feature = "ecmqv")]
-            tpm2::TpmiEccKeyExchange::Ecmqv => (
-                self.mqv_or_sm2(
-                    curve,
-                    params,
-                    KeyExchange::Mqv,
-                    ds_a,
-                    de_a,
-                    &qs_b[..2 * size],
-                    &qe_b[..2 * size],
-                    &mut z1[..2 * size],
-                )?,
-                false,
-            ),
-            #[cfg(feature = "sm2")]
-            tpm2::TpmiEccKeyExchange::Sm2 => (
-                self.mqv_or_sm2(
-                    curve,
-                    params,
-                    KeyExchange::Sm2,
-                    ds_a,
-                    de_a,
-                    &qs_b[..2 * size],
-                    &qe_b[..2 * size],
-                    &mut z1[..2 * size],
-                )?,
-                false,
-            ),
-            // A scheme that `tpm2` accepts but this TPM does not implement.
-            #[allow(unreachable_patterns)]
-            _ => return Err(TpmRc::SCHEME.with(Position::parameter(3))),
-        };
-
-        // The command succeeded: retire the commitment (`CryptEndCommit()`).
-        self.end_commit(cmd.counter);
-
-        let rsp = responses::ZGen2Phase {
-            out_z1: response_point(z1_is_point.then_some(&z1[..]), size)?,
-            out_z2: response_point(z2_is_point.then_some(&z2[..]), size)?,
-        };
-        let response = request.into_response();
-        self.write_response_message(response, &rsp, &session_responses[..num_sessions])?;
-        Ok(())
+    // `keyA` is "an unrestricted ECC decryption key" (Part 3): an ECC key (`TPM_RC_KEY`),
+    // then `restricted` CLEAR and `decrypt` SET (`TPM_RC_ATTRIBUTES`).
+    let (curve, key_scheme) = match &obj.public.parms_and_id {
+        OwnedPublicParmsAndId::Ecc(parms, _) => (parms.curve_id, parms.scheme),
+        _ => return Err(TpmRc::KEY.with(Position::handle(1))),
+    };
+    let attributes = obj.public.object_attributes;
+    if attributes.contains(TpmaObject::RESTRICTED) || !attributes.contains(TpmaObject::DECRYPT) {
+        return Err(TpmRc::ATTRIBUTES.with(Position::handle(1)));
+    }
+    // A key scheme other than `TPM_ALG_NULL` must be the scheme of the command
+    // (`TPM_RC_SCHEME`); `inScheme` itself cannot be `TPM_ALG_NULL` (`TPMI_ECC_KEY_EXCHANGE`
+    // without `+`, rejected while unmarshaling).
+    let scheme = cmd.in_scheme;
+    if let Some(key_scheme) = key_scheme
+        && key_scheme.scheme() != tpm2::Alg::from(scheme)
+    {
+        return Err(TpmRc::SCHEME.with(Position::parameter(3)));
+    }
+    // Defense in depth: a public-only key cannot be authorized (its USER role needs the
+    // authValue or authPolicy), so it never gets here.
+    if obj.private_len == 0 {
+        return Err(TpmRc::KEY.with(Position::handle(1)));
     }
 
+    let params = curve_params(curve).ok_or(TpmRc::CURVE.with(Position::handle(1)))?;
+    let size = params.p.len();
+    let n_len = params.n.len();
+
+    // `inQsB` and `inQeB` must be on the curve of `keyA` (`TPM_RC_ECC_POINT`).
+    let mut qs_b = [0u8; 2 * MAX_COORDINATE_SIZE];
+    let mut qe_b = [0u8; 2 * MAX_COORDINATE_SIZE];
+    for (point, buf, pos) in [
+        (&cmd.in_qs_b, &mut qs_b, Position::parameter(1)),
+        (&cmd.in_qe_b, &mut qe_b, Position::parameter(2)),
+    ] {
+        let on_curve = point.to_struct().is_ok_and(|p| pad_point(&p, size, buf))
+            && matches!(
+                crate::ecc_curves::validate_point::<P::Crypto>(curve, &buf[..2 * size]),
+                Ok(true)
+            );
+        if !on_curve {
+            return Err(TpmRc::ECC_POINT.with(pos));
+        }
+    }
+
+    // Recover d_e,A = r (Part 1, "Recovering the Private Ephemeral Key"): a counter that was
+    // not committed, was already used, or lies outside the window of the commit counter is
+    // `TPM_RC_VALUE`.
+    let (r, r_len) = engine
+        .generate_committed_r(cmd.counter, &[], curve)
+        .map_err(|_| TpmRc::VALUE.with(Position::parameter(4)))?;
+    let de_a = &r[..r_len];
+    let mut ds_a = [0u8; MAX_COORDINATE_SIZE];
+    if !pad_scalar(&obj.private[..obj.private_len], &mut ds_a[..n_len]) {
+        return Err(TpmRc::FAILURE);
+    }
+    let ds_a = &ds_a[..n_len];
+
+    let mut z1 = [0u8; 2 * MAX_COORDINATE_SIZE];
+    let mut z2 = [0u8; 2 * MAX_COORDINATE_SIZE];
+    let (z1_is_point, z2_is_point) = match scheme {
+        tpm2::TpmiEccKeyExchange::Ecdh => (
+            engine.ecc_multiply(curve, ds_a, &qs_b[..2 * size], &mut z1[..2 * size])?,
+            engine.ecc_multiply(curve, de_a, &qe_b[..2 * size], &mut z2[..2 * size])?,
+        ),
+        #[cfg(feature = "ecmqv")]
+        tpm2::TpmiEccKeyExchange::Ecmqv => (
+            engine.mqv_or_sm2(
+                curve,
+                params,
+                KeyExchange::Mqv,
+                ds_a,
+                de_a,
+                &qs_b[..2 * size],
+                &qe_b[..2 * size],
+                &mut z1[..2 * size],
+            )?,
+            false,
+        ),
+        #[cfg(feature = "sm2")]
+        tpm2::TpmiEccKeyExchange::Sm2 => (
+            engine.mqv_or_sm2(
+                curve,
+                params,
+                KeyExchange::Sm2,
+                ds_a,
+                de_a,
+                &qs_b[..2 * size],
+                &qe_b[..2 * size],
+                &mut z1[..2 * size],
+            )?,
+            false,
+        ),
+        // A scheme that `tpm2` accepts but this TPM does not implement.
+        #[allow(unreachable_patterns)]
+        _ => return Err(TpmRc::SCHEME.with(Position::parameter(3))),
+    };
+
+    // The command succeeded: retire the commitment (`CryptEndCommit()`).
+    engine.end_commit(cmd.counter);
+
+    let rsp = responses::ZGen2Phase {
+        out_z1: response_point(z1_is_point.then_some(&z1[..]), size)?,
+        out_z2: response_point(z2_is_point.then_some(&z2[..]), size)?,
+    };
+    let response = request.into_response();
+    engine.write_response_message(response, &rsp, &session_responses[..num_sessions])?;
+    Ok(())
+}
+
+impl<P: Platform> TpmEngine<P> {
     /// `out := [scalar]point`; returns `false` if the product is the point at infinity (or the
     /// scalar is zero).
     fn ecc_multiply(

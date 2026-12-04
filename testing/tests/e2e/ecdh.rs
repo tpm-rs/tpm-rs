@@ -92,7 +92,9 @@ fn key_gen_shared_point() {
         load_external_ecc_key(&mut sim, TpmaObject::DECRYPT | TpmaObject::USER_WITH_AUTH);
 
     let rsp = sim
-        .execute(ECDHKeyGen { key_handle: crate::_common::obj_handle(key_handle) })
+        .execute(ECDHKeyGen {
+            key_handle: crate::_common::obj_handle(key_handle),
+        })
         .expect("TPM2_ECDH_KeyGen should return TPM_RC_SUCCESS");
 
     let pub_tpms = rsp.pub_point.0;

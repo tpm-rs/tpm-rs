@@ -460,8 +460,10 @@ fn first_oaep_encryption_tests_oaep_and_its_hash() {
 fn ecdh_key_generation_tests_ecdh() {
     let mut sim = Tpm::new();
     let key = load_external_ecc(&mut sim);
-    sim.execute(ECDHKeyGen { key_handle: crate::_common::obj_handle(key) })
-        .expect("TPM2_ECDH_KeyGen");
+    sim.execute(ECDHKeyGen {
+        key_handle: crate::_common::obj_handle(key),
+    })
+    .expect("TPM2_ECDH_KeyGen");
     check_after(&mut sim, &[Alg::SHA256, Alg::ECDH]);
 }
 

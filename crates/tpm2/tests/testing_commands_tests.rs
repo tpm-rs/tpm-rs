@@ -87,8 +87,7 @@ fn test_incremental_self_test_command_and_response_roundtrip() {
     assert_eq!(rsp_len, 4 + 2);
 
     let mut rsp_slice = &rsp_buf[..rsp_len];
-    let unmarshaled_rsp =
-        IncrementalSelfTestRsp::unmarshal_response((), &mut rsp_slice).unwrap();
+    let unmarshaled_rsp = IncrementalSelfTestRsp::unmarshal_response((), &mut rsp_slice).unwrap();
     assert_eq!(unmarshaled_rsp, rsp);
     assert!(rsp_slice.is_empty());
 

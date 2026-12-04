@@ -2,7 +2,7 @@ use super::TransientObject;
 use crate::Platform;
 use crate::handle_checks::{Tpmi, check};
 use crate::handler::MAX_PRIVATE_KEY_SIZE;
-use crate::{handler::CommandHandler, req_resp::RequestThenResponse};
+use crate::{TpmEngine, req_resp::RequestThenResponse};
 use tpm2::Handle;
 use tpm2::Marshal;
 #[allow(unused_imports)]
@@ -12,188 +12,188 @@ use tpm2::commands::responses;
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{Name, Tpm2bDigest, TpmaLocality, TpmsCreationData, TpmtTkCreation};
 
-impl<'b, P: Platform> CommandHandler<'b, P> {
-    /// Handles the [TpmCc::CreatePrimary] (`0x131`) command.
-    ///
-    /// # Description
-    /// This command creates a Primary Object (a key or data object at the root of a hierarchy)
-    /// from the primary seed of the specified hierarchy (Owner, Endorsement, Platform, or Null) and loads it.
-    ///
-    /// # Spec Citation
-    /// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 24.1 (TPM2_CreatePrimary).
-    ///
-    /// # Relationships
-    /// - Creates a root key for a hierarchy. Child keys can then be created under it using [TpmCc::Create](create.rs)
-    ///   or [TpmCc::CreateLoaded](create_loaded.rs).
-    /// - The key is created deterministically based on the hierarchy's primary seed and the unique parameters in the public template.
-    /// - If the primary seed is changed (e.g. by running [TpmCc::Clear](clear.rs)),
-    ///   subsequent calls to [TpmCc::CreatePrimary] with the same template will produce a different key.
-    pub fn create_primary(
-        &mut self,
-        request_response: RequestThenResponse<'_, '_>,
-    ) -> Result<(), TpmRc> {
-        let mut request = request_response;
+/// Handles the [TpmCc::CreatePrimary] (`0x131`) command.
+///
+/// # Description
+/// This command creates a Primary Object (a key or data object at the root of a hierarchy)
+/// from the primary seed of the specified hierarchy (Owner, Endorsement, Platform, or Null) and loads it.
+///
+/// # Spec Citation
+/// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 24.1 (TPM2_CreatePrimary).
+///
+/// # Relationships
+/// - Creates a root key for a hierarchy. Child keys can then be created under it using [TpmCc::Create](create.rs)
+///   or [TpmCc::CreateLoaded](create_loaded.rs).
+/// - The key is created deterministically based on the hierarchy's primary seed and the unique parameters in the public template.
+/// - If the primary seed is changed (e.g. by running [TpmCc::Clear](clear.rs)),
+///   subsequent calls to [TpmCc::CreatePrimary] with the same template will produce a different key.
+pub(crate) fn create_primary<P: Platform>(
+    engine: &mut TpmEngine<P>,
+    request_response: RequestThenResponse<'_, '_>,
+) -> Result<(), TpmRc> {
+    let mut request = request_response;
 
-        let handles = request.try_unmarshal_handles::<CreatePrimary>()?;
-        let [primary_handle] = handles;
-        check(primary_handle, Tpmi::RhHierarchy, Position::handle(1))?;
+    let handles = request.try_unmarshal_handles::<CreatePrimary>()?;
+    let [primary_handle] = handles;
+    check(primary_handle, Tpmi::RhHierarchy, Position::handle(1))?;
 
-        let (session_responses, num_sessions) = self.parse_and_validate_sessions(&mut request)?;
+    let (session_responses, num_sessions) = engine.parse_and_validate_sessions(&mut request)?;
 
-        let cmd = request.try_unmarshal_command::<CreatePrimary>(handles)?;
-        if request.remaining_bytes() != 0 {
-            return Err(TpmRc::SIZE.to_rc());
-        }
-
-        // C `CreatePrimary.c`: `FindEmptyObjectSlot` is the first check of the action code
-        // (`TPM_RC_OBJECT_MEMORY` takes precedence over template/attribute errors). The
-        // command never touches NV, so it does not clear the orderly state.
-        let (index, handle) = self.context.state.find_empty_transient_slot(true)?;
-
-        let in_sensitive_struct = cmd
-            .in_sensitive
-            .to_struct()
-            .map_err(|e| e.in_parameter(1).to_rc())?;
-        let raw_in_public_struct = cmd
-            .in_public
-            .to_struct()
-            .map_err(|e| e.in_parameter(2).to_rc())?;
-        let mut _in_public_struct = crate::owned::OwnedPublic::from(raw_in_public_struct);
-
-        self.validate_create_loaded_parameters(
-            &_in_public_struct.as_tpmt(),
-            &in_sensitive_struct,
-            primary_handle.0,
-            primary_handle.0,
-            None,
-            false,
-            None,
-            false, // auth_size_first: after CreateChecks (C `CreatePrimary.c`)
-        )?;
-
-        // 1. Resolve parent seed value and length
-        let mut parent_seed_val = [0u8; 64];
-        let parent_seed_len =
-            self.resolve_primary_parent_seed(primary_handle, &mut parent_seed_val)?;
-
-        let _name_alg = _in_public_struct
-            .name_alg
-            .ok_or(TpmRc::HASH.with(Position::parameter(2)))?;
-
-        let mut obj_seed = [0u8; 64];
-        let mut actual_private_key = [0u8; MAX_PRIVATE_KEY_SIZE];
-        // 2. As the reference's `CryptCreateObject()` with the DRBG seeded from the hierarchy's
-        // Primary Seed (`DRBG_InstantiateSeeded()`).
-        let (obj_seed_len, actual_private_key_len) = {
-            let template = _in_public_struct;
-            self.create_object(
-                Some(super::random_ops::PrimaryCreation {
-                    seed: &parent_seed_val[..parent_seed_len],
-                    // C `HierarchyNormalizeHandle(in->primaryHandle) == TPM_RH_ENDORSEMENT`.
-                    endorsement: crate::hierarchy::normalize(primary_handle.0)
-                        == tpm2::Handle::RH_ENDORSEMENT.0,
-                }),
-                &template.as_tpmt(),
-                in_sensitive_struct.data.get_buffer(),
-                &mut _in_public_struct.parms_and_id,
-                &mut actual_private_key,
-                &mut obj_seed,
-            )?
-        };
-        let (stored_seed, stored_seed_len) = TransientObject::seed_from_bytes(
-            Self::object_seed_value(&_in_public_struct.as_tpmt(), &obj_seed[..obj_seed_len]),
-        );
-
-        let mut pub_buf = [0u8; tpm2::TpmtPublic::MAX_SIZE];
-        let pub_len = _in_public_struct.marshal(&mut pub_buf);
-        let name = self.compute_name(_in_public_struct.name_alg, &pub_buf[..pub_len])?;
-
-        let out_public = _in_public_struct.as_tpm2b();
-
-        let parent_name = Name::Handle(primary_handle);
-        let parent_qualified_name = parent_name;
-
-        let pcr_digest = self.compute_pcr_digest(
-            &cmd.creation_pcr,
-            _in_public_struct.name_alg.ok_or(TpmRc::HASH.to_rc())?,
-        )?;
-
-        let creation_data_struct = TpmsCreationData {
-            // C `FillInCreationData`: the reported selection is the filtered one.
-            pcr_select: self.filter_pcr_selection(&cmd.creation_pcr),
-            pcr_digest: pcr_digest.as_tpm2b(),
-            locality: TpmaLocality(if self.context.state.locality <= 4 {
-                1 << self.context.state.locality
-            } else {
-                self.context.state.locality
-            }),
-            parent_name_alg: None,
-            parent_name,
-            parent_qualified_name,
-            outside_info: cmd.outside_info,
-        };
-
-        let mut cd_buf = [0u8; TpmsCreationData::MAX_SIZE];
-        let cd_len = creation_data_struct.marshal(&mut cd_buf);
-        let creation_data = tpm2::Tpm2b(creation_data_struct);
-
-        let (creation_hash_bytes, creation_hash_len) = self.compute_hash(
-            _in_public_struct.name_alg.ok_or(TpmRc::HASH.to_rc())?,
-            &[&cd_buf[..cd_len]],
-        )?;
-
-        let creation_hash = Tpm2bDigest::from_bytes(&creation_hash_bytes[..creation_hash_len])
-            .map_err(|_| TpmRc::FAILURE)?;
-
-        let computed_digest =
-            self.compute_creation_ticket(primary_handle.0, &name, &creation_hash)?;
-        let creation_ticket = TpmtTkCreation::Creation(
-            primary_handle,
-            Tpm2bDigest::from_bytes(computed_digest.get_buffer()).unwrap(),
-        );
-
-        let rsp = responses::CreatePrimary {
-            object_handle: Handle(handle),
-            out_public,
-            creation_data,
-            creation_hash,
-            creation_ticket,
-            name: name.as_name(),
-        };
-
-        let response = request.into_response();
-        self.write_response_message(response, &rsp, &session_responses[..num_sessions])?;
-
-        let mut hierarchy_name = [0u8; 4];
-        hierarchy_name.copy_from_slice(&primary_handle.0.to_be_bytes());
-        let qualified_name = self.compute_qualified_name(
-            _in_public_struct.name_alg,
-            &hierarchy_name,
-            name.get_buffer(),
-        )?;
-
-        self.context.state.transient_objects[index] = Some(TransientObject {
-            handle,
-            seed: stored_seed,
-            seed_len: stored_seed_len,
-            external: false,
-            public_only: false,
-            name,
-            auth: crate::util::adjust_auth_size(
-                in_sensitive_struct.user_auth.get_buffer(),
-                _in_public_struct.name_alg,
-            ),
-            public: _in_public_struct,
-            private: actual_private_key,
-            private_len: actual_private_key_len,
-            qualified_name,
-            hierarchy: primary_handle.0,
-            st_clear: false,
-        });
-
-        Ok(())
+    let cmd = request.try_unmarshal_command::<CreatePrimary>(handles)?;
+    if request.remaining_bytes() != 0 {
+        return Err(TpmRc::SIZE.to_rc());
     }
 
+    // C `CreatePrimary.c`: `FindEmptyObjectSlot` is the first check of the action code
+    // (`TPM_RC_OBJECT_MEMORY` takes precedence over template/attribute errors). The
+    // command never touches NV, so it does not clear the orderly state.
+    let (index, handle) = engine.state.find_empty_transient_slot(true)?;
+
+    let in_sensitive_struct = cmd
+        .in_sensitive
+        .to_struct()
+        .map_err(|e| e.in_parameter(1).to_rc())?;
+    let raw_in_public_struct = cmd
+        .in_public
+        .to_struct()
+        .map_err(|e| e.in_parameter(2).to_rc())?;
+    let mut _in_public_struct = crate::owned::OwnedPublic::from(raw_in_public_struct);
+
+    engine.validate_create_loaded_parameters(
+        &_in_public_struct.as_tpmt(),
+        &in_sensitive_struct,
+        primary_handle.0,
+        primary_handle.0,
+        None,
+        false,
+        None,
+        false, // auth_size_first: after CreateChecks (C `CreatePrimary.c`)
+    )?;
+
+    // 1. Resolve parent seed value and length
+    let mut parent_seed_val = [0u8; 64];
+    let parent_seed_len =
+        engine.resolve_primary_parent_seed(primary_handle, &mut parent_seed_val)?;
+
+    let _name_alg = _in_public_struct
+        .name_alg
+        .ok_or(TpmRc::HASH.with(Position::parameter(2)))?;
+
+    let mut obj_seed = [0u8; 64];
+    let mut actual_private_key = [0u8; MAX_PRIVATE_KEY_SIZE];
+    // 2. As the reference's `CryptCreateObject()` with the DRBG seeded from the hierarchy's
+    // Primary Seed (`DRBG_InstantiateSeeded()`).
+    let (obj_seed_len, actual_private_key_len) = {
+        let template = _in_public_struct;
+        engine.create_object(
+            Some(super::random_ops::PrimaryCreation {
+                seed: &parent_seed_val[..parent_seed_len],
+                // C `HierarchyNormalizeHandle(in->primaryHandle) == TPM_RH_ENDORSEMENT`.
+                endorsement: crate::hierarchy::normalize(primary_handle.0)
+                    == tpm2::Handle::RH_ENDORSEMENT.0,
+            }),
+            &template.as_tpmt(),
+            in_sensitive_struct.data.get_buffer(),
+            &mut _in_public_struct.parms_and_id,
+            &mut actual_private_key,
+            &mut obj_seed,
+        )?
+    };
+    let (stored_seed, stored_seed_len) = TransientObject::seed_from_bytes(
+        TpmEngine::<P>::object_seed_value(&_in_public_struct.as_tpmt(), &obj_seed[..obj_seed_len]),
+    );
+
+    let mut pub_buf = [0u8; tpm2::TpmtPublic::MAX_SIZE];
+    let pub_len = _in_public_struct.marshal(&mut pub_buf);
+    let name = engine.compute_name(_in_public_struct.name_alg, &pub_buf[..pub_len])?;
+
+    let out_public = _in_public_struct.as_tpm2b();
+
+    let parent_name = Name::Handle(primary_handle);
+    let parent_qualified_name = parent_name;
+
+    let pcr_digest = engine.compute_pcr_digest(
+        &cmd.creation_pcr,
+        _in_public_struct.name_alg.ok_or(TpmRc::HASH.to_rc())?,
+    )?;
+
+    let creation_data_struct = TpmsCreationData {
+        // C `FillInCreationData`: the reported selection is the filtered one.
+        pcr_select: engine.filter_pcr_selection(&cmd.creation_pcr),
+        pcr_digest: pcr_digest.as_tpm2b(),
+        locality: TpmaLocality(if engine.state.locality <= 4 {
+            1 << engine.state.locality
+        } else {
+            engine.state.locality
+        }),
+        parent_name_alg: None,
+        parent_name,
+        parent_qualified_name,
+        outside_info: cmd.outside_info,
+    };
+
+    let mut cd_buf = [0u8; TpmsCreationData::MAX_SIZE];
+    let cd_len = creation_data_struct.marshal(&mut cd_buf);
+    let creation_data = tpm2::Tpm2b(creation_data_struct);
+
+    let (creation_hash_bytes, creation_hash_len) = engine.compute_hash(
+        _in_public_struct.name_alg.ok_or(TpmRc::HASH.to_rc())?,
+        &[&cd_buf[..cd_len]],
+    )?;
+
+    let creation_hash = Tpm2bDigest::from_bytes(&creation_hash_bytes[..creation_hash_len])
+        .map_err(|_| TpmRc::FAILURE)?;
+
+    let computed_digest =
+        engine.compute_creation_ticket(primary_handle.0, &name, &creation_hash)?;
+    let creation_ticket = TpmtTkCreation::Creation(
+        primary_handle,
+        Tpm2bDigest::from_bytes(computed_digest.get_buffer()).unwrap(),
+    );
+
+    let rsp = responses::CreatePrimary {
+        object_handle: Handle(handle),
+        out_public,
+        creation_data,
+        creation_hash,
+        creation_ticket,
+        name: name.as_name(),
+    };
+
+    let response = request.into_response();
+    engine.write_response_message(response, &rsp, &session_responses[..num_sessions])?;
+
+    let mut hierarchy_name = [0u8; 4];
+    hierarchy_name.copy_from_slice(&primary_handle.0.to_be_bytes());
+    let qualified_name = engine.compute_qualified_name(
+        _in_public_struct.name_alg,
+        &hierarchy_name,
+        name.get_buffer(),
+    )?;
+
+    engine.state.transient_objects[index] = Some(TransientObject {
+        handle,
+        seed: stored_seed,
+        seed_len: stored_seed_len,
+        external: false,
+        public_only: false,
+        name,
+        auth: crate::util::adjust_auth_size(
+            in_sensitive_struct.user_auth.get_buffer(),
+            _in_public_struct.name_alg,
+        ),
+        public: _in_public_struct,
+        private: actual_private_key,
+        private_len: actual_private_key_len,
+        qualified_name,
+        hierarchy: primary_handle.0,
+        st_clear: false,
+    });
+
+    Ok(())
+}
+
+impl<P: Platform> TpmEngine<P> {
     /// Resolves the Primary Seed of `primary_handle` (the reference's `HierarchyGetPrimarySeed`):
     /// the PPS, SPS, EPS or null seed, or for a firmware-limited or SVN-limited hierarchy the
     /// seed derived from its base hierarchy's seed and its additional secret
@@ -203,7 +203,7 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
         primary_handle: Handle,
         parent_seed_val: &mut [u8; 64],
     ) -> Result<usize, TpmRc> {
-        let seed = self.context.hierarchy_primary_seed(primary_handle.0)?;
+        let seed = self.hierarchy_primary_seed(primary_handle.0)?;
         let seed = seed.as_bytes();
         parent_seed_val[..seed.len()].copy_from_slice(seed);
         Ok(seed.len())

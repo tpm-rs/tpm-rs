@@ -18,7 +18,7 @@ use tpm2::crypto::{Crypto, CryptoError, EccPrivateKey, Rng, backend::Random};
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{Alg, TpmEccCurve, TpmaObject, TpmiAlgHash, TpmtKeyedHashScheme, TpmtPublic};
 
-use crate::handler::CommandHandler;
+use crate::TpmEngine;
 use crate::owned::{OwnedDigest, OwnedEccPoint, OwnedPublicParmsAndId, OwnedTpm2b};
 
 /// `PRIMARY_OBJECT_CREATION`: the DRBG purpose of Primary Objects, with its terminating NUL.
@@ -95,7 +95,7 @@ fn store_ecc_key<C: Crypto>(
     Ok(size)
 }
 
-impl<'b, P: Platform> CommandHandler<'b, P> {
+impl<P: Platform> TpmEngine<P> {
     /// `CryptEccNewKeyPair()`: an ephemeral key pair from the TPM's DRBG (ECDH_KeyGen,
     /// `CryptSecretEncrypt()` for ECC keys, `TPM2_ECC_Encrypt`), after the ECDH self test.
     /// Writes `d` (padded to the coordinate size) into `d_out` and `x || y` into `q_out`, and
@@ -108,9 +108,8 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
     ) -> Result<usize, TpmRc> {
         // `CryptEccNewKeyPair()` tests ECDH first (no random values).
         self.do_self_test(Alg::ECDH)?;
-        let key =
-            crate::asymmetric::generate_ecc_key::<P::Crypto>(&mut self.context.crypto_rng, curve)
-                .map_err(|e| match e {
+        let key = crate::asymmetric::generate_ecc_key::<P::Crypto>(&mut self.crypto_rng, curve)
+            .map_err(|e| match e {
                 CryptoError::Unsupported => TpmRc::CURVE.to_rc(),
                 CryptoError::Internal => TpmRc::FAILURE,
             })?;
@@ -134,10 +133,10 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
     ) -> Result<(), TpmRc> {
         let mut digest = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
         let digest = &mut digest[..d.len().min(TpmiAlgHash::MAX_DIGEST_BYTES)];
-        self.context.crypt_random_generate(digest)?;
+        self.crypt_random_generate(digest)?;
         let mut signature = [0u8; 2 * MAX_COORD];
         let len = crate::asymmetric::ecdsa_sign::<P::Crypto>(
-            &mut self.context.crypto_rng,
+            &mut self.crypto_rng,
             curve,
             d,
             digest,
@@ -226,7 +225,7 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
                 if !is_valid_rsa_exponent(parms.exponent) {
                     return Err(TpmRc::RANGE.to_rc());
                 }
-                let rng = seeded.as_mut().unwrap_or(&mut self.context.crypto_rng);
+                let rng = seeded.as_mut().unwrap_or(&mut self.crypto_rng);
                 let key = crate::asymmetric::generate_rsa_key::<P::Crypto>(
                     rng,
                     parms.key_bits,
@@ -251,7 +250,7 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
             }
             OwnedPublicParmsAndId::Ecc(parms, point) => {
                 let curve = parms.curve_id;
-                let rng = seeded.as_mut().unwrap_or(&mut self.context.crypto_rng);
+                let rng = seeded.as_mut().unwrap_or(&mut self.crypto_rng);
                 let key =
                     crate::asymmetric::generate_ecc_key::<P::Crypto>(rng, curve).map_err(|e| {
                         match e {
@@ -272,14 +271,14 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
             }
             OwnedPublicParmsAndId::Sym(sym_def, _) => {
                 let len = sym_def.key_bits() as usize / 8;
-                let rng = seeded.as_mut().unwrap_or(&mut self.context.crypto_rng);
+                let rng = seeded.as_mut().unwrap_or(&mut self.crypto_rng);
                 sensitive_or_random::<P>(data, len, rng, private_key)?
             }
             // `CryptoMlkem_GenerateKey()`/`CryptoMldsa_GenerateKey()`: the seed is drawn from
             // the DRBG, and the public key derived from it.
             OwnedPublicParmsAndId::Mlkem(parms, unique) => {
                 let mut seed = [0u8; tpm2::TpmiMlkemParms::PRIV_KEY_BYTES];
-                let rng = seeded.as_mut().unwrap_or(&mut self.context.crypto_rng);
+                let rng = seeded.as_mut().unwrap_or(&mut self.crypto_rng);
                 rng.fill_bytes(&mut seed).map_err(|_| TpmRc::FAILURE)?;
                 *unique = mlkem_public_key::<P::Crypto, _>(parms.parameter_set, &seed)?;
                 private_key
@@ -294,7 +293,7 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
                 unique,
             ) => {
                 let mut seed = [0u8; tpm2::TpmiMldsaParms::PRIV_KEY_BYTES];
-                let rng = seeded.as_mut().unwrap_or(&mut self.context.crypto_rng);
+                let rng = seeded.as_mut().unwrap_or(&mut self.crypto_rng);
                 rng.fill_bytes(&mut seed).map_err(|_| TpmRc::FAILURE)?;
                 *unique = mldsa_public_key::<P::Crypto, _>(*parameter_set, &seed)?;
                 private_key
@@ -312,7 +311,7 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
                     })) => *h,
                     None => name_alg,
                 };
-                let rng = seeded.as_mut().unwrap_or(&mut self.context.crypto_rng);
+                let rng = seeded.as_mut().unwrap_or(&mut self.crypto_rng);
                 sensitive_or_random::<P>(data, hash.digest_size(), rng, private_key)?
             }
         };
@@ -325,7 +324,7 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
             Some(rng),
         ) = (&primary, seeded.as_mut())
         {
-            let persistent = &self.context.state.nv.persistent;
+            let persistent = &self.state.nv.persistent;
             let sh_len = usize::from(persistent.sh_proof_size).min(64);
             let eh_len = usize::from(persistent.eh_proof_size).min(64);
             rng.stir_bytes(&persistent.sh_proof[..sh_len])
@@ -334,7 +333,7 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
                 .map_err(|_| TpmRc::FAILURE)?;
         }
         let seed_len = name_alg.digest_size();
-        let rng = seeded.as_mut().unwrap_or(&mut self.context.crypto_rng);
+        let rng = seeded.as_mut().unwrap_or(&mut self.crypto_rng);
         rng.fill_bytes(&mut seed[..seed_len])
             .map_err(|_| TpmRc::FAILURE)?;
         if let OwnedPublicParmsAndId::Sym(_, unique) | OwnedPublicParmsAndId::KeyedHash(_, unique) =

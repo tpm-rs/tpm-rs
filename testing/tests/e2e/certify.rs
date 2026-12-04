@@ -445,11 +445,20 @@ fn ecdaa_certify_is_anonymous() {
     let attest = resp.certify_info.0;
     // Per TPM 2.0 Part 3 spec for ECDAA (anonymous signing):
     // qualified_signer, extra_data, and certified object's qualified_name must be empty
-    assert_eq!(crate::_common::name_bytes(attest.qualified_signer).as_slice(), &[]);
+    assert_eq!(
+        crate::_common::name_bytes(attest.qualified_signer).as_slice(),
+        &[]
+    );
     assert_eq!(attest.extra_data.get_buffer(), &[]);
     if let TpmuAttest::Certify(info) = attest.attested {
-        assert_eq!(crate::_common::name_bytes(info.qualified_name).as_slice(), &[]);
-        assert_eq!(crate::_common::name_bytes(info.name).as_slice(), &certified_name[..]);
+        assert_eq!(
+            crate::_common::name_bytes(info.qualified_name).as_slice(),
+            &[]
+        );
+        assert_eq!(
+            crate::_common::name_bytes(info.name).as_slice(),
+            &certified_name[..]
+        );
     } else {
         panic!("Expected TpmuAttest::Certify");
     }
@@ -546,7 +555,7 @@ fn handle_and_signer_key_errors() {
     let missing = Handle::TRANSIENT_LAST;
     assert_ne!(missing, certified_handle);
     let cmd = Certify {
-        object_handle: crate::_common::obj_handle(missing),          // Non-existent
+        object_handle: crate::_common::obj_handle(missing), // Non-existent
         sign_handle: crate::_common::opt_obj_handle(Handle(0x40000007)), // RH_NULL
         ..cmd
     };
@@ -696,12 +705,21 @@ fn qualified_names_accumulate_along_hierarchy() {
 
     let resp = exec_pws(&mut sim, &cmd, &[&[], &[]]).unwrap();
     let attest = resp.certify_info.0;
-    assert_eq!(crate::_common::name_bytes(attest.qualified_signer).as_slice(), &signer_qn[..]);
+    assert_eq!(
+        crate::_common::name_bytes(attest.qualified_signer).as_slice(),
+        &signer_qn[..]
+    );
     assert_eq!(attest.extra_data.get_buffer(), &[99, 100]);
 
     if let TpmuAttest::Certify(cert_info) = attest.attested {
-        assert_eq!(crate::_common::name_bytes(cert_info.name).as_slice(), &certified_name[..]);
-        assert_eq!(crate::_common::name_bytes(cert_info.qualified_name).as_slice(), &certified_qn[..]);
+        assert_eq!(
+            crate::_common::name_bytes(cert_info.name).as_slice(),
+            &certified_name[..]
+        );
+        assert_eq!(
+            crate::_common::name_bytes(cert_info.qualified_name).as_slice(),
+            &certified_qn[..]
+        );
     } else {
         panic!("Expected TpmuAttest::Certify");
     }

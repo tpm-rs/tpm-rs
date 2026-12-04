@@ -194,8 +194,7 @@ fn test_duplicate_import_load_roundtrip() {
     };
     let mut pub_buf = [0u8; 1024];
     let pub_len = marshal_to_slice(&target_public, &mut pub_buf);
-    let handler = tpm2_engine::handler::CommandHandler::new(&mut tpm);
-    let target_name = handler
+    let target_name = tpm
         .compute_name(target_public.name_alg, &pub_buf[..pub_len])
         .unwrap();
 

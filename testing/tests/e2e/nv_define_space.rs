@@ -254,8 +254,7 @@ fn define_then_read_public_and_name() {
     let mut name_bytes = [0u8; 34];
     name_bytes[0..2].copy_from_slice(&Alg::from(TpmiAlgHash::Sha256).id().to_be_bytes());
     name_bytes[2..34].copy_from_slice(digest);
-    let expected_name =
-        name_from_bytes(crate::test_utils::leak_bytes(&name_bytes));
+    let expected_name = name_from_bytes(crate::test_utils::leak_bytes(&name_bytes));
 
     assert_eq!(read_rsp.nv_name, expected_name);
 
