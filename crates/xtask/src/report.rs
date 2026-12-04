@@ -289,6 +289,74 @@ pub(crate) fn render_markdown(base_label: &str, head_label: &str, rows: &[RowRep
     out
 }
 
+/// Renders a minimal schema-v1 JSON report containing only raw byte totals.
+///
+/// Derived deltas, warning statuses, and per-symbol diffs are omitted so the
+/// privileged GitHub Actions `size-publish` workflow ingests only strict ASCII
+/// matrix tokens, an optional hex `base_sha`, and unsigned integers.
+pub(crate) fn render_json(base_sha: Option<&str>, rows: &[RowReport]) -> String {
+    let mut out = String::from("{\n  \"schema_version\": 1,\n  \"base_sha\": ");
+    match base_sha {
+        Some(sha) => write_json_string(&mut out, sha),
+        None => out.push_str("null"),
+    }
+    if rows.is_empty() {
+        out.push_str(",\n  \"rows\": []\n}\n");
+        return out;
+    }
+    out.push_str(",\n  \"rows\": [\n");
+    for (idx, row) in rows.iter().enumerate() {
+        if idx > 0 {
+            out.push_str(",\n");
+        }
+        out.push_str("    {\"bin\": ");
+        write_json_string(&mut out, row.bin);
+        out.push_str(", \"profile\": ");
+        write_json_string(&mut out, row.profile);
+        out.push_str(", \"target\": ");
+        write_json_string(&mut out, row.target);
+        let _ = write!(
+            out,
+            ", \"head_flash\": {}, \"head_ram\": {}",
+            row.head.flash, row.head.ram
+        );
+        match &row.base {
+            BaseMeasurement::Measured { sizes, .. } => {
+                let _ = write!(
+                    out,
+                    ", \"base_flash\": {}, \"base_ram\": {}}}",
+                    sizes.flash, sizes.ram
+                );
+            }
+            BaseMeasurement::Unavailable { .. } => {
+                out.push_str(", \"base_flash\": null, \"base_ram\": null}");
+            }
+        }
+    }
+    out.push_str("\n  ]\n}\n");
+    out
+}
+
+fn write_json_string(out: &mut String, s: &str) {
+    out.push('"');
+    for ch in s.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\u{08}' => out.push_str("\\b"),
+            '\u{0c}' => out.push_str("\\f"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => {
+                let _ = write!(out, "\\u{:04x}", c as u32);
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+}
+
 pub(crate) fn format_u64(val: u64) -> String {
     let digits = val.to_string();
     let mut out = String::with_capacity(digits.len() + digits.len() / 3);
