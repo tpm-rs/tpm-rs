@@ -399,3 +399,33 @@ fn mldsa_signatures_interoperate() {
     mldsa_signatures::<A, B>();
     mldsa_signatures::<B, A>();
 }
+
+// ---------------------------------------------------------------------------
+// Seeded RNG (SP 800-90A AES-256 CTR_DRBG)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn seeded_rng_matches_across_backends() {
+    use tpm2::crypto::backend::Random;
+
+    let mut a = <A as Random>::Rng::from_seed(b"sp800-90a-ctr-drbg-interop").unwrap();
+    let mut b = <B as Random>::Rng::from_seed(b"sp800-90a-ctr-drbg-interop").unwrap();
+
+    for len in [0usize, 7, 16, 65] {
+        let mut out_a = vec![0u8; len];
+        let mut out_b = vec![0u8; len];
+        a.fill_bytes(&mut out_a).unwrap();
+        b.fill_bytes(&mut out_b).unwrap();
+        assert_eq!(out_a, out_b, "fill_bytes({len})");
+    }
+
+    a.stir_bytes(b"reseed-data").unwrap();
+    b.stir_bytes(b"reseed-data").unwrap();
+
+    // Exercise a request larger than the SP 800-90A 65536-byte chunk limit.
+    let mut big_a = vec![0u8; 65536 + 37];
+    let mut big_b = vec![0u8; 65536 + 37];
+    a.fill_bytes(&mut big_a).unwrap();
+    b.fill_bytes(&mut big_b).unwrap();
+    assert_eq!(big_a, big_b, "fill_bytes(>65536)");
+}

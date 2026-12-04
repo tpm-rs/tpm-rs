@@ -176,11 +176,9 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize>
     type PublicKey = RsaPublicKey;
 
     fn generate(rng: &mut RustCryptoRng, exponent: u32) -> Result<Self, CryptoError> {
-        rng.with_chacha(|r| {
-            RsaPrivateKey::new_with_exp(r, MOD_SIZE * 8, BoxedUint::from(exponent))
-        })?
-        .map(Self)
-        .map_err(|_| CryptoError::Internal)
+        rng.with_drbg(|r| RsaPrivateKey::new_with_exp(r, MOD_SIZE * 8, BoxedUint::from(exponent)))?
+            .map(Self)
+            .map_err(|_| CryptoError::Internal)
     }
 
     fn load_public(
@@ -269,7 +267,7 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> RsaKey<MOD_SIZE, PRIME_SIZE
             return Ok(None);
         }
         let m = rng
-            .with_chacha(|r| rsa_decrypt_and_check(&self.0, Some(r), &c))?
+            .with_drbg(|r| rsa_decrypt_and_check(&self.0, Some(r), &c))?
             .map_err(|_| CryptoError::Internal)?;
         write_be(&m, out)?;
         Ok(Some(()))
@@ -284,7 +282,7 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> RsaKey<MOD_SIZE, PRIME_SIZE
         out: &mut [u8; MOD_SIZE],
     ) -> Result<Option<()>, CryptoError> {
         let ct =
-            rng.with_chacha(|r| with_digest!(hash, |D| public.encrypt(r, oaep::<D>(label), m)))?;
+            rng.with_drbg(|r| with_digest!(hash, |D| public.encrypt(r, oaep::<D>(label), m)))?;
         write_ct(ct, out)
     }
 
@@ -296,7 +294,7 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> RsaKey<MOD_SIZE, PRIME_SIZE
         c: &[u8; MOD_SIZE],
         out: &mut [u8; MOD_SIZE],
     ) -> Result<Option<usize>, CryptoError> {
-        let pt = rng.with_chacha(|r| {
+        let pt = rng.with_drbg(|r| {
             with_digest!(hash, |D| self.0.decrypt_blinded(r, oaep::<D>(label), c))
         })?;
         write_pt(pt, out)
@@ -308,7 +306,7 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> RsaKey<MOD_SIZE, PRIME_SIZE
         m: &[u8],
         out: &mut [u8; MOD_SIZE],
     ) -> Result<Option<()>, CryptoError> {
-        let ct = rng.with_chacha(|r| public.encrypt(r, Pkcs1v15Encrypt, m))?;
+        let ct = rng.with_drbg(|r| public.encrypt(r, Pkcs1v15Encrypt, m))?;
         write_ct(ct, out)
     }
 
@@ -318,7 +316,7 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> RsaKey<MOD_SIZE, PRIME_SIZE
         c: &[u8; MOD_SIZE],
         out: &mut [u8; MOD_SIZE],
     ) -> Result<Option<usize>, CryptoError> {
-        let pt = rng.with_chacha(|r| self.0.decrypt_blinded(r, Pkcs1v15Encrypt, c))?;
+        let pt = rng.with_drbg(|r| self.0.decrypt_blinded(r, Pkcs1v15Encrypt, c))?;
         write_pt(pt, out)
     }
 
@@ -328,7 +326,7 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> RsaKey<MOD_SIZE, PRIME_SIZE
         digest: TpmtHa<'_>,
         out: &mut [u8; MOD_SIZE],
     ) -> Result<(), CryptoError> {
-        let sig = rng.with_chacha(|r| {
+        let sig = rng.with_drbg(|r| {
             self.0
                 .sign_with_rng(r, pkcs1v15_sign(digest), digest.digest())
         })?;
@@ -356,7 +354,7 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> RsaKey<MOD_SIZE, PRIME_SIZE
         let em_len = (self.0.n().bit_width() as usize - 1).div_ceil(8);
         let max_salt = em_len.checked_sub(hashed.len() + 2);
         let salt_len = max_salt.ok_or(CryptoError::Unsupported)?.min(hashed.len());
-        let sig = rng.with_chacha(|r| {
+        let sig = rng.with_drbg(|r| {
             with_digest!(digest.hash_alg(), |D| {
                 let padding = Pss::<D>::new_blinded_with_salt(salt_len);
                 self.0.sign_with_rng(r, padding, hashed)
