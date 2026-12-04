@@ -7,7 +7,7 @@ use core::{
 };
 
 use tpm2::{
-    TpmiAlgHash, TpmtHa,
+    Alg, TpmiAlgHash, TpmtHa,
     crypto::{
         CryptoError, Rng,
         backend::{PrivateKey, Rsa, RsaKey},
@@ -98,11 +98,11 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> BoringSslRsaPrivateKey<MOD_
 
 fn hash_alg_to_md(alg: TpmiAlgHash) -> Result<*const EVP_MD, CryptoError> {
     unsafe {
-        Ok(match alg {
-            TpmiAlgHash::Sha1 => bssl_sys::EVP_sha1(),
-            TpmiAlgHash::Sha256 => bssl_sys::EVP_sha256(),
-            TpmiAlgHash::Sha384 => bssl_sys::EVP_sha384(),
-            TpmiAlgHash::Sha512 => bssl_sys::EVP_sha512(),
+        Ok(match Alg::from(alg) {
+            Alg::SHA1 => bssl_sys::EVP_sha1(),
+            Alg::SHA256 => bssl_sys::EVP_sha256(),
+            Alg::SHA384 => bssl_sys::EVP_sha384(),
+            Alg::SHA512 => bssl_sys::EVP_sha512(),
             _ => return Err(CryptoError::Unsupported),
         })
     }

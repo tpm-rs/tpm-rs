@@ -12,7 +12,7 @@
 use core::{mem::MaybeUninit, ptr::null_mut};
 
 use tpm2::{
-    TpmiAlgHash, TpmtHa,
+    Alg, TpmiAlgHash, TpmtHa,
     crypto::{
         CryptoError, Rng,
         backend::{Mldsa, MldsaKey, PrivateKey},
@@ -28,27 +28,27 @@ use crate::{
 /// Returns the ASN.1 DER `OBJECT IDENTIFIER` TLV for a FIPS 204 `HashML-DSA`
 /// prehash algorithm (`SHA-256/384/512` and `SHA3-256/384/512`), or
 /// `Err(CryptoError::Unsupported)` for non-FIPS-204 hashes (`SHA-1`, `SM3-256`).
-const fn hash_mldsa_oid(alg: TpmiAlgHash) -> Result<&'static [u8], CryptoError> {
-    match alg {
-        TpmiAlgHash::Sha256 => Ok(&[
+fn hash_mldsa_oid(alg: TpmiAlgHash) -> Result<&'static [u8], CryptoError> {
+    match Alg::from(alg) {
+        Alg::SHA256 => Ok(&[
             0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01,
         ]),
-        TpmiAlgHash::Sha384 => Ok(&[
+        Alg::SHA384 => Ok(&[
             0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x02,
         ]),
-        TpmiAlgHash::Sha512 => Ok(&[
+        Alg::SHA512 => Ok(&[
             0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x03,
         ]),
-        TpmiAlgHash::Sha3_256 => Ok(&[
+        Alg::SHA3_256 => Ok(&[
             0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x08,
         ]),
-        TpmiAlgHash::Sha3_384 => Ok(&[
+        Alg::SHA3_384 => Ok(&[
             0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x09,
         ]),
-        TpmiAlgHash::Sha3_512 => Ok(&[
+        Alg::SHA3_512 => Ok(&[
             0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x0A,
         ]),
-        TpmiAlgHash::Sha1 | TpmiAlgHash::Sm3_256 => Err(CryptoError::Unsupported),
+        _ => Err(CryptoError::Unsupported),
     }
 }
 
