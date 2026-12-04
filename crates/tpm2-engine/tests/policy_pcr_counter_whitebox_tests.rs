@@ -56,8 +56,8 @@ fn current_pcr_digest(tpm: &mut RealCryptoEngine<'_>) -> Vec<u8> {
 /// Starts an unbound, unsalted session of `session_type` and returns its handle.
 fn start_session(tpm: &mut RealCryptoEngine<'_>, session_type: TpmSe) -> Handle {
     let cmd = StartAuthSession {
-        tpm_key: Handle::RH_NULL,
-        bind: Handle::RH_NULL,
+        tpm_key: None,
+        bind: tpm2::EntityHandle::Handle(Handle::RH_NULL),
         nonce_caller: Tpm2bNonce::from_bytes(&[0x5a; 16]).unwrap(),
         encrypted_salt: Tpm2bEncryptedSecret::default(),
         session_type,
@@ -140,7 +140,10 @@ fn sign_with_policy_session(
     };
     #[allow(deprecated)]
     let cmd = Sign {
-        key_handle: key,
+        key_handle: tpm2::ObjectHandle {
+            handle: key,
+            digest: None,
+        },
         digest: Tpm2bDigest::from_bytes(&[0x11; 32]).unwrap(),
         in_scheme: None,
         validation: TpmtTkHashcheck::Hashcheck(Handle::RH_NULL, Tpm2bDigest::default()),

@@ -742,7 +742,7 @@ pub(crate) fn compute_bound_entity(
     name: &[u8],
     auth: &[u8],
 ) -> Result<crate::owned::OwnedName, TpmRc> {
-    const BIND_SIZE: usize = tpm2::Tpm2bName::CAP;
+    const BIND_SIZE: usize = tpm2::Name::MAX_BYTES;
     if name.len() > BIND_SIZE || auth.len() > BIND_SIZE {
         return Err(TpmRc::FAILURE);
     }

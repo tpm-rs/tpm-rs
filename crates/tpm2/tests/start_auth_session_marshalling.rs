@@ -1,9 +1,9 @@
 //! Client-side marshalling round trips of TPM2_StartAuthSession commands.
 
-use tpm2::commands::{Message, StartAuthSession, UnmarshalMessage};
+use tpm2::commands::{Command, StartAuthSession, UnmarshalCommand};
 use tpm2::{
-    AlgSym, Handle, Marshal, Tpm2bEncryptedSecret, Tpm2bNonce, TpmSe, TpmiAlgCipherMode,
-    TpmiAlgHash, Unmarshal,
+    AlgSym, EntityHandle, Handle, Marshal, ObjectHandle, Tpm2bEncryptedSecret, Tpm2bNonce, TpmSe,
+    TpmiAlgCipherMode, TpmiAlgHash, Unmarshal,
 };
 
 /// Marshals `item` into the front of `buf` and returns the marshalled length.
@@ -28,8 +28,8 @@ where
 #[test]
 fn aes128_cfb_salted_command_round_trips() {
     let cmd = StartAuthSession {
-        tpm_key: Handle::RH_NULL,
-        bind: Handle::RH_NULL,
+        tpm_key: None,
+        bind: EntityHandle::NULL,
         nonce_caller: Tpm2bNonce::from_bytes(b"1234567890123456").unwrap(),
         encrypted_salt: Tpm2bEncryptedSecret::from_bytes(b"some_encrypted_salt_data").unwrap(),
         session_type: TpmSe::HMAC,
@@ -42,7 +42,7 @@ fn aes128_cfb_salted_command_round_trips() {
     let mut buf = [0u8; 1024];
     let len = marshal_to_slice(&cmd, &mut buf);
     let mut unmarsh = &buf[..len];
-    let decoded = StartAuthSession::unmarshal_with_handles(cmd.handles(), &mut unmarsh).unwrap();
+    let decoded = StartAuthSession::unmarshal_command(&cmd.handles(), &mut unmarsh).unwrap();
     assert_eq!(
         cmd.nonce_caller.get_buffer(),
         decoded.nonce_caller.get_buffer()
@@ -53,8 +53,8 @@ fn aes128_cfb_salted_command_round_trips() {
 #[test]
 fn empty_nonce_command_marshals() {
     let cmd = StartAuthSession {
-        tpm_key: Handle::RH_NULL,
-        bind: Handle::RH_NULL,
+        tpm_key: None,
+        bind: EntityHandle::NULL,
         nonce_caller: Tpm2bNonce::default(),
         encrypted_salt: Tpm2bEncryptedSecret::default(),
         session_type: TpmSe::HMAC,
@@ -79,8 +79,8 @@ fn every_auth_hash_round_trips() {
         TpmiAlgHash::Sha512,
     ] {
         let cmd = StartAuthSession {
-            tpm_key: Handle::RH_NULL,
-            bind: Handle::RH_NULL,
+            tpm_key: None,
+            bind: EntityHandle::NULL,
             nonce_caller: Tpm2bNonce::default(),
             encrypted_salt: Tpm2bEncryptedSecret::default(),
             session_type: TpmSe::Trial,
@@ -91,7 +91,7 @@ fn every_auth_hash_round_trips() {
         let len = marshal_to_slice(&cmd, &mut buf);
         let mut unmarsh = &buf[..len];
         let decoded =
-            StartAuthSession::unmarshal_with_handles(cmd.handles(), &mut unmarsh).unwrap();
+            StartAuthSession::unmarshal_command(&cmd.handles(), &mut unmarsh).unwrap();
         assert_eq!(decoded.auth_hash, *hash);
     }
 }
@@ -101,8 +101,8 @@ fn every_auth_hash_round_trips() {
 fn every_session_type_round_trips() {
     for st in &[TpmSe::HMAC, TpmSe::Policy, TpmSe::Trial] {
         let cmd = StartAuthSession {
-            tpm_key: Handle::RH_NULL,
-            bind: Handle::RH_NULL,
+            tpm_key: None,
+            bind: EntityHandle::NULL,
             nonce_caller: Tpm2bNonce::default(),
             encrypted_salt: Tpm2bEncryptedSecret::default(),
             session_type: *st,
@@ -113,7 +113,7 @@ fn every_session_type_round_trips() {
         let len = marshal_to_slice(&cmd, &mut buf);
         let mut unmarsh = &buf[..len];
         let decoded =
-            StartAuthSession::unmarshal_with_handles(cmd.handles(), &mut unmarsh).unwrap();
+            StartAuthSession::unmarshal_command(&cmd.handles(), &mut unmarsh).unwrap();
         assert_eq!(decoded.session_type, *st);
     }
 }
@@ -122,8 +122,8 @@ fn every_session_type_round_trips() {
 #[test]
 fn handles_with_unknown_bind_marshal() {
     let cmd = StartAuthSession {
-        tpm_key: Handle::RH_NULL,
-        bind: Handle(0x999999),
+        tpm_key: None,
+        bind: EntityHandle::Handle(Handle(0x999999)),
         nonce_caller: Tpm2bNonce::default(),
         encrypted_salt: Tpm2bEncryptedSecret::default(),
         session_type: TpmSe::HMAC,
@@ -133,7 +133,7 @@ fn handles_with_unknown_bind_marshal() {
     // The handle area: one big-endian `u32` per handle.
     let mut buf = [0u8; 128];
     for (i, handle) in cmd.handles().iter().enumerate() {
-        marshal_to_slice(handle, &mut buf[4 * i..]);
+        marshal_to_slice(&handle.handle(), &mut buf[4 * i..]);
     }
 }
 
@@ -143,8 +143,11 @@ fn handles_with_unknown_bind_marshal() {
 #[test]
 fn handles_with_unknown_tpm_key_marshal() {
     let cmd = StartAuthSession {
-        tpm_key: Handle(0x999999),
-        bind: Handle::RH_NULL,
+        tpm_key: Some(ObjectHandle {
+            handle: Handle(0x999999),
+            digest: None,
+        }),
+        bind: EntityHandle::NULL,
         nonce_caller: Tpm2bNonce::default(),
         encrypted_salt: Tpm2bEncryptedSecret::default(),
         session_type: TpmSe::HMAC,
@@ -154,7 +157,7 @@ fn handles_with_unknown_tpm_key_marshal() {
     // The handle area: one big-endian `u32` per handle.
     let mut buf = [0u8; 128];
     for (i, handle) in cmd.handles().iter().enumerate() {
-        marshal_to_slice(handle, &mut buf[4 * i..]);
+        marshal_to_slice(&handle.handle(), &mut buf[4 * i..]);
     }
 }
 
@@ -164,8 +167,8 @@ fn handles_with_unknown_tpm_key_marshal() {
 #[test]
 fn hmac_session_without_symmetric_round_trips() {
     let cmd = StartAuthSession {
-        tpm_key: Handle::RH_NULL,
-        bind: Handle::RH_NULL,
+        tpm_key: None,
+        bind: EntityHandle::NULL,
         nonce_caller: Tpm2bNonce::default(),
         encrypted_salt: Tpm2bEncryptedSecret::default(),
         session_type: TpmSe::HMAC,
@@ -175,7 +178,7 @@ fn hmac_session_without_symmetric_round_trips() {
     let mut buf = [0u8; 1024];
     let len = marshal_to_slice(&cmd, &mut buf);
     let mut unmarsh = &buf[..len];
-    let decoded = StartAuthSession::unmarshal_with_handles(cmd.handles(), &mut unmarsh).unwrap();
+    let decoded = StartAuthSession::unmarshal_command(&cmd.handles(), &mut unmarsh).unwrap();
     assert_eq!(cmd.session_type, decoded.session_type);
 }
 
@@ -184,8 +187,8 @@ fn hmac_session_without_symmetric_round_trips() {
 #[cfg(all(feature = "aes256", feature = "sha384"))]
 fn policy_aes256_sha384_command_round_trips() {
     let cmd = StartAuthSession {
-        tpm_key: Handle::RH_NULL,
-        bind: Handle::RH_NULL,
+        tpm_key: None,
+        bind: EntityHandle::NULL,
         nonce_caller: Tpm2bNonce::from_bytes(b"1234567890123456").unwrap(),
         encrypted_salt: Tpm2bEncryptedSecret::from_bytes(&[0u8; 256]).unwrap(),
         session_type: TpmSe::Policy,
@@ -198,7 +201,7 @@ fn policy_aes256_sha384_command_round_trips() {
     let mut buf = [0u8; 1024];
     let len = marshal_to_slice(&cmd, &mut buf);
     let mut unmarsh = &buf[..len];
-    let decoded = StartAuthSession::unmarshal_with_handles(cmd.handles(), &mut unmarsh).unwrap();
+    let decoded = StartAuthSession::unmarshal_command(&cmd.handles(), &mut unmarsh).unwrap();
     assert_eq!(cmd.auth_hash, decoded.auth_hash);
 }
 
@@ -206,8 +209,8 @@ fn policy_aes256_sha384_command_round_trips() {
 #[test]
 fn salt_without_tpm_key_command_marshals() {
     let cmd = StartAuthSession {
-        tpm_key: Handle::RH_NULL,
-        bind: Handle::RH_NULL,
+        tpm_key: None,
+        bind: EntityHandle::NULL,
         nonce_caller: Tpm2bNonce::default(),
         encrypted_salt: Tpm2bEncryptedSecret::from_bytes(b"salt").unwrap(),
         session_type: TpmSe::HMAC,

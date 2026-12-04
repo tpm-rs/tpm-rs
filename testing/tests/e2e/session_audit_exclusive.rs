@@ -261,15 +261,11 @@ fn exclusivity_tracking_and_privacy_handle() {
     let signer_handle = create_primary_with_auth(&mut sim, rsassa_signer_template(), &[]);
 
     let get_audit_cmd = GetSessionAuditDigest {
+        privacy_admin_handle: Handle::RH_ENDORSEMENT,
+        sign_handle: crate::_common::opt_obj_handle(signer_handle),
+        session_handle: Handle(s3.handle),
         qualifying_data: Tpm2bData::default(),
         in_scheme: None,
-        ..Default::default()
-    };
-    let get_audit_cmd = GetSessionAuditDigest {
-        privacy_admin_handle: Handle::RH_ENDORSEMENT,
-        sign_handle: signer_handle,
-        session_handle: Handle(s3.handle),
-        ..get_audit_cmd
     };
     let res = exec_pws(&mut sim, &get_audit_cmd, &[&[], &[]]);
     assert_eq!(res.err(), Some(TpmRc::TYPE.with(Position::handle(3)).get()));
@@ -294,7 +290,7 @@ fn exclusivity_tracking_and_privacy_handle() {
     for &h in &invalid_handles {
         let get_audit_cmd = GetSessionAuditDigest {
             privacy_admin_handle: h,
-            sign_handle: signer_handle,
+            sign_handle: crate::_common::opt_obj_handle(signer_handle),
             session_handle: Handle(s4.handle),
             ..get_audit_cmd
         };
@@ -312,7 +308,7 @@ fn exclusivity_tracking_and_privacy_handle() {
     for &h in &valid_handles {
         let get_audit_cmd = GetSessionAuditDigest {
             privacy_admin_handle: h,
-            sign_handle: signer_handle,
+            sign_handle: crate::_common::opt_obj_handle(signer_handle),
             session_handle: Handle(s4.handle),
             ..get_audit_cmd
         };

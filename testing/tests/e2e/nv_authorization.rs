@@ -25,8 +25,8 @@ fn hierarchy_auth_without_attribute_rejected() {
         &[],
     );
     let cmd = NVExtend {
-        auth_handle: Handle::RH_PLATFORM,
-        nv_index: Handle(ext),
+        auth_handle: crate::_common::entity_handle(Handle::RH_PLATFORM),
+        nv_index: crate::_common::nv_handle(Handle(ext)),
         data: Tpm2bMaxNvBuffer::from_bytes(&[1]).unwrap(),
     };
     assert_eq!(
@@ -40,8 +40,8 @@ fn hierarchy_auth_without_attribute_rejected() {
         exec_with_empty_passwords(
             &mut sim,
             &NVSetBits {
-                auth_handle: Handle::RH_PLATFORM,
-                nv_index: Handle(bits),
+                auth_handle: crate::_common::entity_handle(Handle::RH_PLATFORM),
+                nv_index: crate::_common::nv_handle(Handle(bits)),
                 bits: 1
             },
             1
@@ -67,8 +67,8 @@ fn hierarchy_auth_without_attribute_rejected() {
         exec_with_empty_passwords(
             &mut sim,
             &NVWriteLock {
-                auth_handle: Handle::RH_OWNER,
-                nv_index: Handle(locks)
+                auth_handle: crate::_common::entity_handle(Handle::RH_OWNER),
+                nv_index: crate::_common::nv_handle(Handle(locks))
             },
             1
         )
@@ -79,8 +79,8 @@ fn hierarchy_auth_without_attribute_rejected() {
         exec_with_empty_passwords(
             &mut sim,
             &NVReadLock {
-                auth_handle: Handle::RH_OWNER,
-                nv_index: Handle(locks)
+                auth_handle: crate::_common::entity_handle(Handle::RH_OWNER),
+                nv_index: crate::_common::nv_handle(Handle(locks))
             },
             1
         )
@@ -115,8 +115,8 @@ fn index_password_write_and_certify() {
 
     // 1. Try writing with NV Index auth but incorrect password
     let write_cmd = NVWrite {
-        auth_handle: Handle(nv_index_val),
-        nv_index: Handle(nv_index_val),
+        auth_handle: crate::_common::entity_handle(Handle(nv_index_val)),
+        nv_index: crate::_common::nv_handle(Handle(nv_index_val)),
         data: Tpm2bMaxNvBuffer::from_bytes(&[0xAA; 10]).unwrap(),
         offset: 0,
     };
@@ -131,9 +131,9 @@ fn index_password_write_and_certify() {
 
     // 3. Try certifying with NV Index auth but incorrect password
     let certify_cmd = NVCertify {
-        sign_handle: Handle(0x40000007), // TPM_RH_NULL
-        auth_handle: Handle(nv_index_val),
-        nv_index: Handle(nv_index_val),
+        sign_handle: crate::_common::opt_obj_handle(Handle(0x40000007)), // TPM_RH_NULL
+        auth_handle: crate::_common::entity_handle(Handle(nv_index_val)),
+        nv_index: crate::_common::nv_handle(Handle(nv_index_val)),
         qualifying_data: Tpm2bData::default(),
         in_scheme: None,
         size: 10,
@@ -313,8 +313,8 @@ fn policy_session_authorizes_extend_setbits_and_locks() {
     let name = nv_index_name(&mut sim, ext);
     let mut session = start_session(&mut sim, TpmSe::Policy);
     let cmd = NVExtend {
-        auth_handle: Handle(ext),
-        nv_index: Handle(ext),
+        auth_handle: crate::_common::entity_handle(Handle(ext)),
+        nv_index: crate::_common::nv_handle(Handle(ext)),
         data: Tpm2bMaxNvBuffer::from_bytes(&[0xaa; 8]).unwrap(),
     };
     with_session(&mut sim, &cmd, &[&name, &name], &mut session)
@@ -332,8 +332,8 @@ fn policy_session_authorizes_extend_setbits_and_locks() {
     with_session(
         &mut sim,
         &NVSetBits {
-            auth_handle: Handle(bits),
-            nv_index: Handle(bits),
+            auth_handle: crate::_common::entity_handle(Handle(bits)),
+            nv_index: crate::_common::nv_handle(Handle(bits)),
             bits: 1,
         },
         &[&name, &name],
@@ -353,8 +353,8 @@ fn policy_session_authorizes_extend_setbits_and_locks() {
     with_session(
         &mut sim,
         &NVWriteLock {
-            auth_handle: Handle(locks),
-            nv_index: Handle(locks),
+            auth_handle: crate::_common::entity_handle(Handle(locks)),
+            nv_index: crate::_common::nv_handle(Handle(locks)),
         },
         &[&name, &name],
         &mut session,
@@ -364,8 +364,8 @@ fn policy_session_authorizes_extend_setbits_and_locks() {
     with_session(
         &mut sim,
         &NVReadLock {
-            auth_handle: Handle(locks),
-            nv_index: Handle(locks),
+            auth_handle: crate::_common::entity_handle(Handle(locks)),
+            nv_index: crate::_common::nv_handle(Handle(locks)),
         },
         &[&name, &name],
         &mut session,
@@ -396,8 +396,8 @@ fn write_role_attributes_enforced() {
     execute_with_password_sessions(&mut sim, &cmd, 1, &[]).unwrap();
 
     let write_cmd = NVWrite {
-        auth_handle: Handle(nv_index_val),
-        nv_index: Handle(nv_index_val),
+        auth_handle: crate::_common::entity_handle(Handle(nv_index_val)),
+        nv_index: crate::_common::nv_handle(Handle(nv_index_val)),
         data: Tpm2bMaxNvBuffer::from_bytes(&[0xAA; 10]).unwrap(),
         offset: 0,
     };
@@ -414,7 +414,7 @@ fn write_role_attributes_enforced() {
     let res_pp = execute_with_password_sessions(
         &mut sim,
         &NVWrite {
-            auth_handle: Handle::RH_PLATFORM,
+            auth_handle: crate::_common::entity_handle(Handle::RH_PLATFORM),
             ..write_cmd
         },
         1,
@@ -429,7 +429,7 @@ fn write_role_attributes_enforced() {
     execute_with_password_sessions(
         &mut sim,
         &NVWrite {
-            auth_handle: Handle::RH_OWNER,
+            auth_handle: crate::_common::entity_handle(Handle::RH_OWNER),
             ..write_cmd
         },
         1,
@@ -455,8 +455,8 @@ fn write_role_attributes_enforced() {
     execute_with_password_sessions(&mut sim, &cmd_2, 1, &[]).unwrap();
 
     let write_cmd_2 = NVWrite {
-        auth_handle: Handle::RH_OWNER,
-        nv_index: Handle(nv_index_val_2),
+        auth_handle: crate::_common::entity_handle(Handle::RH_OWNER),
+        nv_index: crate::_common::nv_handle(Handle(nv_index_val_2)),
         data: Tpm2bMaxNvBuffer::from_bytes(&[0xBB; 10]).unwrap(),
         offset: 0,
     };
@@ -472,7 +472,7 @@ fn write_role_attributes_enforced() {
     execute_with_password_sessions(
         &mut sim,
         &NVWrite {
-            auth_handle: Handle(nv_index_val_2),
+            auth_handle: crate::_common::entity_handle(Handle(nv_index_val_2)),
             ..write_cmd_2
         },
         1,

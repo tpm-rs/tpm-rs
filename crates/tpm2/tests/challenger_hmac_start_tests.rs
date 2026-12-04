@@ -30,20 +30,25 @@ fn test_hmac_start_handles_roundtrip() {
     ];
 
     for &h in &handles {
-        let cmd = HMACStart {
+        let obj = ObjectHandle {
             handle: h,
-            ..Default::default()
+            digest: None,
+        };
+        let cmd = HMACStart {
+            handle: obj,
+            auth: Tpm2bAuth::default(),
+            hash_alg: None,
         };
         let [cmd_h] = cmd.handles();
-        assert_eq!(cmd_h, h);
+        assert_eq!(cmd_h.handle(), h);
         let mut buf = [0u8; Handle::MAX_SIZE];
-        let len = cmd_h.marshal(&mut buf);
+        let len = cmd_h.handle().marshal(&mut buf);
         assert_eq!(len, 4);
         assert_eq!(&buf[..], &h.0.to_be_bytes()[..]);
 
         let mut slice = &buf[..];
         let unmarshaled = unmarshal_command_handle(&mut slice).unwrap();
-        assert_eq!(unmarshaled, cmd_h);
+        assert_eq!(unmarshaled, cmd_h.handle());
         assert!(slice.is_empty());
     }
 }
@@ -100,7 +105,10 @@ fn test_hmac_start_cmd_roundtrip() {
         for &alg in &test_algs {
             let auth = Tpm2bAuth::from_bytes(auth_bytes).unwrap();
             let cmd = HMACStart {
-                handle: Handle(0x80000000),
+                handle: ObjectHandle {
+                    handle: Handle(0x80000000),
+                    digest: None,
+                },
                 auth,
                 hash_alg: Some(alg),
             };
@@ -122,7 +130,7 @@ fn test_hmac_start_cmd_roundtrip() {
             );
 
             let mut slice = &buf[..len];
-            let unmarshaled = HMACStart::unmarshal_with_handles(cmd.handles(), &mut slice).unwrap();
+            let unmarshaled = HMACStart::unmarshal_command(&cmd.handles(), &mut slice).unwrap();
             assert_eq!(unmarshaled, cmd);
             assert!(slice.is_empty());
         }
@@ -131,14 +139,17 @@ fn test_hmac_start_cmd_roundtrip() {
 
 #[test]
 fn test_hmac_start_cmd_errors() {
-    let handles = [Handle(0x80000000)];
+    let handles = [EntityHandle::from(ObjectHandle {
+        handle: Handle(0x80000000),
+        digest: None,
+    })];
 
     // 1. Truncated before auth size (requires at least 2 bytes)
     for size in 0..2 {
         let buf = vec![0u8; size];
         let mut slice = &buf[..];
         assert_eq!(
-            HMACStart::unmarshal_with_handles(handles, &mut slice).unwrap_err(),
+            HMACStart::unmarshal_command(&handles, &mut slice).unwrap_err(),
             tpm2::errors::UnmarshalError::INSUFFICIENT.in_parameter(1)
         );
     }
@@ -149,7 +160,7 @@ fn test_hmac_start_cmd_errors() {
         buf[0..2].copy_from_slice(&20u16.to_be_bytes()); // declared 20, buffer total 10
         let mut slice = &buf[..];
         assert_eq!(
-            HMACStart::unmarshal_with_handles(handles, &mut slice).unwrap_err(),
+            HMACStart::unmarshal_command(&handles, &mut slice).unwrap_err(),
             tpm2::errors::UnmarshalError::INSUFFICIENT.in_parameter(1)
         );
     }
@@ -160,7 +171,7 @@ fn test_hmac_start_cmd_errors() {
         buf[0..2].copy_from_slice(&32u16.to_be_bytes()); // declared 32, buffer total 34 (leaving 0 bytes for hash_alg)
         let mut slice = &buf[..];
         assert_eq!(
-            HMACStart::unmarshal_with_handles(handles, &mut slice).unwrap_err(),
+            HMACStart::unmarshal_command(&handles, &mut slice).unwrap_err(),
             tpm2::errors::UnmarshalError::INSUFFICIENT.in_parameter(2)
         );
     }
@@ -171,7 +182,7 @@ fn test_hmac_start_cmd_errors() {
         buf[0..2].copy_from_slice(&65u16.to_be_bytes()); // declared 65 (max is 64)
         let mut slice = &buf[..];
         assert_eq!(
-            HMACStart::unmarshal_with_handles(handles, &mut slice).unwrap_err(),
+            HMACStart::unmarshal_command(&handles, &mut slice).unwrap_err(),
             tpm2::errors::UnmarshalError::SIZE.in_parameter(1)
         );
     }
@@ -187,8 +198,10 @@ fn test_hmac_start_resp_handles_roundtrip() {
     ];
 
     for &h in &handles {
-        let rsp = responses::HMACStart { sequence_handle: h };
-        let [resp_h] = rsp.handles();
+        let rsp = responses::HMACStart {
+            sequence_handle: SequenceHandle(h),
+        };
+        let resp_h = rsp.handle();
         assert_eq!(resp_h, h);
         let mut buf = [0u8; Handle::MAX_SIZE];
         let len = resp_h.marshal(&mut buf);
@@ -203,7 +216,7 @@ fn test_hmac_start_resp_handles_roundtrip() {
         // The response has no parameters: the handle area alone rebuilds it.
         let mut params: &[u8] = &[];
         assert_eq!(
-            responses::HMACStart::unmarshal_with_handles([unmarshaled], &mut params),
+            responses::HMACStart::unmarshal_response(unmarshaled, &mut params),
             Ok(rsp)
         );
     }
@@ -237,7 +250,10 @@ fn test_hmac_start_cmd_trailing_data() {
     let auth_bytes = [1, 2, 3];
     let auth = Tpm2bAuth::from_bytes(&auth_bytes).unwrap();
     let cmd = HMACStart {
-        handle: Handle(0x80000000),
+        handle: ObjectHandle {
+            handle: Handle(0x80000000),
+            digest: None,
+        },
         auth,
         hash_alg: Some(TpmiAlgHash::Sha256),
     };
@@ -249,7 +265,7 @@ fn test_hmac_start_cmd_trailing_data() {
     buf.extend_from_slice(&[0x99, 0x99]); // trailing
 
     let mut slice = &buf[..];
-    let unmarshaled = HMACStart::unmarshal_with_handles(cmd.handles(), &mut slice).unwrap();
+    let unmarshaled = HMACStart::unmarshal_command(&cmd.handles(), &mut slice).unwrap();
     assert_eq!(unmarshaled, cmd);
     assert_eq!(slice, &[0x99, 0x99]);
 }

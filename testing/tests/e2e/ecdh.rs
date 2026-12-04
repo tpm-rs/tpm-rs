@@ -92,7 +92,7 @@ fn key_gen_shared_point() {
         load_external_ecc_key(&mut sim, TpmaObject::DECRYPT | TpmaObject::USER_WITH_AUTH);
 
     let rsp = sim
-        .execute(ECDHKeyGen { key_handle })
+        .execute(ECDHKeyGen { key_handle: crate::_common::obj_handle(key_handle) })
         .expect("TPM2_ECDH_KeyGen should return TPM_RC_SUCCESS");
 
     let pub_tpms = rsp.pub_point.0;
@@ -137,7 +137,7 @@ fn keygen_accepts_signing_and_restricted_keys() {
         b"",
     );
     sim.execute(ECDHKeyGen {
-        key_handle: sign_key,
+        key_handle: crate::_common::obj_handle(sign_key),
     })
     .expect("ECDH_KeyGen must accept an ECC signing key");
 
@@ -148,7 +148,7 @@ fn keygen_accepts_signing_and_restricted_keys() {
         b"",
     );
     sim.execute(ECDHKeyGen {
-        key_handle: storage,
+        key_handle: crate::_common::obj_handle(storage),
     })
     .expect("ECDH_KeyGen must accept a restricted ECC key");
 }
@@ -170,7 +170,7 @@ fn keygen_checks_key_type_first() {
     );
     let err = sim
         .execute(ECDHKeyGen {
-            key_handle: hmac_key,
+            key_handle: crate::_common::obj_handle(hmac_key),
         })
         .unwrap_err();
     assert_eq!(err.get(), rc_at(TpmRc::KEY, Position::handle(1)));
@@ -196,7 +196,7 @@ fn zgen_and_hmac_validation_order() {
         b"",
     );
     let zgen = ECDHZGen {
-        key_handle: hmac_key,
+        key_handle: crate::_common::obj_handle(hmac_key),
         in_point: Tpm2b(TpmsEccPoint {
             x: Tpm2bEccParameter::from_bytes(&[1]).unwrap(),
             y: Tpm2bEccParameter::from_bytes(&[2]).unwrap(),
@@ -209,7 +209,7 @@ fn zgen_and_hmac_validation_order() {
 
     // TPM2_HMAC: restricted is checked before the hash algorithm selection (TPM2_MAC: after).
     let hmac = HMAC {
-        handle: hmac_key,
+        handle: crate::_common::obj_handle(hmac_key),
         buffer: Tpm2bMaxBuffer::from_bytes(b"data").unwrap(),
         hash_alg: Some(TpmiAlgHash::Sha1),
     };
@@ -238,7 +238,7 @@ fn zgen_trailing_bytes_return_size() {
         b"",
     );
     let zgen = ECDHZGen {
-        key_handle: storage,
+        key_handle: crate::_common::obj_handle(storage),
         in_point: Tpm2b(TpmsEccPoint {
             x: Tpm2bEccParameter::from_bytes(&[1]).unwrap(),
             y: Tpm2bEccParameter::from_bytes(&[2]).unwrap(),

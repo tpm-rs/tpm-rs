@@ -53,7 +53,7 @@ fn complete_rejects_invalid_hierarchy() {
 
     // 2. Complete sequence with invalid hierarchy (e.g. 0x00000000 is not a valid hierarchy)
     let complete_cmd = SequenceComplete {
-        sequence_handle: handle,
+        sequence_handle: tpm2::SequenceHandle(handle),
         buffer: Tpm2bMaxBuffer::from_bytes(&[]).unwrap(),
         hierarchy: Handle(0x00000000),
     };
@@ -93,7 +93,7 @@ fn invalid_sequence_and_hierarchy_handles() {
     // 1. SequenceUpdate with invalid sequence handle
     let invalid_handle = Handle(seq_handle.0 + 1);
     let update_cmd = SequenceUpdate {
-        sequence_handle: invalid_handle,
+        sequence_handle: tpm2::SequenceHandle(invalid_handle),
         buffer: Tpm2bMaxBuffer::from_bytes(b"data").unwrap(),
     };
     let update_res = execute_tpm_command_via_send(&mut sim, &update_cmd, &[]);
@@ -101,7 +101,7 @@ fn invalid_sequence_and_hierarchy_handles() {
 
     // 2. SequenceComplete with invalid sequence handle
     let complete_cmd = SequenceComplete {
-        sequence_handle: invalid_handle,
+        sequence_handle: tpm2::SequenceHandle(invalid_handle),
         buffer: Tpm2bMaxBuffer::default(),
         hierarchy: Handle::RH_NULL,
     };
@@ -110,7 +110,7 @@ fn invalid_sequence_and_hierarchy_handles() {
 
     // 3. SequenceComplete with invalid hierarchy (hierarchy is the second parameter)
     let complete_cmd_invalid_hier = SequenceComplete {
-        sequence_handle: seq_handle,
+        sequence_handle: tpm2::SequenceHandle(seq_handle),
         buffer: Tpm2bMaxBuffer::default(),
         hierarchy: Handle(0), // Invalid hierarchy
     };
@@ -122,7 +122,7 @@ fn invalid_sequence_and_hierarchy_handles() {
 
     // 4. Complete sequence successfully
     let complete_cmd_valid = SequenceComplete {
-        sequence_handle: seq_handle,
+        sequence_handle: tpm2::SequenceHandle(seq_handle),
         buffer: Tpm2bMaxBuffer::default(),
         hierarchy: Handle::RH_NULL,
     };
@@ -131,7 +131,7 @@ fn invalid_sequence_and_hierarchy_handles() {
 
     // 5. SequenceUpdate reuse
     let update_cmd_valid = SequenceUpdate {
-        sequence_handle: seq_handle,
+        sequence_handle: tpm2::SequenceHandle(seq_handle),
         ..update_cmd
     };
     let update_res2 = execute_tpm_command_via_send(&mut sim, &update_cmd_valid, &[pw()]);
@@ -177,7 +177,7 @@ fn long_data_event_banks_and_start_error_order() {
         b"",
     );
     let start = HMACStart {
-        handle: key,
+        handle: crate::_common::obj_handle(key),
         auth: Tpm2bAuth::default(),
         hash_alg: None,
     };
@@ -196,7 +196,7 @@ fn rejects_unloaded_sequence_handle() {
 
     // Update with invalid handle
     let update_cmd = SequenceUpdate {
-        sequence_handle: invalid_handle,
+        sequence_handle: tpm2::SequenceHandle(invalid_handle),
         buffer: Tpm2bMaxBuffer::from_bytes(b"data").unwrap(),
     };
     let res_update = execute_tpm_command_auto_pw_unwrap(&mut sim, &update_cmd);
@@ -204,7 +204,7 @@ fn rejects_unloaded_sequence_handle() {
 
     // Complete with invalid handle
     let complete_cmd = SequenceComplete {
-        sequence_handle: invalid_handle,
+        sequence_handle: tpm2::SequenceHandle(invalid_handle),
         buffer: Tpm2bMaxBuffer::from_bytes(b"data").unwrap(),
         hierarchy: Handle::RH_NULL,
     };
@@ -220,7 +220,7 @@ fn rejects_use_after_complete() {
     let handle = start_sequence_alg(&mut sim, TpmiAlgHash::Sha256);
 
     let complete_cmd = SequenceComplete {
-        sequence_handle: handle,
+        sequence_handle: tpm2::SequenceHandle(handle),
         buffer: Tpm2bMaxBuffer::from_bytes(b"data").unwrap(),
         hierarchy: Handle::RH_NULL,
     };
@@ -228,7 +228,7 @@ fn rejects_use_after_complete() {
 
     // Now try to update it again. Should fail with TpmRc::REFERENCE_H0.
     let update_cmd = SequenceUpdate {
-        sequence_handle: handle,
+        sequence_handle: tpm2::SequenceHandle(handle),
         buffer: Tpm2bMaxBuffer::from_bytes(b"more data").unwrap(),
     };
     let res = execute_tpm_command_auto_pw_unwrap(&mut sim, &update_cmd);
@@ -351,7 +351,7 @@ fn start_object_memory_limit() {
     // Now starting a new sequence should succeed.
     let start_resp_handles = execute_tpm_command_auto_pw_unwrap(&mut sim, &start_cmd).unwrap();
     let new_handle = start_resp_handles.sequence_handle;
-    assert!((new_handle.0 as u16) != 0);
+    assert!((new_handle.0.0 as u16) != 0);
 }
 
 /// TPM2_HashSequenceStart with trailing bytes fails with TPM_RC_SIZE
@@ -385,7 +385,7 @@ fn supported_algorithms_and_invalid_hash() {
         let seq_handle = start_sequence(&mut sim, Some(alg));
 
         let complete_cmd = SequenceComplete {
-            sequence_handle: seq_handle,
+            sequence_handle: tpm2::SequenceHandle(seq_handle),
             buffer: Tpm2bMaxBuffer::from_bytes(b"test").unwrap(),
             hierarchy: Handle::RH_NULL,
         };
@@ -438,7 +438,7 @@ fn trailing_bytes_return_size() {
     let seq_handle = start_sequence(&mut sim, Some(TpmiAlgHash::Sha256));
 
     let update_cmd = SequenceUpdate {
-        sequence_handle: seq_handle,
+        sequence_handle: tpm2::SequenceHandle(seq_handle),
         buffer: Tpm2bMaxBuffer::from_bytes(b"data").unwrap(),
     };
     let res3 = execute_tpm_command_with_trailing(&mut sim, &update_cmd, &[pw()]);
@@ -446,7 +446,7 @@ fn trailing_bytes_return_size() {
 
     // 4. SequenceComplete command with trailing bytes
     let complete_cmd = SequenceComplete {
-        sequence_handle: seq_handle,
+        sequence_handle: tpm2::SequenceHandle(seq_handle),
         buffer: Tpm2bMaxBuffer::default(),
         hierarchy: Handle::RH_NULL,
     };
@@ -458,7 +458,7 @@ fn trailing_bytes_return_size() {
 
     let event_complete_cmd = EventSequenceComplete {
         pcr_handle: Handle::RH_NULL,
-        sequence_handle: event_seq_handle,
+        sequence_handle: tpm2::SequenceHandle(event_seq_handle),
         buffer: Tpm2bMaxBuffer::default(),
     };
     let res5 = execute_tpm_command_with_trailing(&mut sim, &event_complete_cmd, &[pw(), pw()]);

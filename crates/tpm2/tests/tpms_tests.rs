@@ -172,37 +172,27 @@ fn test_tpms_nv_public_data_size_max_nv_index_size_bounds() {
 
 #[test]
 fn test_tpms_creation_data_parent_name_alg() {
-    // 1. Default has parent_name_alg = Alg::NULL (per TPM 2.0 Part 2 Section 15.1 Table 238)
+    // 1. Default has parent_name_alg = None (TPM_ALG_NULL)
     let default_cd = TpmsCreationData::default();
-    assert_eq!(default_cd.parent_name_alg, Alg::NULL);
+    assert_eq!(default_cd.parent_name_alg, None);
 
-    // Verify MAX_SIZE matches field sum with Alg::MAX_SIZE
+    // Verify MAX_SIZE matches field sum
     assert_eq!(
         TpmsCreationData::MAX_SIZE,
         TpmlPcrSelection::MAX_SIZE
             + Tpm2bDigest::MAX_SIZE
             + TpmaLocality::MAX_SIZE
-            + Alg::MAX_SIZE
-            + Tpm2bName::MAX_SIZE
-            + Tpm2bName::MAX_SIZE
+            + <Option<TpmiAlgHash>>::MAX_SIZE
+            + Name::MAX_SIZE
+            + Name::MAX_SIZE
             + Tpm2bData::MAX_SIZE
     );
 
-    // 2. Test round-trip with various Alg values:
-    // - Alg::NULL (0x0010, permanent handle parent)
-    // - Alg::SHA256 (0x000B, standard enabled hash)
-    // - Alg::SHA512 (0x000D)
-    // - Alg::SM3_256 (0x0012)
-    // - Alg::RSA (0x0001, non-hash algorithm ID)
-    // - Unenabled / arbitrary valid TPM_ALG_ID (e.g. 0x0070)
     let test_algs = [
-        Alg::NULL,
-        Alg::SHA256,
-        Alg::SHA512,
-        Alg::SM3_256,
-        Alg::RSA,
-        Alg::from(0x0070),
-        Alg::from(0x00A5),
+        None,
+        Some(TpmiAlgHash::Sha256),
+        Some(TpmiAlgHash::Sha384),
+        Some(TpmiAlgHash::Sha512),
     ];
 
     let d_len = TpmiAlgHash::MAX_DIGEST_BYTES.min(32);
@@ -212,8 +202,8 @@ fn test_tpms_creation_data_parent_name_alg() {
             pcr_digest: Tpm2bDigest::from_bytes(&[0x11; 32][..d_len]).unwrap(),
             locality: TpmaLocality(0x03),
             parent_name_alg: alg,
-            parent_name: Tpm2bName::from_bytes(&[0x22; 34][..2 + d_len]).unwrap(),
-            parent_qualified_name: Tpm2bName::from_bytes(&[0x33; 34][..2 + d_len]).unwrap(),
+            parent_name: Name::Digest(TpmtHa::Sha256(&[0x22; 32])),
+            parent_qualified_name: Name::Digest(TpmtHa::Sha256(&[0x33; 32])),
             outside_info: Tpm2bData::from_bytes(&[0x44; 16]).unwrap(),
         };
 
@@ -221,7 +211,7 @@ fn test_tpms_creation_data_parent_name_alg() {
         let written = cd.marshal(&mut buf);
         let mut slice = &buf[..written];
         let unmarshaled = TpmsCreationData::unmarshal(&mut slice)
-            .expect("unmarshaling TpmsCreationData should succeed for any valid Alg");
+            .expect("unmarshaling TpmsCreationData should succeed");
         assert!(slice.is_empty());
         assert_eq!(unmarshaled, cd);
         assert_eq!(unmarshaled.parent_name_alg, alg);

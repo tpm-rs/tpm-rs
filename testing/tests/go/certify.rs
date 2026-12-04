@@ -4,8 +4,8 @@ use crate::_common::{ClientCrypto, client_rsa_verify};
 use crate::test_utils::*;
 use testing::tpm::Tpm;
 use tpm2::commands::{
-    Certify, CertifyCreation, Command, CreatePrimary, NVCertify, NVDefineSpace, NVReadPublic,
-    NVWrite, UnmarshalMessage,
+    Certify, CertifyCreation, Command, CommandHandles, CreatePrimary, NVCertify, NVDefineSpace,
+    NVReadPublic, NVWrite, UnmarshalResponse,
 };
 use tpm2::{Handle, Marshal, TpmNt, TpmSt, Unmarshal};
 use tpm2::{
@@ -40,8 +40,8 @@ where
     // Handle area: one big-endian u32 per handle. Written by hand: a generic
     // `marshal_to_slice` call here would select this fn's `MaxBuffer` bound
     // (E0271).
-    for handle in cmd.handles().as_ref() {
-        cmd_buffer[written..written + 4].copy_from_slice(&handle.0.to_be_bytes());
+    for handle in cmd.handles().as_slice() {
+        cmd_buffer[written..written + 4].copy_from_slice(&handle.handle().0.to_be_bytes());
         written += 4;
     }
 
@@ -76,10 +76,7 @@ where
     if resp_header.rc != 0 {
         return Err(resp_header.rc);
     }
-    let mut resp_handles = RespHandles::<CmdT>::default();
-    for handle in resp_handles.as_mut() {
-        *handle = Handle::unmarshal(&mut slice).unwrap();
-    }
+    let resp_handles = RespHandles::<CmdT>::unmarshal(&mut slice).unwrap();
     if resp_header.tag == TpmSt::SESSIONS {
         let _param_size = u32::unmarshal(&mut slice).unwrap();
     }
@@ -87,7 +84,7 @@ where
     let mut params: &'static [u8] =
         leak_bytes(&resp_buffer[param_start..resp_header.size as usize]);
     let resp =
-        <CmdT::Response<'static>>::unmarshal_with_handles(resp_handles, &mut params).unwrap();
+        <CmdT::Response<'static>>::unmarshal_response(resp_handles, &mut params).unwrap();
     Ok(resp)
 }
 
@@ -165,8 +162,8 @@ fn test_certify() {
 
     // Call Certify
     let certify_cmd = Certify {
-        object_handle: subject_handle,
-        sign_handle: signer_handle,
+        object_handle: crate::_common::obj_handle(subject_handle),
+        sign_handle: crate::_common::opt_obj_handle(signer_handle),
         qualifying_data: Tpm2bData::from_bytes(original_buffer).unwrap(),
         in_scheme: None,
     };
@@ -265,8 +262,8 @@ fn test_create_and_certify_creation() {
     // Call CertifyCreation
     let in_scheme = Some(TpmtSigScheme::Rsassa(TpmiAlgHash::Sha256));
     let certify_creation_cmd = CertifyCreation {
-        sign_handle: object_handle,
-        object_handle,
+        sign_handle: crate::_common::opt_obj_handle(object_handle),
+        object_handle: crate::_common::obj_handle(object_handle),
         qualifying_data: Tpm2bData::default(),
         creation_hash: create_rsp.creation_hash,
         in_scheme,
@@ -281,8 +278,8 @@ fn test_create_and_certify_creation() {
     let certify_info = certify_creation_rsp.certify_info.0;
     if let TpmuAttest::Creation(creation_info) = certify_info.attested {
         assert_eq!(
-            creation_info.object_name.get_buffer(),
-            create_rsp.name.get_buffer()
+            crate::_common::name_bytes(creation_info.object_name).as_slice(),
+            crate::_common::name_bytes(create_rsp.name).as_slice()
         );
     } else {
         panic!("Expected creation attestation info");
@@ -391,7 +388,7 @@ fn test_nv_certify() {
     // Get NV Name (only needed by go-tpm to bind names to handles; password
     // sessions do not use it).
     let nv_read_pub_cmd = NVReadPublic {
-        nv_index: Handle(nv_index_val),
+        nv_index: crate::_common::nv_handle(Handle(nv_index_val)),
     };
     execute_with_password_sessions(&mut sim, &nv_read_pub_cmd, 0, &[])
         .expect("Calling TPM2_NV_ReadPublic");
@@ -399,8 +396,8 @@ fn test_nv_certify() {
     // Write to NV Space, authorized with the NV index auth (empty password).
     let data_to_write = &[0x01, 0x02, 0x03, 0x04];
     let nv_write_cmd = NVWrite {
-        auth_handle: Handle(nv_index_val),
-        nv_index: Handle(nv_index_val),
+        auth_handle: crate::_common::entity_handle(Handle(nv_index_val)),
+        nv_index: crate::_common::nv_handle(Handle(nv_index_val)),
         data: Tpm2bMaxNvBuffer::from_bytes(data_to_write).unwrap(),
         offset: 0,
     };
@@ -414,9 +411,9 @@ fn test_nv_certify() {
     // sessions are: signer password "password", NV index password (empty).
     let qualifying_data = b"nonce";
     let nv_certify_cmd = NVCertify {
-        sign_handle: signer_handle,
-        auth_handle: Handle(nv_index_val),
-        nv_index: Handle(nv_index_val),
+        sign_handle: crate::_common::opt_obj_handle(signer_handle),
+        auth_handle: crate::_common::entity_handle(Handle(nv_index_val)),
+        nv_index: crate::_common::nv_handle(Handle(nv_index_val)),
         qualifying_data: Tpm2bData::from_bytes(qualifying_data).unwrap(),
         in_scheme: None,
         size: 0,

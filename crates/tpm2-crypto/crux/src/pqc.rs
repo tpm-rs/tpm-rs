@@ -421,10 +421,10 @@ mldsa_key!(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tpm2::crypto::Random as _;
+    use tpm2::crypto::backend::Random as _;
 
     fn rng(seed: &[u8]) -> CruxRng {
-        CruxCryptoProvider::from_seed(seed).unwrap()
+        <<CruxCryptoProvider as tpm2::crypto::backend::Random>::Rng as tpm2::crypto::Rng>::from_seed(seed).unwrap()
     }
 
     fn check_mlkem<K, const PUB: usize, const CT: usize>()
@@ -492,7 +492,7 @@ mod tests {
 
         // Pure ML-DSA with a context string.
         let mut sig = [0u8; SIG];
-        let mut entropy = CruxCryptoProvider::from_entropy().unwrap();
+        let mut entropy = <CruxCryptoProvider as tpm2::crypto::backend::Random>::Rng::default();
         key.sign_message(&mut entropy, b"ctx", &[b"hello ", b"world"], &mut sig)
             .unwrap();
         assert_eq!(
@@ -550,7 +550,7 @@ mod tests {
             .unwrap()
             .unwrap();
         let mut sig = [0u8; 3309];
-        let mut entropy = CruxCryptoProvider::from_entropy().unwrap();
+        let mut entropy = <CruxCryptoProvider as tpm2::crypto::backend::Random>::Rng::default();
         key.sign_message(&mut entropy, b"c", &[b"message"], &mut sig)
             .unwrap();
         assert_eq!(

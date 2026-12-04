@@ -4,7 +4,7 @@ use crate::_common::*;
 use testing::tpm::Tpm;
 use tpm2::commands::Rewrap;
 use tpm2::errors::TpmRc;
-use tpm2::{Handle, Tpm2bEncryptedSecret, Tpm2bName, Tpm2bPrivate, *};
+use tpm2::{Handle, Name, Tpm2bEncryptedSecret, Tpm2bPrivate, *};
 
 /// The capacity of this TPM's `TPM2B_PRIVATE` (`sizeof(_PRIVATE)` of its profile: RSA keys of up
 /// to 2048 bits, the default features of `tpm2`; 910 octets with SHA-512).
@@ -176,10 +176,10 @@ fn null_parents_pass_blob_through() {
 
     let test_blob = [1, 2, 3, 4, 5, 6, 7, 8];
     let cmd = Rewrap {
-        old_parent: Handle::RH_NULL,
-        new_parent: Handle::RH_NULL,
+        old_parent: crate::_common::opt_obj_handle(Handle::RH_NULL),
+        new_parent: crate::_common::opt_obj_handle(Handle::RH_NULL),
         in_duplicate: Tpm2bPrivate::from_bytes(&test_blob).unwrap(),
-        name: Tpm2bName::default(),
+        name: Name::Empty,
         in_sym_seed: Tpm2bEncryptedSecret::default(),
     };
 
@@ -197,10 +197,10 @@ fn seed_with_null_old_parent_rejected() {
 
     // Non-empty in_sym_seed with RHNull old_parent must return handle error
     let cmd = Rewrap {
-        old_parent: Handle::RH_NULL,
-        new_parent: Handle::RH_NULL,
+        old_parent: crate::_common::opt_obj_handle(Handle::RH_NULL),
+        new_parent: crate::_common::opt_obj_handle(Handle::RH_NULL),
         in_duplicate: Tpm2bPrivate::default(),
-        name: Tpm2bName::default(),
+        name: Name::Empty,
         in_sym_seed: Tpm2bEncryptedSecret::from_bytes(&[1u8; 16]).unwrap(),
     };
 

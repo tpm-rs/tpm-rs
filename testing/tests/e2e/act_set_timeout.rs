@@ -55,7 +55,7 @@ fn set_act_policy(sim: &mut Tpm, act: u32, policy: &[u8], auth: &[u8]) -> u32 {
         },
     };
     match execute_with_password_sessions_status(sim, &cmd, 1, auth) {
-        Ok([]) => 0,
+        Ok(()) => 0,
         Err(rc) => rc,
     }
 }

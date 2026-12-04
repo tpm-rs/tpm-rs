@@ -17,7 +17,7 @@ use tpm2::commands::{
 use tpm2::commands::{Sign, VerifySignature};
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{
-    Handle, PublicParmsAndId, Tpm2bAuth, Tpm2bData, Tpm2bDigest, Tpm2bEncryptedSecret, Tpm2bName,
+    Handle, PublicParmsAndId, Tpm2bAuth, Tpm2bData, Tpm2bDigest, Tpm2bEncryptedSecret,
     Tpm2bNonce, Tpm2bSensitiveData, TpmEccCurve, TpmSe, TpmSt, TpmSu, TpmaObject, TpmiAlgHash,
     TpmsEccParms, TpmsSensitiveCreate, TpmtPublic, TpmtSigScheme, TpmtTkHashcheck, TpmtTkVerified,
     *,
@@ -30,8 +30,8 @@ fn auth_ticket_policy_ticket() {
 
     // Case 2A: NULL Ticket on non-negative expiration (expiration >= 0)
     let start_auth = StartAuthSession {
-        tpm_key: Handle::RH_NULL,
-        bind: Handle::RH_NULL,
+        tpm_key: crate::_common::opt_obj_handle(Handle::RH_NULL),
+        bind: crate::_common::entity_handle(Handle::RH_NULL),
         nonce_caller: Tpm2bNonce::from_bytes(&[0; 16]).unwrap(),
         encrypted_salt: Tpm2bEncryptedSecret::default(),
         session_type: TpmSe::Policy,
@@ -41,7 +41,7 @@ fn auth_ticket_policy_ticket() {
     let start_rsp = execute_with_password_sessions(&mut sim, &start_auth, 0, &[]).unwrap();
 
     let policy_secret_zero_exp = PolicySecret {
-        auth_handle: Handle::RH_OWNER,
+        auth_handle: crate::_common::entity_handle(Handle::RH_OWNER),
         policy_session: start_rsp.session_handle,
         nonce_tpm: Tpm2bNonce::default(),
         cp_hash_a: Tpm2bDigest::default(),
@@ -65,7 +65,7 @@ fn auth_ticket_policy_ticket() {
         timeout: sec_zero_rsp.timeout,
         cp_hash_a: Tpm2bDigest::default(),
         policy_ref: Tpm2bNonce::default(),
-        auth_name: Tpm2bName::from_bytes(leak_bytes(&Handle::RH_OWNER.0.to_be_bytes())).unwrap(),
+        auth_name: crate::_common::name_from_bytes(leak_bytes(&Handle::RH_OWNER.0.to_be_bytes())),
         ticket: sec_zero_rsp.policy_ticket,
     };
     let err = execute_with_password_sessions(&mut sim, &bad_policy_ticket_cmd, 0, &[])
@@ -79,7 +79,7 @@ fn auth_ticket_policy_ticket() {
     let session1 = execute_with_password_sessions(&mut sim, &start_auth, 0, &[]).unwrap();
 
     let policy_secret_neg = PolicySecret {
-        auth_handle: Handle::RH_OWNER,
+        auth_handle: crate::_common::entity_handle(Handle::RH_OWNER),
         policy_session: session1.session_handle,
         nonce_tpm: Tpm2bNonce::default(),
         cp_hash_a: Tpm2bDigest::default(),
@@ -112,7 +112,7 @@ fn auth_ticket_policy_ticket() {
         timeout: sec_owner_rsp.timeout,
         cp_hash_a: Tpm2bDigest::default(),
         policy_ref: Tpm2bNonce::default(),
-        auth_name: Tpm2bName::from_bytes(leak_bytes(&Handle::RH_OWNER.0.to_be_bytes())).unwrap(),
+        auth_name: crate::_common::name_from_bytes(leak_bytes(&Handle::RH_OWNER.0.to_be_bytes())),
         ticket: sec_owner_rsp.policy_ticket,
     };
     execute_with_password_sessions(&mut sim, &policy_ticket_cmd, 0, &[])
@@ -139,7 +139,7 @@ fn auth_ticket_policy_ticket() {
     let null_auth_err = execute_with_password_sessions(
         &mut sim,
         &PolicySecret {
-            auth_handle: Handle::RH_NULL,
+            auth_handle: crate::_common::entity_handle(Handle::RH_NULL),
             policy_session: session3.session_handle,
             ..policy_secret_neg
         },
@@ -154,7 +154,7 @@ fn auth_ticket_policy_ticket() {
     let sec_null_rsp = execute_with_password_sessions(
         &mut sim,
         &PolicySecret {
-            auth_handle: null_obj_handle,
+            auth_handle: crate::_common::entity_handle(null_obj_handle),
             policy_session: session3.session_handle,
             ..policy_secret_neg
         },
@@ -258,8 +258,8 @@ fn creation_ticket_hierarchies() {
 
     // CertifyCreation should succeed with valid ticket
     let certify_cmd = CertifyCreation {
-        sign_handle: signer_handle,
-        object_handle: owner_rsp.object_handle,
+        sign_handle: crate::_common::opt_obj_handle(signer_handle),
+        object_handle: crate::_common::obj_handle(owner_rsp.object_handle),
         qualifying_data: Tpm2bData::default(),
         creation_hash: owner_rsp.creation_hash,
         in_scheme,
@@ -289,8 +289,8 @@ fn creation_ticket_hierarchies() {
 
     // CertifyCreation on RHNull object should succeed with this ticket
     let certify_null_cmd = CertifyCreation {
-        sign_handle: signer_handle,
-        object_handle: null_rsp.object_handle,
+        sign_handle: crate::_common::opt_obj_handle(signer_handle),
+        object_handle: crate::_common::obj_handle(null_rsp.object_handle),
         qualifying_data: Tpm2bData::default(),
         creation_hash: null_rsp.creation_hash,
         in_scheme,
@@ -301,8 +301,8 @@ fn creation_ticket_hierarchies() {
     // Case 1C: NULL Ticket usage (empty digest) must be rejected by CertifyCreation
     let null_creation_ticket = TpmtTkCreation::Creation(Handle::RH_NULL, Tpm2bDigest::default());
     let certify_null_ticket_cmd = CertifyCreation {
-        sign_handle: signer_handle,
-        object_handle: owner_rsp.object_handle,
+        sign_handle: crate::_common::opt_obj_handle(signer_handle),
+        object_handle: crate::_common::obj_handle(owner_rsp.object_handle),
         qualifying_data: Tpm2bData::default(),
         creation_hash: owner_rsp.creation_hash,
         in_scheme,
@@ -321,8 +321,8 @@ fn creation_ticket_hierarchies() {
         Tpm2bDigest::from_bytes(&bad_digest).unwrap(),
     );
     let certify_bad_cmd = CertifyCreation {
-        sign_handle: signer_handle,
-        object_handle: owner_rsp.object_handle,
+        sign_handle: crate::_common::opt_obj_handle(signer_handle),
+        object_handle: crate::_common::obj_handle(owner_rsp.object_handle),
         qualifying_data: Tpm2bData::default(),
         creation_hash: owner_rsp.creation_hash,
         in_scheme,
@@ -360,7 +360,7 @@ fn hashcheck_ticket_sign() {
 
     // NULL ticket works with UNRESTRICTED signing key
     let sign_unrestricted_cmd = Sign {
-        key_handle: unrestricted_key,
+        key_handle: crate::_common::obj_handle(unrestricted_key),
         digest: hash_null_rsp.out_hash,
         in_scheme: None,
         validation: hash_null_rsp.validation,
@@ -380,7 +380,7 @@ fn hashcheck_ticket_sign() {
 
     // NULL ticket FAILS with RESTRICTED signing key
     let sign_restricted_cmd = Sign {
-        key_handle: restricted_key,
+        key_handle: crate::_common::obj_handle(restricted_key),
         digest: hash_null_rsp.out_hash,
         in_scheme: None,
         validation: hash_null_rsp.validation,
@@ -423,7 +423,7 @@ fn hashcheck_ticket_sign() {
 
     // Non-NULL ticket works with RESTRICTED signing key
     let sign_restricted_valid = Sign {
-        key_handle: restricted_key,
+        key_handle: crate::_common::obj_handle(restricted_key),
         digest: hash_owner_rsp.out_hash,
         in_scheme: None,
         validation: hash_owner_rsp.validation,
@@ -448,7 +448,7 @@ fn hashcheck_ticket_sign() {
         Tpm2bDigest::from_bytes(&bad_digest).unwrap(),
     );
     let sign_restricted_corrupt = Sign {
-        key_handle: restricted_key,
+        key_handle: crate::_common::obj_handle(restricted_key),
         digest: hash_owner_rsp.out_hash,
         in_scheme: None,
         validation: corrupted_ticket,
@@ -506,7 +506,7 @@ fn policy_ticket_rejects_ticket_from_before_reset() {
             timeout,
             cp_hash_a: Tpm2bDigest::default(),
             policy_ref: Tpm2bNonce::default(),
-            auth_name: Tpm2bName::from_bytes(leak_bytes(&auth_name)).unwrap(),
+            auth_name: crate::_common::name_from_bytes(leak_bytes(&auth_name)),
             ticket,
         },
     );
@@ -538,7 +538,7 @@ fn policy_ticket_after(restart: impl FnOnce(&mut Tpm)) -> Option<u32> {
             timeout: ps_rsp.timeout,
             cp_hash_a: Tpm2bDigest::default(),
             policy_ref: Tpm2bNonce::default(),
-            auth_name: Tpm2bName::from_bytes(leak_bytes(&auth_name)).unwrap(),
+            auth_name: crate::_common::name_from_bytes(leak_bytes(&auth_name)),
             ticket: ps_rsp.policy_ticket,
         },
     )
@@ -665,7 +665,7 @@ fn verified_ticket_policy_authorize() {
 
     // Case 4A: NULL Ticket produced when verifying key is in TPM_RH_NULL
     let sign_null_cmd = Sign {
-        key_handle: null_signer,
+        key_handle: crate::_common::obj_handle(null_signer),
         digest: digest_to_sign,
         in_scheme: None,
         validation: TpmtTkHashcheck::new(Handle::RH_NULL, Tpm2bDigest::default()),
@@ -681,7 +681,7 @@ fn verified_ticket_policy_authorize() {
     .unwrap();
 
     let verify_null_cmd = VerifySignature {
-        key_handle: null_signer,
+        key_handle: crate::_common::obj_handle(null_signer),
         digest: digest_to_sign,
         signature: sign_null_rsp.signature,
     };
@@ -697,8 +697,8 @@ fn verified_ticket_policy_authorize() {
 
     // NULL ticket in TRIAL session is ACCEPTED
     let start_trial = StartAuthSession {
-        tpm_key: Handle::RH_NULL,
-        bind: Handle::RH_NULL,
+        tpm_key: crate::_common::opt_obj_handle(Handle::RH_NULL),
+        bind: crate::_common::entity_handle(Handle::RH_NULL),
         nonce_caller: Tpm2bNonce::from_bytes(&[0; 16]).unwrap(),
         encrypted_salt: Tpm2bEncryptedSecret::default(),
         session_type: TpmSe::Trial,
@@ -722,8 +722,8 @@ fn verified_ticket_policy_authorize() {
 
     // NULL ticket in REGULAR policy session is REJECTED
     let start_policy = StartAuthSession {
-        tpm_key: Handle::RH_NULL,
-        bind: Handle::RH_NULL,
+        tpm_key: crate::_common::opt_obj_handle(Handle::RH_NULL),
+        bind: crate::_common::entity_handle(Handle::RH_NULL),
         nonce_caller: Tpm2bNonce::from_bytes(&[0; 16]).unwrap(),
         encrypted_salt: Tpm2bEncryptedSecret::default(),
         session_type: TpmSe::Policy,
@@ -755,7 +755,7 @@ fn verified_ticket_policy_authorize() {
     let a_hash = Tpm2bDigest::from_bytes(leak_bytes(&hasher.finalize())).unwrap();
 
     let sign_auth_cmd = Sign {
-        key_handle: owner_signer,
+        key_handle: crate::_common::obj_handle(owner_signer),
         digest: a_hash,
         in_scheme: None,
         validation: TpmtTkHashcheck::new(Handle::RH_NULL, Tpm2bDigest::default()),
@@ -771,7 +771,7 @@ fn verified_ticket_policy_authorize() {
     .unwrap();
 
     let verify_owner_cmd = VerifySignature {
-        key_handle: owner_signer,
+        key_handle: crate::_common::obj_handle(owner_signer),
         digest: a_hash,
         signature: sign_auth_rsp.signature,
     };

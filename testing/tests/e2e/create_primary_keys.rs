@@ -10,9 +10,9 @@ use crate::_common::{execute_with_corrupted_bytes_status, put_u16};
 use testing::tpm::Tpm;
 use tpm2::commands::{CreatePrimary, ReadPublic};
 use tpm2::{
-    Handle, Message, PublicParmsAndId, Tpm2b, Tpm2bAuth, Tpm2bData, Tpm2bDigest, Tpm2bEccParameter,
+    Handle, PublicParmsAndId, Tpm2b, Tpm2bAuth, Tpm2bData, Tpm2bDigest, Tpm2bEccParameter,
     Tpm2bPublicKeyRsa, Tpm2bSensitiveData, TpmEccCurve, TpmaObject, TpmiAlgHash, TpmlPcrSelection,
-    TpmsEccParms, TpmsEccPoint, TpmsSensitiveCreate, TpmtEccScheme, TpmtPublic, UnmarshalMessage,
+    TpmsEccParms, TpmsEccPoint, TpmsSensitiveCreate, TpmtEccScheme, TpmtPublic,
 };
 
 /// ReadPublic of a new ECC primary returns the same public point as CreatePrimary (ported from Go).
@@ -58,7 +58,7 @@ fn matches_create_primary_output() {
     let create_rsp = execute_with_password_sessions(&mut sim, &create_cmd, 1, &[]).unwrap();
     let object_handle = create_rsp.object_handle;
 
-    let read_cmd = ReadPublic { object_handle };
+    let read_cmd = ReadPublic { object_handle: crate::_common::obj_handle(object_handle) };
     let read_rsp = execute_with_password_sessions(&mut sim, &read_cmd, 0, &[]).unwrap();
 
     let out_pub_create = create_rsp.out_public.0;
@@ -286,9 +286,10 @@ fn rsa_storage_primary() {
     };
 
     // Verify unmarshaling in software
+    use tpm2::commands::{Command, UnmarshalCommand};
     let cmd_bytes = marshal_to_vec(&cp_cmd);
     let mut unmarshal_slice = &cmd_bytes[..];
-    CreatePrimary::unmarshal_with_handles(cp_cmd.handles(), &mut unmarshal_slice).unwrap();
+    CreatePrimary::unmarshal_command(&cp_cmd.handles(), &mut unmarshal_slice).unwrap();
 
     exec_command(&mut sim, &cp_cmd, &[pw()]).unwrap();
 }

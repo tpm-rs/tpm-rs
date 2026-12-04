@@ -272,7 +272,7 @@ fn test_encrypt_decrypt_unmarshal_rejects_cmac_mode() {
     buf[21..23].copy_from_slice(&0u16.to_be_bytes()); // in_data size = 0
 
     let mut slice: &[u8] = &buf;
-    let res = EncryptDecrypt::unmarshal_with_handles(Default::default(), &mut slice);
+    let res = EncryptDecrypt::unmarshal_command(&[EntityHandle::Empty(Handle(0x8000_0001))], &mut slice);
     assert_eq!(res, Err(UnmarshalError::MODE.in_parameter(2)));
 
     // EncryptDecrypt2 parameters:
@@ -287,7 +287,7 @@ fn test_encrypt_decrypt_unmarshal_rejects_cmac_mode() {
     buf2[5..7].copy_from_slice(&16u16.to_be_bytes()); // iv_in size = 16
 
     let mut slice2: &[u8] = &buf2;
-    let res2 = EncryptDecrypt2::unmarshal_with_handles(Default::default(), &mut slice2);
+    let res2 = EncryptDecrypt2::unmarshal_command(&[EntityHandle::Empty(Handle(0x8000_0001))], &mut slice2);
     assert_eq!(res2, Err(UnmarshalError::MODE.in_parameter(3)));
 }
 

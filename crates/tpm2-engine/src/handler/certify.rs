@@ -8,7 +8,7 @@ use tpm2::TpmGenerated;
 use tpm2::commands::responses;
 use tpm2::commands::{Certify, CertifyCreation};
 use tpm2::errors::{Position, TpmRc};
-use tpm2::{Tpm2bName, TpmsAttest, TpmsCertifyInfo, TpmsCreationInfo, TpmtSigScheme, TpmuAttest};
+use tpm2::{Name, TpmsAttest, TpmsCertifyInfo, TpmsCreationInfo, TpmtSigScheme, TpmuAttest};
 
 impl<'b, P: Platform> CommandHandler<'b, P> {
     /// Handles the [TpmCc::Certify] (`0x148`) command.
@@ -100,11 +100,11 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
             clock_info: header.clock_info,
             firmware_version: header.firmware_version,
             attested: TpmuAttest::Certify(TpmsCertifyInfo {
-                name: certified_obj.name.as_tpm2b(),
+                name: certified_obj.name.as_name(),
                 qualified_name: if matches!(actual_in_scheme, Some(TpmtSigScheme::Ecdaa(_))) {
-                    Tpm2bName::default()
+                    Name::Empty
                 } else {
-                    dynamic_q_name.as_tpm2b()
+                    dynamic_q_name.as_name()
                 },
             }),
         };
@@ -270,7 +270,7 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
             clock_info: header.clock_info,
             firmware_version: header.firmware_version,
             attested: TpmuAttest::Creation(TpmsCreationInfo {
-                object_name: certified_obj.name.as_tpm2b(),
+                object_name: certified_obj.name.as_name(),
                 creation_hash: cmd.creation_hash,
             }),
         };

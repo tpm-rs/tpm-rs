@@ -136,7 +136,7 @@ fn define_write_undefine_fail_when_nv_off() {
             &mut sim,
             &NVUndefineSpace {
                 auth_handle: Handle::RH_OWNER,
-                nv_index: Handle(index)
+                nv_index: crate::_common::nv_handle(Handle(index))
             },
             1
         )

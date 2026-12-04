@@ -26,7 +26,8 @@ use crate::test_utils::{
 };
 use testing::tpm::Tpm;
 use tpm2::commands::{
-    Command, Create, CreatePrimary, Load, StartAuthSession, UnmarshalMessage, Unseal,
+    Command, CommandHandles, Create, CreatePrimary, Load, StartAuthSession, UnmarshalResponse,
+    Unseal,
 };
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{AlgSym, Handle, Marshal, TpmSe, TpmSt, Unmarshal};
@@ -280,8 +281,8 @@ impl GoHmacSession {
         };
         let bind = self.bind.as_ref().map_or(Handle::RH_NULL, |b| b.0);
         let cmd = StartAuthSession {
-            tpm_key,
-            bind,
+            tpm_key: crate::_common::opt_obj_handle(tpm_key),
+            bind: crate::_common::entity_handle(bind),
             nonce_caller: Tpm2bNonce::from_bytes(leak_bytes(&self.nonce_caller)).unwrap(),
             encrypted_salt,
             session_type: TpmSe::HMAC,
@@ -571,8 +572,8 @@ where
         code: CmdT::CMD_CODE,
     };
     let mut written = 10;
-    for handle in cmd.handles().as_ref() {
-        cmd_buf[written..written + 4].copy_from_slice(&handle.0.to_be_bytes());
+    for handle in cmd.handles().as_slice() {
+        cmd_buf[written..written + 4].copy_from_slice(&handle.handle().0.to_be_bytes());
         written += 4;
     }
     cmd_buf[written..written + 4].copy_from_slice(&(auth_area.len() as u32).to_be_bytes());
@@ -603,10 +604,7 @@ where
         }
         return Err(rsp_header.rc);
     }
-    let mut rsp_handles = RespHandles::<CmdT>::default();
-    for handle in rsp_handles.as_mut() {
-        *handle = Handle::unmarshal(&mut slice).unwrap();
-    }
+    let rsp_handles = RespHandles::<CmdT>::unmarshal(&mut slice).unwrap();
     assert_eq!(rsp_header.tag, TpmSt::SESSIONS);
     let param_size = u32::unmarshal(&mut slice).unwrap() as usize;
     let (rsp_params, mut sess_slice) = slice.split_at(param_size);
@@ -658,7 +656,7 @@ where
     }
 
     let mut params: &'static [u8] = leak_bytes(&rsp_params);
-    let rsp = <CmdT::Response<'static>>::unmarshal_with_handles(rsp_handles, &mut params).unwrap();
+    let rsp = <CmdT::Response<'static>>::unmarshal_response(rsp_handles, &mut params).unwrap();
     Ok(rsp)
 }
 
@@ -689,7 +687,7 @@ fn create_srk(sim: &mut Tpm, kind: SrkKind) -> Srk {
     let rsp = execute_with_password_sessions(sim, &cmd, 1, &[]).expect("TPM2_CreatePrimary failed");
     Srk {
         handle: rsp.object_handle,
-        name: rsp.name.get_buffer().to_vec(),
+        name: crate::_common::name_bytes(rsp.name).as_slice().to_vec(),
         public: rsp.out_public.0,
     }
 }
@@ -698,7 +696,7 @@ fn create_srk(sim: &mut Tpm, kind: SrkKind) -> Srk {
 /// given parent.
 fn create_blob_cmd(parent_handle: Handle) -> Create<'static> {
     Create {
-        parent_handle,
+        parent_handle: crate::_common::obj_handle(parent_handle),
         in_sensitive: tpm2::Tpm2b(TpmsSensitiveCreate {
             user_auth: Tpm2bAuth::from_bytes(AUTH).unwrap(),
             data: Tpm2bSensitiveData::from_bytes(DATA).unwrap(),
@@ -795,7 +793,7 @@ fn run_unseal_subtest(kind: SrkKind, unseal: impl FnOnce(&mut Tpm, &Srk, &Loaded
     let load_rsp = execute_go(
         &mut sim,
         &Load {
-            parent_handle: srk.handle,
+            parent_handle: crate::_common::obj_handle(srk.handle),
             in_private: out_private,
             in_public: out_public,
         },
@@ -805,7 +803,7 @@ fn run_unseal_subtest(kind: SrkKind, unseal: impl FnOnce(&mut Tpm, &Srk, &Loaded
     .expect("TPM2_Load failed");
     let blob = LoadedBlob {
         handle: load_rsp.object_handle,
-        name: load_rsp.name.get_buffer().to_vec(),
+        name: crate::_common::name_bytes(load_rsp.name).as_slice().to_vec(),
     };
 
     unseal(&mut sim, &srk, &blob);
@@ -820,7 +818,7 @@ fn unseal_with_sessions(sim: &mut Tpm, blob: &LoadedBlob, sessions: &mut [&mut G
     let rsp = execute_go(
         sim,
         &Unseal {
-            item_handle: blob.handle,
+            item_handle: crate::_common::obj_handle(blob.handle),
         },
         &[&blob.name],
         sessions,
@@ -915,7 +913,7 @@ fn with_password(kind: SrkKind) {
         let rsp = execute_with_password_sessions(
             sim,
             &Unseal {
-                item_handle: blob.handle,
+                item_handle: crate::_common::obj_handle(blob.handle),
             },
             1,
             AUTH,
@@ -930,7 +928,7 @@ fn with_wrong_password(kind: SrkKind) {
         let err = execute_with_password_sessions(
             sim,
             &Unseal {
-                item_handle: blob.handle,
+                item_handle: crate::_common::obj_handle(blob.handle),
             },
             1,
             b"NotThePassword",

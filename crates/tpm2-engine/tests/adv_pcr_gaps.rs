@@ -7,7 +7,7 @@ use common::TestCryptoProvider;
 use common::{FakeStorage, FakeTimer};
 use hex_literal::hex;
 use tpm2::Handle;
-use tpm2::commands::{Command, Message, PCRExtend, PCRRead, UnmarshalMessage};
+use tpm2::commands::{Command, CommandHandles, PCRExtend, PCRRead, Response, UnmarshalResponse};
 use tpm2::{TpmlDigestValues, TpmlPcrSelection, TpmsAuthCommand, TpmtHa};
 use tpm2_engine::TpmEngine;
 
@@ -61,13 +61,13 @@ where
 
     request_buf[6..10].copy_from_slice(&(C::CMD_CODE.code()).to_be_bytes());
 
-    for handle in cmd.handles().as_ref() {
+    for handle in cmd.handles().as_slice() {
         let handle_slice: &mut <tpm2::Handle as Marshal>::MaxBuffer = (&mut request_buf
             [offset..offset + tpm2::Handle::MAX_SIZE])
             .try_into()
             .map_err(|_| ())
             .unwrap();
-        let handle_len = handle.marshal(handle_slice);
+        let handle_len = handle.handle().marshal(handle_slice);
         offset += handle_len;
     }
 
@@ -108,10 +108,9 @@ where
     let mut resp_offset = 10;
     let mut handles_slice = &response_buf[resp_offset..resp_size];
     let orig_handles_len = handles_slice.len();
-    let mut resp_handles = <C::Response<'static> as Message>::Handles::default();
-    for handle in resp_handles.as_mut() {
-        *handle = tpm2::Handle::unmarshal(&mut handles_slice).map_err(|_| TpmRc::FAILURE.get())?;
-    }
+    let resp_handle =
+        <<C::Response<'static> as Response>::Handle as Unmarshal>::unmarshal(&mut handles_slice)
+            .map_err(|_| TpmRc::FAILURE.get())?;
 
     let handles_len = orig_handles_len - handles_slice.len();
     resp_offset += handles_len;
@@ -123,8 +122,8 @@ where
 
     let mut params_slice: &'static [u8] =
         std::vec::Vec::leak(response_buf[resp_offset..resp_size].to_vec());
-    let resp_params = <C::Response<'static> as UnmarshalMessage>::unmarshal_with_handles(
-        resp_handles,
+    let resp_params = <C::Response<'static> as UnmarshalResponse>::unmarshal_response(
+        resp_handle,
         &mut params_slice,
     )
     .map_err(|_| TpmRc::FAILURE.get())?;

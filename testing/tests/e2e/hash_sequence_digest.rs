@@ -70,14 +70,14 @@ fn complete_with_max_buffer() {
     let chunk = [0xAAu8; 1024];
     for _ in 0..4 {
         let update_cmd = SequenceUpdate {
-            sequence_handle: handle,
+            sequence_handle: tpm2::SequenceHandle(handle),
             buffer: Tpm2bMaxBuffer::from_bytes(&chunk).unwrap(),
         };
         execute_tpm_command_auto_pw_unwrap(&mut sim, &update_cmd).unwrap();
     }
 
     let complete_cmd = SequenceComplete {
-        sequence_handle: handle,
+        sequence_handle: tpm2::SequenceHandle(handle),
         buffer: Tpm2bMaxBuffer::from_bytes(&chunk).unwrap(),
         hierarchy: Handle::RH_NULL,
     };
@@ -99,7 +99,7 @@ fn complete_without_update_digest() {
     let seq_handle = start_sequence(&mut sim, Some(TpmiAlgHash::Sha256));
 
     let complete_cmd = SequenceComplete {
-        sequence_handle: seq_handle,
+        sequence_handle: tpm2::SequenceHandle(seq_handle),
         buffer: Tpm2bMaxBuffer::default(),
         hierarchy: Handle::RH_NULL,
     };
@@ -120,7 +120,7 @@ fn context_save_load_preserves_state() {
     // 2. Feed > 1 block (100 bytes) of data via SequenceUpdate
     let part1 = [0x42u8; 100];
     let update_cmd = SequenceUpdate {
-        sequence_handle: seq_handle,
+        sequence_handle: tpm2::SequenceHandle(seq_handle),
         buffer: Tpm2bMaxBuffer::from_bytes(&part1).unwrap(),
     };
     execute_tpm_command_via_send(&mut sim, &update_cmd, &[pw()]).unwrap();
@@ -151,7 +151,7 @@ fn context_save_load_preserves_state() {
     // 6. Complete the sequence with part2 (50 bytes)
     let part2 = [0x99u8; 50];
     let complete_cmd = SequenceComplete {
-        sequence_handle: restored_handle,
+        sequence_handle: tpm2::SequenceHandle(restored_handle),
         buffer: Tpm2bMaxBuffer::from_bytes(&part2).unwrap(),
         hierarchy: Handle::RH_NULL,
     };
@@ -175,7 +175,7 @@ fn data_beyond_4096_bytes_accepted() {
 
     let chunk = [0u8; 1024];
     let update_cmd = SequenceUpdate {
-        sequence_handle: seq_handle,
+        sequence_handle: tpm2::SequenceHandle(seq_handle),
         buffer: Tpm2bMaxBuffer::from_bytes(&chunk).unwrap(),
     };
 
@@ -187,7 +187,7 @@ fn data_beyond_4096_bytes_accepted() {
     // Update 1 more byte. C streams sequence data into the hash state and has no
     // buffer limit (SequenceUpdate.c returns only MODE/auth errors), so this succeeds.
     let update_cmd_small = SequenceUpdate {
-        sequence_handle: seq_handle,
+        sequence_handle: tpm2::SequenceHandle(seq_handle),
         buffer: Tpm2bMaxBuffer::from_bytes(&[1]).unwrap(),
     };
     let update_res = execute_tpm_command_via_send(&mut sim, &update_cmd_small, &[pw()]);
@@ -195,7 +195,7 @@ fn data_beyond_4096_bytes_accepted() {
 
     // Verify we can still complete the sequence
     let complete_cmd = SequenceComplete {
-        sequence_handle: seq_handle,
+        sequence_handle: tpm2::SequenceHandle(seq_handle),
         buffer: Tpm2bMaxBuffer::default(),
         hierarchy: Handle::RH_NULL,
     };
@@ -221,7 +221,7 @@ fn digest_for_every_hash_alg() {
         let handle = start_sequence_alg(&mut sim, alg);
 
         let complete_cmd = SequenceComplete {
-            sequence_handle: handle,
+            sequence_handle: tpm2::SequenceHandle(handle),
             buffer: Tpm2bMaxBuffer::from_bytes(test_data).unwrap(),
             hierarchy: Handle::RH_NULL,
         };
@@ -242,14 +242,14 @@ fn empty_update_and_complete_digest() {
 
     // 2. Update with 0 bytes
     let update_cmd = SequenceUpdate {
-        sequence_handle: handle,
+        sequence_handle: tpm2::SequenceHandle(handle),
         buffer: Tpm2bMaxBuffer::from_bytes(&[]).unwrap(),
     };
     execute_tpm_command_auto_pw_unwrap(&mut sim, &update_cmd).unwrap();
 
     // 3. Complete with 0 bytes
     let complete_cmd = SequenceComplete {
-        sequence_handle: handle,
+        sequence_handle: tpm2::SequenceHandle(handle),
         buffer: Tpm2bMaxBuffer::from_bytes(&[]).unwrap(),
         hierarchy: Handle::RH_NULL,
     };
@@ -273,28 +273,28 @@ fn interleaved_sequences() {
 
     // Update Sequence A
     let update_cmd_a1 = SequenceUpdate {
-        sequence_handle: handle_a,
+        sequence_handle: tpm2::SequenceHandle(handle_a),
         buffer: Tpm2bMaxBuffer::from_bytes(b"Sequence A: Part 1. ").unwrap(),
     };
     execute_tpm_command_auto_pw_unwrap(&mut sim, &update_cmd_a1).unwrap();
 
     // Update Sequence B
     let update_cmd_b1 = SequenceUpdate {
-        sequence_handle: handle_b,
+        sequence_handle: tpm2::SequenceHandle(handle_b),
         buffer: Tpm2bMaxBuffer::from_bytes(b"Sequence B: Part 1. ").unwrap(),
     };
     execute_tpm_command_auto_pw_unwrap(&mut sim, &update_cmd_b1).unwrap();
 
     // Update Sequence A again
     let update_cmd_a2 = SequenceUpdate {
-        sequence_handle: handle_a,
+        sequence_handle: tpm2::SequenceHandle(handle_a),
         buffer: Tpm2bMaxBuffer::from_bytes(b"Sequence A: Part 2.").unwrap(),
     };
     execute_tpm_command_auto_pw_unwrap(&mut sim, &update_cmd_a2).unwrap();
 
     // Complete Sequence B
     let complete_cmd_b = SequenceComplete {
-        sequence_handle: handle_b,
+        sequence_handle: tpm2::SequenceHandle(handle_b),
         buffer: Tpm2bMaxBuffer::from_bytes(b"Sequence B: Final.").unwrap(),
         hierarchy: Handle::RH_NULL,
     };
@@ -302,7 +302,7 @@ fn interleaved_sequences() {
 
     // Complete Sequence A
     let complete_cmd_a = SequenceComplete {
-        sequence_handle: handle_a,
+        sequence_handle: tpm2::SequenceHandle(handle_a),
         buffer: Tpm2bMaxBuffer::from_bytes(b"Sequence A: Final.").unwrap(),
         hierarchy: Handle::RH_NULL,
     };
@@ -430,7 +430,7 @@ fn random_splits_match_reference() {
             while update_offset < update_data.len() {
                 let chunk_size = std::cmp::min(1024, update_data.len() - update_offset);
                 let update_cmd = SequenceUpdate {
-                    sequence_handle: handle,
+                    sequence_handle: tpm2::SequenceHandle(handle),
                     buffer: Tpm2bMaxBuffer::from_bytes(
                         &update_data[update_offset..update_offset + chunk_size],
                     )
@@ -450,7 +450,7 @@ fn random_splits_match_reference() {
             );
 
             let complete_cmd = SequenceComplete {
-                sequence_handle: handle,
+                sequence_handle: tpm2::SequenceHandle(handle),
                 buffer: Tpm2bMaxBuffer::from_bytes(final_chunk).unwrap(),
                 hierarchy: Handle::RH_NULL,
             };
@@ -498,14 +498,14 @@ fn sha256_digest() {
     // 2. Update sequence
     let chunk1 = b"Hello, ";
     let update1_cmd = SequenceUpdate {
-        sequence_handle: handle,
+        sequence_handle: tpm2::SequenceHandle(handle),
         buffer: Tpm2bMaxBuffer::from_bytes(chunk1).unwrap(),
     };
     execute_tpm_command_auto_pw_unwrap(&mut sim, &update1_cmd).unwrap();
 
     let chunk2 = b"world!";
     let update2_cmd = SequenceUpdate {
-        sequence_handle: handle,
+        sequence_handle: tpm2::SequenceHandle(handle),
         buffer: Tpm2bMaxBuffer::from_bytes(chunk2).unwrap(),
     };
     execute_tpm_command_auto_pw_unwrap(&mut sim, &update2_cmd).unwrap();
@@ -513,7 +513,7 @@ fn sha256_digest() {
     // 3. Complete sequence
     let final_chunk = b" Sequence Hashing Test.";
     let complete_cmd = SequenceComplete {
-        sequence_handle: handle,
+        sequence_handle: tpm2::SequenceHandle(handle),
         buffer: Tpm2bMaxBuffer::from_bytes(final_chunk).unwrap(),
         hierarchy: Handle::RH_NULL,
     };
@@ -540,7 +540,7 @@ fn sha256_digest_matches() {
     // 2. SequenceUpdate
     let data1 = b"Hello, ";
     let update_cmd = SequenceUpdate {
-        sequence_handle: seq_handle,
+        sequence_handle: tpm2::SequenceHandle(seq_handle),
         buffer: Tpm2bMaxBuffer::from_bytes(data1).unwrap(),
     };
     execute_tpm_command_via_send(&mut sim, &update_cmd, &[pw()]).unwrap();
@@ -548,7 +548,7 @@ fn sha256_digest_matches() {
     // 3. SequenceComplete
     let data2 = b"World!";
     let complete_cmd = SequenceComplete {
-        sequence_handle: seq_handle,
+        sequence_handle: tpm2::SequenceHandle(seq_handle),
         buffer: Tpm2bMaxBuffer::from_bytes(data2).unwrap(),
         hierarchy: Handle::RH_NULL,
     };
@@ -613,7 +613,7 @@ fn update_beyond_4096_bytes() {
     let chunk = [0xAAu8; 1024];
     for _ in 0..4 {
         let update_cmd = SequenceUpdate {
-            sequence_handle: handle,
+            sequence_handle: tpm2::SequenceHandle(handle),
             buffer: Tpm2bMaxBuffer::from_bytes(&chunk).unwrap(),
         };
         execute_tpm_command_auto_pw_unwrap(&mut sim, &update_cmd).unwrap();
@@ -622,7 +622,7 @@ fn update_beyond_4096_bytes() {
     // Update one more byte -> total 4097. C streams sequence data into the hash state and has
     // no length limit (SequenceUpdate.c has no TPM_RC_MEMORY path), so this succeeds.
     let update_cmd = SequenceUpdate {
-        sequence_handle: handle,
+        sequence_handle: tpm2::SequenceHandle(handle),
         buffer: Tpm2bMaxBuffer::from_bytes(&[0xBB]).unwrap(),
     };
     let res = execute_tpm_command_auto_pw_unwrap(&mut sim, &update_cmd);

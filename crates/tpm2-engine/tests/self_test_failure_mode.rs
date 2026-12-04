@@ -116,6 +116,10 @@ std::thread_local! {
 struct LifecycleRng(FakeRng);
 
 impl tpm2::crypto::Rng for LifecycleRng {
+    fn from_seed(_seed: &[u8]) -> Result<Self, tpm2::crypto::CryptoError> {
+        Ok(Self::default())
+    }
+
     fn fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), tpm2::crypto::CryptoError> {
         self.0.fill_bytes(dest)
     }

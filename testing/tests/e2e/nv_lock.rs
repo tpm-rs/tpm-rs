@@ -67,8 +67,8 @@ fn read_lock() {
     execute_with_password_sessions(
         &mut sim,
         &NVReadLock {
-            auth_handle: nv_index,
-            nv_index,
+            auth_handle: crate::_common::entity_handle(nv_index),
+            nv_index: crate::_common::nv_handle(nv_index),
         },
         1,
         &[],
@@ -105,8 +105,8 @@ fn write_lock() {
         execute_with_password_sessions(
             sim,
             &NVWriteLock {
-                auth_handle: nv_index,
-                nv_index,
+                auth_handle: crate::_common::entity_handle(nv_index),
+                nv_index: crate::_common::nv_handle(nv_index),
             },
             1,
             &[],

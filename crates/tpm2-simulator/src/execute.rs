@@ -1,5 +1,5 @@
 use core::fmt;
-use tpm2::commands::{Command, Message, UnmarshalMessage};
+use tpm2::commands::{Command, CommandHandles, Response, UnmarshalResponse};
 use tpm2::errors::{TpmRc, UnmarshalError};
 use tpm2::{Handle, TpmiStCommandTag};
 use tpm2::{Marshal, Unmarshal};
@@ -221,12 +221,12 @@ where
     );
 
     let cmd_handles = cmd.handles();
-    let cmd_handles = cmd_handles.as_ref();
+    let cmd_handles = cmd_handles.as_slice();
     if written + cmd_handles.len() * Handle::MAX_SIZE > CMD_BUFFER_SIZE {
         return Err(ExecuteError::CommandTooLarge);
     }
     for handle in cmd_handles {
-        written += handle.marshal(
+        written += handle.handle().marshal(
             (&mut cmd_buffer[written..written + Handle::MAX_SIZE])
                 .try_into()
                 .unwrap(),
@@ -286,14 +286,11 @@ where
         return Err(ExecuteError::ResponseTooLarge);
     }
     let mut slice: &'static [u8] = std::vec::Vec::leak(resp_buffer[read..resp_size].to_vec());
-    let mut resp_handles = <CmdT::Response<'static> as Message>::Handles::default();
-    for handle in resp_handles.as_mut() {
-        *handle = Handle::unmarshal(&mut slice)?;
-    }
+    let resp_handle = <<CmdT::Response<'static> as Response>::Handle>::unmarshal(&mut slice)?;
     if resp_header.tag == TpmSt::SESSIONS {
         let _param_size = u32::unmarshal(&mut slice)?;
     }
-    let resp = <CmdT::Response<'static>>::unmarshal_with_handles(resp_handles, &mut slice)?;
+    let resp = <CmdT::Response<'static>>::unmarshal_response(resp_handle, &mut slice)?;
 
     if resp_header.tag == TpmSt::SESSIONS {
         for _ in 0..num_sessions {

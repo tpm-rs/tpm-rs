@@ -8,7 +8,7 @@ use tpm2::crypto::backend::{
 };
 use tpm2::crypto::{
     CipherInput, Crypto, CryptoError, Direction, EccPrivateKey, EccPublicKey, HashContext,
-    HmacContext, Random, Rng, SignatureBuffer, SymmetricKey, digest_eq, ecc_mul_generator, hash,
+    HmacContext, backend::Random, Rng, SignatureBuffer, SymmetricKey, digest_eq, ecc_mul_generator, hash,
     hmac,
 };
 use tpm2::{
@@ -28,22 +28,22 @@ type R = RustCryptoRng;
 
 #[test]
 fn random() {
-    let mut rng = C::from_entropy().unwrap();
+    let mut rng = <C as tpm2::crypto::backend::Random>::Rng::default();
     let (mut a, mut b) = ([0u8; 32], [0u8; 32]);
     rng.fill_bytes(&mut a).unwrap();
     rng.fill_bytes(&mut b).unwrap();
     assert_ne!(a, b);
     // The OS entropy source cannot be stirred: the data is ignored.
     assert_eq!(rng.stir_bytes(b"additional entropy"), Ok(()));
-    C::rand_bytes(&mut a).unwrap();
-    C::rand_bytes(&mut b).unwrap();
+    tpm2::crypto::Rng::fill_bytes(&mut <C as tpm2::crypto::backend::Random>::Rng::default(), &mut a).unwrap();
+    tpm2::crypto::Rng::fill_bytes(&mut <C as tpm2::crypto::backend::Random>::Rng::default(), &mut b).unwrap();
     assert_ne!(a, b);
-    assert_eq!(C::rand_bytes(&mut []), Ok(()));
+    assert_eq!(tpm2::crypto::Rng::fill_bytes(&mut <C as tpm2::crypto::backend::Random>::Rng::default(), &mut []), Ok(()));
 
     // A seeded generator is deterministic, also after stirring, and depends on the seed and the
     // stirred data.
     let output = |seed: &[u8], stir: Option<&[u8]>| {
-        let mut rng = C::from_seed(seed).unwrap();
+        let mut rng = <<C as tpm2::crypto::backend::Random>::Rng as tpm2::crypto::Rng>::from_seed(seed).unwrap();
         let mut out = [0u8; 64];
         rng.fill_bytes(&mut out[..10]).unwrap();
         if let Some(data) = stir {
@@ -593,7 +593,7 @@ fn ecc_point_multiplication() {
 /// ECDSA signatures and ECDH, through the dispatch enums.
 #[test]
 fn ecc_keys() {
-    let mut rng = C::from_seed(b"ecc seed").unwrap();
+    let mut rng = <<C as tpm2::crypto::backend::Random>::Rng as tpm2::crypto::Rng>::from_seed(b"ecc seed").unwrap();
     let digest = [0x42u8; 32];
     for (curve, n, _) in ecc_double_generator_vectors() {
         let key = EccPrivateKey::<C>::generate(&mut rng, curve, None).unwrap();
@@ -635,7 +635,7 @@ fn check_ecc_key_type<K, const COORD: usize, const POINT: usize>()
 where
     K: EccCurve<COORD, POINT, R>,
 {
-    let mut rng = C::from_seed(b"ecc key type").unwrap();
+    let mut rng = <<C as tpm2::crypto::backend::Random>::Rng as tpm2::crypto::Rng>::from_seed(b"ecc key type").unwrap();
     let key = K::generate(&mut rng, ()).unwrap();
     let (mut d, mut q) = ([0u8; COORD], [0u8; POINT]);
     key.store(&mut d).unwrap();
@@ -693,7 +693,7 @@ fn weierstrass_ecdsa_matches_p256() {
     const LIMBS: usize = 32 / core::mem::size_of::<usize>();
     type Generic = tpm2_crypto_weierstrass::EcPrivateKey<P256Id, LIMBS, 32>;
 
-    let mut rng = C::from_seed(b"cross check").unwrap();
+    let mut rng = <<C as tpm2::crypto::backend::Random>::Rng as tpm2::crypto::Rng>::from_seed(b"cross check").unwrap();
     let key = <Generic as PrivateKey<64, 32, R>>::generate(&mut rng, ()).unwrap();
     let (mut d, mut q) = ([0u8; 32], [0u8; 64]);
     PrivateKey::<64, 32, R>::store(&key, &mut d).unwrap();
@@ -739,7 +739,7 @@ type Rsa1024 = RustCryptoRsa1024;
 /// Generates a deterministic RSA-1024 key and returns it with its modulus.
 fn rsa1024_key() -> (Rsa1024, [u8; 128]) {
     let key = <Rsa1024 as PrivateKey<128, 64, R, u32>>::generate(
-        &mut C::from_seed(b"rsa seed").unwrap(),
+        &mut <<C as tpm2::crypto::backend::Random>::Rng as tpm2::crypto::Rng>::from_seed(b"rsa seed").unwrap(),
         65537,
     )
     .unwrap();
@@ -824,7 +824,7 @@ fn rsa_keys() {
 #[test]
 fn rsa_encryption() {
     let (key, n) = rsa1024_key();
-    let mut rng = C::from_entropy().unwrap();
+    let mut rng = <C as tpm2::crypto::backend::Random>::Rng::default();
     let public = PrivateKey::<128, 64, R, u32>::as_public(&key);
     let rsa_key = key.key();
     let (mut ct, mut pt) = ([0u8; 128], [0u8; 128]);
@@ -969,7 +969,7 @@ fn rsa_encryption() {
 #[test]
 fn rsa_signatures() {
     let (key, _) = rsa1024_key();
-    let mut rng = C::from_entropy().unwrap();
+    let mut rng = <C as tpm2::crypto::backend::Random>::Rng::default();
     let public = PrivateKey::<128, 64, R, u32>::as_public(&key);
     let rsa_public = public.key();
     let digest = [0x5Au8; 32];
@@ -1070,7 +1070,7 @@ fn rsa_signatures() {
 fn rsa_public_exponent() {
     use rsa::traits::PublicKeyParts as _;
     let key =
-        <Rsa1024 as PrivateKey<128, 64, R, u32>>::generate(&mut C::from_seed(b"e3").unwrap(), 3)
+        <Rsa1024 as PrivateKey<128, 64, R, u32>>::generate(&mut <<C as tpm2::crypto::backend::Random>::Rng as tpm2::crypto::Rng>::from_seed(b"e3").unwrap(), 3)
             .unwrap();
     let public = PrivateKey::<128, 64, R, u32>::as_public(&key);
     assert_eq!(<Rsa1024 as RsaKey<128, 64, R>>::exponent(public), 3);
@@ -1090,7 +1090,7 @@ fn rsa_public_exponent() {
 fn rsa_dispatch() {
     use tpm2::crypto::{RsaEncryptScheme, RsaPrivateKey, RsaPublicKey};
     let _: Option<RustCryptoRsa2048> = None;
-    let mut rng = C::from_seed(b"rsa 2048").unwrap();
+    let mut rng = <<C as tpm2::crypto::backend::Random>::Rng as tpm2::crypto::Rng>::from_seed(b"rsa 2048").unwrap();
     let key = RsaPrivateKey::<C>::generate(&mut rng, tpm2::TpmiRsaKeyBits::Rsa2048, 0).unwrap();
     assert_eq!(key.exponent(), 65537);
     let mut n_buf = [0u8; 512];
@@ -1186,7 +1186,7 @@ fn mlkem() {
     assert_ne!(ss, ss2);
 
     // Randomized encapsulation and key generation.
-    let mut rng = C::from_entropy().unwrap();
+    let mut rng = <C as tpm2::crypto::backend::Random>::Rng::default();
     <K as MlkemKey<1184, 1088, R>>::encapsulate(&public, &mut rng, &mut ct, &mut ss).unwrap();
     MlkemKey::<1184, 1088, R>::decapsulate(&key, &ct, &mut ss2).unwrap();
     assert_eq!(ss, ss2);
@@ -1247,7 +1247,7 @@ fn mldsa() {
     let decode = |sig: &[u8; 3309]| {
         ml_dsa::Signature::<ml_dsa::MlDsa65>::decode(&sig.as_slice().try_into().unwrap()).unwrap()
     };
-    let mut rng = C::from_entropy().unwrap();
+    let mut rng = <C as tpm2::crypto::backend::Random>::Rng::default();
     let mut sig = [0u8; 3309];
 
     // Pure ML-DSA with a context, compatible with `ml-dsa`.

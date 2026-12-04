@@ -8,7 +8,7 @@
 //!
 //! Each command includes its corresponding request parameters, handle list,
 //! response parameters, and [`Command`] trait implementation.
-use super::{Command, Message, UnmarshalMessage};
+use super::{Command, UnmarshalCommand};
 use crate::{errors::UnmarshalError, marshal::marshal_helper, *};
 
 /// [TPM2.0 1.83] 21.2 TPM2_SetCommandCodeAuditStatus (Command)
@@ -24,12 +24,10 @@ pub struct SetCommandCodeAuditStatus {
 
 impl Command for SetCommandCodeAuditStatus {
     const CMD_CODE: TpmCc = TpmCc::SetCommandCodeAuditStatus;
+    type Handles = [EntityHandle<'static>; 1];
     type Response<'a> = ();
-}
-impl Message for SetCommandCodeAuditStatus {
-    type Handles = [Handle; 1];
     fn handles(&self) -> Self::Handles {
-        [self.auth]
+        [EntityHandle::Handle(self.auth)]
     }
 }
 impl Marshal for SetCommandCodeAuditStatus {
@@ -41,13 +39,16 @@ impl Marshal for SetCommandCodeAuditStatus {
         marshal_helper(&self.clear_list, dst, count)
     }
 }
-impl<'a> UnmarshalMessage<'a> for SetCommandCodeAuditStatus {
-    fn unmarshal_with_handles(
-        [auth]: Self::Handles,
+impl<'a> UnmarshalCommand<'a> for SetCommandCodeAuditStatus {
+    fn unmarshal_command(
+        handles: &[EntityHandle<'a>],
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
+        let &[auth] = handles else {
+            return Err(UnmarshalError::INSUFFICIENT);
+        };
         Ok(Self {
-            auth,
+            auth: auth.try_into()?,
             audit_alg: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(1))?,
             set_list: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(2))?,
             clear_list: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(3))?,

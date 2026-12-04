@@ -988,7 +988,7 @@ fn with_rng<C: Crypto, T>(
 ) -> Result<T, CryptoError> {
     match rng {
         Some(rng) => f(rng),
-        None => f(&mut C::from_entropy()?),
+        None => f(&mut C::Rng::default()),
     }
 }
 
@@ -1002,7 +1002,7 @@ fn rsa_test_decrypt<C: Crypto>(
     ciphertext: &[u8],
     out: &mut [u8],
 ) -> Result<Option<usize>, CryptoError> {
-    let mut rng = C::from_entropy()?;
+    let mut rng = C::Rng::default();
     crate::rsa::rsa_decrypt::<C>(
         &mut rng,
         key,

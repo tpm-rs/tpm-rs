@@ -91,7 +91,7 @@ fn password_session_rejected() {
     // Call TPM2_NV_ChangeAuth("new_pass") authorized with password session "old_pass"
     // Per TCG spec Section 31.15.2 and CPCTPM_TC2_3_33_15_03, password sessions must be rejected with TPM_RC_AUTH_TYPE
     let change_cmd = NVChangeAuth {
-        nv_index: nv_idx,
+        nv_index: crate::_common::nv_handle(nv_idx),
         new_auth: Tpm2bAuth::from_bytes(b"new_pass").unwrap(),
     };
     let old_auth_session = make_auth_session(b"old_pass");

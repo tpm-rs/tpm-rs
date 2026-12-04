@@ -43,7 +43,7 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
 
         // 1. Lookup signing key and validate attributes
         let (in_public, actual_private_key, curve, hash_alg, key_name) =
-            self.validate_commit_object_attributes(cmd.sign_handle, num_sessions)?;
+            self.validate_commit_object_attributes(cmd.sign_handle.handle, num_sessions)?;
 
         // 2. Validate input point P1 and parameters S2/Y2
         let param_size = match crate::ecc_curves::param_size(curve) {

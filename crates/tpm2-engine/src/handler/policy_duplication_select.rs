@@ -31,7 +31,9 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
 
         let (session_responses, num_sessions) = self.parse_and_validate_sessions(&mut request)?;
 
-        let cmd = request.try_unmarshal_command::<PolicyDuplicationSelect>(handles)?;
+        let object_name: tpm2::Tpm2bData<'_> = request.try_unmarshal_param(1)?;
+        let new_parent_name: tpm2::Tpm2bData<'_> = request.try_unmarshal_param(2)?;
+        let include_object: bool = request.try_unmarshal_param(3)?;
         if request.remaining_bytes() != 0 {
             return Err(TpmRc::SIZE.to_rc());
         }
@@ -74,19 +76,17 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
             return Err(TpmRc::COMMAND_CODE);
         }
 
+        let obj_name_bytes = object_name.get_buffer();
+        let parent_name_bytes = new_parent_name.get_buffer();
+
         // 2. Compute nameHash = hash(objectName || newParentName)
-        let (name_hash, name_hash_len) = self.compute_hash(
-            auth_hash,
-            &[
-                cmd.object_name.get_buffer(),
-                cmd.new_parent_name.get_buffer(),
-            ],
-        )?;
+        let (name_hash, name_hash_len) =
+            self.compute_hash(auth_hash, &[obj_name_bytes, parent_name_bytes])?;
 
         // 3. Compute new policy digest
         // policyDigest_new = hash(policyDigest_old || TPM_CC_PolicyDuplicationSelect || objectName (if includeObject) || newParentName || includeObject)
-        let include_obj = cmd.include_object;
-        let include_obj_byte = cmd.include_object as u8;
+        let include_obj = include_object;
+        let include_obj_byte = include_object as u8;
 
         let (new_digest, new_digest_len) = if include_obj {
             self.compute_hash(
@@ -94,8 +94,8 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
                 &[
                     &policy_digest[..policy_digest_len],
                     &(TpmCc::PolicyDuplicationSelect.code()).to_be_bytes(),
-                    cmd.object_name.get_buffer(),
-                    cmd.new_parent_name.get_buffer(),
+                    obj_name_bytes,
+                    parent_name_bytes,
                     &[include_obj_byte],
                 ],
             )?
@@ -105,7 +105,7 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
                 &[
                     &policy_digest[..policy_digest_len],
                     &(TpmCc::PolicyDuplicationSelect.code()).to_be_bytes(),
-                    cmd.new_parent_name.get_buffer(),
+                    parent_name_bytes,
                     &[include_obj_byte],
                 ],
             )?

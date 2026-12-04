@@ -33,8 +33,8 @@ fn certify_rejects_missing_authorization() {
     let (ak_handle, _) = create_signing_key_ecc_with_unique(&mut sim, &[], 1);
 
     let certify_cmd = Certify {
-        object_handle: obj_handle,
-        sign_handle: ak_handle,
+        object_handle: crate::_common::obj_handle(obj_handle),
+        sign_handle: crate::_common::opt_obj_handle(ak_handle),
         qualifying_data: Tpm2bData::default(),
         in_scheme: None,
     };
@@ -56,8 +56,8 @@ fn certify_rejects_non_signing_key() {
     let (non_sign_handle, _) = create_non_signing_key_rsa(&mut sim);
 
     let certify_cmd = Certify {
-        object_handle: obj_handle,
-        sign_handle: non_sign_handle,
+        object_handle: crate::_common::obj_handle(obj_handle),
+        sign_handle: crate::_common::opt_obj_handle(non_sign_handle),
         qualifying_data: Tpm2bData::default(),
         in_scheme: None,
     };
@@ -142,8 +142,8 @@ fn certify_rejects_rsassa_scheme_for_ecc_key() {
 
     // Signer key is ECC (ECDSA), but we request RSASSA signature scheme!
     let certify_cmd = Certify {
-        object_handle: obj_handle,
-        sign_handle: ak_handle,
+        object_handle: crate::_common::obj_handle(obj_handle),
+        sign_handle: crate::_common::opt_obj_handle(ak_handle),
         qualifying_data: Tpm2bData::default(),
         in_scheme: Some(TpmtSigScheme::Rsassa(TpmiAlgHash::Sha256)),
     };
@@ -165,8 +165,8 @@ fn certify_rejects_unloaded_object() {
     let (ak_handle, _) = create_signing_key_ecc(&mut sim, &[]);
 
     let certify_cmd = Certify {
-        object_handle: Handle::TRANSIENT_LAST,
-        sign_handle: ak_handle,
+        object_handle: crate::_common::obj_handle(Handle::TRANSIENT_LAST),
+        sign_handle: crate::_common::opt_obj_handle(ak_handle),
         qualifying_data: Tpm2bData::default(),
         in_scheme: None,
     };
@@ -187,8 +187,8 @@ fn certify_rejects_unloaded_sign_key() {
     let (obj_handle, _) = create_signing_key_ecc(&mut sim, &[]);
 
     let certify_cmd = Certify {
-        object_handle: obj_handle,
-        sign_handle: Handle::TRANSIENT_LAST,
+        object_handle: crate::_common::obj_handle(obj_handle),
+        sign_handle: crate::_common::opt_obj_handle(Handle::TRANSIENT_LAST),
         qualifying_data: Tpm2bData::default(),
         in_scheme: None,
     };
@@ -292,8 +292,8 @@ fn certify_signature_verifies_only_with_signer_and_hash() {
 
     // Call Certify
     let certify_cmd = Certify {
-        object_handle: subject_handle,
-        sign_handle: signer_handle,
+        object_handle: crate::_common::obj_handle(subject_handle),
+        sign_handle: crate::_common::opt_obj_handle(signer_handle),
         qualifying_data: Tpm2bData::from_bytes(original_buffer).unwrap(),
         in_scheme: None,
     };
@@ -421,16 +421,18 @@ fn ecdaa_certify_is_anonymous() {
     let commit = exec_pws(
         &mut sim,
         &Commit {
-            sign_handle: signer_handle,
-            ..Default::default()
+            sign_handle: crate::_common::obj_handle(signer_handle),
+            p1: Default::default(),
+            s2: Default::default(),
+            y2: Default::default(),
         },
         &[&[]],
     )
     .unwrap_or_else(|rc| panic!("TPM2_Commit failed: {rc:#x}"));
 
     let cmd = Certify {
-        object_handle: certified_handle,
-        sign_handle: signer_handle,
+        object_handle: crate::_common::obj_handle(certified_handle),
+        sign_handle: crate::_common::opt_obj_handle(signer_handle),
         qualifying_data: Tpm2bData::from_bytes(&[0x11, 0x22]).unwrap(),
         in_scheme: Some(TpmtSigScheme::Ecdaa(TpmsSchemeEcdaa {
             hash_alg: TpmiAlgHash::Sha256,
@@ -443,11 +445,11 @@ fn ecdaa_certify_is_anonymous() {
     let attest = resp.certify_info.0;
     // Per TPM 2.0 Part 3 spec for ECDAA (anonymous signing):
     // qualified_signer, extra_data, and certified object's qualified_name must be empty
-    assert_eq!(attest.qualified_signer.get_buffer(), &[]);
+    assert_eq!(crate::_common::name_bytes(attest.qualified_signer).as_slice(), &[]);
     assert_eq!(attest.extra_data.get_buffer(), &[]);
     if let TpmuAttest::Certify(info) = attest.attested {
-        assert_eq!(info.qualified_name.get_buffer(), &[]);
-        assert_eq!(info.name.get_buffer(), &certified_name[..]);
+        assert_eq!(crate::_common::name_bytes(info.qualified_name).as_slice(), &[]);
+        assert_eq!(crate::_common::name_bytes(info.name).as_slice(), &certified_name[..]);
     } else {
         panic!("Expected TpmuAttest::Certify");
     }
@@ -484,7 +486,7 @@ fn ecdaa_commit_consumed_once() {
         }))),
     );
     let commit = Commit {
-        sign_handle: key,
+        sign_handle: crate::_common::obj_handle(key),
         p1: tpm2::Tpm2bEccPoint::default(),
         s2: Tpm2bSensitiveData::default(),
         y2: tpm2::Tpm2bEccParameter::default(),
@@ -534,17 +536,18 @@ fn handle_and_signer_key_errors() {
     let empty_auth: &[u8] = &[];
 
     let cmd = Certify {
+        object_handle: crate::_common::obj_handle(Handle::default()),
+        sign_handle: None,
         qualifying_data: Tpm2bData::default(),
         in_scheme: None,
-        ..Default::default()
     };
 
     // 1. Certified object invalid handle -> should fail with TpmRc::REFERENCE_H0
     let missing = Handle::TRANSIENT_LAST;
     assert_ne!(missing, certified_handle);
     let cmd = Certify {
-        object_handle: missing,          // Non-existent
-        sign_handle: Handle(0x40000007), // RH_NULL
+        object_handle: crate::_common::obj_handle(missing),          // Non-existent
+        sign_handle: crate::_common::opt_obj_handle(Handle(0x40000007)), // RH_NULL
         ..cmd
     };
     // Since TRANSIENT_LAST is non-existent, its auth is empty. Provide empty hmac.
@@ -553,8 +556,8 @@ fn handle_and_signer_key_errors() {
 
     // 2. Sign key invalid handle -> should fail with TpmRc::REFERENCE_H1
     let cmd = Certify {
-        object_handle: certified_handle,
-        sign_handle: missing, // Non-existent
+        object_handle: crate::_common::obj_handle(certified_handle),
+        sign_handle: crate::_common::opt_obj_handle(missing), // Non-existent
         ..cmd
     };
     // Provide correct hmac for certified_handle, and empty hmac for non-existent sign key.
@@ -565,8 +568,8 @@ fn handle_and_signer_key_errors() {
     let bad_signer =
         create_primary_with_auth(&mut sim, rsa_template(TpmaObject::DECRYPT, None), &[]);
     let cmd = Certify {
-        object_handle: certified_handle,
-        sign_handle: bad_signer,
+        object_handle: crate::_common::obj_handle(certified_handle),
+        sign_handle: crate::_common::opt_obj_handle(bad_signer),
         ..cmd
     };
     let res = exec_pws(&mut sim, &cmd, &[certified_auth, empty_auth]);
@@ -586,8 +589,8 @@ fn handle_and_signer_key_errors() {
         &[],
     );
     let cmd = Certify {
-        object_handle: certified_handle,
-        sign_handle: sym_signer,
+        object_handle: crate::_common::obj_handle(certified_handle),
+        sign_handle: crate::_common::opt_obj_handle(sym_signer),
         ..cmd
     };
     let res = exec_pws(&mut sim, &cmd, &[certified_auth, empty_auth]);
@@ -667,7 +670,7 @@ fn qualified_names_accumulate_along_hierarchy() {
         },
     );
     let create = CreateLoaded {
-        parent_handle,
+        parent_handle: crate::_common::entity_handle(parent_handle),
         in_sensitive: tpm2::Tpm2b(TpmsSensitiveCreate {
             user_auth: Tpm2bAuth::default(),
             data: Default::default(),
@@ -677,7 +680,7 @@ fn qualified_names_accumulate_along_hierarchy() {
     let created = execute_with_password_sessions(&mut sim, &create, 1, &[])
         .unwrap_or_else(|rc| panic!("TPM2_CreateLoaded failed: {rc:#x}"));
     let certified_handle = created.object_handle;
-    let certified_name = created.name.get_buffer().to_vec();
+    let certified_name = crate::_common::name_bytes(created.name).as_slice().to_vec();
 
     let owner_qn = Handle::RH_OWNER.0.to_be_bytes();
     let signer_qn = qualified_name(&owner_qn, &signer_name);
@@ -685,20 +688,20 @@ fn qualified_names_accumulate_along_hierarchy() {
     let certified_qn = qualified_name(&parent_qn, &certified_name);
 
     let cmd = Certify {
-        object_handle: certified_handle,
-        sign_handle: signer_handle,
+        object_handle: crate::_common::obj_handle(certified_handle),
+        sign_handle: crate::_common::opt_obj_handle(signer_handle),
         qualifying_data: Tpm2bData::from_bytes(&[99, 100]).unwrap(),
         in_scheme: Some(TpmtSigScheme::Rsassa(TpmiAlgHash::Sha256)),
     };
 
     let resp = exec_pws(&mut sim, &cmd, &[&[], &[]]).unwrap();
     let attest = resp.certify_info.0;
-    assert_eq!(attest.qualified_signer.get_buffer(), &signer_qn[..]);
+    assert_eq!(crate::_common::name_bytes(attest.qualified_signer).as_slice(), &signer_qn[..]);
     assert_eq!(attest.extra_data.get_buffer(), &[99, 100]);
 
     if let TpmuAttest::Certify(cert_info) = attest.attested {
-        assert_eq!(cert_info.name.get_buffer(), &certified_name[..]);
-        assert_eq!(cert_info.qualified_name.get_buffer(), &certified_qn[..]);
+        assert_eq!(crate::_common::name_bytes(cert_info.name).as_slice(), &certified_name[..]);
+        assert_eq!(crate::_common::name_bytes(cert_info.qualified_name).as_slice(), &certified_qn[..]);
     } else {
         panic!("Expected TpmuAttest::Certify");
     }
@@ -717,8 +720,8 @@ fn signer_scheme_selection() {
 
     // 1.1 Requesting Null scheme should resolve to fixed scheme (RSASSA SHA256) -> Success
     let cmd = Certify {
-        object_handle: certified_handle,
-        sign_handle: signer_handle,
+        object_handle: crate::_common::obj_handle(certified_handle),
+        sign_handle: crate::_common::opt_obj_handle(signer_handle),
         qualifying_data: Tpm2bData::default(),
         in_scheme: None,
     };
@@ -727,8 +730,8 @@ fn signer_scheme_selection() {
 
     // 1.2 Requesting RSAPSS scheme should fail since key scheme is fixed to RSASSA -> TpmRc::SCHEME
     let cmd = Certify {
-        object_handle: certified_handle,
-        sign_handle: signer_handle,
+        object_handle: crate::_common::obj_handle(certified_handle),
+        sign_handle: crate::_common::opt_obj_handle(signer_handle),
         qualifying_data: Tpm2bData::default(),
         in_scheme: Some(TpmtSigScheme::Rsapss(TpmiAlgHash::Sha256)),
     };
@@ -738,8 +741,8 @@ fn signer_scheme_selection() {
 
     // 1.3 Requesting RSASSA SHA384 (different hash) should fail -> TpmRc::SCHEME
     let cmd = Certify {
-        object_handle: certified_handle,
-        sign_handle: signer_handle,
+        object_handle: crate::_common::obj_handle(certified_handle),
+        sign_handle: crate::_common::opt_obj_handle(signer_handle),
         qualifying_data: Tpm2bData::default(),
         in_scheme: Some(TpmtSigScheme::Rsassa(TpmiAlgHash::Sha384)),
     };
@@ -760,8 +763,8 @@ fn signer_scheme_selection() {
 
     // 2.1 Restricted key scheme hash MUST match name_alg (SHA256) -> Success
     let cmd = Certify {
-        object_handle: certified_handle,
-        sign_handle: restricted_signer,
+        object_handle: crate::_common::obj_handle(certified_handle),
+        sign_handle: crate::_common::opt_obj_handle(restricted_signer),
         qualifying_data: Tpm2bData::default(),
         in_scheme: None,
     };

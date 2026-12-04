@@ -9,10 +9,9 @@ use core::fmt;
 use tpm2::commands::*;
 use tpm2::errors::UnmarshalError;
 use tpm2::{
-    CommandHeader, Handle, Marshal, ResponseHeader, Tpm2bAuth, TpmCc, TpmSt, TpmaSession,
-    TpmiStCommandTag, TpmsAuthCommand, TpmsAuthResponse, Unmarshal,
+    CommandHeader, Connection, EntityHandle, Handle, Marshal, ResponseHeader, Tpm2bAuth, TpmCc,
+    TpmSt, TpmaSession, TpmiStCommandTag, TpmsAuthCommand, TpmsAuthResponse, Unmarshal,
 };
-use tpm2_client::connection::Connection;
 use tpm2_client::protocol::*;
 use tpm2_client::sessions::{PasswordSession, Session};
 use tpm2_client::{ClientError, run_command, run_command_with_sessions};
@@ -46,12 +45,6 @@ const MAX_PARAMETERS_SIZE: usize =
 // The largest command that fits in the command buffer: one more parameter
 // byte would make it too large.
 struct MaxSizeFakeCommand([u8; MAX_PARAMETERS_SIZE]);
-impl Message for MaxSizeFakeCommand {
-    type Handles = [Handle; 0];
-    fn handles(&self) -> Self::Handles {
-        []
-    }
-}
 impl Marshal for MaxSizeFakeCommand {
     const MAX_SIZE: usize = MAX_PARAMETERS_SIZE;
     type MaxBuffer = [u8; MAX_PARAMETERS_SIZE];
@@ -62,7 +55,11 @@ impl Marshal for MaxSizeFakeCommand {
 }
 impl Command for MaxSizeFakeCommand {
     const CMD_CODE: TpmCc = TpmCc::NVUndefineSpaceSpecial;
+    type Handles = [EntityHandle<'static>; 0];
     type Response<'a> = ();
+    fn handles(&self) -> Self::Handles {
+        []
+    }
 }
 
 /// Commands too large for the command buffer can no longer be built:
@@ -108,12 +105,6 @@ fn test_command_too_large() {
 // A command whose only parameter is a `u32`; its response echoes the `u32`.
 #[derive(Debug, PartialEq, Eq)]
 struct TestCommand(u32);
-impl Message for TestCommand {
-    type Handles = [Handle; 0];
-    fn handles(&self) -> Self::Handles {
-        []
-    }
-}
 impl Marshal for TestCommand {
     const MAX_SIZE: usize = 4;
     type MaxBuffer = [u8; 4];
@@ -121,18 +112,23 @@ impl Marshal for TestCommand {
         self.0.marshal(dst)
     }
 }
-impl<'a> UnmarshalMessage<'a> for TestCommand {
-    fn unmarshal_with_handles(
-        []: Self::Handles,
-        src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
+impl Command for TestCommand {
+    const CMD_CODE: TpmCc = TpmCc::NVUndefineSpaceSpecial;
+    type Handles = [EntityHandle<'static>; 0];
+    type Response<'a> = TestCommand;
+    fn handles(&self) -> Self::Handles {
+        []
+    }
+}
+impl Response for TestCommand {
+    type Handle = ();
+    fn handle(&self) {}
+}
+impl<'a> UnmarshalResponse<'a> for TestCommand {
+    fn unmarshal_response((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         let val = u32::unmarshal(src)?;
         Ok(Self(val))
     }
-}
-impl Command for TestCommand {
-    const CMD_CODE: TpmCc = TpmCc::NVUndefineSpaceSpecial;
-    type Response<'a> = TestCommand;
 }
 
 #[test]
@@ -351,12 +347,6 @@ impl FakeTpm {
 struct TestHandlesCommand {
     handle: Handle,
 }
-impl Message for TestHandlesCommand {
-    type Handles = [Handle; 1];
-    fn handles(&self) -> Self::Handles {
-        [self.handle]
-    }
-}
 impl Marshal for TestHandlesCommand {
     const MAX_SIZE: usize = 0;
     type MaxBuffer = [u8; 0];
@@ -366,17 +356,21 @@ impl Marshal for TestHandlesCommand {
 }
 impl Command for TestHandlesCommand {
     const CMD_CODE: TpmCc = TpmCc::NVUndefineSpaceSpecial;
+    type Handles = [EntityHandle<'static>; 1];
     type Response<'a> = TestHandlesRsp;
+    fn handles(&self) -> Self::Handles {
+        [EntityHandle::Handle(self.handle)]
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
 struct TestHandlesRsp {
     handle: Handle,
 }
-impl Message for TestHandlesRsp {
-    type Handles = [Handle; 1];
-    fn handles(&self) -> Self::Handles {
-        [self.handle]
+impl Response for TestHandlesRsp {
+    type Handle = Handle;
+    fn handle(&self) -> Self::Handle {
+        self.handle
     }
 }
 impl Marshal for TestHandlesRsp {
@@ -386,9 +380,9 @@ impl Marshal for TestHandlesRsp {
         0
     }
 }
-impl<'a> UnmarshalMessage<'a> for TestHandlesRsp {
-    fn unmarshal_with_handles(
-        [handle]: Self::Handles,
+impl<'a> UnmarshalResponse<'a> for TestHandlesRsp {
+    fn unmarshal_response(
+        handle: Self::Handle,
         _: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         Ok(Self { handle })

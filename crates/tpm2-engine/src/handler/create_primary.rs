@@ -10,7 +10,7 @@ use tpm2::TpmCc;
 use tpm2::commands::CreatePrimary;
 use tpm2::commands::responses;
 use tpm2::errors::{Position, TpmRc};
-use tpm2::{Alg, Tpm2bDigest, Tpm2bName, TpmaLocality, TpmsCreationData, TpmtTkCreation};
+use tpm2::{Name, Tpm2bDigest, TpmaLocality, TpmsCreationData, TpmtTkCreation};
 
 impl<'b, P: Platform> CommandHandler<'b, P> {
     /// Handles the [TpmCc::CreatePrimary] (`0x131`) command.
@@ -110,9 +110,7 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
 
         let out_public = _in_public_struct.as_tpm2b();
 
-        let primary_handle_bytes = primary_handle.0.to_be_bytes();
-        let parent_name =
-            Tpm2bName::from_bytes(&primary_handle_bytes).map_err(|_| TpmRc::FAILURE)?;
+        let parent_name = Name::Handle(primary_handle);
         let parent_qualified_name = parent_name;
 
         let pcr_digest = self.compute_pcr_digest(
@@ -129,7 +127,7 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
             } else {
                 self.context.state.locality
             }),
-            parent_name_alg: Alg::NULL,
+            parent_name_alg: None,
             parent_name,
             parent_qualified_name,
             outside_info: cmd.outside_info,
@@ -160,7 +158,7 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
             creation_data,
             creation_hash,
             creation_ticket,
-            name: name.as_tpm2b(),
+            name: name.as_name(),
         };
 
         let response = request.into_response();

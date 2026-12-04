@@ -5,9 +5,7 @@ use common::{FakeCrypto, FakeStorage, FakeTimer};
 use hex_literal::hex;
 use tpm2_engine::TpmEngine;
 
-use tpm2::{
-    PublicParmsAndId, Tpm2bAuth, Tpm2bDigest, Tpm2bName, TpmaObject, TpmiAlgHash, TpmtPublic,
-};
+use tpm2::{PublicParmsAndId, Tpm2bAuth, Tpm2bDigest, TpmaObject, TpmiAlgHash, TpmtPublic};
 use tpm2_engine::handler::TransientObject;
 
 /// Converts a `TPM_ST_NO_SESSIONS` request with `num_handles` handles into a `TPM_ST_SESSIONS`
@@ -63,12 +61,12 @@ fn test_adv_mac_unsupported_hash() {
         seed_len: 32,
         external: false,
         public_only: false,
-        name: (Tpm2bName::default()).into(),
+        name: Default::default(),
         auth: (Tpm2bAuth::default()).into(),
         public: public.into(),
         private: [0xee; tpm2_engine::handler::MAX_PRIVATE_KEY_SIZE],
         private_len: 32,
-        qualified_name: (Tpm2bName::default()).into(),
+        qualified_name: Default::default(),
         hierarchy: 0x40000001,
         st_clear: false,
     };
@@ -134,12 +132,12 @@ fn test_ecdh_zgen_scheme_error() {
         seed_len: 32,
         external: false,
         public_only: false,
-        name: (Tpm2bName::default()).into(),
+        name: Default::default(),
         auth: (Tpm2bAuth::default()).into(),
         public: public.into(),
         private: [0xbb; tpm2_engine::handler::MAX_PRIVATE_KEY_SIZE],
         private_len: 32,
-        qualified_name: (Tpm2bName::default()).into(),
+        qualified_name: Default::default(),
         hierarchy: 0x40000001,
         st_clear: false,
     };
@@ -202,12 +200,12 @@ fn test_ecdh_zgen_public_only_key_error() {
         seed_len: 32,
         external: false,
         public_only: false,
-        name: (Tpm2bName::default()).into(),
+        name: Default::default(),
         auth: (Tpm2bAuth::default()).into(),
         public: public.into(),
         private: [0u8; tpm2_engine::handler::MAX_PRIVATE_KEY_SIZE],
         private_len: 0,
-        qualified_name: (Tpm2bName::default()).into(),
+        qualified_name: Default::default(),
         hierarchy: 0x40000001,
         st_clear: false,
     };

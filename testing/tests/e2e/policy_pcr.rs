@@ -246,8 +246,8 @@ fn pcr_extend_after_policy_pcr_fails_with_pcr_changed() {
 
     // Step 1: Calculate policy digest of PolicyPCR using trial session
     let start_auth = StartAuthSession {
-        tpm_key: Handle::RH_NULL,
-        bind: Handle::RH_NULL,
+        tpm_key: crate::_common::opt_obj_handle(Handle::RH_NULL),
+        bind: crate::_common::entity_handle(Handle::RH_NULL),
         nonce_caller: Tpm2bNonce::from_bytes(&[0; 16]).unwrap(),
         encrypted_salt: Tpm2bEncryptedSecret::default(),
         session_type: TpmSe::Trial,
@@ -354,7 +354,7 @@ fn pcr_extend_after_policy_pcr_fails_with_pcr_changed() {
 
     let digest_to_sign = Tpm2bDigest::from_bytes(&[0x11; 32]).unwrap();
     let sign_cmd = tpm2::commands::Sign {
-        key_handle: rsp_handles.object_handle,
+        key_handle: crate::_common::obj_handle(rsp_handles.object_handle),
         digest: digest_to_sign,
         in_scheme: None,
         validation: tpm2::TpmtTkHashcheck::Hashcheck(Handle::RH_NULL, Tpm2bDigest::default()),
@@ -401,8 +401,8 @@ fn policy_pcr_combined_with_policy_auth_value() {
 
     // Compute expected policy digest using trial session
     let start_auth = StartAuthSession {
-        tpm_key: Handle::RH_NULL,
-        bind: Handle::RH_NULL,
+        tpm_key: crate::_common::opt_obj_handle(Handle::RH_NULL),
+        bind: crate::_common::entity_handle(Handle::RH_NULL),
         nonce_caller: Tpm2bNonce::from_bytes(&[0; 16]).unwrap(),
         encrypted_salt: Tpm2bEncryptedSecret::default(),
         session_type: TpmSe::Trial,
@@ -505,7 +505,7 @@ fn policy_pcr_combined_with_policy_auth_value() {
 
         let digest_to_sign = Tpm2bDigest::from_bytes(&[0x11; 32]).unwrap();
         let sign_cmd = tpm2::commands::Sign {
-            key_handle: rsp_handles.object_handle,
+            key_handle: crate::_common::obj_handle(rsp_handles.object_handle),
             digest: digest_to_sign,
             in_scheme: None,
             validation: tpm2::TpmtTkHashcheck::Hashcheck(Handle::RH_NULL, Tpm2bDigest::default()),
@@ -558,7 +558,7 @@ fn policy_pcr_combined_with_policy_auth_value() {
 
         let digest_to_sign = Tpm2bDigest::from_bytes(&[0x11; 32]).unwrap();
         let sign_cmd = tpm2::commands::Sign {
-            key_handle: rsp_handles.object_handle,
+            key_handle: crate::_common::obj_handle(rsp_handles.object_handle),
             digest: digest_to_sign,
             in_scheme: None,
             validation: tpm2::TpmtTkHashcheck::Hashcheck(Handle::RH_NULL, Tpm2bDigest::default()),
@@ -601,7 +601,7 @@ fn policy_pcr_combined_with_policy_auth_value() {
 
         let digest_to_sign = Tpm2bDigest::from_bytes(&[0x11; 32]).unwrap();
         let sign_cmd = tpm2::commands::Sign {
-            key_handle: rsp_handles.object_handle,
+            key_handle: crate::_common::obj_handle(rsp_handles.object_handle),
             digest: digest_to_sign,
             in_scheme: None,
             validation: tpm2::TpmtTkHashcheck::Hashcheck(Handle::RH_NULL, Tpm2bDigest::default()),
@@ -654,7 +654,7 @@ fn policy_pcr_combined_with_policy_auth_value() {
 
         let digest_to_sign = Tpm2bDigest::from_bytes(&[0x11; 32]).unwrap();
         let sign_cmd = tpm2::commands::Sign {
-            key_handle: rsp_handles.object_handle,
+            key_handle: crate::_common::obj_handle(rsp_handles.object_handle),
             digest: digest_to_sign,
             in_scheme: None,
             validation: tpm2::TpmtTkHashcheck::Hashcheck(Handle::RH_NULL, Tpm2bDigest::default()),
@@ -707,7 +707,7 @@ fn policy_pcr_combined_with_policy_auth_value() {
 
         let digest_to_sign = Tpm2bDigest::from_bytes(&[0x11; 32]).unwrap();
         let sign_cmd = tpm2::commands::Sign {
-            key_handle: rsp_handles.object_handle,
+            key_handle: crate::_common::obj_handle(rsp_handles.object_handle),
             digest: digest_to_sign,
             in_scheme: None,
             validation: tpm2::TpmtTkHashcheck::Hashcheck(Handle::RH_NULL, Tpm2bDigest::default()),
@@ -753,8 +753,8 @@ fn selected_pcr_extended_after_gating_fails() {
 
     // Compute expected policy digest using trial session
     let start_auth = StartAuthSession {
-        tpm_key: Handle::RH_NULL,
-        bind: Handle::RH_NULL,
+        tpm_key: crate::_common::opt_obj_handle(Handle::RH_NULL),
+        bind: crate::_common::entity_handle(Handle::RH_NULL),
         nonce_caller: Tpm2bNonce::from_bytes(&[0; 16]).unwrap(),
         encrypted_salt: Tpm2bEncryptedSecret::default(),
         session_type: TpmSe::Trial,
@@ -848,7 +848,7 @@ fn selected_pcr_extended_after_gating_fails() {
 
     let digest_to_sign = Tpm2bDigest::from_bytes(&[0x11; 32]).unwrap();
     let sign_cmd = tpm2::commands::Sign {
-        key_handle: rsp_handles.object_handle,
+        key_handle: crate::_common::obj_handle(rsp_handles.object_handle),
         digest: digest_to_sign,
         in_scheme: None,
         validation: tpm2::TpmtTkHashcheck::Hashcheck(Handle::RH_NULL, Tpm2bDigest::default()),
@@ -995,8 +995,8 @@ fn unallocated_sha512_bank_is_filtered() {
     let mut sim = Tpm::new();
 
     let start_auth = StartAuthSession {
-        tpm_key: Handle::RH_NULL,
-        bind: Handle::RH_NULL,
+        tpm_key: crate::_common::opt_obj_handle(Handle::RH_NULL),
+        bind: crate::_common::entity_handle(Handle::RH_NULL),
         nonce_caller: Tpm2bNonce::from_bytes(&[0; 16]).unwrap(),
         encrypted_salt: Tpm2bEncryptedSecret::default(),
         session_type: TpmSe::Policy,
@@ -1074,8 +1074,8 @@ fn unselected_pcr_extended_after_gating_fails() {
 
     // Compute expected policy digest using trial session
     let start_auth = StartAuthSession {
-        tpm_key: Handle::RH_NULL,
-        bind: Handle::RH_NULL,
+        tpm_key: crate::_common::opt_obj_handle(Handle::RH_NULL),
+        bind: crate::_common::entity_handle(Handle::RH_NULL),
         nonce_caller: Tpm2bNonce::from_bytes(&[0; 16]).unwrap(),
         encrypted_salt: Tpm2bEncryptedSecret::default(),
         session_type: TpmSe::Trial,
@@ -1170,7 +1170,7 @@ fn unselected_pcr_extended_after_gating_fails() {
 
     let digest_to_sign = Tpm2bDigest::from_bytes(&[0x11; 32]).unwrap();
     let sign_cmd = tpm2::commands::Sign {
-        key_handle: rsp_handles.object_handle,
+        key_handle: crate::_common::obj_handle(rsp_handles.object_handle),
         digest: digest_to_sign,
         in_scheme: None,
         validation: tpm2::TpmtTkHashcheck::Hashcheck(Handle::RH_NULL, Tpm2bDigest::default()),

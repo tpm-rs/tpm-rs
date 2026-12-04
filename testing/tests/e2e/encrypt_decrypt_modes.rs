@@ -184,7 +184,7 @@ fn encrypt_decrypt(
         let rsp = execute_with_password_sessions(
             sim,
             &EncryptDecrypt2 {
-                key_handle: key,
+                key_handle: crate::_common::obj_handle(key),
                 in_data,
                 decrypt,
                 mode,
@@ -199,7 +199,7 @@ fn encrypt_decrypt(
         let rsp = execute_with_password_sessions(
             sim,
             &EncryptDecrypt {
-                key_handle: key,
+                key_handle: crate::_common::obj_handle(key),
                 decrypt,
                 mode,
                 iv_in,

@@ -43,7 +43,7 @@ pub(crate) fn commit_create_loaded(password: &'static [u8]) -> CreateLoaded<'sta
     };
 
     CreateLoaded {
-        parent_handle: Handle::RH_OWNER,
+        parent_handle: crate::_common::entity_handle(Handle::RH_OWNER),
         in_sensitive,
         in_public: crate::test_utils::make_template(&pub_area),
     }
@@ -64,7 +64,7 @@ fn test_commit() {
 
     // P1 = (1, 2), which lies on the BN P-256 curve (y^2 = x^3 + 3).
     let commit = Commit {
-        sign_handle: rsp_cp.object_handle,
+        sign_handle: crate::_common::obj_handle(rsp_cp.object_handle),
         p1: tpm2::Tpm2b(TpmsEccPoint {
             x: Tpm2bEccParameter::from_bytes(&[1]).unwrap(),
             y: Tpm2bEccParameter::from_bytes(&[2]).unwrap(),

@@ -35,7 +35,7 @@ fn create_child_under_primary() {
     let pub_area = get_ecc_template();
     let in_public = tpm2::Tpm2b(pub_area);
     let cmd = Create {
-        parent_handle,
+        parent_handle: crate::_common::obj_handle(parent_handle),
         in_sensitive,
         in_public,
         outside_info: Tpm2bData::default(),
@@ -79,7 +79,7 @@ fn create_with_hierarchy_parent_rejected() {
     };
     let in_public = tpm2::Tpm2b(sealed_public);
     let create_cmd = Create {
-        parent_handle: Handle::RH_OWNER,
+        parent_handle: crate::_common::obj_handle(Handle::RH_OWNER),
         in_sensitive,
         in_public,
         outside_info: Tpm2bData::default(),
@@ -103,7 +103,7 @@ fn create_with_unloaded_parent_fails() {
     });
     let in_public = tpm2::Tpm2b(get_ecc_template());
     let cmd = Create {
-        parent_handle: Handle::TRANSIENT_LAST, // non-existent transient handle
+        parent_handle: crate::_common::obj_handle(Handle::TRANSIENT_LAST), // non-existent transient handle
         in_sensitive: t_sens,
         in_public,
         outside_info: Tpm2bData::default(),
@@ -130,7 +130,7 @@ fn creation_pcr_filters_unallocated_banks() {
     ])
     .unwrap();
     let cmd = Create {
-        parent_handle: srk,
+        parent_handle: crate::_common::obj_handle(srk),
         in_sensitive: sensitive_create(&[], b"x"),
         in_public: Tpm2b(sealed_template(TpmiAlgHash::Sha256, TpmaObject::empty())),
         outside_info: Tpm2bData::default(),
@@ -181,7 +181,7 @@ fn fixed_tpm_without_fixed_parent_rejected() {
     pub_area.object_attributes = TpmaObject::FIXED_TPM;
     let in_public = tpm2::Tpm2b(pub_area);
     let cmd = Create {
-        parent_handle,
+        parent_handle: crate::_common::obj_handle(parent_handle),
         in_sensitive: t_sens,
         in_public,
         outside_info: Tpm2bData::default(),
@@ -209,7 +209,7 @@ fn hierarchy_parent_rejected() {
     let in_public = tpm2::Tpm2b(pub_area);
 
     let cmd = Create {
-        parent_handle: Handle::RH_OWNER, // Hierarchy handle!
+        parent_handle: crate::_common::obj_handle(Handle::RH_OWNER), // Hierarchy handle!
         in_sensitive,
         in_public,
         outside_info: Tpm2bData::default(),
@@ -258,7 +258,7 @@ fn keyed_hash_invalid_scheme() {
         ),
     };
     let child_create_cmd = tpm2::commands::Create {
-        parent_handle: primary_obj_handle,
+        parent_handle: crate::_common::obj_handle(primary_obj_handle),
         in_sensitive: tpm2::Tpm2b(t_sens),
         in_public: tpm2::Tpm2b(keyed_hash_pub),
         outside_info: Tpm2bData::default(),
@@ -301,7 +301,7 @@ fn keyed_hash_invalid_scheme() {
         ),
     };
     let decrypt_hmac_cmd = tpm2::commands::Create {
-        parent_handle: primary_obj_handle,
+        parent_handle: crate::_common::obj_handle(primary_obj_handle),
         in_sensitive: tpm2::Tpm2b(t_sens),
         in_public: tpm2::Tpm2b(decrypt_hmac_pub),
         outside_info: Tpm2bData::default(),
@@ -331,7 +331,7 @@ fn missing_transient_parent_rejected() {
     let in_public = tpm2::Tpm2b(pub_area);
 
     let cmd = Create {
-        parent_handle: Handle::TRANSIENT_LAST, // Unloaded transient handle
+        parent_handle: crate::_common::obj_handle(Handle::TRANSIENT_LAST), // Unloaded transient handle
         in_sensitive,
         in_public,
         outside_info: Tpm2bData::default(),
@@ -360,7 +360,7 @@ fn non_decrypt_parent_rejected() {
     let in_public_template = make_template(&pub_area);
 
     let load_cmd = CreateLoaded {
-        parent_handle: Handle::RH_OWNER,
+        parent_handle: crate::_common::entity_handle(Handle::RH_OWNER),
         in_sensitive,
         in_public: in_public_template,
     };
@@ -370,7 +370,7 @@ fn non_decrypt_parent_rejected() {
     // 2. Try to create a new key under this non-decrypt parent
     let in_public = tpm2::Tpm2b(pub_area);
     let cmd = Create {
-        parent_handle: bad_parent_handle,
+        parent_handle: crate::_common::obj_handle(bad_parent_handle),
         in_sensitive,
         in_public,
         outside_info: Tpm2bData::default(),
@@ -607,8 +607,8 @@ fn permanent_parent_and_corrupted_private_rejected() {
     let rc = command_rc(
         &mut sim,
         &ObjectChangeAuth {
-            object_handle: srk,
-            parent_handle: Handle::RH_OWNER,
+            object_handle: crate::_common::obj_handle(srk),
+            parent_handle: crate::_common::obj_handle(Handle::RH_OWNER),
             new_auth: Tpm2bAuth::from_bytes(b"new").unwrap(),
         },
         1,
@@ -654,7 +654,7 @@ fn rsa_sign_and_decrypt_with_null_scheme() {
         ),
     };
     let create_cmd = Create {
-        parent_handle,
+        parent_handle: crate::_common::obj_handle(parent_handle),
         in_sensitive: empty_sensitive(),
         in_public: tpm2::Tpm2b(child_pub),
         outside_info: Tpm2bData::default(),
@@ -679,7 +679,7 @@ fn unsupported_ecc_child_name_alg_rejected() {
     });
     let in_public = tpm2::Tpm2b(get_ecc_template());
     let cmd = Create {
-        parent_handle,
+        parent_handle: crate::_common::obj_handle(parent_handle),
         in_sensitive: t_sens,
         in_public,
         outside_info: Tpm2bData::default(),
@@ -712,7 +712,7 @@ fn unsupported_name_alg_rejected() {
     let in_public = tpm2::Tpm2b(get_ecc_signing_key_template());
 
     let cmd = Create {
-        parent_handle,
+        parent_handle: crate::_common::obj_handle(parent_handle),
         in_sensitive,
         in_public,
         outside_info: Tpm2bData::default(),

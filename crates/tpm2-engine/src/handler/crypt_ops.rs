@@ -879,7 +879,7 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
     /// same arguments); `Ok(None)` for an invalid public key.
     #[allow(clippy::too_many_arguments)]
     fn rsa_encrypt_with(
-        rng: &mut <P::Crypto as tpm2::crypto::Random>::Rng,
+        rng: &mut <P::Crypto as tpm2::crypto::backend::Random>::Rng,
         obj: &super::TransientObject,
         scheme: Alg,
         hash_alg: Alg,

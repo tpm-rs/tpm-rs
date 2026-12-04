@@ -66,8 +66,9 @@ impl<P: Platform> TpmEngine<P> {
         else {
             return Ok(None);
         };
-        let req_key_name =
-            OwnedName::from_bytes(session.req_key_name.get_buffer()).map_err(|_| TpmRc::FAILURE)?;
+        let mut req_buf = [0u8; tpm2::Name::MAX_BYTES];
+        let req_key_name = OwnedName::from_bytes(session.req_key_name.to_bytes(&mut req_buf))
+            .map_err(|_| TpmRc::FAILURE)?;
         let tpm_key_name = self.tpm_spdm_key_name(session.tpm_key)?;
         Ok(Some((req_key_name, tpm_key_name)))
     }

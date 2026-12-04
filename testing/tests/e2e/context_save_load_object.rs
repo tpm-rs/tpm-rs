@@ -22,7 +22,7 @@ fn context_save_keeps_object_loaded() {
     let mut sim = Tpm::new();
     let (in_sensitive, in_public) = create_test_keys();
     let cmd = CreateLoaded {
-        parent_handle: tpm2::Handle(0x40000001),
+        parent_handle: crate::_common::entity_handle(tpm2::Handle(0x40000001)),
         in_sensitive,
         in_public,
     };
@@ -37,7 +37,7 @@ fn context_save_keeps_object_loaded() {
 
     // Verify object still exists by reading public
     let read_public_cmd = ReadPublic {
-        object_handle: created_handle,
+        object_handle: crate::_common::obj_handle(created_handle),
     };
     let read_res = execute_with_password_sessions(&mut sim, &read_public_cmd, 0, &[]);
     assert!(
@@ -53,7 +53,7 @@ fn context_save_load_preserves_qualified_name() {
     let mut sim = Tpm::new();
     let (in_sensitive, in_public) = create_test_keys();
     let cmd = CreateLoaded {
-        parent_handle: tpm2::Handle(0x40000001), // TPM_RH_OWNER
+        parent_handle: crate::_common::entity_handle(tpm2::Handle(0x40000001)), // TPM_RH_OWNER
         in_sensitive,
         in_public,
     };
@@ -62,11 +62,11 @@ fn context_save_load_preserves_qualified_name() {
     let created_handle = resp_handles.object_handle;
 
     let read_public_cmd = ReadPublic {
-        object_handle: created_handle,
+        object_handle: crate::_common::obj_handle(created_handle),
     };
     let read_pub_resp1 =
         execute_with_password_sessions(&mut sim, &read_public_cmd, 0, &[]).unwrap();
-    let qn1 = read_pub_resp1.qualified_name.get_buffer().to_vec();
+    let qn1 = crate::_common::name_bytes(read_pub_resp1.qualified_name).as_slice().to_vec();
 
     // ContextSave
     let save_cmd = ContextSave {
@@ -85,11 +85,11 @@ fn context_save_load_preserves_qualified_name() {
 
     // ReadPublic again to check qualified_name
     let read_public_cmd = ReadPublic {
-        object_handle: loaded_handle,
+        object_handle: crate::_common::obj_handle(loaded_handle),
     };
     let read_pub_resp2 =
         execute_with_password_sessions(&mut sim, &read_public_cmd, 0, &[]).unwrap();
-    let qn2 = read_pub_resp2.qualified_name.get_buffer().to_vec();
+    let qn2 = crate::_common::name_bytes(read_pub_resp2.qualified_name).as_slice().to_vec();
 
     assert_eq!(
         qn1, qn2,
@@ -270,24 +270,24 @@ fn flush_reload_corrupt_and_flushed_save() {
     let cl_name = read_public_name(&mut sim, cl_handle);
 
     assert_eq!(
-        cp_name.get_size(),
-        cl_name.get_size(),
+        (crate::_common::name_bytes(cp_name).len() as u16),
+        (crate::_common::name_bytes(cl_name).len() as u16),
         "Mismatch in name size"
     );
     assert_eq!(
-        cp_name.get_buffer()[..cp_name.get_size() as usize],
-        cl_name.get_buffer()[..cl_name.get_size() as usize],
+        cp_name,
+        cl_name,
         "Mismatch in name contents"
     );
 
     assert_eq!(
-        cp_resp.name.get_size(),
-        cp_name.get_size(),
+        (crate::_common::name_bytes(cp_resp.name).len() as u16),
+        (crate::_common::name_bytes(cp_name).len() as u16),
         "CreatePrimary name size mismatch"
     );
     assert_eq!(
-        cp_resp.name.get_buffer()[..cp_resp.name.get_size() as usize],
-        cp_name.get_buffer()[..cp_name.get_size() as usize],
+        cp_resp.name,
+        cp_name,
         "CreatePrimary name content mismatch"
     );
 
@@ -301,10 +301,10 @@ fn flush_reload_corrupt_and_flushed_save() {
     );
 
     let cl_name2 = read_public_name(&mut sim, cl_handle2);
-    assert_eq!(cl_name.get_size(), cl_name2.get_size());
+    assert_eq!((crate::_common::name_bytes(cl_name).len() as u16), (crate::_common::name_bytes(cl_name2).len() as u16));
     assert_eq!(
-        cl_name.get_buffer()[..cl_name.get_size() as usize],
-        cl_name2.get_buffer()[..cl_name2.get_size() as usize]
+        cl_name,
+        cl_name2
     );
 
     let _ = flush_context(&mut sim, cl_handle2);
@@ -380,13 +380,13 @@ fn load_after_flush_keeps_name() {
     let cl_name = read_public_name(&mut sim, cl_handle);
 
     assert_eq!(
-        cp_name.get_size(),
-        cl_name.get_size(),
+        (crate::_common::name_bytes(cp_name).len() as u16),
+        (crate::_common::name_bytes(cl_name).len() as u16),
         "Mismatch in name size"
     );
     assert_eq!(
-        cp_name.get_buffer()[..cp_name.get_size() as usize],
-        cl_name.get_buffer()[..cl_name.get_size() as usize],
+        cp_name,
+        cl_name,
         "Mismatch in name contents"
     );
 
@@ -463,14 +463,14 @@ fn multiple_objects_round_trip() {
         let cl_name = read_public_name(&mut sim, cl_handle);
 
         assert_eq!(
-            cp_name.get_size(),
-            cl_name.get_size(),
+            (crate::_common::name_bytes(cp_name).len() as u16),
+            (crate::_common::name_bytes(cl_name).len() as u16),
             "Mismatch in name size at iter {}",
             i
         );
         assert_eq!(
-            cp_name.get_buffer()[..cp_name.get_size() as usize],
-            cl_name.get_buffer()[..cl_name.get_size() as usize],
+            cp_name,
+            cl_name,
             "Mismatch in name contents at iter {}",
             i
         );
@@ -547,7 +547,7 @@ fn saved_context_records_hierarchy() {
     };
     let in_public = make_template(&pub_area);
     let create = CreateLoaded {
-        parent_handle: Handle(0x40000001), // TPM_RH_OWNER
+        parent_handle: crate::_common::entity_handle(Handle(0x40000001)), // TPM_RH_OWNER
         in_sensitive,
         in_public,
     };
@@ -642,13 +642,13 @@ fn saved_object_reloads_with_same_name() {
     let cl_name = read_public_name(&mut sim, cl_handle);
 
     assert_eq!(
-        cp_name.get_size(),
-        cl_name.get_size(),
+        (crate::_common::name_bytes(cp_name).len() as u16),
+        (crate::_common::name_bytes(cl_name).len() as u16),
         "Mismatch in name size"
     );
     assert_eq!(
-        cp_name.get_buffer()[..cp_name.get_size() as usize],
-        cl_name.get_buffer()[..cl_name.get_size() as usize],
+        cp_name,
+        cl_name,
         "Mismatch in name contents"
     );
 

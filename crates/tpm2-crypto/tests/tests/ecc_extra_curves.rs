@@ -13,7 +13,7 @@
 //! GB/T 32918.5-2017.
 
 use hex_literal::hex;
-use tpm2::crypto::Random;
+use tpm2::crypto::backend::Random;
 use tpm2::crypto::backend::{Ecc, EccCurve};
 use tpm2::crypto::ecc_params::{BN_P638, EccCurveParams, NIST_P192, SM2_P256};
 use tpm2_crypto_tests::TestProvider;
@@ -278,7 +278,7 @@ fn check_keys<K: EccCurve<N, P, R>, const N: usize, const P: usize>(v: &Vectors<
     assert_eq!(key.ecdh(&peer, &mut x, &mut y), Ok(Some(())));
     assert_eq!((x, y), v.k2_k1_g);
 
-    let mut rng = <TestProvider as Random>::from_seed(b"ecc_extra_curves").unwrap();
+    let mut rng = <<TestProvider as tpm2::crypto::backend::Random>::Rng as tpm2::crypto::Rng>::from_seed(b"ecc_extra_curves").unwrap();
     let other = K::generate(&mut rng, ()).unwrap();
     for digest in [&[0x5au8; 20][..], &[0x6b; 32], &[0x7c; 64]] {
         let (mut r, mut s) = ([0u8; N], [0u8; N]);

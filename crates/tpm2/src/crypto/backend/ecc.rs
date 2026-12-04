@@ -1,7 +1,7 @@
 //! [`Ecc`], [`EccCurve`], [`EdwardsCurve`], and [`MontgomeryCurve`].
 
-use super::PrivateKey;
-use crate::crypto::{CryptoError, Random, Rng};
+use super::{PrivateKey, Random};
+use crate::crypto::{CryptoError, Rng};
 
 /// Elliptic-curve cryptography, with one associated type per curve (and key
 /// kind for [`Curve25519`](crate::TpmEccCurve::Curve25519) /

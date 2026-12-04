@@ -7,16 +7,17 @@ use common::FakePlatform;
 use common::TestCryptoProvider;
 use common::{FakeStorage, FakeTimer};
 use hex_literal::hex;
-use tpm2::commands::{Command, Message, UnmarshalMessage};
+use tpm2::commands::{Command, CommandHandles, Response, UnmarshalResponse};
+use tpm2::crypto::backend::Random;
 use tpm2::crypto::{
-    EccCoordBuffer, EccPrivateKey, MAX_ECC_COORD_BYTES, Random, RsaModulusBuffer, RsaPrimeBuffer,
+    EccCoordBuffer, EccPrivateKey, MAX_ECC_COORD_BYTES, RsaModulusBuffer, RsaPrimeBuffer,
     RsaPrivateKey,
 };
 use tpm2::errors::TpmRc;
 use tpm2::{
-    AlgSym, PublicParmsAndId, Tpm2bAuth, Tpm2bData, Tpm2bDigest, Tpm2bEncryptedSecret, Tpm2bName,
-    Tpm2bNonce, TpmaObject, TpmaSession, TpmiAlgCipherMode, TpmiAlgHash, TpmiAlgSymMode,
-    TpmsAuthCommand, TpmsRsaParms, TpmtPublic, TpmtSymDefObject,
+    AlgSym, EntityHandle, Name, ObjectHandle, PublicParmsAndId, Tpm2bAuth, Tpm2bData, Tpm2bDigest,
+    Tpm2bEncryptedSecret, Tpm2bNonce, TpmaObject, TpmaSession, TpmiAlgCipherMode, TpmiAlgHash,
+    TpmiAlgSymMode, TpmsAuthCommand, TpmsRsaParms, TpmtPublic, TpmtSymDefObject,
 };
 use tpm2::{Handle, TpmCc, TpmSe};
 use tpm2_engine::TpmEngine;
@@ -64,8 +65,8 @@ fn start_duplicate_policy_session(
     let session = execute_tpm_command_raw(
         tpm,
         &StartAuthSession {
-            tpm_key: Handle::RH_NULL,
-            bind: Handle::RH_NULL,
+            tpm_key: None,
+            bind: EntityHandle::Handle(Handle::RH_NULL),
             nonce_caller: Tpm2bNonce::from_bytes(&[0x5A; 16]).unwrap(),
             encrypted_salt: Tpm2bEncryptedSecret::default(),
             session_type: TpmSe::Policy,
@@ -114,7 +115,7 @@ where
     match C::CMD_CODE {
         TpmCc::Duplicate => {
             // The policy session's hash must be the object's nameAlg (objectHandle comes first).
-            let object_handle = cmd.handles().as_ref()[0].0;
+            let object_handle = cmd.handles().as_slice()[0].handle().0;
             let auth_hash = tpm
                 .state
                 .transient_objects
@@ -153,8 +154,8 @@ where
 
     request_buf[6..10].copy_from_slice(&(C::CMD_CODE.code()).to_be_bytes());
 
-    for handle in cmd.handles().as_ref() {
-        request_buf[offset..offset + 4].copy_from_slice(&handle.0.to_be_bytes());
+    for handle in cmd.handles().as_slice() {
+        request_buf[offset..offset + 4].copy_from_slice(&handle.handle().0.to_be_bytes());
         offset += 4;
     }
 
@@ -195,10 +196,9 @@ where
     let mut resp_offset = 10;
     let mut handles_slice = &response_buf[resp_offset..resp_size];
     let orig_handles_len = handles_slice.len();
-    let mut resp_handles = <C::Response<'static> as Message>::Handles::default();
-    for handle in resp_handles.as_mut() {
-        *handle = Handle::unmarshal(&mut handles_slice).map_err(|_| TpmRc::FAILURE.get())?;
-    }
+    let resp_handle =
+        <<C::Response<'static> as Response>::Handle as Unmarshal>::unmarshal(&mut handles_slice)
+            .map_err(|_| TpmRc::FAILURE.get())?;
 
     let handles_len = orig_handles_len - handles_slice.len();
     resp_offset += handles_len;
@@ -209,7 +209,7 @@ where
     }
 
     let mut params_slice = leak_bytes(&response_buf[resp_offset..resp_size]);
-    let resp = <C::Response<'static>>::unmarshal_with_handles(resp_handles, &mut params_slice)
+    let resp = <C::Response<'static>>::unmarshal_response(resp_handle, &mut params_slice)
         .map_err(|_| TpmRc::FAILURE.get())?;
 
     Ok(resp)
@@ -230,7 +230,7 @@ fn compute_key_name(public: &TpmtPublic) -> tpm2_engine::owned::OwnedName {
 }
 
 fn create_transient_key(handle: u32, attrs: TpmaObject) -> TransientObject {
-    let mut rng = TestCryptoProvider::from_entropy().unwrap();
+    let mut rng = <TestCryptoProvider as Random>::Rng::default();
     let key =
         RsaPrivateKey::<TestCryptoProvider>::generate(&mut rng, tpm2::TpmiRsaKeyBits::Rsa2048, 0)
             .unwrap();
@@ -291,7 +291,7 @@ fn create_transient_ecc_key(
         panic!("unsupported curve: {:?}", curve);
     };
 
-    let mut rng = TestCryptoProvider::from_entropy().unwrap();
+    let mut rng = <TestCryptoProvider as Random>::Rng::default();
     let key = EccPrivateKey::<TestCryptoProvider>::generate(&mut rng, ecc_curve, None).unwrap();
     let (mut x, mut y): (EccCoordBuffer, EccCoordBuffer) =
         ([0; MAX_ECC_COORD_BYTES], [0; MAX_ECC_COORD_BYTES]);
@@ -368,8 +368,14 @@ fn test_duplicate_unsupported_curve() {
     // 3. Execute Duplicate on target under parent -> should fail with Value error (132)
     use tpm2::commands::Duplicate;
     let dup_cmd = Duplicate {
-        object_handle: Handle(0x80000002),
-        new_parent_handle: Handle(0x80000001),
+        object_handle: ObjectHandle {
+            handle: Handle(0x80000002),
+            digest: None,
+        },
+        new_parent_handle: Some(ObjectHandle {
+            handle: Handle(0x80000001),
+            digest: None,
+        }),
         encryption_key_in: Tpm2bData::default(),
         symmetric_alg: None,
     };
@@ -412,9 +418,12 @@ fn test_make_credential_panic_vulnerability_oversized_ecc_point() {
     // 2. MakeCredential
     use tpm2::commands::MakeCredential;
     let mc_cmd = MakeCredential {
-        handle: Handle(0x80000001),
+        handle: ObjectHandle {
+            handle: Handle(0x80000001),
+            digest: None,
+        },
         credential: Tpm2bDigest::from_bytes(b"credential").unwrap(),
-        object_name: Tpm2bName::from_bytes(&[1, 2, 3]).unwrap(),
+        object_name: Name::Handle(Handle(0x0102_0304)),
     };
 
     // This should NOT panic. C CryptSecretEncrypt returns a bare TPM_RC_KEY when the ECDH point
@@ -450,7 +459,10 @@ fn test_cpc_2_14_01_01_create_sym_under_null_parent() {
     let data_buf = [0xAAu8; 16];
     let data = tpm2::Tpm2bSensitiveData::from_bytes(&data_buf).unwrap();
     let cmd = Create {
-        parent_handle: Handle(0x80000001),
+        parent_handle: ObjectHandle {
+            handle: Handle(0x80000001),
+            digest: None,
+        },
         in_sensitive: tpm2::Tpm2b(TpmsSensitiveCreate {
             user_auth: Tpm2bAuth::from_bytes(&[1, 2, 3]).unwrap(),
             data,

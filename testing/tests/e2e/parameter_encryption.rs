@@ -31,7 +31,7 @@ fn aes128_cfb_read_public() {
     )
     .unwrap();
     session.attributes.insert(TpmaSession::ENCRYPT);
-    let read_cmd = ReadPublic { object_handle };
+    let read_cmd = ReadPublic { object_handle: crate::_common::obj_handle(object_handle) };
     let _ = execute_with_hmac_sessions(&mut sim, &read_cmd, &[], &mut [session], &[&[]]).unwrap();
 }
 
@@ -51,7 +51,7 @@ fn aes256_cfb_read_public() {
     )
     .unwrap();
     session.attributes.insert(TpmaSession::ENCRYPT);
-    let read_cmd = ReadPublic { object_handle };
+    let read_cmd = ReadPublic { object_handle: crate::_common::obj_handle(object_handle) };
     let _ = execute_with_hmac_sessions(&mut sim, &read_cmd, &[], &mut [session], &[&[]]).unwrap();
 }
 
@@ -149,7 +149,7 @@ fn encrypt_on_second_session() {
     // audit/encrypt/decrypt too (SessionProcess.c:1709-1712); make it audit.
     session1.attributes.insert(TpmaSession::AUDIT);
 
-    let read_cmd = ReadPublic { object_handle };
+    let read_cmd = ReadPublic { object_handle: crate::_common::obj_handle(object_handle) };
 
     // Since neither session authorizes a handle requiring auth, both use empty auth.
     let resp = execute_with_hmac_sessions(
@@ -358,7 +358,7 @@ fn encrypt_session_with_audit_session() {
     // ReadPublic has no auth handle, so C requires every session to be
     // audit/encrypt/decrypt (SessionProcess.c:1709-1712); make session2 audit.
     session2.attributes.insert(TpmaSession::AUDIT);
-    let read_cmd = ReadPublic { object_handle };
+    let read_cmd = ReadPublic { object_handle: crate::_common::obj_handle(object_handle) };
     let _ = execute_with_hmac_sessions(
         &mut sim,
         &read_cmd,
@@ -476,7 +476,7 @@ fn read_public_of_auth_key_uses_empty_auth() {
     .unwrap();
     session.attributes.insert(TpmaSession::ENCRYPT);
 
-    let read_cmd = ReadPublic { object_handle };
+    let read_cmd = ReadPublic { object_handle: crate::_common::obj_handle(object_handle) };
 
     // ReadPublic does not require authorization, so the entity auth for key derivation is empty.
     // Therefore, client uses empty auth (&[]) for the session.
@@ -562,7 +562,7 @@ fn response_encrypt_on_second_auth_session() {
     // Sessions: session 0 authorizes RH_ENDORSEMENT, session 1 (with ENCRYPT) authorizes sign_handle using key_auth.
     let cmd = GetTime {
         privacy_admin_handle: Handle::RH_ENDORSEMENT,
-        sign_handle,
+        sign_handle: crate::_common::opt_obj_handle(sign_handle),
         qualifying_data: tpm2::Tpm2bData::default(),
         in_scheme: None,
     };

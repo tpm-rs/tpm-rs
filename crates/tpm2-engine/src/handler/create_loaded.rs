@@ -190,7 +190,7 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
 
         let rsp = responses::CreateLoaded {
             object_handle: Handle(handle),
-            name: object_name.as_tpm2b(),
+            name: object_name.as_name(),
             out_public,
             out_private,
         };

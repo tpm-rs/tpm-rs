@@ -4,19 +4,20 @@ use crate::_common::ClientCrypto;
 use crate::_common::Connection;
 use crate::test_utils::{
     ActiveSession, CmdHeader, RespHandles, RespHeader, flush_context, leak_bytes,
-    marshal_auth_command, marshal_to_vec, start_auth_session, strip_trailing_zeros,
+    marshal_auth_command, marshal_to_vec, name_from_bytes, start_auth_session,
+    strip_trailing_zeros,
 };
 use sha2::{Digest as _, Sha256};
 use testing::tpm::Tpm;
 use tpm2::Marshal;
 use tpm2::Unmarshal;
 use tpm2::commands::{
-    Certify, Command, CreatePrimary, GetCapability, GetSessionAuditDigest, UnmarshalMessage,
-    responses,
+    Certify, Command, CommandHandles, CreatePrimary, GetCapability, GetSessionAuditDigest,
+    UnmarshalCommand, UnmarshalResponse, responses,
 };
-use tpm2::{Handle, TpmCap, TpmEccCurve, TpmPt, TpmSe, TpmSt};
+use tpm2::{EntityHandle, Handle, Name, TpmCap, TpmEccCurve, TpmPt, TpmSe, TpmSt};
 use tpm2::{
-    PublicParmsAndId, Tpm2bAuth, Tpm2bData, Tpm2bDigest, Tpm2bEccParameter, Tpm2bName, Tpm2bNonce,
+    PublicParmsAndId, Tpm2bAuth, Tpm2bData, Tpm2bDigest, Tpm2bEccParameter, Tpm2bNonce,
     Tpm2bPublicKeyRsa, Tpm2bSensitiveData, TpmaObject, TpmaSession, TpmiAlgHash, TpmiRsaKeyBits,
     TpmiStCommandTag, TpmsAuthCommand, TpmsAuthResponse, TpmsEccParms, TpmsEccPoint, TpmsRsaParms,
     TpmsSensitiveCreate, TpmtEccScheme, TpmtPublic, TpmtSigScheme,
@@ -153,8 +154,8 @@ where
         code: CmdT::CMD_CODE,
     };
     let mut cmd_buffer = vec![0u8; 10];
-    for handle in cmd.handles().as_ref() {
-        cmd_buffer.extend_from_slice(&handle.0.to_be_bytes());
+    for handle in cmd.handles().as_slice() {
+        cmd_buffer.extend_from_slice(&handle.handle().0.to_be_bytes());
     }
     if !auths.is_empty() {
         cmd_buffer.extend_from_slice(&(auth_area.len() as u32).to_be_bytes());
@@ -174,10 +175,7 @@ where
     if resp_header.rc != 0 {
         return Err(resp_header.rc);
     }
-    let mut resp_handles = RespHandles::<CmdT>::default();
-    for handle in resp_handles.as_mut() {
-        *handle = Handle::unmarshal(&mut slice).unwrap();
-    }
+    let resp_handles = RespHandles::<CmdT>::unmarshal(&mut slice).unwrap();
     let parameter_size = if resp_header.tag == TpmSt::SESSIONS {
         u32::unmarshal(&mut slice).unwrap() as usize
     } else {
@@ -245,7 +243,7 @@ where
 {
     let (params, resp_handles) = execute_with_mixed_sessions(sim, cmd, handle_names, auths)?;
     let mut slice: &'static [u8] = leak_bytes(&params);
-    let resp = <CmdT::Response<'static>>::unmarshal_with_handles(resp_handles, &mut slice).unwrap();
+    let resp = <CmdT::Response<'static>>::unmarshal_response(resp_handles, &mut slice).unwrap();
     Ok(resp)
 }
 
@@ -367,7 +365,7 @@ fn parse_name_size(buf: &[u8]) -> usize {
 /// returned command's handles are all `Handle::default()`.
 fn unmarshal_command<CmdT>(data: &'static [u8], num_names: usize) -> (Vec<&'static [u8]>, CmdT)
 where
-    CmdT: Command + UnmarshalMessage<'static>,
+    CmdT: Command + UnmarshalCommand<'static>,
     for<'b> &'b mut CmdT::MaxBuffer: TryFrom<&'b mut [u8]>,
 {
     let (cc, mut rest) = data.split_at(4);
@@ -377,13 +375,20 @@ where
         "command code mismatch"
     );
     let mut names = Vec::with_capacity(num_names);
+    let mut handles = Vec::with_capacity(num_names);
     for _ in 0..num_names {
         let size = parse_name_size(rest);
         let (name, tail) = rest.split_at(size);
         names.push(name);
+        let eh = match name_from_bytes(name) {
+            Name::Empty => EntityHandle::NULL,
+            Name::Handle(h) => EntityHandle::Handle(h),
+            Name::Digest(d) => EntityHandle::Digest(Handle::default(), d),
+        };
+        handles.push(eh);
         rest = tail;
     }
-    let cmd = CmdT::unmarshal_with_handles(Default::default(), &mut rest).unwrap();
+    let cmd = CmdT::unmarshal_command(&handles, &mut rest).unwrap();
     (names, cmd)
 }
 
@@ -400,7 +405,7 @@ where
     let (rc, rest) = data.split_at(4);
     assert_eq!(rc, [0u8; 4], "invalid response code");
     let (_cc, mut params) = rest.split_at(4);
-    <CmdT::Response<'static>>::unmarshal_with_handles(Default::default(), &mut params).unwrap()
+    <CmdT::Response<'static>>::unmarshal_response(Default::default(), &mut params).unwrap()
 }
 
 // =========================================================================
@@ -409,7 +414,7 @@ where
 
 /// Creates the ECDSA-P256 restricted signing AK used by both Go tests, under
 /// the owner hierarchy, with the given user auth.
-fn create_ak_ecc(sim: &mut Tpm, auth: &[u8]) -> (Handle, Tpm2bName<'static>) {
+fn create_ak_ecc(sim: &mut Tpm, auth: &[u8]) -> (Handle, Name<'static>) {
     let public_area = TpmtPublic {
         name_alg: Some(TpmiAlgHash::Sha256),
         object_attributes: TpmaObject::FIXED_TPM
@@ -451,7 +456,7 @@ fn create_ak_ecc(sim: &mut Tpm, auth: &[u8]) -> (Handle, Tpm2bName<'static>) {
 
 /// Creates the RSA-2048 sign+decrypt key certified in
 /// `TestAuditSessionWithCertify`.
-fn create_certifiable_key_rsa(sim: &mut Tpm) -> (Handle, Tpm2bName<'static>) {
+fn create_certifiable_key_rsa(sim: &mut Tpm) -> (Handle, Name<'static>) {
     let public_area = TpmtPublic {
         name_alg: Some(TpmiAlgHash::Sha256),
         object_attributes: TpmaObject::FIXED_TPM
@@ -572,7 +577,7 @@ fn test_audit_session() {
         // Get the audit digest signed by the AK
         let get_audit_cmd = GetSessionAuditDigest {
             privacy_admin_handle: Handle::RH_ENDORSEMENT,
-            sign_handle: ak_handle,
+            sign_handle: crate::_common::opt_obj_handle(ak_handle),
             session_handle: sess.session_handle,
             qualifying_data: Tpm2bData::from_bytes(b"foobar").unwrap(),
             in_scheme: None,
@@ -584,7 +589,7 @@ fn test_audit_session() {
             &get_audit_cmd,
             &[
                 &Handle::RH_ENDORSEMENT.0.to_be_bytes(),
-                ak_name.get_buffer(),
+                crate::_common::name_bytes(ak_name).as_slice(),
                 &sess.session_handle.0.to_be_bytes(),
             ],
             &mut [SessionAuth::Password(&[]), SessionAuth::Password(&[])],
@@ -641,12 +646,14 @@ fn test_audit_session_with_certify() {
     let (key_handle, key_name) = create_certifiable_key_rsa(&mut sim);
 
     let original_cmd = Certify {
-        object_handle: key_handle,
-        sign_handle: ak_handle,
+        object_handle: crate::_common::obj_handle(key_handle),
+        sign_handle: crate::_common::opt_obj_handle(ak_handle),
         qualifying_data: Tpm2bData::from_bytes(b"test").unwrap(),
         in_scheme: Some(TpmtSigScheme::Ecdsa(TpmiAlgHash::Sha256)),
     };
-    let names: [&[u8]; 2] = [key_name.get_buffer(), ak_name.get_buffer()];
+    let key_name_bytes = crate::_common::name_bytes(key_name);
+    let ak_name_bytes = crate::_common::name_bytes(ak_name);
+    let names: [&[u8]; 2] = [key_name_bytes.as_slice(), ak_name_bytes.as_slice()];
 
     // Execute the command with audit session: PasswordAuth(nil) for
     // ObjectHandle, PasswordAuth(Auth) for SignHandle, plus the audit session.
@@ -672,7 +679,7 @@ fn test_audit_session_with_certify() {
     // Get the audit digest signed by the AK
     let get_audit_cmd = GetSessionAuditDigest {
         privacy_admin_handle: Handle::RH_ENDORSEMENT,
-        sign_handle: ak_handle,
+        sign_handle: crate::_common::opt_obj_handle(ak_handle),
         session_handle: sess.session_handle,
         qualifying_data: Tpm2bData::from_bytes(b"foobar").unwrap(),
         in_scheme: None,
@@ -682,7 +689,7 @@ fn test_audit_session_with_certify() {
         &get_audit_cmd,
         &[
             &Handle::RH_ENDORSEMENT.0.to_be_bytes(),
-            ak_name.get_buffer(),
+            crate::_common::name_bytes(ak_name).as_slice(),
             &sess.session_handle.0.to_be_bytes(),
         ],
         &mut [SessionAuth::Password(&[]), SessionAuth::Password(auth)],

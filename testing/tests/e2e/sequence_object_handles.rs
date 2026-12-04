@@ -26,8 +26,8 @@ fn evict_change_auth_create_loaded_reject_sequence_handles() {
     let rc = command_rc(
         &mut sim,
         &ObjectChangeAuth {
-            object_handle: seq,
-            parent_handle: srk,
+            object_handle: crate::_common::obj_handle(seq),
+            parent_handle: crate::_common::obj_handle(srk),
             new_auth: Tpm2bAuth::default(),
         },
         1,
@@ -38,7 +38,7 @@ fn evict_change_auth_create_loaded_reject_sequence_handles() {
     let rc = command_rc(
         &mut sim,
         &CreateLoaded {
-            parent_handle: seq,
+            parent_handle: crate::_common::entity_handle(seq),
             in_sensitive: sensitive_create(&[], &[]),
             in_public: make_template(&ecc_sign_template(TpmiAlgHash::Sha256, TpmaObject::empty())),
         },
@@ -121,16 +121,16 @@ fn object_commands_reject_sequence_handles() {
     );
 
     // Unseal: a sequence object is not a KEYEDHASH object.
-    let rc = command_rc(&mut sim, &Unseal { item_handle: seq }, 1);
+    let rc = command_rc(&mut sim, &Unseal { item_handle: crate::_common::obj_handle(seq) }, 1);
     assert_eq!(rc, rc_h(TpmRc::TYPE, 1));
 
     // MakeCredential: a sequence object is not an asymmetric key.
     let rc = command_rc(
         &mut sim,
         &MakeCredential {
-            handle: seq,
+            handle: crate::_common::obj_handle(seq),
             credential: Tpm2bDigest::from_bytes(&[1; 16]).unwrap(),
-            object_name: Tpm2bName::from_bytes(&[0, 0x0b, 1, 2, 3]).unwrap(),
+            object_name: tpm2::Name::Empty,
         },
         0,
     );
@@ -140,8 +140,8 @@ fn object_commands_reject_sequence_handles() {
     let rc = command_rc(
         &mut sim,
         &ActivateCredential {
-            activate_handle: srk,
-            key_handle: seq,
+            activate_handle: crate::_common::obj_handle(srk),
+            key_handle: crate::_common::obj_handle(seq),
             credential_blob: Tpm2bIdObject::default(),
             secret: Tpm2bEncryptedSecret::default(),
         },

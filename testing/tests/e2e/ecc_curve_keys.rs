@@ -89,7 +89,7 @@ fn child_keys_create_load_and_create_loaded() {
                 .unwrap_or_else(|rc| panic!("Load on {curve:?}: {rc:#x}"));
             let read = sim
                 .execute(ReadPublic {
-                    object_handle: child,
+                    object_handle: crate::_common::obj_handle(child),
                 })
                 .unwrap();
             assert_eq!(read.out_public.0, created.out_public.0);
@@ -101,9 +101,9 @@ fn child_keys_create_load_and_create_loaded() {
             let loaded = run(
                 &mut sim,
                 &CreateLoaded {
-                    parent_handle: parent,
+                    parent_handle: crate::_common::entity_handle(parent),
+                    in_sensitive: Default::default(),
                     in_public: make_template(&template),
-                    ..Default::default()
                 },
                 1,
             )
@@ -111,7 +111,7 @@ fn child_keys_create_load_and_create_loaded() {
             assert_point_on_curve(curve, &loaded.out_public.0);
             let read = sim
                 .execute(ReadPublic {
-                    object_handle: loaded.object_handle,
+                    object_handle: crate::_common::obj_handle(loaded.object_handle),
                 })
                 .unwrap();
             assert_eq!(read.out_public.0, loaded.out_public.0);

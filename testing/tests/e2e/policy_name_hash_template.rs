@@ -81,8 +81,8 @@ fn policy_template_extends_digest() {
     let session_rsp = execute_with_password_sessions(
         &mut sim,
         &StartAuthSession {
-            tpm_key: Handle::RH_NULL,
-            bind: Handle::RH_NULL,
+            tpm_key: crate::_common::opt_obj_handle(Handle::RH_NULL),
+            bind: crate::_common::entity_handle(Handle::RH_NULL),
             nonce_caller: Tpm2bNonce::from_bytes(&[1u8; 32]).unwrap(),
             encrypted_salt: Default::default(),
             session_type: TpmSe::Policy,

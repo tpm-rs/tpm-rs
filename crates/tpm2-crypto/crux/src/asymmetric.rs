@@ -464,13 +464,13 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> RsaKey<MOD_SIZE, PRIME_SIZE
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tpm2::crypto::Random as _;
+    use tpm2::crypto::backend::Random as _;
 
     type Rsa1024 = CruxRsaKey<128, 64>;
 
     /// A deterministic RNG seeded with `seed`.
     fn test_rng(seed: &[u8]) -> CruxRng {
-        CruxCryptoProvider::from_seed(seed).unwrap()
+        <<CruxCryptoProvider as tpm2::crypto::backend::Random>::Rng as tpm2::crypto::Rng>::from_seed(seed).unwrap()
     }
 
     fn key(seed: &[u8]) -> Rsa1024 {
@@ -534,7 +534,7 @@ mod tests {
     #[test]
     fn signatures() {
         let k = key(b"sign");
-        let mut rng = CruxCryptoProvider::from_entropy().unwrap();
+        let mut rng = <CruxCryptoProvider as tpm2::crypto::backend::Random>::Rng::default();
         let digest = [0x42u8; 32];
         let sha256 = TpmtHa::Sha256(&digest);
         let mut sig = [0u8; 128];
@@ -613,7 +613,7 @@ mod tests {
     fn encryption() {
         let k = key(b"encrypt");
         let public = k.as_public();
-        let mut rng = CruxCryptoProvider::from_entropy().unwrap();
+        let mut rng = <CruxCryptoProvider as tpm2::crypto::backend::Random>::Rng::default();
         let (mut ct, mut pt) = ([0u8; 128], [0u8; 128]);
 
         // OAEP: round trip, wrong label, corrupted ciphertext, oversized

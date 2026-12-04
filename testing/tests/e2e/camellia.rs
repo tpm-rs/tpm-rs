@@ -159,7 +159,7 @@ fn encrypt_decrypt(
     let rsp = execute_with_password_sessions(
         sim,
         &EncryptDecrypt {
-            key_handle: key,
+            key_handle: crate::_common::obj_handle(key),
             decrypt,
             mode: Some(TpmiAlgCipherMode::Cfb),
             iv_in: Tpm2bIv::from_bytes(leak_bytes(iv)).unwrap(),
@@ -186,7 +186,7 @@ fn encrypt_decrypt2(
     let rsp = execute_with_password_sessions(
         sim,
         &EncryptDecrypt2 {
-            key_handle: key,
+            key_handle: crate::_common::obj_handle(key),
             in_data: Tpm2bMaxBuffer::from_bytes(leak_bytes(data)).unwrap(),
             decrypt,
             mode: Some(TpmiAlgCipherMode::Cfb),
@@ -292,7 +292,7 @@ fn seal_load_unseal(sim: &mut Tpm, parent: Handle, data: &'static [u8]) -> Vec<u
     let created = execute_with_password_sessions(
         sim,
         &Create {
-            parent_handle: parent,
+            parent_handle: crate::_common::obj_handle(parent),
             in_sensitive: Tpm2b(TpmsSensitiveCreate {
                 user_auth: Tpm2bAuth::from_bytes(b"sealed").unwrap(),
                 data: Tpm2bSensitiveData::from_bytes(data).unwrap(),
@@ -308,7 +308,7 @@ fn seal_load_unseal(sim: &mut Tpm, parent: Handle, data: &'static [u8]) -> Vec<u
     let loaded = execute_with_password_sessions(
         sim,
         &Load {
-            parent_handle: parent,
+            parent_handle: crate::_common::obj_handle(parent),
             in_private: created.out_private,
             in_public: created.out_public,
         },
@@ -319,7 +319,7 @@ fn seal_load_unseal(sim: &mut Tpm, parent: Handle, data: &'static [u8]) -> Vec<u
     let unsealed = execute_with_password_sessions(
         sim,
         &Unseal {
-            item_handle: loaded.object_handle,
+            item_handle: crate::_common::obj_handle(loaded.object_handle),
         },
         1,
         b"sealed",
@@ -413,9 +413,9 @@ fn credential_round_trips_under_camellia_protector() {
             let made = execute_with_password_sessions(
                 &mut sim,
                 &MakeCredential {
-                    handle: key,
+                    handle: crate::_common::obj_handle(key),
                     credential: Tpm2bDigest::from_bytes(b"Camellia secret").unwrap(),
-                    object_name: tpm2::Tpm2bName::from_bytes(leak_bytes(&name)).unwrap(),
+                    object_name: crate::_common::name_from_bytes(leak_bytes(&name)),
                 },
                 0,
                 &[],
@@ -424,8 +424,8 @@ fn credential_round_trips_under_camellia_protector() {
             let activated = execute_with_password_sessions(
                 &mut sim,
                 &ActivateCredential {
-                    activate_handle: key,
-                    key_handle: key,
+                    activate_handle: crate::_common::obj_handle(key),
+                    key_handle: crate::_common::obj_handle(key),
                     credential_blob: made.credential_blob,
                     secret: made.secret,
                 },
@@ -488,7 +488,7 @@ fn session_with_camellia_encrypts_parameters() {
         let unsealed = execute_with_password_sessions(
             &mut sim,
             &Unseal {
-                item_handle: object,
+                item_handle: crate::_common::obj_handle(object),
             },
             1,
             b"camellia auth",
@@ -500,7 +500,7 @@ fn session_with_camellia_encrypts_parameters() {
         let unsealed = execute_with_hmac_sessions(
             &mut sim,
             &Unseal {
-                item_handle: object,
+                item_handle: crate::_common::obj_handle(object),
             },
             &[],
             core::slice::from_mut(&mut session),

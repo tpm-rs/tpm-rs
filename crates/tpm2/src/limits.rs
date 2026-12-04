@@ -143,13 +143,6 @@ pub struct Data;
 impl Tag for Data {
     const CAP: usize = TpmtHa::MAX_SIZE;
 }
-/// Sized to the largest entity Name ([`TpmtHa::MAX_SIZE`]).
-pub struct Name;
-impl Tag for Name {
-    const CAP: usize = TpmtHa::MAX_SIZE;
-    /// Names on the wire are at most a `TPMT_HA` (Part 2, `TPM2B_NAME`), whatever the storage.
-    const UNMARSHAL_CAP: usize = TpmtHa::MAX_SIZE;
-}
 /// Sized to the symmetric block size ([`AlgSym::BLOCK_SIZE`]).
 pub struct Iv;
 impl Tag for Iv {

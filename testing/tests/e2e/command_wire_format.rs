@@ -37,7 +37,7 @@ fn crypto_command_trailing_byte_precedes_execution_errors() {
 
     // VerifySignature with an invalid signature + 1 trailing byte.
     let verify = VerifySignature {
-        key_handle: key,
+        key_handle: crate::_common::obj_handle(key),
         digest: Tpm2bDigest::from_bytes(&[0x44; 32]).unwrap(),
         signature: TpmtSignature::Ecdsa(TpmsSignatureEcc {
             hash: TpmiAlgHash::Sha256,
@@ -49,7 +49,7 @@ fn crypto_command_trailing_byte_precedes_execution_errors() {
 
     // Sign with a wrong digest size + trailing byte.
     let sign_cmd = Sign {
-        key_handle: key,
+        key_handle: crate::_common::obj_handle(key),
         digest: Tpm2bDigest::from_bytes(&[0x44; 7]).unwrap(),
         in_scheme: None,
         validation: TpmtTkHashcheck::new(Handle::RH_NULL, Tpm2bDigest::default()),
@@ -58,14 +58,14 @@ fn crypto_command_trailing_byte_precedes_execution_errors() {
 
     // RSA_Encrypt / RSA_Decrypt on an ECC key (TPM_RC_KEY) + trailing byte.
     let enc = RSAEncrypt {
-        key_handle: key,
+        key_handle: crate::_common::obj_handle(key),
         message: Tpm2bPublicKeyRsa::from_bytes(b"msg").unwrap(),
         in_scheme: None,
         label: Tpm2bData::default(),
     };
     assert_eq!(send_with_trailing(&mut sim, &enc, 0, &[], &[0]), size);
     let dec = RSADecrypt {
-        key_handle: key,
+        key_handle: crate::_common::obj_handle(key),
         cipher_text: Tpm2bPublicKeyRsa::from_bytes(b"msg").unwrap(),
         in_scheme: None,
         label: Tpm2bData::default(),

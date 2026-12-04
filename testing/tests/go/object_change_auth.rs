@@ -80,7 +80,7 @@ fn run_object_change_auth(last: Subtest) {
 
     // Create a sealed blob under the SRK
     let create_blob_cmd = Create {
-        parent_handle: srk_handle,
+        parent_handle: crate::_common::obj_handle(srk_handle),
         in_sensitive: tpm2::Tpm2b(TpmsSensitiveCreate {
             user_auth: Tpm2bAuth::from_bytes(AUTH).unwrap(),
             data: Tpm2bSensitiveData::from_bytes(DATA).unwrap(),
@@ -107,7 +107,7 @@ fn run_object_change_auth(last: Subtest) {
     }
 
     let load_blob_cmd = Load {
-        parent_handle: srk_handle,
+        parent_handle: crate::_common::obj_handle(srk_handle),
         in_private: create_blob_rsp.out_private,
         in_public: create_blob_rsp.out_public,
     };
@@ -119,7 +119,7 @@ fn run_object_change_auth(last: Subtest) {
     // Each subtest builds its own Unseal command, because `blob_handle`
     // changes when the blob is reloaded after ObjectChangeAuth.
     let unseal_cmd = Unseal {
-        item_handle: blob_handle,
+        item_handle: crate::_common::obj_handle(blob_handle),
     };
     let unseal_rsp = execute_with_password_sessions(&mut sim, &unseal_cmd, 1, AUTH)
         .expect("unseal with old auth failed");
@@ -128,8 +128,8 @@ fn run_object_change_auth(last: Subtest) {
     // Subtest "ObjectChangeAuth": change the auth of the object.
     if last >= Subtest::ObjectChangeAuth {
         let oca_cmd = ObjectChangeAuth {
-            object_handle: blob_handle,
-            parent_handle: srk_handle,
+            object_handle: crate::_common::obj_handle(blob_handle),
+            parent_handle: crate::_common::obj_handle(srk_handle),
             new_auth: Tpm2bAuth::from_bytes(NEWAUTH).unwrap(),
         };
         let oca_rsp = execute_with_password_sessions(&mut sim, &oca_cmd, 1, AUTH)
@@ -140,7 +140,7 @@ fn run_object_change_auth(last: Subtest) {
 
         // Load the new private blob, and the old public blob
         let load_new_cmd = Load {
-            parent_handle: srk_handle,
+            parent_handle: crate::_common::obj_handle(srk_handle),
             in_private: oca_rsp.out_private,
             in_public: create_blob_rsp.out_public,
         };
@@ -153,7 +153,7 @@ fn run_object_change_auth(last: Subtest) {
     // with TPM_RC_BAD_AUTH on session 1.
     if last >= Subtest::WithOldPassword {
         let unseal_cmd = Unseal {
-            item_handle: blob_handle,
+            item_handle: crate::_common::obj_handle(blob_handle),
         };
         let unseal_err =
             execute_with_password_sessions(&mut sim, &unseal_cmd, 1, AUTH).unwrap_err();
@@ -166,7 +166,7 @@ fn run_object_change_auth(last: Subtest) {
     // Subtest "WithNewPassword": unsealing with the new password succeeds.
     if last >= Subtest::WithNewPassword {
         let unseal_cmd = Unseal {
-            item_handle: blob_handle,
+            item_handle: crate::_common::obj_handle(blob_handle),
         };
         let unseal_rsp = execute_with_password_sessions(&mut sim, &unseal_cmd, 1, NEWAUTH)
             .expect("unseal with new auth failed");

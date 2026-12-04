@@ -46,7 +46,8 @@ fn encrypted_duplication_requires_wrappers() {
             encryption_key_in: Tpm2bData::default(),
             symmetric_alg: None,
             // The handles are filled in by the helper.
-            ..Default::default()
+            object_handle: crate::_common::obj_handle(Handle::default()),
+            new_parent_handle: None,
         },
         TpmiAlgHash::Sha256,
     );
@@ -64,7 +65,8 @@ fn encrypted_duplication_requires_wrappers() {
             encryption_key_in: Tpm2bData::default(),
             symmetric_alg: Some(AES128_CFB),
             // The handles are filled in by the helper.
-            ..Default::default()
+            object_handle: crate::_common::obj_handle(Handle::default()),
+            new_parent_handle: None,
         },
         TpmiAlgHash::Sha256,
     );
@@ -108,7 +110,8 @@ fn fixed_parent_object_rejected() {
             encryption_key_in: Tpm2bData::default(),
             symmetric_alg: None,
             // The handles are filled in by the helper.
-            ..Default::default()
+            object_handle: crate::_common::obj_handle(Handle::default()),
+            new_parent_handle: None,
         },
         TpmiAlgHash::Sha256,
     );
@@ -155,7 +158,8 @@ fn keyed_hash_key_duplicates() {
             encryption_key_in: Tpm2bData::default(),
             symmetric_alg: None,
             // The handles are filled in by the helper.
-            ..Default::default()
+            object_handle: crate::_common::obj_handle(Handle::default()),
+            new_parent_handle: None,
         },
         TpmiAlgHash::Sha256,
     )
@@ -222,7 +226,7 @@ fn outer_wrapper_uses_new_parent_name_alg() {
 
     // An inner wrapper key is required whenever symmetricAlg is not NULL.
     let cmd = Import {
-        parent_handle: parent,
+        parent_handle: crate::_common::obj_handle(parent),
         encryption_key: Tpm2bData::default(),
         object_public: obj_rsp.out_public,
         duplicate: Tpm2bPrivate::from_bytes(&[0, 2, 0, 0]).unwrap(),
@@ -289,7 +293,8 @@ fn rsa_key_to_sha1_storage_parent() {
             encryption_key_in: Tpm2bData::default(),
             symmetric_alg: None,
             // The handles are filled in by the helper.
-            ..Default::default()
+            object_handle: crate::_common::obj_handle(Handle::default()),
+            new_parent_handle: None,
         },
     );
     assert!(res.is_ok(), "Duplicate failed: {:?}", res.err());
@@ -339,7 +344,8 @@ fn symmetric_new_parent_rejected() {
             encryption_key_in: Tpm2bData::default(),
             symmetric_alg: None,
             // The handles are filled in by the helper.
-            ..Default::default()
+            object_handle: crate::_common::obj_handle(Handle::default()),
+            new_parent_handle: None,
         },
         TpmiAlgHash::Sha256,
     );
@@ -376,7 +382,8 @@ fn wrong_inner_key_size_rejected() {
             encryption_key_in: Tpm2bData::from_bytes(&[0u8; 8]).unwrap(),
             symmetric_alg: Some(AES128_CFB),
             // The handles are filled in by the helper.
-            ..Default::default()
+            object_handle: crate::_common::obj_handle(Handle::default()),
+            new_parent_handle: None,
         },
         TpmiAlgHash::Sha256,
     );

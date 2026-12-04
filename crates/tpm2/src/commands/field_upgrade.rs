@@ -8,7 +8,7 @@
 //!
 //! Each command includes its corresponding request parameters, handle list,
 //! response parameters, and [`Command`] trait implementation.
-use super::{Command, Message, UnmarshalMessage};
+use super::{Command, Response, UnmarshalCommand, UnmarshalResponse};
 use crate::{errors::UnmarshalError, marshal::marshal_helper, *};
 
 /// [TPM2.0 1.83] 27.2 TPM2_FieldUpgradeStart (Command)
@@ -17,19 +17,20 @@ use crate::{errors::UnmarshalError, marshal::marshal_helper, *};
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct FieldUpgradeStart<'a> {
     pub authorization: Handle,
-    pub key_handle: Handle,
+    pub key_handle: ObjectHandle<'a>,
     pub fu_digest: Tpm2bDigest<'a>,
     pub manifest_signature: TpmtSignature<'a>,
 }
 
-impl Command for FieldUpgradeStart<'_> {
+impl<'a> Command for FieldUpgradeStart<'a> {
     const CMD_CODE: TpmCc = TpmCc::FieldUpgradeStart;
-    type Response<'a> = ();
-}
-impl Message for FieldUpgradeStart<'_> {
-    type Handles = [Handle; 2];
+    type Handles = [EntityHandle<'a>; 2];
+    type Response<'r> = ();
     fn handles(&self) -> Self::Handles {
-        [self.authorization, self.key_handle]
+        [
+            EntityHandle::Handle(self.authorization),
+            self.key_handle.into(),
+        ]
     }
 }
 impl Marshal for FieldUpgradeStart<'_> {
@@ -40,14 +41,17 @@ impl Marshal for FieldUpgradeStart<'_> {
         marshal_helper(&self.manifest_signature, dst, count)
     }
 }
-impl<'a> UnmarshalMessage<'a> for FieldUpgradeStart<'a> {
-    fn unmarshal_with_handles(
-        [authorization, key_handle]: Self::Handles,
+impl<'a> UnmarshalCommand<'a> for FieldUpgradeStart<'a> {
+    fn unmarshal_command(
+        handles: &[EntityHandle<'a>],
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
+        let &[authorization, key_handle] = handles else {
+            return Err(UnmarshalError::INSUFFICIENT);
+        };
         Ok(Self {
-            authorization,
-            key_handle,
+            authorization: authorization.try_into()?,
+            key_handle: key_handle.try_into()?,
             fu_digest: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(1))?,
             manifest_signature: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(2))?,
         })
@@ -72,12 +76,10 @@ pub struct FieldUpgradeDataRsp<'a> {
     pub first_digest: TpmtHa<'a>,
 }
 
-impl Command for FieldUpgradeData<'_> {
+impl<'a> Command for FieldUpgradeData<'a> {
     const CMD_CODE: TpmCc = TpmCc::FieldUpgradeData;
-    type Response<'a> = FieldUpgradeDataRsp<'a>;
-}
-impl Message for FieldUpgradeData<'_> {
-    type Handles = [Handle; 0];
+    type Handles = [EntityHandle<'a>; 0];
+    type Response<'r> = FieldUpgradeDataRsp<'r>;
     fn handles(&self) -> Self::Handles {
         []
     }
@@ -89,22 +91,23 @@ impl Marshal for FieldUpgradeData<'_> {
         self.fu_data.marshal(dst)
     }
 }
-impl<'a> UnmarshalMessage<'a> for FieldUpgradeData<'a> {
-    fn unmarshal_with_handles(
-        []: Self::Handles,
+impl<'a> UnmarshalCommand<'a> for FieldUpgradeData<'a> {
+    fn unmarshal_command(
+        handles: &[EntityHandle<'a>],
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
+        let &[] = handles else {
+            return Err(UnmarshalError::INSUFFICIENT);
+        };
         Ok(Self {
             fu_data: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(1))?,
         })
     }
 }
 
-impl Message for FieldUpgradeDataRsp<'_> {
-    type Handles = [Handle; 0];
-    fn handles(&self) -> Self::Handles {
-        []
-    }
+impl Response for FieldUpgradeDataRsp<'_> {
+    type Handle = ();
+    fn handle(&self) {}
 }
 impl Marshal for FieldUpgradeDataRsp<'_> {
     const MAX_SIZE: usize = <Option<TpmtHa>>::MAX_SIZE + TpmtHa::MAX_SIZE;
@@ -114,11 +117,8 @@ impl Marshal for FieldUpgradeDataRsp<'_> {
         marshal_helper(&self.first_digest, dst, count)
     }
 }
-impl<'a> UnmarshalMessage<'a> for FieldUpgradeDataRsp<'a> {
-    fn unmarshal_with_handles(
-        []: Self::Handles,
-        src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
+impl<'a> UnmarshalResponse<'a> for FieldUpgradeDataRsp<'a> {
+    fn unmarshal_response((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(Self {
             next_digest: Unmarshal::unmarshal(src)?,
             first_digest: Unmarshal::unmarshal(src)?,
@@ -142,10 +142,8 @@ pub struct FirmwareReadRsp<'a> {
 
 impl Command for FirmwareRead {
     const CMD_CODE: TpmCc = TpmCc::FirmwareRead;
+    type Handles = [EntityHandle<'static>; 0];
     type Response<'a> = FirmwareReadRsp<'a>;
-}
-impl Message for FirmwareRead {
-    type Handles = [Handle; 0];
     fn handles(&self) -> Self::Handles {
         []
     }
@@ -157,22 +155,23 @@ impl Marshal for FirmwareRead {
         self.sequence_number.marshal(dst)
     }
 }
-impl<'a> UnmarshalMessage<'a> for FirmwareRead {
-    fn unmarshal_with_handles(
-        []: Self::Handles,
+impl<'a> UnmarshalCommand<'a> for FirmwareRead {
+    fn unmarshal_command(
+        handles: &[EntityHandle<'a>],
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
+        let &[] = handles else {
+            return Err(UnmarshalError::INSUFFICIENT);
+        };
         Ok(Self {
             sequence_number: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(1))?,
         })
     }
 }
 
-impl Message for FirmwareReadRsp<'_> {
-    type Handles = [Handle; 0];
-    fn handles(&self) -> Self::Handles {
-        []
-    }
+impl Response for FirmwareReadRsp<'_> {
+    type Handle = ();
+    fn handle(&self) {}
 }
 impl Marshal for FirmwareReadRsp<'_> {
     const MAX_SIZE: usize = Tpm2bMaxBuffer::MAX_SIZE;
@@ -181,11 +180,8 @@ impl Marshal for FirmwareReadRsp<'_> {
         self.fu_data.marshal(dst)
     }
 }
-impl<'a> UnmarshalMessage<'a> for FirmwareReadRsp<'a> {
-    fn unmarshal_with_handles(
-        []: Self::Handles,
-        src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
+impl<'a> UnmarshalResponse<'a> for FirmwareReadRsp<'a> {
+    fn unmarshal_response((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(Self {
             fu_data: Unmarshal::unmarshal(src)?,
         })

@@ -28,7 +28,7 @@ fn concurrent_sequences_object_memory() {
     let key_handle = make_keyed_hash_key(&mut sim, b"hmac_key_bytes");
 
     let start_cmd = HMACStart {
-        handle: key_handle,
+        handle: crate::_common::obj_handle(key_handle),
         auth: Tpm2bAuth::default(),
         hash_alg: Some(TpmiAlgHash::Sha256),
     };
@@ -69,7 +69,7 @@ fn data_beyond_4096_bytes_accepted() {
 
     let auths = [password_auth(b"keyauth")];
     let start_cmd = HMACStart {
-        handle: key_handle,
+        handle: crate::_common::obj_handle(key_handle),
         auth: Tpm2bAuth::default(),
         hash_alg: Some(TpmiAlgHash::Sha256),
     };
@@ -135,7 +135,7 @@ fn hmac_start_non_hmac_keyedhash_returns_key_h1() {
     let created = execute_with_password_sessions(&mut sim, &cmd, 1, &[]).unwrap();
 
     let cmd = HMACStart {
-        handle: created.object_handle,
+        handle: crate::_common::obj_handle(created.object_handle),
         auth: Tpm2bAuth::default(),
         hash_alg: Some(TpmiAlgHash::Sha256),
     };
@@ -166,7 +166,7 @@ fn hmac_start_restricted_checked_before_sign() {
         b"",
     );
     let start = HMACStart {
-        handle: key,
+        handle: crate::_common::obj_handle(key),
         auth: Tpm2bAuth::default(),
         hash_alg: None,
     };
@@ -208,7 +208,7 @@ fn hmac_start_attributes_checked_before_hash() {
         b"",
     );
     let start = HMACStart {
-        handle: Handle::default(),
+        handle: crate::_common::obj_handle(Handle::default()),
         auth: Tpm2bAuth::default(),
         hash_alg: Some(TpmiAlgHash::Sha1),
     };
@@ -224,7 +224,7 @@ fn hmac_start_attributes_checked_before_hash() {
         ),
     ] {
         assert_eq!(
-            execute_with_password_sessions(&mut sim, &HMACStart { handle, ..start }, 1, &[])
+            execute_with_password_sessions(&mut sim, &HMACStart { handle: crate::_common::obj_handle(handle), ..start }, 1, &[])
                 .unwrap_err(),
             expected
         );
@@ -240,7 +240,7 @@ fn hmac_start_unloaded_key_returns_reference_h0() {
     let mut sim = Tpm::new();
 
     let cmd = HMACStart {
-        handle: Handle(0x80000001),
+        handle: crate::_common::obj_handle(Handle(0x80000001)),
         auth: Tpm2bAuth::default(),
         hash_alg: Some(TpmiAlgHash::Sha256),
     };
@@ -261,7 +261,7 @@ fn persistent_hmac_key_starts_sequence() {
 
     let evict_cmd = EvictControl {
         auth: Handle::RH_OWNER,
-        object_handle: transient_handle,
+        object_handle: crate::_common::obj_handle(transient_handle),
         persistent_handle,
     };
     let evict_auths = [password_auth(b"")];
@@ -274,19 +274,19 @@ fn persistent_hmac_key_starts_sequence() {
     execute_tpm_command(&mut sim, &flush_cmd, &[]).unwrap();
 
     let rp_cmd = ReadPublic {
-        object_handle: transient_handle,
+        object_handle: crate::_common::obj_handle(transient_handle),
     };
     let res = execute_tpm_command(&mut sim, &rp_cmd, &[]);
     assert_eq!(res.unwrap_err(), TpmRc::REFERENCE_H0.get());
 
     let rp_cmd_p = ReadPublic {
-        object_handle: persistent_handle,
+        object_handle: crate::_common::obj_handle(persistent_handle),
     };
     let rp_resp = execute_tpm_command(&mut sim, &rp_cmd_p, &[]).unwrap();
-    assert!(!rp_resp.name.get_buffer().is_empty());
+    assert!(!crate::_common::name_bytes(rp_resp.name).as_slice().is_empty());
 
     let mac_cmd = HMAC {
-        handle: persistent_handle,
+        handle: crate::_common::obj_handle(persistent_handle),
         buffer: Tpm2bMaxBuffer::from_bytes(b"hello world").unwrap(),
         hash_alg: Some(TpmiAlgHash::Sha256),
     };
@@ -298,7 +298,7 @@ fn persistent_hmac_key_starts_sequence() {
     );
 
     let hmac_start_cmd = HMACStart {
-        handle: persistent_handle,
+        handle: crate::_common::obj_handle(persistent_handle),
         auth: Tpm2bAuth::from_bytes(b"seqauth").unwrap(),
         hash_alg: Some(TpmiAlgHash::Sha256),
     };
@@ -313,7 +313,7 @@ fn persistent_hmac_key_starts_sequence() {
     execute_tpm_command(&mut sim, &complete_cmd, &[password_auth(b"seqauth")]).unwrap();
 
     let sign_cmd = Sign {
-        key_handle: persistent_handle,
+        key_handle: crate::_common::obj_handle(persistent_handle),
         digest: Tpm2bDigest::from_bytes(&[0; 32]).unwrap(),
         in_scheme: Some(TpmtSigScheme::Ecdsa(TpmiAlgHash::Sha256)),
         validation: TpmtTkHashcheck::new(Handle::RH_NULL, Tpm2bDigest::default()),
@@ -328,7 +328,7 @@ fn persistent_hmac_key_starts_sequence() {
 
     let evict_cmd_p = EvictControl {
         auth: Handle::RH_OWNER,
-        object_handle: persistent_handle,
+        object_handle: crate::_common::obj_handle(persistent_handle),
         ..evict_cmd
     };
     execute_tpm_command(&mut sim, &evict_cmd_p, &evict_auths).unwrap();
@@ -342,7 +342,7 @@ fn sequence_auth_and_read_public_rejected() {
 
     let auths = [password_auth(b"keyauth")];
     let start_cmd = HMACStart {
-        handle: key_handle,
+        handle: crate::_common::obj_handle(key_handle),
         auth: Tpm2bAuth::from_bytes(b"seqauth").unwrap(),
         hash_alg: Some(TpmiAlgHash::Sha256),
     };
@@ -364,14 +364,14 @@ fn sequence_auth_and_read_public_rejected() {
     );
 
     let rp_cmd = ReadPublic {
-        object_handle: seq_handle,
+        object_handle: crate::_common::obj_handle(seq_handle.0),
     };
     let res = execute_tpm_command(&mut sim, &rp_cmd, &[]);
     // C: ReadPublic of a sequence object returns bare TPM_RC_SEQUENCE (0x103), ReadPublic.c:22.
     assert_eq!(res.unwrap_err(), TpmRc::SEQUENCE.get());
 
     let mac_cmd = HMAC {
-        handle: seq_handle,
+        handle: crate::_common::obj_handle(seq_handle.0),
         buffer: Tpm2bMaxBuffer::from_bytes(b"hello").unwrap(),
         hash_alg: Some(TpmiAlgHash::Sha256),
     };
@@ -379,7 +379,7 @@ fn sequence_auth_and_read_public_rejected() {
     assert_eq!(res.unwrap_err(), TpmRc::AUTH_MISSING.get());
 
     let bad_update_cmd = SequenceUpdate {
-        sequence_handle: key_handle,
+        sequence_handle: tpm2::SequenceHandle(key_handle),
         ..update_cmd
     };
     let res = execute_tpm_command(&mut sim, &bad_update_cmd, &auths);
@@ -407,7 +407,7 @@ fn split_and_large_updates() {
     let key_handle = make_keyed_hash_key(&mut sim, key_bytes);
 
     let start_cmd = HMACStart {
-        handle: key_handle,
+        handle: crate::_common::obj_handle(key_handle),
         auth: Tpm2bAuth::default(),
         hash_alg: Some(TpmiAlgHash::Sha256),
     };
@@ -482,7 +482,7 @@ fn split_chunks_match_hmac() {
 
     let auths = [password_auth(b"keyauth")];
     let start_cmd = HMACStart {
-        handle: key_handle,
+        handle: crate::_common::obj_handle(key_handle),
         auth: Tpm2bAuth::from_bytes(b"seqauth").unwrap(),
         hash_alg: Some(TpmiAlgHash::Sha256),
     };
@@ -534,7 +534,7 @@ fn wrong_password_rejected() {
 
     let seq_auth: &'static [u8] = b"SeqPassword123";
     let start_cmd = HMACStart {
-        handle: key_handle,
+        handle: crate::_common::obj_handle(key_handle),
         auth: Tpm2bAuth::from_bytes(seq_auth).unwrap(),
         hash_alg: Some(TpmiAlgHash::Sha256),
     };

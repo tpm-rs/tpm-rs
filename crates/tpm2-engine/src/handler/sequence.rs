@@ -128,7 +128,7 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
         ));
 
         let rsp = responses::HashSequenceStart {
-            sequence_handle: Handle(handle),
+            sequence_handle: tpm2::SequenceHandle(Handle(handle)),
         };
 
         let response = request.into_response();
@@ -589,7 +589,7 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
         ));
 
         let rsp = responses::HMACStart {
-            sequence_handle: Handle(handle),
+            sequence_handle: tpm2::SequenceHandle(Handle(handle)),
         };
 
         let response = request.into_response();

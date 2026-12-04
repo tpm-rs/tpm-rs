@@ -9,9 +9,8 @@ use tpm2::commands::CreatePrimary;
 use crate::test_utils::*;
 use testing::tpm::Tpm;
 use tpm2::{
-    AlgSym, PublicParmsAndId, Tpm2bAuth, Tpm2bDigest, Tpm2bName, TpmaNv, TpmaObject,
-    TpmiAlgCipherMode, TpmiAlgHash, TpmiAlgSymMode, TpmsEccParms, TpmsNvPublic, TpmtPublic,
-    TpmtSymDefObject,
+    AlgSym, PublicParmsAndId, Tpm2bAuth, Tpm2bDigest, TpmaNv, TpmaObject, TpmiAlgCipherMode,
+    TpmiAlgHash, TpmiAlgSymMode, TpmsEccParms, TpmsNvPublic, TpmtPublic, TpmtSymDefObject,
 };
 
 // Original Go test: names_test.go - TestHandleName
@@ -20,8 +19,8 @@ fn test_handle_name() {
     let endorsement = Handle::RH_ENDORSEMENT; // 0x4000000B
     let want = [0x40, 0x00, 0x00, 0x0B];
     let bytes = endorsement.0.to_be_bytes();
-    let name = Tpm2bName::from_bytes(&bytes).unwrap();
-    assert_eq!(name.get_buffer(), &want);
+    let name = name_from_bytes(&bytes);
+    assert_eq!(name_bytes(name), want);
 }
 
 // Original Go test: names_test.go - TestObjectName
@@ -98,12 +97,12 @@ fn test_object_name() {
     )
     .unwrap()
     .digest();
-    let mut name_bytes = [0u8; 34];
-    name_bytes[0..2].copy_from_slice(&Alg::from(TpmiAlgHash::Sha256).id().to_be_bytes());
-    name_bytes[2..34].copy_from_slice(digest);
-    let name = Tpm2bName::from_bytes(crate::test_utils::leak_bytes(&name_bytes)).unwrap();
+    let mut name_buf = [0u8; 34];
+    name_buf[0..2].copy_from_slice(&Alg::from(TpmiAlgHash::Sha256).id().to_be_bytes());
+    name_buf[2..34].copy_from_slice(digest);
+    let name = name_from_bytes(crate::test_utils::leak_bytes(&name_buf));
 
-    assert_eq!(rsp.name.get_buffer(), name.get_buffer());
+    assert_eq!(rsp.name, name);
 
     // Deferred FlushContext in Go.
     let _ = flush_context(&mut sim, rsp.object_handle);
@@ -136,7 +135,7 @@ fn test_nv_name() {
         .expect("could not call TPM2_DefineSpace");
 
     let read_public = tpm2::commands::NVReadPublic {
-        nv_index: Handle(0x0180000F),
+        nv_index: nv_handle(Handle(0x0180000F)),
     };
 
     let rsp = execute_with_password_sessions(&mut sim, &read_public, 0, &[])
@@ -153,10 +152,10 @@ fn test_nv_name() {
     )
     .unwrap()
     .digest();
-    let mut name_bytes = [0u8; 34];
-    name_bytes[0..2].copy_from_slice(&Alg::from(TpmiAlgHash::Sha256).id().to_be_bytes());
-    name_bytes[2..34].copy_from_slice(digest);
-    let name = Tpm2bName::from_bytes(crate::test_utils::leak_bytes(&name_bytes)).unwrap();
+    let mut name_buf = [0u8; 34];
+    name_buf[0..2].copy_from_slice(&Alg::from(TpmiAlgHash::Sha256).id().to_be_bytes());
+    name_buf[2..34].copy_from_slice(digest);
+    let name = name_from_bytes(crate::test_utils::leak_bytes(&name_buf));
 
-    assert_eq!(rsp.nv_name.get_buffer(), name.get_buffer());
+    assert_eq!(rsp.nv_name, name);
 }

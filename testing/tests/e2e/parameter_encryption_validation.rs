@@ -53,7 +53,7 @@ fn corrupted_create_ciphertext_rejected() {
         parms_and_id: PublicParmsAndId::KeyedHash(None, Tpm2bDigest::default()),
     });
     let create_cmd = Create {
-        parent_handle: srk_handle,
+        parent_handle: crate::_common::obj_handle(srk_handle),
         in_sensitive,
         in_public,
         outside_info: Tpm2bData::default(),
@@ -107,7 +107,7 @@ fn decrypt_session_without_decryptable_parameter() {
     session.attributes.insert(TpmaSession::DECRYPT);
 
     let read_cmd = tpm2::commands::ReadPublic {
-        object_handle: Handle::RH_NULL, // invalid key but handles session validation first
+        object_handle: crate::_common::obj_handle(Handle::RH_NULL), // invalid key but handles session validation first
     };
 
     let result = execute_with_hmac_sessions(&mut sim, &read_cmd, &[], &mut [session], &[&[]]);
@@ -156,7 +156,7 @@ fn encrypt_on_both_read_public_sessions_rejected() {
     session1.attributes.insert(TpmaSession::ENCRYPT);
     session2.attributes.insert(TpmaSession::ENCRYPT);
 
-    let read_cmd = ReadPublic { object_handle };
+    let read_cmd = ReadPublic { object_handle: crate::_common::obj_handle(object_handle) };
     let err = match execute_with_hmac_sessions(
         &mut sim,
         &read_cmd,
@@ -248,7 +248,7 @@ fn error_response_skips_encryption() {
     .unwrap();
     session.attributes.insert(TpmaSession::ENCRYPT);
     let read_cmd = ReadPublic {
-        object_handle: Handle::RH_NULL,
+        object_handle: crate::_common::obj_handle(Handle::RH_NULL),
     }; // invalid
     let err = match execute_with_hmac_sessions(
         &mut sim,

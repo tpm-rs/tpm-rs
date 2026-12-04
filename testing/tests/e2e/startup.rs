@@ -167,7 +167,7 @@ fn resume_flushes_transients_keeps_saved_sessions() {
         transient.is_empty(),
         "transient handles left: {transient:x?}"
     );
-    for handle in [object, sequence] {
+    for handle in [object, sequence.0] {
         let rc = flush_context(&mut sim, handle).unwrap_err();
         assert_eq!(rc, TpmRc::HANDLE.with(Position::parameter(1)).get());
     }
@@ -289,8 +289,8 @@ fn startup_resets_nv_stclear_locks() {
     execute_with_password_sessions(
         &mut sim,
         &NVReadLock {
-            auth_handle: Handle::RH_OWNER,
-            nv_index: Handle(read_locked),
+            auth_handle: crate::_common::entity_handle(Handle::RH_OWNER),
+            nv_index: crate::_common::nv_handle(Handle(read_locked)),
         },
         1,
         &[],
@@ -299,8 +299,8 @@ fn startup_resets_nv_stclear_locks() {
     execute_with_password_sessions(
         &mut sim,
         &NVWriteLock {
-            auth_handle: Handle::RH_OWNER,
-            nv_index: Handle(write_locked),
+            auth_handle: crate::_common::entity_handle(Handle::RH_OWNER),
+            nv_index: crate::_common::nv_handle(Handle(write_locked)),
         },
         1,
         &[],

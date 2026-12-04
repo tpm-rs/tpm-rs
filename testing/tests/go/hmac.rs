@@ -81,7 +81,7 @@ fn test_hmac() {
     let hmac_key_handle = create_rsp.object_handle;
 
     let hmac_cmd = HMAC {
-        handle: hmac_key_handle,
+        handle: crate::_common::obj_handle(hmac_key_handle),
         buffer: tpm2::Tpm2bMaxBuffer::from_bytes(b"test").unwrap(),
         hash_alg: Some(TpmiAlgHash::Sha256),
     };
@@ -158,7 +158,7 @@ fn test_imported_hmac_key() {
 
     // import hmac key
     let import_cmd = Import {
-        parent_handle: srk_handle,
+        parent_handle: crate::_common::obj_handle(srk_handle),
         encryption_key: tpm2::Tpm2bData::default(),
         object_public,
         duplicate,
@@ -170,7 +170,7 @@ fn test_imported_hmac_key() {
 
     // load hmac key
     let load_cmd = tpm2::commands::Load {
-        parent_handle: srk_handle,
+        parent_handle: crate::_common::obj_handle(srk_handle),
         in_private: import_resp.out_private,
         in_public: object_public,
     };
@@ -183,7 +183,7 @@ fn test_imported_hmac_key() {
     // persist hmac key
     let evict_cmd = EvictControl {
         auth: Handle::RH_OWNER,
-        object_handle: hmac_key_handle,
+        object_handle: crate::_common::obj_handle(hmac_key_handle),
         persistent_handle,
     };
     execute_with_password_sessions(&mut sim, &evict_cmd, 1, &[])
@@ -195,7 +195,7 @@ fn test_imported_hmac_key() {
     // Go resolves the name via ReadPublicName (TPM2_ReadPublic) before HMAC.
     let _name = read_public_name(&mut sim, persistent_handle);
     let hmac_cmd = HMAC {
-        handle: persistent_handle,
+        handle: crate::_common::obj_handle(persistent_handle),
         buffer: tpm2::Tpm2bMaxBuffer::from_bytes(data).unwrap(),
         hash_alg: Some(TpmiAlgHash::Sha256),
     };

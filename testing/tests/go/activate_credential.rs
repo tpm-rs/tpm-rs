@@ -342,11 +342,11 @@ fn test_activate_tpm_credential() {
     let secret = Tpm2bDigest::from_bytes(b"Secrets!!!").unwrap();
 
     let mc = MakeCredential {
-        handle: ek_create_rsp.object_handle,
+        handle: crate::_common::obj_handle(ek_create_rsp.object_handle),
         credential: secret,
         object_name: srk_create_rsp.name,
     };
-    let mc_rsp = execute_mixed(&mut sim, &mc, &[ek_create_rsp.name.get_buffer()], &mut [])
+    let mc_rsp = execute_mixed(&mut sim, &mc, &[crate::_common::name_bytes(ek_create_rsp.name).as_slice()], &mut [])
         .expect("could not make credential");
 
     // KeyHandle auth: Policy(TPMAlgSHA256, 16, ekPolicy). go-tpm starts a
@@ -363,7 +363,7 @@ fn test_activate_tpm_credential() {
     )
     .expect("could not start policy session");
     let policy_secret = PolicySecret {
-        auth_handle: Handle::RH_ENDORSEMENT,
+        auth_handle: crate::_common::entity_handle(Handle::RH_ENDORSEMENT),
         policy_session: policy_session.session_handle,
         nonce_tpm: policy_session.nonce_tpm,
         cp_hash_a: Tpm2bDigest::default(),
@@ -384,8 +384,8 @@ fn test_activate_tpm_credential() {
     // ActivateHandle is a NamedHandle, so go-tpm authorizes it with
     // PasswordAuth(nil); KeyHandle uses the policy session.
     let ac = ActivateCredential {
-        activate_handle: srk_create_rsp.object_handle,
-        key_handle: ek_create_rsp.object_handle,
+        activate_handle: crate::_common::obj_handle(srk_create_rsp.object_handle),
+        key_handle: crate::_common::obj_handle(ek_create_rsp.object_handle),
         credential_blob: mc_rsp.credential_blob,
         secret: mc_rsp.secret,
     };
@@ -393,8 +393,8 @@ fn test_activate_tpm_credential() {
         &mut sim,
         &ac,
         &[
-            srk_create_rsp.name.get_buffer(),
-            ek_create_rsp.name.get_buffer(),
+            crate::_common::name_bytes(srk_create_rsp.name).as_slice(),
+            crate::_common::name_bytes(ek_create_rsp.name).as_slice(),
         ],
         &mut [
             SessionAuth::Password(&[]),
@@ -458,19 +458,19 @@ fn run_activate_sw_credential_test(pub_template: TpmtPublic, sub_template: TpmtP
     // Create the challenge.
     let plaintext: &[u8] = b"hello, credential";
     let (id_object, enc_secret) =
-        create_credential_software(&public, subject.name.get_buffer(), plaintext);
+        create_credential_software(&public, crate::_common::name_bytes(subject.name).as_slice(), plaintext);
 
     // Get the challenge decrypted. Both handles are NamedHandles, so go-tpm
     // authorizes each with PasswordAuth(nil).
     let activate = execute_mixed(
         &mut sim,
         &ActivateCredential {
-            activate_handle: subject.object_handle,
-            key_handle: primary.object_handle,
+            activate_handle: crate::_common::obj_handle(subject.object_handle),
+            key_handle: crate::_common::obj_handle(primary.object_handle),
             credential_blob: id_object,
             secret: enc_secret,
         },
-        &[subject.name.get_buffer(), primary.name.get_buffer()],
+        &[crate::_common::name_bytes(subject.name).as_slice(), crate::_common::name_bytes(primary.name).as_slice()],
         &mut [SessionAuth::Password(&[]), SessionAuth::Password(&[])],
     )
     .expect("ActivateCredential() failed");

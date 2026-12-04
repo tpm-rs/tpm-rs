@@ -18,7 +18,7 @@ pub struct Args {
 
 use tpm2::Connection;
 use tpm2::commands::Command;
-use tpm2::crypto::{Crypto, Random};
+use tpm2::crypto::{Crypto, backend::Random};
 use tpm2::platform::SimulatedSecureChannel;
 pub use tpm2_engine::{
     DeserializeError, NO_STREAM, PlatformConnection, SerializeError, SimulatorPlatformSignal,

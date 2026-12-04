@@ -50,13 +50,13 @@ fn event_sequence_complete_reports_one_digest_per_implemented_hash() {
     let first = b"event ";
     let last = b"data";
     let update = SequenceUpdate {
-        sequence_handle: sequence,
+        sequence_handle: tpm2::SequenceHandle(sequence),
         buffer: Tpm2bMaxBuffer::from_bytes(first).unwrap(),
     };
     execute_tpm_command_via_send(&mut sim, &update, &[pw()]).unwrap();
     let complete = EventSequenceComplete {
         pcr_handle: Handle::RH_NULL,
-        sequence_handle: sequence,
+        sequence_handle: tpm2::SequenceHandle(sequence),
         buffer: Tpm2bMaxBuffer::from_bytes(last).unwrap(),
     };
     let rsp = execute_tpm_command_via_send(&mut sim, &complete, &[pw(), pw()]).unwrap();
@@ -84,7 +84,7 @@ fn event_sequence_complete_extends_each_allocated_bank_once() {
     let sequence = start_sequence(&mut sim, None);
     let complete = EventSequenceComplete {
         pcr_handle: Handle(16),
-        sequence_handle: sequence,
+        sequence_handle: tpm2::SequenceHandle(sequence),
         buffer: Tpm2bMaxBuffer::from_bytes(data).unwrap(),
     };
     execute_tpm_command_via_send(&mut sim, &complete, &[pw(), pw()]).unwrap();

@@ -31,8 +31,8 @@ fn certify_after_read_lock_rejected() {
     execute_with_password_sessions(&mut sim, &cmd, 1, &[]).unwrap();
 
     let write_cmd = NVWrite {
-        auth_handle: Handle::RH_OWNER,
-        nv_index: Handle(nv_index_val),
+        auth_handle: crate::_common::entity_handle(Handle::RH_OWNER),
+        nv_index: crate::_common::nv_handle(Handle(nv_index_val)),
         data: Tpm2bMaxNvBuffer::from_bytes(&[0xAA; 64]).unwrap(),
         offset: 0,
     };
@@ -40,9 +40,9 @@ fn certify_after_read_lock_rejected() {
 
     // Normal certify -> success
     let certify_cmd = NVCertify {
-        sign_handle: Handle(0x40000007), // TPM_RH_NULL
-        auth_handle: Handle::RH_OWNER,
-        nv_index: Handle(nv_index_val),
+        sign_handle: crate::_common::opt_obj_handle(Handle(0x40000007)), // TPM_RH_NULL
+        auth_handle: crate::_common::entity_handle(Handle::RH_OWNER),
+        nv_index: crate::_common::nv_handle(Handle(nv_index_val)),
         qualifying_data: Tpm2bData::default(),
         in_scheme: None,
         size: 10,
@@ -54,8 +54,8 @@ fn certify_after_read_lock_rejected() {
     execute_with_password_sessions(
         &mut sim,
         &NVReadLock {
-            auth_handle: Handle::RH_OWNER,
-            nv_index: Handle(nv_index_val),
+            auth_handle: crate::_common::entity_handle(Handle::RH_OWNER),
+            nv_index: crate::_common::nv_handle(Handle(nv_index_val)),
         },
         1,
         &[],
@@ -195,8 +195,8 @@ fn nv_certify_rejects_out_of_range_reads() {
     // Write to NV Space
     let data_to_write = &[0x01, 0x02, 0x03, 0x04];
     let nv_write_cmd = NVWrite {
-        auth_handle: Handle(nv_index_val),
-        nv_index: Handle(nv_index_val),
+        auth_handle: crate::_common::entity_handle(Handle(nv_index_val)),
+        nv_index: crate::_common::nv_handle(Handle(nv_index_val)),
         data: Tpm2bMaxNvBuffer::from_bytes(data_to_write).unwrap(),
         offset: 0,
     };
@@ -204,8 +204,8 @@ fn nv_certify_rejects_out_of_range_reads() {
 
     // 1. Write out of bounds should fail (TPM_RC_SIZE = 0x095)
     let nv_write_bad = NVWrite {
-        auth_handle: Handle(nv_index_val),
-        nv_index: Handle(nv_index_val),
+        auth_handle: crate::_common::entity_handle(Handle(nv_index_val)),
+        nv_index: crate::_common::nv_handle(Handle(nv_index_val)),
         data: Tpm2bMaxNvBuffer::from_bytes(&[0x05]).unwrap(),
         offset: 4, // offset 4 is out of bounds for size 4 space (range 0..3)
     };
@@ -214,9 +214,9 @@ fn nv_certify_rejects_out_of_range_reads() {
 
     // 2. Call NVCertify with correct offset and size (offset 1, size 2)
     let nv_certify_cmd = NVCertify {
-        sign_handle: signer_handle,
-        auth_handle: Handle(nv_index_val),
-        nv_index: Handle(nv_index_val),
+        sign_handle: crate::_common::opt_obj_handle(signer_handle),
+        auth_handle: crate::_common::entity_handle(Handle(nv_index_val)),
+        nv_index: crate::_common::nv_handle(Handle(nv_index_val)),
         qualifying_data: Tpm2bData::from_bytes(b"nonce").unwrap(),
         in_scheme: None,
         size: 2,
@@ -236,9 +236,9 @@ fn nv_certify_rejects_out_of_range_reads() {
 
     // 3. Call NVCertify with size out of bounds should fail (TPM_RC_NV_RANGE = 0x146)
     let nv_certify_bad = NVCertify {
-        sign_handle: signer_handle,
-        auth_handle: Handle(nv_index_val),
-        nv_index: Handle(nv_index_val),
+        sign_handle: crate::_common::opt_obj_handle(signer_handle),
+        auth_handle: crate::_common::entity_handle(Handle(nv_index_val)),
+        nv_index: crate::_common::nv_handle(Handle(nv_index_val)),
         size: 3,
         offset: 2, // 2 + 3 = 5 > 4 (data_size)
         ..nv_certify_cmd
@@ -271,8 +271,8 @@ fn offset_overflow_rejected() {
     execute_with_password_sessions(&mut sim, &cmd, 1, &[]).unwrap();
 
     let write_cmd = NVWrite {
-        auth_handle: Handle::RH_OWNER,
-        nv_index: Handle(nv_index_val),
+        auth_handle: crate::_common::entity_handle(Handle::RH_OWNER),
+        nv_index: crate::_common::nv_handle(Handle(nv_index_val)),
         data: Tpm2bMaxNvBuffer::from_bytes(&[0xAA; 64]).unwrap(),
         offset: 0,
     };
@@ -280,9 +280,9 @@ fn offset_overflow_rejected() {
 
     // 4. Wrapping overflow certify: offset = 65530, size = 10 -> offset + size = 65540 -> wraps to 4.
     let certify_cmd_overflow = NVCertify {
-        sign_handle: Handle(0x40000007),
-        auth_handle: Handle::RH_OWNER,
-        nv_index: Handle(nv_index_val),
+        sign_handle: crate::_common::opt_obj_handle(Handle(0x40000007)),
+        auth_handle: crate::_common::entity_handle(Handle::RH_OWNER),
+        nv_index: crate::_common::nv_handle(Handle(nv_index_val)),
         qualifying_data: Tpm2bData::default(),
         in_scheme: None,
         size: 10,
@@ -320,8 +320,8 @@ fn offset_plus_size_boundaries() {
     execute_with_password_sessions(&mut sim, &cmd, 1, &[]).unwrap();
 
     let write_cmd = NVWrite {
-        auth_handle: Handle::RH_OWNER,
-        nv_index: Handle(nv_index_val),
+        auth_handle: crate::_common::entity_handle(Handle::RH_OWNER),
+        nv_index: crate::_common::nv_handle(Handle(nv_index_val)),
         data: Tpm2bMaxNvBuffer::from_bytes(&[0xAA; 64]).unwrap(),
         offset: 0,
     };
@@ -329,9 +329,9 @@ fn offset_plus_size_boundaries() {
 
     // Certify command definition
     let certify_cmd = NVCertify {
-        sign_handle: Handle(0x40000007), // TPM_RH_NULL
-        auth_handle: Handle::RH_OWNER,
-        nv_index: Handle(nv_index_val),
+        sign_handle: crate::_common::opt_obj_handle(Handle(0x40000007)), // TPM_RH_NULL
+        auth_handle: crate::_common::entity_handle(Handle::RH_OWNER),
+        nv_index: crate::_common::nv_handle(Handle(nv_index_val)),
         qualifying_data: Tpm2bData::default(),
         in_scheme: None,
         size: 10,
@@ -343,9 +343,9 @@ fn offset_plus_size_boundaries() {
 
     // 2. Normal certify at boundary (offset = 54, size = 10)
     let certify_cmd_boundary = NVCertify {
-        sign_handle: Handle(0x40000007), // TPM_RH_NULL
-        auth_handle: Handle::RH_OWNER,
-        nv_index: Handle(nv_index_val),
+        sign_handle: crate::_common::opt_obj_handle(Handle(0x40000007)), // TPM_RH_NULL
+        auth_handle: crate::_common::entity_handle(Handle::RH_OWNER),
+        nv_index: crate::_common::nv_handle(Handle(nv_index_val)),
         qualifying_data: Tpm2bData::default(),
         in_scheme: None,
         size: 10,
@@ -355,9 +355,9 @@ fn offset_plus_size_boundaries() {
 
     // 3. Out of bounds certify (offset = 55, size = 10)
     let certify_cmd_oob = NVCertify {
-        sign_handle: Handle(0x40000007), // TPM_RH_NULL
-        auth_handle: Handle::RH_OWNER,
-        nv_index: Handle(nv_index_val),
+        sign_handle: crate::_common::opt_obj_handle(Handle(0x40000007)), // TPM_RH_NULL
+        auth_handle: crate::_common::entity_handle(Handle::RH_OWNER),
+        nv_index: crate::_common::nv_handle(Handle(nv_index_val)),
         qualifying_data: Tpm2bData::default(),
         in_scheme: None,
         size: 10,
@@ -394,9 +394,9 @@ fn policyread_index_certified_with_policy_session() {
     let policy = start_session(&mut sim, TpmSe::Policy);
     let mut sessions = [hmac, policy];
     let cmd = NVCertify {
-        sign_handle: Handle::RH_NULL,
-        auth_handle: Handle(index),
-        nv_index: Handle(index),
+        sign_handle: crate::_common::opt_obj_handle(Handle::RH_NULL),
+        auth_handle: crate::_common::entity_handle(Handle(index)),
+        nv_index: crate::_common::nv_handle(Handle(index)),
         qualifying_data: Tpm2bData::default(),
         in_scheme: None,
         size: 4,
@@ -436,17 +436,17 @@ fn read_role_attributes_enforced() {
     execute_with_password_sessions(&mut sim, &cmd, 1, &[]).unwrap();
 
     let write_cmd = NVWrite {
-        auth_handle: Handle::RH_OWNER,
-        nv_index: Handle(nv_index_val),
+        auth_handle: crate::_common::entity_handle(Handle::RH_OWNER),
+        nv_index: crate::_common::nv_handle(Handle(nv_index_val)),
         data: Tpm2bMaxNvBuffer::from_bytes(&[0xAA; 64]).unwrap(),
         offset: 0,
     };
     execute_with_password_sessions(&mut sim, &write_cmd, 1, &[]).unwrap();
 
     let certify_cmd = NVCertify {
-        sign_handle: Handle(0x40000007),
-        auth_handle: Handle(nv_index_val),
-        nv_index: Handle(nv_index_val),
+        sign_handle: crate::_common::opt_obj_handle(Handle(0x40000007)),
+        auth_handle: crate::_common::entity_handle(Handle(nv_index_val)),
+        nv_index: crate::_common::nv_handle(Handle(nv_index_val)),
         qualifying_data: Tpm2bData::default(),
         in_scheme: None,
         size: 10,
@@ -465,7 +465,7 @@ fn read_role_attributes_enforced() {
     let res_pp = nv_certify_pw(
         &mut sim,
         &NVCertify {
-            auth_handle: Handle::RH_PLATFORM,
+            auth_handle: crate::_common::entity_handle(Handle::RH_PLATFORM),
             ..certify_cmd
         },
         &[],
@@ -480,7 +480,7 @@ fn read_role_attributes_enforced() {
     nv_certify_pw(
         &mut sim,
         &NVCertify {
-            auth_handle: Handle::RH_OWNER,
+            auth_handle: crate::_common::entity_handle(Handle::RH_OWNER),
             ..certify_cmd
         },
         &[],
@@ -506,8 +506,8 @@ fn read_role_attributes_enforced() {
     execute_with_password_sessions(&mut sim, &cmd_2, 1, &[]).unwrap();
 
     let write_cmd_2 = NVWrite {
-        auth_handle: Handle::RH_OWNER,
-        nv_index: Handle(nv_index_val_2),
+        auth_handle: crate::_common::entity_handle(Handle::RH_OWNER),
+        nv_index: crate::_common::nv_handle(Handle(nv_index_val_2)),
         data: Tpm2bMaxNvBuffer::from_bytes(&[0xAA; 64]).unwrap(),
         offset: 0,
     };
@@ -517,8 +517,8 @@ fn read_role_attributes_enforced() {
     let res_owner_2 = nv_certify_pw(
         &mut sim,
         &NVCertify {
-            auth_handle: Handle::RH_OWNER,
-            nv_index: Handle(nv_index_val_2),
+            auth_handle: crate::_common::entity_handle(Handle::RH_OWNER),
+            nv_index: crate::_common::nv_handle(Handle(nv_index_val_2)),
             ..certify_cmd
         },
         &[],
@@ -533,8 +533,8 @@ fn read_role_attributes_enforced() {
     nv_certify_pw(
         &mut sim,
         &NVCertify {
-            auth_handle: Handle(nv_index_val_2),
-            nv_index: Handle(nv_index_val_2),
+            auth_handle: crate::_common::entity_handle(Handle(nv_index_val_2)),
+            nv_index: crate::_common::nv_handle(Handle(nv_index_val_2)),
             ..certify_cmd
         },
         &[],
@@ -624,9 +624,9 @@ fn unwritten_index_rejected() {
     let res = execute_with_password_sessions(
         &mut sim,
         &NVCertify {
-            sign_handle: Handle::RH_NULL,
-            auth_handle: nv_index,
-            nv_index,
+            sign_handle: crate::_common::opt_obj_handle(Handle::RH_NULL),
+            auth_handle: crate::_common::entity_handle(nv_index),
+            nv_index: crate::_common::nv_handle(nv_index),
             qualifying_data: Tpm2bData::default(),
             in_scheme: None,
             size: 16,
@@ -664,9 +664,9 @@ fn unwritten_index_rejected_until_first_write() {
 
     // 1. Try certifying before writing -> must fail with NvUninitialized (0x14A)
     let certify_cmd = NVCertify {
-        sign_handle: Handle(0x40000007),
-        auth_handle: Handle::RH_OWNER,
-        nv_index: Handle(nv_index_val),
+        sign_handle: crate::_common::opt_obj_handle(Handle(0x40000007)),
+        auth_handle: crate::_common::entity_handle(Handle::RH_OWNER),
+        nv_index: crate::_common::nv_handle(Handle(nv_index_val)),
         qualifying_data: Tpm2bData::default(),
         in_scheme: Some(TpmtSigScheme::Rsassa(TpmiAlgHash::Sha256)),
         size: 0,
@@ -678,8 +678,8 @@ fn unwritten_index_rejected_until_first_write() {
     // 2. Write data -> should set WRITTEN. The whole index is written, because the
     // content of never-written bytes (which the digest would cover) is not specified.
     let write_cmd = NVWrite {
-        auth_handle: Handle::RH_OWNER,
-        nv_index: Handle(nv_index_val),
+        auth_handle: crate::_common::entity_handle(Handle::RH_OWNER),
+        nv_index: crate::_common::nv_handle(Handle(nv_index_val)),
         data: Tpm2bMaxNvBuffer::from_bytes(&[0x55; 16]).unwrap(),
         offset: 0,
     };
@@ -719,7 +719,7 @@ fn whole_index_produces_nv_digest_attestation() {
     .expect("NV_Certify failed");
     match attest.attested {
         TpmuAttest::NvDigest(info) => {
-            assert_eq!(info.index_name.get_buffer(), name.as_slice());
+            assert_eq!(crate::_common::name_bytes(info.index_name).as_slice(), name.as_slice());
             assert_eq!(info.nv_digest.get_buffer(), sha256(&[&data]).as_slice());
         }
         other => panic!("expected TPM_ST_ATTEST_NV_DIGEST, got {other:?}"),
@@ -753,7 +753,7 @@ fn whole_index_produces_nv_digest_attestation() {
     .expect("NV_Certify failed");
     match attest.attested {
         TpmuAttest::NvDigest(info) => {
-            assert_eq!(info.index_name.get_buffer(), name.as_slice());
+            assert_eq!(crate::_common::name_bytes(info.index_name).as_slice(), name.as_slice());
             assert_eq!(
                 info.nv_digest.get_buffer(),
                 sha(TpmiAlgHash::Sha384, &[&data]).as_slice()
@@ -780,7 +780,7 @@ fn written_index_certifies_data() {
     .expect("Failed to define Ordinary NV space");
 
     // Check that WRITTEN is NOT set originally
-    let initial_pub = execute_with_password_sessions(&mut sim, &NVReadPublic { nv_index }, 0, &[])
+    let initial_pub = execute_with_password_sessions(&mut sim, &NVReadPublic { nv_index: crate::_common::nv_handle(nv_index) }, 0, &[])
         .expect("Failed to read public info of unwritten index");
     assert!(!initial_pub.nv_public.0.attributes.contains(TpmaNv::WRITTEN));
 
@@ -788,7 +788,7 @@ fn written_index_certifies_data() {
     nv_write(&mut sim, nv_index, &[0xaau8; 16]).expect("Failed to write data to NV index");
 
     // Check that WRITTEN is now set
-    let after_pub = execute_with_password_sessions(&mut sim, &NVReadPublic { nv_index }, 0, &[])
+    let after_pub = execute_with_password_sessions(&mut sim, &NVReadPublic { nv_index: crate::_common::nv_handle(nv_index) }, 0, &[])
         .expect("Failed to read public info of written index");
     assert!(after_pub.nv_public.0.attributes.contains(TpmaNv::WRITTEN));
 
@@ -796,9 +796,9 @@ fn written_index_certifies_data() {
     let certify_resp = execute_with_password_sessions(
         &mut sim,
         &NVCertify {
-            sign_handle: Handle::RH_NULL,
-            auth_handle: nv_index,
-            nv_index,
+            sign_handle: crate::_common::opt_obj_handle(Handle::RH_NULL),
+            auth_handle: crate::_common::entity_handle(nv_index),
+            nv_index: crate::_common::nv_handle(nv_index),
             qualifying_data: Tpm2bData::default(),
             in_scheme: None,
             size: 16,
@@ -843,16 +843,16 @@ fn partially_written_index_certifies_requested_range() {
     };
     execute_with_password_sessions(&mut sim, &define_cmd, 1, &[]).unwrap();
     let write_cmd = NVWrite {
-        auth_handle: Handle::RH_OWNER,
-        nv_index: Handle(nv_index_val),
+        auth_handle: crate::_common::entity_handle(Handle::RH_OWNER),
+        nv_index: crate::_common::nv_handle(Handle(nv_index_val)),
         data: Tpm2bMaxNvBuffer::from_bytes(&[0xAA; 8]).unwrap(),
         offset: 4,
     };
     execute_with_password_sessions(&mut sim, &write_cmd, 1, &[]).unwrap();
     let certify_cmd = NVCertify {
-        sign_handle: Handle(0x40000007), // TPM_RH_NULL
-        auth_handle: Handle::RH_OWNER,
-        nv_index: Handle(nv_index_val),
+        sign_handle: crate::_common::opt_obj_handle(Handle(0x40000007)), // TPM_RH_NULL
+        auth_handle: crate::_common::entity_handle(Handle::RH_OWNER),
+        nv_index: crate::_common::nv_handle(Handle(nv_index_val)),
         qualifying_data: Tpm2bData::default(),
         in_scheme: None,
         size: 32,

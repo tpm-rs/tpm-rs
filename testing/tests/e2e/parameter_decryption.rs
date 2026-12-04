@@ -91,7 +91,7 @@ fn decrypt_on_read_public_rejected() {
     // Set decrypt on the second session (index 1), which is invalid
     session2.attributes.insert(TpmaSession::DECRYPT);
 
-    let read_cmd = ReadPublic { object_handle };
+    let read_cmd = ReadPublic { object_handle: crate::_common::obj_handle(object_handle) };
     let err = match execute_with_hmac_sessions(
         &mut sim,
         &read_cmd,
@@ -525,12 +525,10 @@ fn oversized_sensitive_size_returns_size_p1() {
     }
     impl tpm2::Command for BadCreatePrimary<'_> {
         const CMD_CODE: tpm2::TpmCc = tpm2::TpmCc::CreatePrimary;
+        type Handles = [tpm2::EntityHandle<'static>; 1];
         type Response<'a> = tpm2::commands::responses::CreatePrimary<'a>;
-    }
-    impl tpm2::Message for BadCreatePrimary<'_> {
-        type Handles = [Handle; 1];
         fn handles(&self) -> Self::Handles {
-            [self.primary_handle]
+            [crate::_common::entity_handle(self.primary_handle)]
         }
     }
 
@@ -705,7 +703,7 @@ fn verify_signature_decrypt_uses_empty_auth() {
 
     let digest = Tpm2bDigest::from_bytes(&[0xBB; 32]).unwrap();
     let sign_cmd = tpm2::commands::Sign {
-        key_handle,
+        key_handle: crate::_common::obj_handle(key_handle),
         digest,
         in_scheme: None,
         validation: tpm2::TpmtTkHashcheck::new(tpm2::Handle::RH_NULL, tpm2::Tpm2bDigest::default()),
@@ -716,7 +714,7 @@ fn verify_signature_decrypt_uses_empty_auth() {
 
     // VerifySignature parameter: digest (to be decrypted)
     let verify_cmd = VerifySignature {
-        key_handle,
+        key_handle: crate::_common::obj_handle(key_handle),
         digest,
         signature: sign_rsp.signature,
     };

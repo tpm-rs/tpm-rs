@@ -79,7 +79,7 @@ fn context_load_rejects_tampered_sequence_handle_hierarchy() {
     let mut sim = Tpm::new();
     let (in_sensitive, in_public) = create_test_keys();
     let cmd = CreateLoaded {
-        parent_handle: tpm2::Handle(0x40000001),
+        parent_handle: crate::_common::entity_handle(tpm2::Handle(0x40000001)),
         in_sensitive,
         in_public,
     };
@@ -131,7 +131,7 @@ fn context_save_uses_fresh_keystream() {
     let mut sim = Tpm::new();
     let (in_sensitive, in_public) = create_test_keys();
     let cmd = CreateLoaded {
-        parent_handle: tpm2::Handle(0x40000001),
+        parent_handle: crate::_common::entity_handle(tpm2::Handle(0x40000001)),
         in_sensitive,
         in_public,
     };

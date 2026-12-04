@@ -87,8 +87,7 @@ fn test_combined_context() {
     let cp_name = read_public_name(&mut sim, cp_handle);
 
     assert_eq!(
-        cl_name.get_buffer()[..cl_name.get_size() as usize],
-        cp_name.get_buffer()[..cp_name.get_size() as usize],
+        cl_name, cp_name,
         "Mismatch between public returned from ContextLoad & CreateLoaded"
     );
 

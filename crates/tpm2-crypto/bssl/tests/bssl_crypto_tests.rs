@@ -6,7 +6,7 @@ use tpm2::crypto::backend::{
     CmacState, EccCurve, HashState, HmacState, MldsaKey, MlkemKey, PrivateKey, RsaKey,
     SymmetricState,
 };
-use tpm2::crypto::{Crypto, CryptoError, Direction, Random, Rng};
+use tpm2::crypto::{Crypto, CryptoError, Direction, backend::Random, Rng};
 use tpm2::{Alg, TpmiAlgHash, TpmtHa};
 use tpm2_crypto_bssl::*;
 
@@ -19,7 +19,7 @@ type R = BsslRng;
 
 #[test]
 fn test_random_and_constant_time_eq() {
-    let mut rng = C::from_entropy().unwrap();
+    let mut rng = <C as tpm2::crypto::backend::Random>::Rng::default();
     let (mut a, mut b) = ([0u8; 32], [0u8; 32]);
     rng.fill_bytes(&mut a).unwrap();
     rng.fill_bytes(&mut b).unwrap();
@@ -27,7 +27,7 @@ fn test_random_and_constant_time_eq() {
     assert_ne!(a, b);
     assert_eq!(rng.stir_bytes(b"additional entropy"), Ok(()));
     assert!(!rng.is_seeded());
-    C::rand_bytes(&mut b).unwrap();
+    tpm2::crypto::Rng::fill_bytes(&mut <C as tpm2::crypto::backend::Random>::Rng::default(), &mut b).unwrap();
     assert_ne!(a, b);
 
     assert!(C::ct_eq(&a, &a));
@@ -44,7 +44,7 @@ fn test_random_and_constant_time_eq() {
 #[test]
 fn test_seeded_rng_is_deterministic() {
     let draw = |seed: &[u8], stir: Option<&[u8]>| {
-        let mut rng = C::from_seed(seed).unwrap();
+        let mut rng = <<C as tpm2::crypto::backend::Random>::Rng as tpm2::crypto::Rng>::from_seed(seed).unwrap();
         assert!(rng.is_seeded());
         let mut out = [0u8; 64];
         rng.fill_bytes(&mut out[..32]).unwrap();
@@ -381,7 +381,7 @@ fn load_public_1024(key: &Rsa1024, exponent: u32) -> Rsa1024Public {
 
 #[test]
 fn test_rsa_schemes_round_trip() {
-    let mut rng = C::from_entropy().unwrap();
+    let mut rng = <C as tpm2::crypto::backend::Random>::Rng::default();
     let key = Rsa1024::generate(&mut rng, 65537).unwrap();
     let public = key.as_public();
     assert_eq!(Rsa1024::exponent(public), 65537);
@@ -495,7 +495,7 @@ fn test_rsa_schemes_round_trip() {
 /// moduli are rejected with `Ok(None)`.
 #[test]
 fn test_rsa_load_store_and_crt() {
-    let mut rng = C::from_entropy().unwrap();
+    let mut rng = <C as tpm2::crypto::backend::Random>::Rng::default();
     let key = Rsa1024::generate(&mut rng, 65537).unwrap();
     let mut prime = [0u8; 64];
     key.store(&mut prime).unwrap();
@@ -553,7 +553,7 @@ fn test_rsa_load_store_and_crt() {
 #[test]
 fn test_rsa_seeded_generation_and_exponents() {
     let generate = |seed: &[u8], exponent: u32| {
-        let mut rng = C::from_seed(seed).unwrap();
+        let mut rng = <<C as tpm2::crypto::backend::Random>::Rng as tpm2::crypto::Rng>::from_seed(seed).unwrap();
         let key = Rsa1024::generate(&mut rng, exponent).unwrap();
         let mut n = [0u8; 128];
         Rsa1024::store_public(key.as_public(), &mut n).unwrap();
@@ -567,7 +567,7 @@ fn test_rsa_seeded_generation_and_exponents() {
     assert_ne!(generate(b"test_seed", 3).0, n);
 
     // Raw RSA under exponent 3 of `m` with `m^3 < n` is exactly `m^3`.
-    let mut rng = C::from_seed(b"e3").unwrap();
+    let mut rng = <<C as tpm2::crypto::backend::Random>::Rng as tpm2::crypto::Rng>::from_seed(b"e3").unwrap();
     let key = Rsa1024::generate(&mut rng, 3).unwrap();
     assert_eq!(Rsa1024::exponent(key.as_public()), 3);
     let mut m = [0u8; 128];
@@ -592,7 +592,7 @@ fn test_rsa_2048_and_dispatch() {
     use tpm2::crypto::{RsaEncryptScheme, RsaPrivateKey};
     use tpm2::{TpmiRsaKeyBits, TpmtSigScheme};
 
-    let mut rng = C::from_entropy().unwrap();
+    let mut rng = <C as tpm2::crypto::backend::Random>::Rng::default();
     let key = RsaPrivateKey::<C>::generate(&mut rng, TpmiRsaKeyBits::Rsa2048, 0).unwrap();
     assert_eq!(key.exponent(), 65537);
     let digest = [0x44u8; 32];
@@ -627,7 +627,7 @@ fn test_rsa_2048_and_dispatch() {
 
 #[test]
 fn test_rsa_3072_4096_generation() {
-    let mut rng = C::from_entropy().unwrap();
+    let mut rng = <C as tpm2::crypto::backend::Random>::Rng::default();
     let digest = [0x55u8; 32];
     let key = <C as Rsa>::Rsa3072::generate(&mut rng, 65537).unwrap();
     let mut sig = [0u8; 384];
@@ -659,7 +659,7 @@ fn check_curve<K, const COORD: usize, const POINT: usize>(ecdsa: bool)
 where
     K: EccCurve<COORD, POINT, R>,
 {
-    let mut rng = C::from_entropy().unwrap();
+    let mut rng = <C as tpm2::crypto::backend::Random>::Rng::default();
     let alice = K::generate(&mut rng, ()).unwrap();
     let bob = K::generate(&mut rng, ()).unwrap();
 
@@ -738,7 +738,7 @@ where
 
     // Keys from the RNG of `from_seed` are deterministic.
     let seeded = |seed: &[u8]| {
-        let key = K::generate(&mut C::from_seed(seed).unwrap(), ()).unwrap();
+        let key = K::generate(&mut <<C as tpm2::crypto::backend::Random>::Rng as tpm2::crypto::Rng>::from_seed(seed).unwrap(), ()).unwrap();
         let mut point = [0u8; POINT];
         K::store_public(key.as_public(), &mut point).unwrap();
         point
@@ -765,7 +765,7 @@ fn test_ecc_weierstrass_curves() {
 
 #[test]
 fn test_ecc_unsupported_curves() {
-    let mut rng = C::from_entropy().unwrap();
+    let mut rng = <C as tpm2::crypto::backend::Random>::Rng::default();
     assert!(matches!(
         <<C as Ecc>::BpP256R1 as PrivateKey<64, 32, R>>::generate(&mut rng, ()),
         Err(CryptoError::Unsupported)
@@ -803,7 +803,7 @@ fn check_mlkem<K, const PUB: usize, const CT: usize>()
 where
     K: MlkemKey<PUB, CT, R>,
 {
-    let mut rng = C::from_entropy().unwrap();
+    let mut rng = <C as tpm2::crypto::backend::Random>::Rng::default();
     let key = K::generate(&mut rng, ()).unwrap();
     let mut public = [0u8; PUB];
     K::store_public(key.as_public(), &mut public).unwrap();
@@ -859,7 +859,7 @@ fn check_mldsa<K, const PUB: usize, const SIG: usize>()
 where
     K: MldsaKey<PUB, SIG, R>,
 {
-    let mut rng = C::from_entropy().unwrap();
+    let mut rng = <C as tpm2::crypto::backend::Random>::Rng::default();
     let key = K::generate(&mut rng, ()).unwrap();
     let other = K::generate(&mut rng, ()).unwrap();
     let mut sig = [0u8; SIG];
@@ -938,7 +938,20 @@ struct CountingRng {
     drawn: usize,
 }
 
+impl Default for CountingRng {
+    fn default() -> Self {
+        Self::from_seed(b"entropy").unwrap()
+    }
+}
+
 impl Rng for CountingRng {
+    fn from_seed(seed: &[u8]) -> Result<Self, CryptoError> {
+        Ok(Self {
+            inner: BsslRng::from_seed(seed)?,
+            drawn: 0,
+        })
+    }
+
     fn fill_bytes(&mut self, out: &mut [u8]) -> Result<(), CryptoError> {
         self.drawn += out.len();
         self.inner.fill_bytes(out)
@@ -946,21 +959,6 @@ impl Rng for CountingRng {
 
     fn stir_bytes(&mut self, data: &[u8]) -> Result<(), CryptoError> {
         self.inner.stir_bytes(data)
-    }
-}
-
-impl Random for CountingRng {
-    type Rng = Self;
-
-    fn from_entropy() -> Result<Self, CryptoError> {
-        Self::from_seed(b"entropy")
-    }
-
-    fn from_seed(seed: &[u8]) -> Result<Self, CryptoError> {
-        Ok(Self {
-            inner: BsslRng::from_seed(seed)?,
-            drawn: 0,
-        })
     }
 }
 
@@ -976,7 +974,7 @@ fn test_provider_with_another_rng_draws_its_keys_from_it() {
     type P = BsslCryptoProvider<CountingRng>;
     let _ = P::new();
     let rsa = |seed: &[u8]| {
-        let mut rng = P::from_seed(seed).unwrap();
+        let mut rng = <<P as Random>::Rng as tpm2::crypto::Rng>::from_seed(seed).unwrap();
         assert!(!rng.is_system_rng());
         let key = RsaPrivateKey::<P>::generate(&mut rng, TpmiRsaKeyBits::Rsa1024, 0).unwrap();
         assert!(rng.drawn > 0);
@@ -987,7 +985,7 @@ fn test_provider_with_another_rng_draws_its_keys_from_it() {
     assert_ne!(rsa(b"a"), rsa(b"b"));
 
     let ecc = |seed: &[u8]| {
-        let mut rng = P::from_seed(seed).unwrap();
+        let mut rng = <<P as Random>::Rng as tpm2::crypto::Rng>::from_seed(seed).unwrap();
         let key = EccPrivateKey::<P>::generate(&mut rng, TpmEccCurve::NistP256, None).unwrap();
         assert!(rng.drawn >= 32);
         let mut d = [0u8; 80];
@@ -997,6 +995,6 @@ fn test_provider_with_another_rng_draws_its_keys_from_it() {
     assert_ne!(ecc(b"a"), ecc(b"b"));
 
     // The default RNG generates RSA keys with BoringSSL's own randomness.
-    assert!(C::from_entropy().unwrap().is_system_rng());
-    assert!(!C::from_seed(b"seed").unwrap().is_system_rng());
+    assert!(<C as tpm2::crypto::backend::Random>::Rng::default().is_system_rng());
+    assert!(!<<C as tpm2::crypto::backend::Random>::Rng as tpm2::crypto::Rng>::from_seed(b"seed").unwrap().is_system_rng());
 }

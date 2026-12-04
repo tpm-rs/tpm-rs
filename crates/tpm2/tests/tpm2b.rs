@@ -65,11 +65,6 @@ macro_rules! impl_test_tpm2b_simple {
 }
 
 #[test]
-fn test_try_unmarshal_tpm2b_name() {
-    impl_test_tpm2b_simple! {Tpm2bName};
-}
-
-#[test]
 fn test_try_unmarshal_tpm2b_context_data() {
     impl_test_tpm2b_simple! {Tpm2bContextData};
 }
@@ -511,7 +506,7 @@ fn test_tpm2b_nv_public_2_spec_structures_and_bounds() {
     let cmd_len = cmd.marshal(&mut cmd_buf);
     let mut cmd_slice = &cmd_buf[..cmd_len];
     let unmarshaled_cmd =
-        NVDefineSpace2::unmarshal_with_handles(cmd.handles(), &mut cmd_slice).unwrap();
+        NVDefineSpace2::unmarshal_command(&cmd.handles(), &mut cmd_slice).unwrap();
     assert!(cmd_slice.is_empty());
     assert_eq!(unmarshaled_cmd, cmd);
 
@@ -521,19 +516,19 @@ fn test_tpm2b_nv_public_2_spec_structures_and_bounds() {
     bad_cmd_buf[8] = 0xFF;
     let mut bad_cmd_slice = &bad_cmd_buf[..cmd_len];
     assert_eq!(
-        NVDefineSpace2::unmarshal_with_handles(cmd.handles(), &mut bad_cmd_slice),
+        NVDefineSpace2::unmarshal_command(&cmd.handles(), &mut bad_cmd_slice),
         Err(tpm2::errors::UnmarshalError::SELECTOR.in_parameter(2))
     );
 
     let rsp = responses::NVReadPublic2 {
         nv_public: wrapped_exp,
-        nv_name: Tpm2bName::new(&[0x00, 0x0B, 0xAA, 0xBB]).unwrap(),
+        nv_name: Name::Digest(TpmtHa::Sha256(&[0xAA; 32])),
     };
     let mut rsp_buf = [0u8; responses::NVReadPublic2::MAX_SIZE];
     let rsp_len = rsp.marshal(&mut rsp_buf);
     let mut rsp_slice = &rsp_buf[..rsp_len];
     let unmarshaled_rsp =
-        responses::NVReadPublic2::unmarshal_with_handles(rsp.handles(), &mut rsp_slice).unwrap();
+        responses::NVReadPublic2::unmarshal_response(rsp.handle(), &mut rsp_slice).unwrap();
     assert!(rsp_slice.is_empty());
     assert_eq!(unmarshaled_rsp, rsp);
 }
@@ -562,7 +557,6 @@ macro_rules! impl_stress_test_tpm2b_simple {
 
 #[test]
 fn test_all_tpm2b_simple_marshalling_bounds() {
-    impl_stress_test_tpm2b_simple! {Tpm2bName};
     impl_stress_test_tpm2b_simple! {Tpm2bContextData};
     impl_stress_test_tpm2b_simple! {Tpm2bData};
     impl_stress_test_tpm2b_simple! {Tpm2bDigest};

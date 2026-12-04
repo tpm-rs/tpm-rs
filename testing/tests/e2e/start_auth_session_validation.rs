@@ -88,8 +88,8 @@ fn nonce_caller_size_bounds() {
 
     // Valid size: 16 (exact lower boundary)
     let cmd = StartAuthSession {
-        tpm_key: Handle::RH_NULL,
-        bind: Handle::RH_NULL,
+        tpm_key: crate::_common::opt_obj_handle(Handle::RH_NULL),
+        bind: crate::_common::entity_handle(Handle::RH_NULL),
         nonce_caller: Tpm2bNonce::from_bytes(&[0u8; 16]).unwrap(),
         encrypted_salt: Tpm2bEncryptedSecret::default(),
         session_type: TpmSe::HMAC,
@@ -103,8 +103,8 @@ fn nonce_caller_size_bounds() {
 
     // Valid size: 32 (exact upper boundary for SHA256)
     let cmd = StartAuthSession {
-        tpm_key: Handle::RH_NULL,
-        bind: Handle::RH_NULL,
+        tpm_key: crate::_common::opt_obj_handle(Handle::RH_NULL),
+        bind: crate::_common::entity_handle(Handle::RH_NULL),
         nonce_caller: Tpm2bNonce::from_bytes(&[0u8; 32]).unwrap(),
         encrypted_salt: Tpm2bEncryptedSecret::default(),
         session_type: TpmSe::HMAC,
@@ -118,8 +118,8 @@ fn nonce_caller_size_bounds() {
 
     // Invalid size: 15 (too small)
     let cmd = StartAuthSession {
-        tpm_key: Handle::RH_NULL,
-        bind: Handle::RH_NULL,
+        tpm_key: crate::_common::opt_obj_handle(Handle::RH_NULL),
+        bind: crate::_common::entity_handle(Handle::RH_NULL),
         nonce_caller: Tpm2bNonce::from_bytes(&[0u8; 15]).unwrap(),
         encrypted_salt: Tpm2bEncryptedSecret::default(),
         session_type: TpmSe::HMAC,
@@ -135,8 +135,8 @@ fn nonce_caller_size_bounds() {
 
     // Invalid size: 33 (too large for SHA256)
     let cmd = StartAuthSession {
-        tpm_key: Handle::RH_NULL,
-        bind: Handle::RH_NULL,
+        tpm_key: crate::_common::opt_obj_handle(Handle::RH_NULL),
+        bind: crate::_common::entity_handle(Handle::RH_NULL),
         nonce_caller: Tpm2bNonce::from_bytes(&[0u8; 33]).unwrap(),
         encrypted_salt: Tpm2bEncryptedSecret::default(),
         session_type: TpmSe::HMAC,
@@ -152,8 +152,8 @@ fn nonce_caller_size_bounds() {
 
     // Invalid size: 21 (too large for SHA1, digest size 20)
     let cmd = StartAuthSession {
-        tpm_key: Handle::RH_NULL,
-        bind: Handle::RH_NULL,
+        tpm_key: crate::_common::opt_obj_handle(Handle::RH_NULL),
+        bind: crate::_common::entity_handle(Handle::RH_NULL),
         nonce_caller: Tpm2bNonce::from_bytes(&[0u8; 21]).unwrap(),
         encrypted_salt: Tpm2bEncryptedSecret::default(),
         session_type: TpmSe::HMAC,
@@ -336,8 +336,8 @@ fn session_handle_prefix_per_type() {
 
     // HMAC Session: prefix should be 0x02xxxxxx
     let cmd = StartAuthSession {
-        tpm_key: Handle::RH_NULL,
-        bind: Handle::RH_NULL,
+        tpm_key: crate::_common::opt_obj_handle(Handle::RH_NULL),
+        bind: crate::_common::entity_handle(Handle::RH_NULL),
         nonce_caller: Tpm2bNonce::from_bytes(&[0u8; 16]).unwrap(),
         encrypted_salt: Tpm2bEncryptedSecret::default(),
         session_type: TpmSe::HMAC,
@@ -354,8 +354,8 @@ fn session_handle_prefix_per_type() {
 
     // Policy Session: prefix should be 0x03xxxxxx
     let cmd = StartAuthSession {
-        tpm_key: Handle::RH_NULL,
-        bind: Handle::RH_NULL,
+        tpm_key: crate::_common::opt_obj_handle(Handle::RH_NULL),
+        bind: crate::_common::entity_handle(Handle::RH_NULL),
         nonce_caller: Tpm2bNonce::from_bytes(&[0u8; 16]).unwrap(),
         encrypted_salt: Tpm2bEncryptedSecret::default(),
         session_type: TpmSe::Policy,
@@ -372,8 +372,8 @@ fn session_handle_prefix_per_type() {
 
     // Trial Session: prefix should be 0x03xxxxxx
     let cmd = StartAuthSession {
-        tpm_key: Handle::RH_NULL,
-        bind: Handle::RH_NULL,
+        tpm_key: crate::_common::opt_obj_handle(Handle::RH_NULL),
+        bind: crate::_common::entity_handle(Handle::RH_NULL),
         nonce_caller: Tpm2bNonce::from_bytes(&[0u8; 16]).unwrap(),
         encrypted_salt: Tpm2bEncryptedSecret::default(),
         session_type: TpmSe::Trial,
@@ -390,8 +390,8 @@ fn session_handle_prefix_per_type() {
 
     // Invalid Session Type: TpmSe::try_from(0x02).unwrap() (should fail with TPM_RC_VALUE 0x3C4)
     let cmd = StartAuthSession {
-        tpm_key: Handle::RH_NULL,
-        bind: Handle::RH_NULL,
+        tpm_key: crate::_common::opt_obj_handle(Handle::RH_NULL),
+        bind: crate::_common::entity_handle(Handle::RH_NULL),
         nonce_caller: Tpm2bNonce::from_bytes(&[0u8; 16]).unwrap(),
         encrypted_salt: Tpm2bEncryptedSecret::default(),
         session_type: TpmSe::HMAC,
@@ -456,8 +456,8 @@ fn symmetric_mode_and_xor_hash_validation() {
 
     // Valid: Aes128 CFB
     let cmd = StartAuthSession {
-        tpm_key: Handle::RH_NULL,
-        bind: Handle::RH_NULL,
+        tpm_key: crate::_common::opt_obj_handle(Handle::RH_NULL),
+        bind: crate::_common::entity_handle(Handle::RH_NULL),
         nonce_caller: Tpm2bNonce::from_bytes(&[0u8; 16]).unwrap(),
         encrypted_salt: Tpm2bEncryptedSecret::default(),
         session_type: TpmSe::HMAC,
@@ -474,8 +474,8 @@ fn symmetric_mode_and_xor_hash_validation() {
 
     // Invalid: Aes128 CBC (should fail with TPM_RC_MODE 0x4C9)
     let cmd = StartAuthSession {
-        tpm_key: Handle::RH_NULL,
-        bind: Handle::RH_NULL,
+        tpm_key: crate::_common::opt_obj_handle(Handle::RH_NULL),
+        bind: crate::_common::entity_handle(Handle::RH_NULL),
         nonce_caller: Tpm2bNonce::from_bytes(&[0u8; 16]).unwrap(),
         encrypted_salt: Tpm2bEncryptedSecret::default(),
         session_type: TpmSe::HMAC,
@@ -494,8 +494,8 @@ fn symmetric_mode_and_xor_hash_validation() {
 
     // Invalid: Aes128 CTR (should fail with TPM_RC_MODE 0x4C9)
     let cmd = StartAuthSession {
-        tpm_key: Handle::RH_NULL,
-        bind: Handle::RH_NULL,
+        tpm_key: crate::_common::opt_obj_handle(Handle::RH_NULL),
+        bind: crate::_common::entity_handle(Handle::RH_NULL),
         nonce_caller: Tpm2bNonce::from_bytes(&[0u8; 16]).unwrap(),
         encrypted_salt: Tpm2bEncryptedSecret::default(),
         session_type: TpmSe::HMAC,
@@ -514,8 +514,8 @@ fn symmetric_mode_and_xor_hash_validation() {
 
     // Valid: XOR with Sha256
     let cmd = StartAuthSession {
-        tpm_key: Handle::RH_NULL,
-        bind: Handle::RH_NULL,
+        tpm_key: crate::_common::opt_obj_handle(Handle::RH_NULL),
+        bind: crate::_common::entity_handle(Handle::RH_NULL),
         nonce_caller: Tpm2bNonce::from_bytes(&[0u8; 16]).unwrap(),
         encrypted_salt: Tpm2bEncryptedSecret::default(),
         session_type: TpmSe::HMAC,
@@ -529,8 +529,8 @@ fn symmetric_mode_and_xor_hash_validation() {
 
     // Invalid: XOR with NULL hash (should fail with TPM_RC_HASH 0x4C3)
     let cmd = StartAuthSession {
-        tpm_key: Handle::RH_NULL,
-        bind: Handle::RH_NULL,
+        tpm_key: crate::_common::opt_obj_handle(Handle::RH_NULL),
+        bind: crate::_common::entity_handle(Handle::RH_NULL),
         nonce_caller: Tpm2bNonce::from_bytes(&[0u8; 16]).unwrap(),
         encrypted_salt: Tpm2bEncryptedSecret::default(),
         session_type: TpmSe::HMAC,
@@ -641,8 +641,8 @@ fn tpm_key_salt_and_bind_entity_checks() {
 fn unloaded_bind_handle_rejected() {
     let mut sim = Tpm::new();
     let cmd = StartAuthSession {
-        tpm_key: Handle::RH_NULL,
-        bind: Handle::TRANSIENT_LAST, // Unloaded transient handle
+        tpm_key: crate::_common::opt_obj_handle(Handle::RH_NULL),
+        bind: crate::_common::entity_handle(Handle::TRANSIENT_LAST), // Unloaded transient handle
         nonce_caller: Tpm2bNonce::from_bytes(&[0u8; 16]).unwrap(),
         encrypted_salt: Tpm2bEncryptedSecret::default(),
         session_type: TpmSe::HMAC,

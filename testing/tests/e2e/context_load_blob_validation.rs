@@ -159,7 +159,7 @@ fn tampered_object_blob_returns_integrity() {
     };
     let in_public = make_template(&pub_area);
     let create = CreateLoaded {
-        parent_handle: Handle(0x40000001),
+        parent_handle: crate::_common::entity_handle(Handle(0x40000001)),
         in_sensitive,
         in_public,
     };
@@ -239,13 +239,13 @@ fn tampered_object_blob_returns_integrity() {
     let read_pub = execute_with_password_sessions(
         &mut sim,
         &ReadPublic {
-            object_handle: load_handles.loaded_handle,
+            object_handle: crate::_common::obj_handle(load_handles.loaded_handle),
         },
         0,
         &[],
     )
     .unwrap();
-    assert!(!read_pub.name.get_buffer().is_empty());
+    assert!(!crate::_common::name_bytes(read_pub.name).as_slice().is_empty());
 }
 
 /// A context blob with trailing bytes fails with TPM_RC_INTEGRITY.
@@ -275,7 +275,7 @@ fn untouched_object_context_round_trips() {
     let context = save_object_context(&mut sim);
     let handle = load_context(&mut sim, context).expect("ContextLoad failed");
     sim.execute(ReadPublic {
-        object_handle: handle,
+        object_handle: crate::_common::obj_handle(handle),
     })
     .expect("loaded object must be usable");
 }

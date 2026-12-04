@@ -108,8 +108,8 @@ fn policy_command_code_extends_digest() {
     let resp_handles = exec_command(
         &mut sim,
         &StartAuthSession {
-            tpm_key: Handle::RH_NULL,
-            bind: Handle::RH_NULL,
+            tpm_key: crate::_common::opt_obj_handle(Handle::RH_NULL),
+            bind: crate::_common::entity_handle(Handle::RH_NULL),
             nonce_caller: Tpm2bNonce::from_bytes(&[1; 32]).unwrap(),
             encrypted_salt: Tpm2bEncryptedSecret::default(),
             session_type: TpmSe::Policy,
@@ -212,8 +212,8 @@ fn trial_session_cannot_authorize() {
     let resp_handles = exec_command(
         &mut sim,
         &StartAuthSession {
-            tpm_key: Handle::RH_NULL,
-            bind: Handle::RH_NULL,
+            tpm_key: crate::_common::opt_obj_handle(Handle::RH_NULL),
+            bind: crate::_common::entity_handle(Handle::RH_NULL),
             nonce_caller: Tpm2bNonce::from_bytes(&[1; 32]).unwrap(),
             encrypted_salt: Tpm2bEncryptedSecret::default(),
             session_type: TpmSe::Trial,
@@ -247,8 +247,8 @@ fn trial_session_cannot_authorize() {
     let res = exec_command(
         &mut sim,
         &Duplicate {
-            object_handle: target_handle,
-            new_parent_handle: Handle::RH_NULL,
+            object_handle: crate::_common::obj_handle(target_handle),
+            new_parent_handle: crate::_common::opt_obj_handle(Handle::RH_NULL),
             encryption_key_in: Tpm2bData::default(),
             symmetric_alg: None,
         },
@@ -272,8 +272,8 @@ fn unsupported_or_conflicting_code_rejected() {
     let resp_handles = exec_command(
         &mut sim,
         &StartAuthSession {
-            tpm_key: Handle::RH_NULL,
-            bind: Handle::RH_NULL,
+            tpm_key: crate::_common::opt_obj_handle(Handle::RH_NULL),
+            bind: crate::_common::entity_handle(Handle::RH_NULL),
             nonce_caller: Tpm2bNonce::from_bytes(&[1; 32]).unwrap(),
             encrypted_salt: Tpm2bEncryptedSecret::default(),
             session_type: TpmSe::Policy,

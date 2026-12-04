@@ -31,7 +31,7 @@ fn conflicting_cp_hash_rejected() {
 
     // First call sets temp_cp_hash to cp_hash_1
     let cmd1 = PolicySecret {
-        auth_handle: Handle::RH_ENDORSEMENT,
+        auth_handle: crate::_common::entity_handle(Handle::RH_ENDORSEMENT),
         policy_session: active_session.session_handle,
         nonce_tpm: active_session.nonce_tpm,
         cp_hash_a: cp_hash_1,
@@ -42,7 +42,7 @@ fn conflicting_cp_hash_rejected() {
 
     // Second call with cp_hash_2 should fail with CpHash error
     let cmd2 = PolicySecret {
-        auth_handle: Handle::RH_ENDORSEMENT,
+        auth_handle: crate::_common::entity_handle(Handle::RH_ENDORSEMENT),
         policy_session: active_session.session_handle,
         nonce_tpm: active_session.nonce_tpm,
         cp_hash_a: cp_hash_2,
@@ -74,7 +74,7 @@ fn cp_hash_wrong_size_rejected() {
     let bad_cp_hash = Tpm2bDigest::from_bytes(&[0xAA; 20]).unwrap();
 
     let cmd = PolicySecret {
-        auth_handle: Handle::RH_ENDORSEMENT,
+        auth_handle: crate::_common::entity_handle(Handle::RH_ENDORSEMENT),
         policy_session: active_session.session_handle,
         nonce_tpm: active_session.nonce_tpm,
         cp_hash_a: bad_cp_hash,
@@ -95,8 +95,8 @@ fn expiration_enforced_after_timeout() {
 
     // 1. Start Policy session
     let start_auth = StartAuthSession {
-        tpm_key: Handle::RH_NULL,
-        bind: Handle::RH_NULL,
+        tpm_key: crate::_common::opt_obj_handle(Handle::RH_NULL),
+        bind: crate::_common::entity_handle(Handle::RH_NULL),
         nonce_caller: Tpm2bNonce::from_bytes(&[0; 16]).unwrap(),
         encrypted_salt: Tpm2bEncryptedSecret::default(),
         session_type: TpmSe::Policy,
@@ -108,7 +108,7 @@ fn expiration_enforced_after_timeout() {
 
     // 2. Call PolicySecret with expiration = -1 (which sets the timeout to 1 second)
     let policy_secret = PolicySecret {
-        auth_handle: Handle::RH_OWNER,
+        auth_handle: crate::_common::entity_handle(Handle::RH_OWNER),
         policy_session: session_handle,
         nonce_tpm: Tpm2bNonce::default(),
         cp_hash_a: Tpm2bDigest::default(),
@@ -136,7 +136,7 @@ fn expiration_enforced_after_timeout() {
     // time (Policy_spt.c ComputeAuthTimeout); with an empty nonce it would be
     // relative to the current second and not reliably expired.
     let policy_secret = PolicySecret {
-        auth_handle: Handle::RH_OWNER,
+        auth_handle: crate::_common::entity_handle(Handle::RH_OWNER),
         policy_session: session_handle,
         nonce_tpm: start_rsp.nonce_tpm,
         cp_hash_a: Tpm2bDigest::default(),
@@ -177,7 +177,7 @@ fn hmac_session_handle_rejected() {
     .expect("start HMAC session failed");
 
     let cmd = PolicySecret {
-        auth_handle: Handle::RH_ENDORSEMENT,
+        auth_handle: crate::_common::entity_handle(Handle::RH_ENDORSEMENT),
         policy_session: hmac_session.session_handle,
         nonce_tpm: hmac_session.nonce_tpm,
         cp_hash_a: Tpm2bDigest::default(),
@@ -211,7 +211,7 @@ fn negative_expiration_returns_ticket() {
     .unwrap();
 
     let cmd = PolicySecret {
-        auth_handle: Handle::RH_ENDORSEMENT,
+        auth_handle: crate::_common::entity_handle(Handle::RH_ENDORSEMENT),
         policy_session: active_session.session_handle,
         nonce_tpm: active_session.nonce_tpm,
         cp_hash_a: Tpm2bDigest::default(),
@@ -230,7 +230,7 @@ fn non_policy_session_handle_rejected() {
     let mut sim = Tpm::new();
 
     let cmd = PolicySecret {
-        auth_handle: Handle::RH_ENDORSEMENT,
+        auth_handle: crate::_common::entity_handle(Handle::RH_ENDORSEMENT),
         policy_session: Handle(0x020000FF), // Non-existent session
         nonce_tpm: tpm2::Tpm2bNonce::default(),
         cp_hash_a: Tpm2bDigest::default(),
@@ -271,7 +271,7 @@ fn nonce_tpm_mismatch_rejected() {
     let bad_nonce = tpm2::Tpm2bNonce::from_bytes(&bad_nonce_bytes).unwrap();
 
     let cmd = PolicySecret {
-        auth_handle: Handle::RH_ENDORSEMENT,
+        auth_handle: crate::_common::entity_handle(Handle::RH_ENDORSEMENT),
         policy_session: active_session.session_handle,
         nonce_tpm: bad_nonce,
         cp_hash_a: Tpm2bDigest::default(),
@@ -323,7 +323,7 @@ fn nv_index_as_auth_handle() {
 
     // 3. Execute PolicySecret using NV Index as auth_handle
     let policy_secret_cmd = PolicySecret {
-        auth_handle: Handle(nv_index_val),
+        auth_handle: crate::_common::entity_handle(Handle(nv_index_val)),
         policy_session: session.session_handle,
         nonce_tpm: session.nonce_tpm,
         cp_hash_a: Tpm2bDigest::default(),
@@ -346,7 +346,7 @@ fn nv_index_as_auth_handle() {
     let nv_name = nv_name(&nv_pub);
 
     let mut pol = PolicyCalculator::new(TpmiAlgHash::Sha256);
-    pol.policy_secret(nv_name.get_buffer(), &[]);
+    pol.policy_secret(crate::_common::name_bytes(nv_name).as_slice(), &[]);
 
     assert_eq!(
         get_digest_rsp.policy_digest.get_buffer(),
@@ -462,7 +462,7 @@ fn trial_session_succeeds() {
     .expect("start Trial session failed");
 
     let cmd = PolicySecret {
-        auth_handle: Handle::RH_ENDORSEMENT,
+        auth_handle: crate::_common::entity_handle(Handle::RH_ENDORSEMENT),
         policy_session: trial_session.session_handle,
         nonce_tpm: trial_session.nonce_tpm,
         cp_hash_a: Tpm2bDigest::default(),
@@ -502,7 +502,7 @@ fn most_negative_expiration_uses_its_absolute_value() {
         let resp = run_pw(
             &mut sim,
             PolicySecret {
-                auth_handle: Handle::RH_OWNER,
+                auth_handle: crate::_common::entity_handle(Handle::RH_OWNER),
                 policy_session: session.session_handle,
                 nonce_tpm,
                 cp_hash_a: Tpm2bDigest::default(),

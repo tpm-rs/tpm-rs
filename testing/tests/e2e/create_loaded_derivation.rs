@@ -41,7 +41,7 @@ fn derived_ecc_with_appended_label_rejected() {
     };
     let deriver_in_public = make_template(&deriver_pub_area);
     let deriver_cmd = CreateLoaded {
-        parent_handle: Handle(0x40000001), // TPMRH_OWNER
+        parent_handle: crate::_common::entity_handle(Handle(0x40000001)), // TPMRH_OWNER
         in_sensitive: tpm2::Tpm2b(TpmsSensitiveCreate {
             user_auth: Tpm2bAuth::default(),
             data: Tpm2bSensitiveData::default(),
@@ -101,7 +101,7 @@ fn derived_ecc_with_appended_label_rejected() {
 
     let bad_in_public = Tpm2bTemplate::from_bytes(&template_buffer[..total_template_len]).unwrap();
     let bad_cmd = CreateLoaded {
-        parent_handle: deriver_rsp_handles.object_handle,
+        parent_handle: crate::_common::entity_handle(deriver_rsp_handles.object_handle),
         in_sensitive,
         in_public: bad_in_public,
     };
@@ -136,7 +136,7 @@ fn derived_ecc_with_appended_label_rejected() {
     };
     let valid_in_public = make_template(&valid_ecc_pub_area);
     let valid_cmd = CreateLoaded {
-        parent_handle: deriver_rsp_handles.object_handle,
+        parent_handle: crate::_common::entity_handle(deriver_rsp_handles.object_handle),
         in_sensitive,
         in_public: valid_in_public,
     };
@@ -173,7 +173,7 @@ fn derived_key_uses_parent_sensitive_bits() {
         let rsp = run(
             sim,
             &CreateLoaded {
-                parent_handle: parent,
+                parent_handle: crate::_common::entity_handle(parent),
                 in_sensitive: sensitive_create(&[], &[]),
                 in_public: template,
             },
@@ -218,7 +218,7 @@ fn derived_keyedhash_label_context_precedence() {
         ),
     };
     let deriver_cmd = CreateLoaded {
-        parent_handle: Handle(0x40000001),
+        parent_handle: crate::_common::entity_handle(Handle(0x40000001)),
         in_sensitive: tpm2::Tpm2b(TpmsSensitiveCreate {
             user_auth: Tpm2bAuth::default(),
             data: Tpm2bSensitiveData::default(),
@@ -245,7 +245,7 @@ fn derived_keyedhash_label_context_precedence() {
         ),
     };
     let kh_cmd = CreateLoaded {
-        parent_handle,
+        parent_handle: crate::_common::entity_handle(parent_handle),
         in_sensitive: tpm2::Tpm2b(TpmsSensitiveCreate {
             user_auth: Tpm2bAuth::default(),
             data: Tpm2bSensitiveData::default(),
@@ -269,7 +269,7 @@ fn derived_keyedhash_label_context_precedence() {
     let mut sens_derive_buf = [0u8; 128];
     let sens_derive_len = marshal_to_slice(&sens_derive, &mut sens_derive_buf);
     let kh_merged_cmd = CreateLoaded {
-        parent_handle,
+        parent_handle: crate::_common::entity_handle(parent_handle),
         in_sensitive: tpm2::Tpm2b(TpmsSensitiveCreate {
             user_auth: Tpm2bAuth::default(),
             data: Tpm2bSensitiveData::from_bytes(&sens_derive_buf[..sens_derive_len]).unwrap(),
@@ -302,7 +302,7 @@ fn derived_keyedhash_label_context_precedence() {
         ),
     };
     let sym_cmd = CreateLoaded {
-        parent_handle,
+        parent_handle: crate::_common::entity_handle(parent_handle),
         in_sensitive: tpm2::Tpm2b(TpmsSensitiveCreate {
             user_auth: Tpm2bAuth::default(),
             data: Tpm2bSensitiveData::default(),
@@ -329,7 +329,7 @@ fn derived_keyedhash_label_context_precedence() {
         ),
     };
     let rsa_cmd = CreateLoaded {
-        parent_handle,
+        parent_handle: crate::_common::entity_handle(parent_handle),
         in_sensitive: tpm2::Tpm2b(TpmsSensitiveCreate {
             user_auth: Tpm2bAuth::default(),
             data: Tpm2bSensitiveData::default(),
@@ -367,7 +367,7 @@ fn derived_keyedhash_label_context_precedence() {
         ),
     };
     let ecc_oversized_cmd = CreateLoaded {
-        parent_handle,
+        parent_handle: crate::_common::entity_handle(parent_handle),
         in_sensitive: tpm2::Tpm2b(TpmsSensitiveCreate {
             user_auth: Tpm2bAuth::default(),
             data: Tpm2bSensitiveData::default(),
@@ -429,7 +429,7 @@ fn primary_derivation_bound_to_template_and_sensitive() {
     let rsp = run(
         &mut sim,
         &CreateLoaded {
-            parent_handle: Handle::RH_OWNER,
+            parent_handle: crate::_common::entity_handle(Handle::RH_OWNER),
             in_sensitive: sensitive_create(&[], &[]),
             in_public: make_template(&with_policy),
         },

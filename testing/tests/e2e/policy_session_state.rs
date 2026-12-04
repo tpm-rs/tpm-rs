@@ -50,7 +50,7 @@ fn digest_kept_after_failed_command() {
     session.attributes = tpm2::TpmaSession::from_bits_retain(1); // CONTINUE_SESSION
 
     let policy_secret_cmd = PolicySecret {
-        auth_handle: Handle::RH_ENDORSEMENT,
+        auth_handle: crate::_common::entity_handle(Handle::RH_ENDORSEMENT),
         policy_session: session.session_handle,
         nonce_tpm: session.nonce_tpm,
         cp_hash_a: Tpm2bDigest::default(),
@@ -72,7 +72,7 @@ fn digest_kept_after_failed_command() {
 
     // Create an invalid command that will fail validation in the handler (Format 1 error: TPM_RC_ATTRIBUTES)
     let create_cmd = Create {
-        parent_handle: ek_handle,
+        parent_handle: crate::_common::obj_handle(ek_handle),
         in_sensitive: tpm2::Tpm2b(TpmsSensitiveCreate {
             user_auth: Tpm2bAuth::default(),
             data: Tpm2bSensitiveData::from_bytes(b"secrets").unwrap(),
@@ -93,7 +93,7 @@ fn digest_kept_after_failed_command() {
     let res = execute_with_hmac_sessions(
         &mut sim,
         &create_cmd,
-        &[ek_name.get_buffer()],
+        &[crate::_common::name_bytes(ek_name).as_slice()],
         &mut sessions,
         &[&[]],
     );
@@ -165,7 +165,7 @@ fn digest_reset_after_successful_use() {
     session.attributes = tpm2::TpmaSession::from_bits_retain(1);
 
     let policy_secret_cmd = PolicySecret {
-        auth_handle: Handle::RH_ENDORSEMENT,
+        auth_handle: crate::_common::entity_handle(Handle::RH_ENDORSEMENT),
         policy_session: session.session_handle,
         nonce_tpm: session.nonce_tpm,
         cp_hash_a: Tpm2bDigest::default(),
@@ -184,7 +184,7 @@ fn digest_reset_after_successful_use() {
     );
 
     let create_cmd = Create {
-        parent_handle: ek_handle,
+        parent_handle: crate::_common::obj_handle(ek_handle),
         in_sensitive: tpm2::Tpm2b(TpmsSensitiveCreate {
             user_auth: Tpm2bAuth::default(),
             data: Tpm2bSensitiveData::from_bytes(b"secrets").unwrap(),
@@ -206,7 +206,7 @@ fn digest_reset_after_successful_use() {
     let _ = execute_with_hmac_sessions(
         &mut sim,
         &create_cmd,
-        &[ek_name.get_buffer()],
+        &[crate::_common::name_bytes(ek_name).as_slice()],
         &mut sessions,
         &[&[]],
     )
@@ -328,8 +328,8 @@ fn policy_get_digest_on_hmac_session_rejected() {
     let start_rsp = exec_command(
         &mut sim,
         &StartAuthSession {
-            tpm_key: Handle::RH_NULL,
-            bind: Handle::RH_NULL,
+            tpm_key: crate::_common::opt_obj_handle(Handle::RH_NULL),
+            bind: crate::_common::entity_handle(Handle::RH_NULL),
             nonce_caller: Tpm2bNonce::from_bytes(&[1; 32]).unwrap(),
             encrypted_salt: Tpm2bEncryptedSecret::default(),
             session_type: TpmSe::HMAC,
@@ -404,8 +404,8 @@ fn policy_restart_clears_cphash_and_timeout() {
     execute_with_hmac_sessions(
         &mut sim,
         &NVWrite {
-            auth_handle: Handle(index),
-            nv_index: Handle(index),
+            auth_handle: crate::_common::entity_handle(Handle(index)),
+            nv_index: crate::_common::nv_handle(Handle(index)),
             data: tpm2::Tpm2bMaxNvBuffer::from_bytes(&[1; 8]).unwrap(),
             offset: 0,
         },

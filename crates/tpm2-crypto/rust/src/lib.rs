@@ -3,7 +3,7 @@
 
 extern crate alloc;
 
-use tpm2::crypto::{Crypto, CryptoError, Random};
+use tpm2::crypto::{Crypto, backend::Random};
 
 /// A cryptography backend using RustCrypto crates (such as `aes`, `camellia`, `rsa`, `p256`,
 /// `sha2`, `hmac`), implementing [`tpm2::crypto::Crypto`].
@@ -25,23 +25,6 @@ pub struct RustCryptoProvider;
 
 impl Random for RustCryptoProvider {
     type Rng = RustCryptoRng;
-
-    fn from_entropy() -> Result<RustCryptoRng, CryptoError> {
-        Ok(RustCryptoRng::os())
-    }
-
-    fn from_seed(seed: &[u8]) -> Result<RustCryptoRng, CryptoError> {
-        Ok(RustCryptoRng::seeded(seed))
-    }
-
-    /// Fills `out` from the operating system's entropy source.
-    ///
-    /// # Errors
-    ///
-    /// Returns `CryptoError::Internal` if the OS random number generator fails.
-    fn rand_bytes(out: &mut [u8]) -> Result<(), CryptoError> {
-        tpm2::crypto::Rng::fill_bytes(&mut RustCryptoRng::os(), out)
-    }
 }
 
 impl Crypto for RustCryptoProvider {

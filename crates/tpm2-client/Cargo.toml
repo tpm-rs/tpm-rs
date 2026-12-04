@@ -13,27 +13,13 @@ keywords.workspace = true
 categories.workspace = true
 
 [features]
-default = ["connection-tcp", "sha512"]
+default = ["sha512"]
 # SHA-512 (the `sha512` feature of `tpm2`). A TPM without SHA-512 (like a C
 # reference built without `ALG_SHA512`) is built with every crate without it.
 sha512 = ["tpm2/sha512"]
 
-# Enable the TCP TPM connection (e.g. for the TPM simulator)
-connection-tcp = ["dep:zerocopy"]
-
 [dependencies]
 tpm2 = { workspace = true }
-zerocopy = { version = "0.8", features = ["derive"], optional = true }
 
 [dev-dependencies]
-tempfile = { version = "3.27", default-features = false }
-
-[[test]]
-name = "simulator"
-path = "tests/simulator.rs"
-required-features = ["connection-tcp"]
-
-[[test]]
-name = "client_tests"
-path = "tests/client_tests.rs"
-
+tpm2-tcp = { workspace = true }

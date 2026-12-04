@@ -17,8 +17,8 @@ use tpm2::*;
 fn nv_handle_in_object_slot_rejected() {
     let mut sim = Tpm::new();
     let cmd = ObjectChangeAuth {
-        object_handle: Handle(0x0150_0605),
-        parent_handle: Handle::RH_OWNER,
+        object_handle: crate::_common::obj_handle(Handle(0x0150_0605)),
+        parent_handle: crate::_common::obj_handle(Handle::RH_OWNER),
         new_auth: Tpm2bAuth::default(),
     };
     assert_eq!(
@@ -37,8 +37,8 @@ fn policy_nv_on_hidden_index() {
     set_hierarchy_enabled(&mut sim, Handle::RH_OWNER, false);
     let session = start_session(&mut sim, TpmSe::Policy);
     let cmd = PolicyNV {
-        auth_handle: Handle(index),
-        nv_index: Handle(index),
+        auth_handle: crate::_common::entity_handle(Handle(index)),
+        nv_index: crate::_common::nv_handle(Handle(index)),
         policy_session: session.session_handle,
         operand_b: Tpm2bOperand::from_bytes(&[0]).unwrap(),
         offset: 0,
@@ -56,7 +56,7 @@ fn read_public_missing_or_hidden_index() {
     let mut sim = Tpm::new();
     let missing = sim
         .execute(NVReadPublic {
-            nv_index: Handle(0x0150_0600),
+            nv_index: crate::_common::nv_handle(Handle(0x0150_0600)),
         })
         .unwrap_err();
     assert_eq!(missing.get(), TpmRc::HANDLE.with(Position::handle(1)).get());
@@ -66,7 +66,7 @@ fn read_public_missing_or_hidden_index() {
     set_hierarchy_enabled(&mut sim, Handle::RH_OWNER, false);
     let hidden = sim
         .execute(NVReadPublic {
-            nv_index: Handle(index),
+            nv_index: crate::_common::nv_handle(Handle(index)),
         })
         .unwrap_err();
     assert_eq!(hidden.get(), TpmRc::HANDLE.with(Position::handle(1)).get());

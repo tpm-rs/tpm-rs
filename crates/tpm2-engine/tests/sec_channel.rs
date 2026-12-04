@@ -16,9 +16,10 @@ use tpm2::commands::{
 use tpm2::errors::{Position, TpmRc};
 use tpm2::platform::{SecureChannel, SimulatedSecureChannel, SpdmSession};
 use tpm2::{
-    Handle, Tpm2b, Tpm2bAuth, Tpm2bData, Tpm2bDigest, Tpm2bEncryptedSecret, Tpm2bName, Tpm2bNonce,
-    Tpm2bSensitiveData, TpmCap, TpmSe, TpmaObject, TpmaSession, TpmiAlgHash, TpmlPcrSelection,
-    TpmsAuthCommand, TpmsCapabilityData, TpmsSensitiveCreate, TpmtPublic,
+    EntityHandle, Handle, Name, Tpm2b, Tpm2bAuth, Tpm2bData, Tpm2bDigest, Tpm2bEncryptedSecret,
+    Tpm2bNonce, Tpm2bSensitiveData, TpmCap, TpmSe, TpmaObject, TpmaSession, TpmiAlgHash,
+    TpmlPcrSelection, TpmsAuthCommand, TpmsCapabilityData, TpmsSensitiveCreate, TpmtHa,
+    TpmtPublic,
 };
 
 /// A secure transport layer whose SPDM session was established with Responder-only
@@ -32,7 +33,7 @@ impl SecureChannel for ResponderOnly {
 
     fn spdm_session(&self) -> Option<SpdmSession<'_>> {
         Some(SpdmSession {
-            req_key_name: Tpm2bName::default(),
+            req_key_name: Name::Empty,
             tpm_key: 0,
         })
     }
@@ -43,8 +44,8 @@ fn start_session(tpm: &mut RealCryptoEngine<'_>, session_type: TpmSe) -> Handle 
     execute_command(
         tpm,
         &StartAuthSession {
-            tpm_key: Handle::RH_NULL,
-            bind: Handle::RH_NULL,
+            tpm_key: None,
+            bind: EntityHandle::Handle(Handle::RH_NULL),
             nonce_caller: Tpm2bNonce::from_bytes(&[7; 16]).unwrap(),
             encrypted_salt: Tpm2bEncryptedSecret::default(),
             session_type,
@@ -61,15 +62,15 @@ fn start_session(tpm: &mut RealCryptoEngine<'_>, session_type: TpmSe) -> Handle 
 fn policy_transport_spdm(
     tpm: &mut RealCryptoEngine<'_>,
     session: Handle,
-    req: &'static [u8],
-    tpm_key: &'static [u8],
+    req: Name<'static>,
+    tpm_key: Name<'static>,
 ) {
     execute_command(
         tpm,
         &PolicyTransportSPDM {
             policy_session: session,
-            req_key_name: Tpm2bName::from_bytes(req).unwrap(),
-            tpm_key_name: Tpm2bName::from_bytes(tpm_key).unwrap(),
+            req_key_name: req,
+            tpm_key_name: tpm_key,
         },
         &[],
     )
@@ -81,8 +82,8 @@ fn policy_transport_spdm(
 /// response code.
 fn create_primary_with_policy(
     tpm: &mut RealCryptoEngine<'_>,
-    req: &'static [u8],
-    tpm_key: &'static [u8],
+    req: Name<'static>,
+    tpm_key: Name<'static>,
 ) -> Result<(), u32> {
     let trial = start_session(tpm, TpmSe::Trial);
     policy_transport_spdm(tpm, trial, req, tpm_key);
@@ -195,7 +196,7 @@ fn no_secure_channel_is_channel_error() {
         other => panic!("unexpected response {other:?}"),
     }
     assert_eq!(
-        create_primary_with_policy(&mut tpm, &[], &[]),
+        create_primary_with_policy(&mut tpm, Name::Empty, Name::Empty),
         Err(TpmRc::CHANNEL.with(Position::session(1)).get())
     );
 }
@@ -217,19 +218,18 @@ fn responder_only_session_has_no_requester_key() {
             let [info] = list.spdm_session_info() else {
                 panic!("expected one SPDM session");
             };
-            assert_eq!(info.req_key_name.get_size(), 0);
-            Vec::leak(info.tpm_key_name.get_buffer().to_vec())
+            assert_eq!(info.req_key_name, Name::Empty);
+            info.tpm_key_name
         }
         other => panic!("unexpected response {other:?}"),
     };
-    let mut req = vec![0x00, 0x0B];
-    req.extend_from_slice(&[0x11; 32]);
+    let req = Name::Digest(TpmtHa::Sha256(&[0x11; 32]));
     assert_eq!(
-        create_primary_with_policy(&mut tpm, Vec::leak(req), &[]),
+        create_primary_with_policy(&mut tpm, req, Name::Empty),
         Err(TpmRc::CHANNEL_KEY.with(Position::session(1)).get())
     );
     assert_eq!(
-        create_primary_with_policy(&mut tpm, &[], tpm_key_name),
+        create_primary_with_policy(&mut tpm, Name::Empty, tpm_key_name),
         Ok(())
     );
 }

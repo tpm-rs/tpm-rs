@@ -45,7 +45,7 @@ fn credential_larger_than_digest_rejected() {
     // 3. Credential size of 33 bytes exceeds SHA256 digest size of 32 bytes.
     let secret = Tpm2bDigest::from_bytes(&[0u8; 33]).unwrap();
     let mc = MakeCredential {
-        handle: ek_resp_handles.object_handle,
+        handle: crate::_common::obj_handle(ek_resp_handles.object_handle),
         credential: secret,
         object_name: srk_resp.name,
     };
@@ -103,7 +103,7 @@ fn missing_protector_handle_rejected() {
 
     let secret = Tpm2bDigest::from_bytes(b"Secrets!!!").unwrap();
     let mc = MakeCredential {
-        handle: Handle::TRANSIENT_LAST,
+        handle: crate::_common::obj_handle(Handle::TRANSIENT_LAST),
         credential: secret,
         object_name: srk_resp.name,
     };
@@ -151,7 +151,7 @@ fn sign_only_protector_rejected() {
     // 3. MakeCredential should fail because protector key does not have DECRYPT attribute
     let secret = Tpm2bDigest::from_bytes(b"Secrets!!!").unwrap();
     let mc = MakeCredential {
-        handle: p_resp_handles.object_handle,
+        handle: crate::_common::obj_handle(p_resp_handles.object_handle),
         credential: secret,
         object_name: srk_resp.name,
     };
@@ -201,7 +201,7 @@ fn unrestricted_protector_rejected() {
     // 3. MakeCredential should fail because protector key does not have RESTRICTED attribute
     let secret = Tpm2bDigest::from_bytes(b"Secrets!!!").unwrap();
     let mc = MakeCredential {
-        handle: p_resp_handles.object_handle,
+        handle: crate::_common::obj_handle(p_resp_handles.object_handle),
         credential: secret,
         object_name: srk_resp.name,
     };

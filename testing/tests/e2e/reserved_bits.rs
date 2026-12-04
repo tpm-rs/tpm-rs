@@ -123,7 +123,7 @@ fn object_session_and_firmware_svn_limited() {
     let mut template = rsa_parent_template();
     template.object_attributes = TpmaObject(template.object_attributes.0 | 0x00000001);
     let create_cmd_bad_obj_attr = Create {
-        parent_handle,
+        parent_handle: crate::_common::obj_handle(parent_handle),
         in_sensitive: empty_sensitive(),
         in_public: tpm2::Tpm2b(template),
         outside_info: Tpm2bData::default(),
@@ -136,7 +136,7 @@ fn object_session_and_firmware_svn_limited() {
 
     // 2. Test reserved bit in TPMA_SESSION (bit 3 = 0x08) returns TPM_RC_RESERVED_BITS at session 1
     let create_cmd_good = Create {
-        parent_handle,
+        parent_handle: crate::_common::obj_handle(parent_handle),
         in_sensitive: empty_sensitive(),
         in_public: tpm2::Tpm2b(rsa_parent_template()),
         outside_info: Tpm2bData::default(),
@@ -161,7 +161,7 @@ fn object_session_and_firmware_svn_limited() {
         let mut lim_template = rsa_parent_template();
         lim_template.object_attributes |= limited_flag;
         let create_cmd_lim = Create {
-            parent_handle,
+            parent_handle: crate::_common::obj_handle(parent_handle),
             in_sensitive: empty_sensitive(),
             in_public: tpm2::Tpm2b(lim_template),
             outside_info: Tpm2bData::default(),

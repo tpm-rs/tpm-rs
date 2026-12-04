@@ -51,7 +51,7 @@ fn initial_to_do_list() -> Vec<u16> {
 /// Runs `f` with a self tester on the dev crypto backend and `state`, with a DRBG of the dev
 /// crypto backend for the tests that draw random values.
 fn with_tester<T>(state: &SelfTestState, f: impl FnOnce(&mut SelfTester<'_, Crypto>) -> T) -> T {
-    let mut rng = <Crypto as tpm2::crypto::Random>::from_entropy().unwrap();
+    let mut rng = <Crypto as tpm2::crypto::backend::Random>::Rng::default();
     let mut tester = SelfTester {
         crypto: Tested::new(state),
         rng: Some(&mut rng),

@@ -9,7 +9,7 @@ use crate::crypto::{CryptoError, Rng};
 /// public key ([`as_public`](Self::as_public)). The validated public key type
 /// is [`PublicKey`](Self::PublicKey).
 ///
-/// `R` is the backend's [`Random::Rng`](crate::crypto::Random::Rng) type, so
+/// `R` is the backend's [`Random::Rng`](super::Random::Rng) type, so
 /// randomized operations can use the RNG's internals (e.g. to call a native
 /// implementation when the RNG uses the system entropy source). Backends
 /// normally implement this trait only for their own `R`.

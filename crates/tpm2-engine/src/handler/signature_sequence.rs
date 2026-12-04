@@ -106,7 +106,7 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
         )?;
 
         let rsp = responses::SignSequenceStart {
-            sequence_handle: Handle(handle),
+            sequence_handle: tpm2::SequenceHandle(Handle(handle)),
         };
         let response = request.into_response();
         self.write_response_message(response, &rsp, &session_responses[..num_sessions])?;
@@ -191,7 +191,7 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
         )?;
 
         let rsp = responses::VerifySequenceStart {
-            sequence_handle: Handle(handle),
+            sequence_handle: tpm2::SequenceHandle(Handle(handle)),
         };
         let response = request.into_response();
         self.write_response_message(response, &rsp, &session_responses[..num_sessions])?;

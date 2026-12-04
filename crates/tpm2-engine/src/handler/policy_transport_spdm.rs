@@ -88,8 +88,10 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
             return Err(TpmRc::VALUE.to_rc());
         }
 
-        let req_key_name = cmd.req_key_name.get_buffer();
-        let tpm_key_name = cmd.tpm_key_name.get_buffer();
+        let mut req_buf = [0u8; tpm2::Name::MAX_BYTES];
+        let mut tpm_buf = [0u8; tpm2::Name::MAX_BYTES];
+        let req_key_name = cmd.req_key_name.to_bytes(&mut req_buf);
+        let tpm_key_name = cmd.tpm_key_name.to_bytes(&mut tpm_buf);
         check_key_name(req_key_name, Position::parameter(1))?;
         check_key_name(tpm_key_name, Position::parameter(2))?;
 

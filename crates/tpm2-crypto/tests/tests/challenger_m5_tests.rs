@@ -1,6 +1,6 @@
 use hex_literal::hex;
 use tpm2::crypto::{
-    CryptoError, EccPrivateKey, EccPublicKey, MAX_ECC_COORD_BYTES, Random, Rng, RsaEncryptScheme,
+    CryptoError, EccPrivateKey, EccPublicKey, MAX_ECC_COORD_BYTES, backend::Random, Rng, RsaEncryptScheme,
     RsaModulusBuffer, RsaPrimeBuffer, RsaPrivateKey, RsaPublicKey, ecc_mul_generator,
 };
 use tpm2::{
@@ -14,7 +14,7 @@ type C = TestProvider;
 const MAX_PUB_KEY_BYTES: usize = TpmiRsaKeyBits::MAX_PUB_KEY_BYTES;
 
 fn rng() -> <C as Random>::Rng {
-    C::from_entropy().unwrap()
+    <C as tpm2::crypto::backend::Random>::Rng::default()
 }
 
 /// Loads an RSA public key of `bits` from a big-endian `modulus`.
@@ -357,6 +357,6 @@ fn test_rng_limits() {
     let mut buf = vec![0u8; 1024 * 1024]; // 1MB buffer
     let res = rng().fill_bytes(&mut buf);
     assert!(res.is_ok());
-    let res = C::rand_bytes(&mut buf);
+    let res = tpm2::crypto::Rng::fill_bytes(&mut <C as tpm2::crypto::backend::Random>::Rng::default(), &mut buf);
     assert!(res.is_ok());
 }

@@ -77,7 +77,7 @@ fn attested_digest_matches_cp_rp_hash() {
     // Execute GetSessionAuditDigest on this session
     let get_audit_cmd = GetSessionAuditDigest {
         privacy_admin_handle: Handle::RH_ENDORSEMENT,
-        sign_handle: Handle::RH_NULL,
+        sign_handle: crate::_common::opt_obj_handle(Handle::RH_NULL),
         session_handle: session.session_handle,
         qualifying_data: Tpm2bData::from_bytes(&[9, 9, 9]).unwrap(),
         in_scheme: None,
@@ -145,7 +145,7 @@ fn audit_reset_and_privacy_handle_errors() {
     // Handle 1 invalid: privacy_admin_handle = 0 (invalid admin handle)
     let get_audit_cmd = GetSessionAuditDigest {
         privacy_admin_handle: Handle(0), // Invalid admin handle
-        sign_handle: Handle(0x40000007),
+        sign_handle: crate::_common::opt_obj_handle(Handle(0x40000007)),
         session_handle: Handle(audit_session.handle),
         qualifying_data: Tpm2bData::default(),
         in_scheme: None,
@@ -191,9 +191,11 @@ fn handle_and_session_type_errors() {
     );
 
     let cmd = GetSessionAuditDigest {
+        privacy_admin_handle: Handle::default(),
+        sign_handle: None,
+        session_handle: Handle::default(),
         qualifying_data: Tpm2bData::default(),
         in_scheme: None,
-        ..Default::default()
     };
 
     // 1. Session handle invalid -> should fail with TpmRc::REFERENCE_H2
@@ -201,7 +203,7 @@ fn handle_and_session_type_errors() {
     assert_ne!(missing_session.0, audit_session.handle);
     let cmd = GetSessionAuditDigest {
         privacy_admin_handle: Handle(0x4000000B), // TPM_RH_ENDORSEMENT
-        sign_handle: signer_handle,
+        sign_handle: crate::_common::opt_obj_handle(signer_handle),
         session_handle: missing_session, // Non-existent session
         ..cmd
     };
@@ -215,7 +217,7 @@ fn handle_and_session_type_errors() {
     assert_ne!(missing_key, signer_handle);
     let cmd = GetSessionAuditDigest {
         privacy_admin_handle: Handle(0x4000000B), // TPM_RH_ENDORSEMENT
-        sign_handle: missing_key,                 // Non-existent key
+        sign_handle: crate::_common::opt_obj_handle(missing_key),                 // Non-existent key
         session_handle: Handle(audit_session.handle),
         ..cmd
     };
@@ -225,7 +227,7 @@ fn handle_and_session_type_errors() {
     // 3. Valid params -> Success
     let cmd = GetSessionAuditDigest {
         privacy_admin_handle: Handle(0x4000000B), // TPM_RH_ENDORSEMENT
-        sign_handle: signer_handle,
+        sign_handle: crate::_common::opt_obj_handle(signer_handle),
         session_handle: Handle(audit_session.handle),
         ..cmd
     };
@@ -236,7 +238,7 @@ fn handle_and_session_type_errors() {
     let non_audit_session = hmac_session(&mut sim);
     let cmd = GetSessionAuditDigest {
         privacy_admin_handle: Handle(0x4000000B), // TPM_RH_ENDORSEMENT
-        sign_handle: signer_handle,
+        sign_handle: crate::_common::opt_obj_handle(signer_handle),
         session_handle: Handle(non_audit_session.handle),
         ..cmd
     };
@@ -292,7 +294,7 @@ fn session_audit_digest_key_checked_before_audit() {
     let gsad = |sim: &mut Tpm, sign_handle: Handle| {
         let cmd = GetSessionAuditDigest {
             privacy_admin_handle: Handle::RH_ENDORSEMENT,
-            sign_handle,
+            sign_handle: crate::_common::opt_obj_handle(sign_handle),
             session_handle: session.session_handle,
             qualifying_data: Tpm2bData::default(),
             in_scheme: None,
@@ -368,7 +370,7 @@ fn session_audit_reset_attribute_restarts_digest() {
     // Verify audit digest is non-zero
     let get_audit_cmd = GetSessionAuditDigest {
         privacy_admin_handle: Handle::RH_ENDORSEMENT,
-        sign_handle: ak_handle,
+        sign_handle: crate::_common::opt_obj_handle(ak_handle),
         session_handle: sess.session_handle,
         qualifying_data: Tpm2bData::default(),
         in_scheme: None,

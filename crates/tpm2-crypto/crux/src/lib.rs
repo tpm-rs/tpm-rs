@@ -44,7 +44,7 @@
 
 extern crate alloc;
 
-use tpm2::crypto::{Crypto, CryptoError, Random, Rng};
+use tpm2::crypto::{Crypto, CryptoError, Rng, backend::Random};
 
 /// The `libcrux`-based cryptography backend.
 ///
@@ -82,7 +82,20 @@ fn sha256(parts: &[&[u8]]) -> [u8; 32] {
     hasher.finalize().into()
 }
 
+impl Default for CruxRng {
+    fn default() -> Self {
+        Self(RngInner::Os)
+    }
+}
+
 impl Rng for CruxRng {
+    fn from_seed(seed: &[u8]) -> Result<Self, CryptoError> {
+        use rand_chacha::rand_core::SeedableRng as _;
+        Ok(Self(RngInner::Seeded(
+            rand_chacha::ChaCha20Rng::from_seed(sha256(&[seed])),
+        )))
+    }
+
     /// Returns [`CryptoError::Internal`] if the operating system RNG fails.
     fn fill_bytes(&mut self, out: &mut [u8]) -> Result<(), CryptoError> {
         match &mut self.0 {
@@ -139,17 +152,6 @@ impl rand_core::CryptoRng for CruxRng {}
 
 impl Random for CruxCryptoProvider {
     type Rng = CruxRng;
-
-    fn from_entropy() -> Result<CruxRng, CryptoError> {
-        Ok(CruxRng(RngInner::Os))
-    }
-
-    fn from_seed(seed: &[u8]) -> Result<CruxRng, CryptoError> {
-        use rand_chacha::rand_core::SeedableRng as _;
-        Ok(CruxRng(RngInner::Seeded(
-            rand_chacha::ChaCha20Rng::from_seed(sha256(&[seed])),
-        )))
-    }
 }
 
 impl Crypto for CruxCryptoProvider {
@@ -203,21 +205,21 @@ mod tests {
 
     #[test]
     fn entropy_rng_fills_and_accepts_stirring() {
-        let mut rng = CruxCryptoProvider::from_entropy().unwrap();
+        let mut rng = <CruxCryptoProvider as tpm2::crypto::backend::Random>::Rng::default();
         let (mut x, mut y) = ([0u8; 64], [0u8; 64]);
         rng.fill_bytes(&mut x).unwrap();
         rng.fill_bytes(&mut y).unwrap();
         assert_ne!(x, y);
         rng.fill_bytes(&mut []).unwrap();
         assert_eq!(rng.stir_bytes(b"additional input"), Ok(()));
-        CruxCryptoProvider::rand_bytes(&mut x).unwrap();
+        tpm2::crypto::Rng::fill_bytes(&mut <CruxCryptoProvider as tpm2::crypto::backend::Random>::Rng::default(), &mut x).unwrap();
         assert_ne!(x, y);
     }
 
     #[test]
     fn seeded_rng_is_deterministic() {
         let output = |seed: &[u8], stir: &[u8]| {
-            let mut rng = CruxCryptoProvider::from_seed(seed).unwrap();
+            let mut rng = <<CruxCryptoProvider as tpm2::crypto::backend::Random>::Rng as tpm2::crypto::Rng>::from_seed(seed).unwrap();
             let mut out = [0u8; 96];
             rng.fill_bytes(&mut out[..32]).unwrap();
             rng.stir_bytes(stir).unwrap();

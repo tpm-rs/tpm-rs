@@ -30,7 +30,7 @@ fn auth_missing_before_attribute_checks() {
             &mut sim,
             &NVUndefineSpace {
                 auth_handle: Handle::RH_PLATFORM,
-                nv_index: Handle(index)
+                nv_index: crate::_common::nv_handle(Handle(index))
             },
             0
         )
@@ -44,7 +44,7 @@ fn auth_missing_before_attribute_checks() {
         pw(
             &mut sim,
             &NVUndefineSpaceSpecial {
-                nv_index: Handle(owner_index),
+                nv_index: crate::_common::nv_handle(Handle(owner_index)),
                 platform: Handle::RH_PLATFORM
             },
             0
@@ -64,7 +64,7 @@ fn authorization_and_policy_delete() {
             sim,
             &NVUndefineSpace {
                 auth_handle,
-                nv_index,
+                nv_index: crate::_common::nv_handle(nv_index),
             },
             1,
             &[],
@@ -175,7 +175,7 @@ fn disabled_platform_nv_reported_before_policy_delete() {
             &mut sim,
             &NVUndefineSpace {
                 auth_handle: Handle::RH_PLATFORM,
-                nv_index: Handle(index)
+                nv_index: crate::_common::nv_handle(Handle(index))
             },
             1
         )
@@ -254,7 +254,7 @@ fn special_requires_platform_handle() {
     let rc = pw(
         &mut sim,
         &NVUndefineSpaceSpecial {
-            nv_index: Handle(index),
+            nv_index: crate::_common::nv_handle(Handle(index)),
             platform: Handle::RH_OWNER,
         },
         2,
@@ -345,7 +345,7 @@ fn special_with_policy_delete_session() {
 
     // 4. Call NV_UndefineSpaceSpecial under Platform auth and satisfied policy session
     let undefine_cmd = NVUndefineSpaceSpecial {
-        nv_index: nv_idx,
+        nv_index: crate::_common::nv_handle(nv_idx),
         platform: Handle::RH_PLATFORM,
     };
 
@@ -354,7 +354,7 @@ fn special_with_policy_delete_session() {
 
     let mut cp_data = Vec::new();
     cp_data.extend_from_slice(&TpmCc::NVUndefineSpaceSpecial.code().to_be_bytes());
-    cp_data.extend_from_slice(nv_name.get_buffer());
+    cp_data.extend_from_slice(crate::_common::name_bytes(nv_name).as_slice());
     cp_data.extend_from_slice(&Handle::RH_PLATFORM.0.to_be_bytes());
     let cp_hash = sha256_bytes(&cp_data);
 
@@ -382,8 +382,8 @@ fn special_with_policy_delete_session() {
 
     // 5. Verify index is undefined (read fails)
     let read_cmd = NVRead {
-        auth_handle: nv_idx,
-        nv_index: nv_idx,
+        auth_handle: crate::_common::entity_handle(nv_idx),
+        nv_index: crate::_common::nv_handle(nv_idx),
         size: 32,
         offset: 0,
     };

@@ -152,7 +152,7 @@ fn create_loaded_under_fixed_tpm_parent_stores_crt_form() {
     let rsp = exec_command(
         &mut sim,
         &CreateLoaded {
-            parent_handle: srk,
+            parent_handle: crate::_common::entity_handle(srk),
             in_sensitive: Tpm2b(TpmsSensitiveCreate {
                 user_auth: Tpm2bAuth::default(),
                 data: Tpm2bSensitiveData::default(),
@@ -292,8 +292,8 @@ fn object_change_auth_follows_the_parent() {
         let rsp = exec_command(
             &mut sim,
             &ObjectChangeAuth {
-                object_handle: key,
-                parent_handle: parent,
+                object_handle: crate::_common::obj_handle(key),
+                parent_handle: crate::_common::obj_handle(parent),
                 new_auth: Tpm2bAuth::from_bytes(b"new").unwrap(),
             },
             &[crate::_common::pw()],

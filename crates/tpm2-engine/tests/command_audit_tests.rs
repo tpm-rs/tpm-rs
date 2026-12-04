@@ -9,8 +9,8 @@ use tpm2_engine::TpmEngine;
 fn test_get_command_audit_digest_with_zeroed_audit_hash_alg() {
     use common::FakeCrypto;
     use tpm2::{
-        PublicParmsAndId, Tpm2bAuth, Tpm2bDigest, Tpm2bName, Tpm2bPublicKeyRsa, TpmaObject,
-        TpmiAlgHash, TpmsRsaParms, TpmtPublic,
+        PublicParmsAndId, Tpm2bAuth, Tpm2bDigest, Tpm2bPublicKeyRsa, TpmaObject, TpmiAlgHash,
+        TpmsRsaParms, TpmtPublic,
     };
     use tpm2_engine::handler::TransientObject;
 
@@ -53,13 +53,13 @@ fn test_get_command_audit_digest_with_zeroed_audit_hash_alg() {
         seed_len: 32,
         external: false,
         public_only: false,
-        name: (Tpm2bName::default()).into(),
+        name: Default::default(),
         auth: (Tpm2bAuth::default()).into(),
         public: public.into(),
         // The private key of an RSA object is its prime p (half the modulus).
         private: [0xcc; tpm2_engine::handler::MAX_PRIVATE_KEY_SIZE],
         private_len: 128,
-        qualified_name: (Tpm2bName::default()).into(),
+        qualified_name: Default::default(),
         hierarchy: 0x40000001,
         st_clear: false,
     };

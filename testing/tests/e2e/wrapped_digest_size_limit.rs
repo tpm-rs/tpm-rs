@@ -30,7 +30,7 @@ fn digest_prefixed(size: usize, following: usize) -> Vec<u8> {
 struct Duplicated {
     parent: Handle,
     object_public: tpm2::Tpm2bPublic<'static>,
-    name: tpm2::Tpm2bName<'static>,
+    name: tpm2::Name<'static>,
     seed: Tpm2bEncryptedSecret<'static>,
 }
 
@@ -142,7 +142,7 @@ fn import_inner_integrity_larger_than_largest_digest_is_size_error() {
         command_rc(
             sim,
             &Import {
-                parent_handle: dup.parent,
+                parent_handle: crate::_common::obj_handle(dup.parent),
                 encryption_key: Tpm2bData::from_bytes(leak_bytes(&key)).unwrap(),
                 object_public: dup.object_public,
                 duplicate: Tpm2bPrivate::from_bytes(leak_bytes(&blob)).unwrap(),

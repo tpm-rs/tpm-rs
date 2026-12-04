@@ -21,13 +21,13 @@ const PERSISTENT: Handle = Handle(0x8100_0100);
 /// `TPM2_HMAC_Start` with the persistent key `key`; returns the sequence handle.
 fn hmac_start(tpm: &mut Tpm, key: Handle) -> Handle {
     let cmd = HMACStart {
-        handle: key,
+        handle: crate::_common::obj_handle(key),
         auth: Tpm2bAuth::default(),
         hash_alg: Some(TpmiAlgHash::Sha256),
     };
-    execute_with_password_sessions(tpm, &cmd, 1, &[])
+    (execute_with_password_sessions(tpm, &cmd, 1, &[])
         .unwrap_or_else(|rc| panic!("TPM2_HMAC_Start failed: {rc:#x}"))
-        .sequence_handle
+        .sequence_handle).0
 }
 
 /// An HMAC key made persistent at [`PERSISTENT`]; its transient copy stays loaded at

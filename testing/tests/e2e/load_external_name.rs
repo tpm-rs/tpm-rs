@@ -8,7 +8,7 @@ use crate::_common::{
 use testing::tpm::Tpm;
 use tpm2::commands::LoadExternal;
 use tpm2::{
-    Alg, Handle, Tpm2bAuth, Tpm2bDigest, Tpm2bEccParameter, Tpm2bName, TpmaObject, TpmiAlgHash,
+    Alg, Handle, Name, Tpm2bAuth, Tpm2bDigest, Tpm2bEccParameter, TpmaObject, TpmiAlgHash,
     TpmtSensitive, TpmuSensitiveComposite,
 };
 
@@ -37,7 +37,7 @@ fn ecc_name_matches_public_digest() {
     let mut name_bytes = Vec::new();
     name_bytes.extend_from_slice(&Alg::from(TpmiAlgHash::Sha256).id().to_be_bytes());
     name_bytes.extend_from_slice(digest);
-    let expected_name = Tpm2bName::from_bytes(crate::_common::leak_bytes(&name_bytes)).unwrap();
+    let expected_name = crate::_common::name_from_bytes(crate::_common::leak_bytes(&name_bytes));
 
     assert_eq!(resp.name, expected_name);
     flush_context(&mut sim, resp.object_handle).unwrap();
@@ -69,7 +69,7 @@ fn keyed_hash_name_matches_public_digest() {
     let mut name_bytes = Vec::new();
     name_bytes.extend_from_slice(&Alg::from(TpmiAlgHash::Sha256).id().to_be_bytes());
     name_bytes.extend_from_slice(digest);
-    let expected_name = Tpm2bName::from_bytes(crate::_common::leak_bytes(&name_bytes)).unwrap();
+    let expected_name = crate::_common::name_from_bytes(crate::_common::leak_bytes(&name_bytes));
 
     assert_eq!(resp.name, expected_name);
     flush_context(&mut sim, resp.object_handle).unwrap();
@@ -107,7 +107,7 @@ fn name_with_sensitive_matches_public_digest() {
     let mut name_bytes = Vec::new();
     name_bytes.extend_from_slice(&Alg::from(TpmiAlgHash::Sha256).id().to_be_bytes());
     name_bytes.extend_from_slice(digest);
-    let expected_name = Tpm2bName::from_bytes(crate::_common::leak_bytes(&name_bytes)).unwrap();
+    let expected_name = crate::_common::name_from_bytes(crate::_common::leak_bytes(&name_bytes));
 
     assert_eq!(resp.name, expected_name);
     flush_context(&mut sim, resp.object_handle).unwrap();
@@ -126,7 +126,7 @@ fn null_name_alg_name_is_handle() {
     };
 
     let resp = sim.execute(cmd).unwrap();
-    assert_eq!(resp.name, Tpm2bName::default());
+    assert_eq!(resp.name, Name::Empty);
     flush_context(&mut sim, resp.object_handle).unwrap();
 }
 
@@ -159,7 +159,7 @@ fn rsa_name_matches_public_digest() {
     let mut name_bytes = Vec::new();
     name_bytes.extend_from_slice(&Alg::from(TpmiAlgHash::Sha256).id().to_be_bytes());
     name_bytes.extend_from_slice(digest);
-    let expected_name = Tpm2bName::from_bytes(crate::_common::leak_bytes(&name_bytes)).unwrap();
+    let expected_name = crate::_common::name_from_bytes(crate::_common::leak_bytes(&name_bytes));
 
     assert_eq!(resp.name, expected_name);
     flush_context(&mut sim, resp.object_handle).unwrap();
@@ -215,7 +215,7 @@ fn sha512_name_alg_name() {
     let mut name_bytes = Vec::new();
     name_bytes.extend_from_slice(&Alg::from(name_alg).id().to_be_bytes());
     name_bytes.extend_from_slice(digest);
-    let expected_name = Tpm2bName::from_bytes(crate::_common::leak_bytes(&name_bytes)).unwrap();
+    let expected_name = crate::_common::name_from_bytes(crate::_common::leak_bytes(&name_bytes));
 
     assert_eq!(resp.name, expected_name);
     flush_context(&mut sim, resp.object_handle).unwrap();

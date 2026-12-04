@@ -48,8 +48,8 @@ fn digest_hash_alg_mismatch_rejected() {
     .unwrap();
 
     let cmd = PolicyAuthorizeNV {
-        auth_handle: Handle::RH_OWNER,
-        nv_index: Handle(nv_index_val),
+        auth_handle: crate::_common::entity_handle(Handle::RH_OWNER),
+        nv_index: crate::_common::nv_handle(Handle(nv_index_val)),
         policy_session: policy_session.session_handle,
     };
 
@@ -98,8 +98,8 @@ fn digest_value_mismatch_rejected() {
     .unwrap();
 
     let cmd = PolicyAuthorizeNV {
-        auth_handle: Handle::RH_OWNER,
-        nv_index: Handle(nv_index_val),
+        auth_handle: crate::_common::entity_handle(Handle::RH_OWNER),
+        nv_index: crate::_common::nv_handle(Handle(nv_index_val)),
         policy_session: policy_session.session_handle,
     };
 
@@ -136,8 +136,8 @@ fn endorsement_auth_handle_rejected() {
     data.extend_from_slice(&Alg::from(TpmiAlgHash::Sha256).id().to_be_bytes());
     data.extend_from_slice(&[0u8; 32]);
     let write_cmd = NVWrite {
-        auth_handle: Handle::RH_OWNER,
-        nv_index: Handle(nv_index_val),
+        auth_handle: crate::_common::entity_handle(Handle::RH_OWNER),
+        nv_index: crate::_common::nv_handle(Handle(nv_index_val)),
         data: Tpm2bMaxNvBuffer::from_bytes(&data).unwrap(),
         offset: 0,
     };
@@ -156,8 +156,8 @@ fn endorsement_auth_handle_rejected() {
     .unwrap();
 
     let cmd = PolicyAuthorizeNV {
-        auth_handle: Handle::RH_ENDORSEMENT, // Invalid auth handle type!
-        nv_index: Handle(nv_index_val),
+        auth_handle: crate::_common::entity_handle(Handle::RH_ENDORSEMENT), // Invalid auth handle type!
+        nv_index: crate::_common::nv_handle(Handle(nv_index_val)),
         policy_session: policy_session.session_handle,
     };
 
@@ -208,8 +208,8 @@ fn matching_digest_succeeds() {
     .unwrap();
 
     let cmd = PolicyAuthorizeNV {
-        auth_handle: Handle::RH_OWNER,
-        nv_index: Handle(nv_index_val),
+        auth_handle: crate::_common::entity_handle(Handle::RH_OWNER),
+        nv_index: crate::_common::nv_handle(Handle(nv_index_val)),
         policy_session: policy_session.session_handle,
     };
 
@@ -284,8 +284,8 @@ fn matching_nv_digest_succeeds() {
     data_to_write[2..34].copy_from_slice(target_digest.get_buffer());
 
     let nv_write_cmd = NVWrite {
-        auth_handle: Handle(nv_index_val),
-        nv_index: Handle(nv_index_val),
+        auth_handle: crate::_common::entity_handle(Handle(nv_index_val)),
+        nv_index: crate::_common::nv_handle(Handle(nv_index_val)),
         data: Tpm2bMaxNvBuffer::from_bytes(&data_to_write).unwrap(),
         offset: 0,
     };
@@ -293,8 +293,8 @@ fn matching_nv_digest_succeeds() {
 
     // 5. Call PolicyAuthorizeNV
     let cmd = PolicyAuthorizeNV {
-        auth_handle: Handle(nv_index_val),
-        nv_index: Handle(nv_index_val),
+        auth_handle: crate::_common::entity_handle(Handle(nv_index_val)),
+        nv_index: crate::_common::nv_handle(Handle(nv_index_val)),
         policy_session: active_session.session_handle,
     };
     let res = execute_with_password_sessions(&mut sim, &cmd, 1, &[]);
@@ -349,8 +349,8 @@ fn mismatching_nv_digest_rejected() {
     data_to_write[2..34].copy_from_slice(&[0xff; 32]); // incorrect digest
 
     let nv_write_cmd = NVWrite {
-        auth_handle: Handle(nv_index_val),
-        nv_index: Handle(nv_index_val),
+        auth_handle: crate::_common::entity_handle(Handle(nv_index_val)),
+        nv_index: crate::_common::nv_handle(Handle(nv_index_val)),
         data: Tpm2bMaxNvBuffer::from_bytes(&data_to_write).unwrap(),
         offset: 0,
     };
@@ -358,8 +358,8 @@ fn mismatching_nv_digest_rejected() {
 
     // 4. Call PolicyAuthorizeNV (should fail because digests don't match)
     let cmd = PolicyAuthorizeNV {
-        auth_handle: Handle(nv_index_val),
-        nv_index: Handle(nv_index_val),
+        auth_handle: crate::_common::entity_handle(Handle(nv_index_val)),
+        nv_index: crate::_common::nv_handle(Handle(nv_index_val)),
         policy_session: active_session.session_handle,
     };
     let res = execute_with_password_sessions(&mut sim, &cmd, 1, &[]);
@@ -393,8 +393,8 @@ fn owner_without_read_rejected() {
     data.extend_from_slice(&Alg::from(TpmiAlgHash::Sha256).id().to_be_bytes());
     data.extend_from_slice(&[0u8; 32]);
     let write_cmd = NVWrite {
-        auth_handle: Handle::RH_OWNER,
-        nv_index: Handle(nv_index_val),
+        auth_handle: crate::_common::entity_handle(Handle::RH_OWNER),
+        nv_index: crate::_common::nv_handle(Handle(nv_index_val)),
         data: Tpm2bMaxNvBuffer::from_bytes(&data).unwrap(),
         offset: 0,
     };
@@ -413,8 +413,8 @@ fn owner_without_read_rejected() {
     .unwrap();
 
     let cmd = PolicyAuthorizeNV {
-        auth_handle: Handle::RH_OWNER,
-        nv_index: Handle(nv_index_val),
+        auth_handle: crate::_common::entity_handle(Handle::RH_OWNER),
+        nv_index: crate::_common::nv_handle(Handle(nv_index_val)),
         policy_session: policy_session.session_handle,
     };
 
@@ -443,8 +443,8 @@ fn policy_authorized_index_and_bad_owner_auth() {
     let err = execute_with_password_sessions(
         &mut sim,
         &PolicyAuthorizeNV {
-            auth_handle: Handle::RH_OWNER,
-            nv_index: Handle(owner_index),
+            auth_handle: crate::_common::entity_handle(Handle::RH_OWNER),
+            nv_index: crate::_common::nv_handle(Handle(owner_index)),
             policy_session: s,
         },
         1,
@@ -537,8 +537,8 @@ fn trial_session_skips_index_check() {
     .unwrap();
 
     let cmd = PolicyAuthorizeNV {
-        auth_handle: Handle::RH_OWNER,
-        nv_index: Handle(nv_index_val),
+        auth_handle: crate::_common::entity_handle(Handle::RH_OWNER),
+        nv_index: crate::_common::nv_handle(Handle(nv_index_val)),
         policy_session: trial_session.session_handle,
     };
 
@@ -615,8 +615,8 @@ fn truncated_stored_digest_rejected() {
     let mut truncated_ha = [0u8; 10];
     truncated_ha[..2].copy_from_slice(&[0x00, 0x0B]);
     let write_cmd = NVWrite {
-        auth_handle: Handle::RH_OWNER,
-        nv_index: Handle(nv_index_val),
+        auth_handle: crate::_common::entity_handle(Handle::RH_OWNER),
+        nv_index: crate::_common::nv_handle(Handle(nv_index_val)),
         data: Tpm2bMaxNvBuffer::from_bytes(&truncated_ha).unwrap(),
         offset: 0,
     };
@@ -635,8 +635,8 @@ fn truncated_stored_digest_rejected() {
     .unwrap();
 
     let cmd = PolicyAuthorizeNV {
-        auth_handle: Handle::RH_OWNER,
-        nv_index: Handle(nv_index_val),
+        auth_handle: crate::_common::entity_handle(Handle::RH_OWNER),
+        nv_index: crate::_common::nv_handle(Handle(nv_index_val)),
         policy_session: policy_session.session_handle,
     };
 
@@ -680,8 +680,8 @@ fn unwritten_index_rejected() {
     .unwrap();
 
     let cmd = PolicyAuthorizeNV {
-        auth_handle: Handle::RH_OWNER,
-        nv_index: Handle(nv_index_val),
+        auth_handle: crate::_common::entity_handle(Handle::RH_OWNER),
+        nv_index: crate::_common::nv_handle(Handle(nv_index_val)),
         policy_session: policy_session.session_handle,
     };
 

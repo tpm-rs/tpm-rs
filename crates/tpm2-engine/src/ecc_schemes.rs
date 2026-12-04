@@ -613,7 +613,7 @@ mod tests {
 
     use super::*;
     use crate::self_test::SelfTestState;
-    use tpm2::crypto::{EccPrivateKey, Random as _, SignatureBuffer};
+    use tpm2::crypto::{EccPrivateKey, SignatureBuffer};
     use tpm2::{Alg, Tpm2bEccParameter, TpmsSignatureEcc, TpmtSigScheme, TpmtSignature};
     #[cfg(feature = "dev_crypto_bssl")]
     type Crypto = tpm2_crypto_bssl::BsslCryptoProvider;
@@ -724,7 +724,7 @@ mod tests {
     /// A key pair on `curve`: `(d, q, len)` with `d` the coordinate size and `q` twice that, or
     /// `None` if the backend cannot generate keys on `curve` (e.g. Crux without NIST P-224).
     fn key_pair(curve: TpmEccCurve) -> Option<([u8; MAX], [u8; 2 * MAX], usize)> {
-        let mut rng = Crypto::from_entropy().unwrap();
+        let mut rng = <Crypto as tpm2::crypto::backend::Random>::Rng::default();
         let key = match EccPrivateKey::<Crypto>::generate(&mut rng, curve, None) {
             Ok(key) => key,
             Err(CryptoError::Unsupported) => return None,
@@ -743,8 +743,8 @@ mod tests {
     }
 
     /// A nonce source: a new random number generator of the backend.
-    fn nonce() -> <Crypto as tpm2::crypto::Random>::Rng {
-        Crypto::from_entropy().unwrap()
+    fn nonce() -> <Crypto as tpm2::crypto::backend::Random>::Rng {
+        Default::default()
     }
 
     /// A [`Tested`] backend that runs no self test.
@@ -810,7 +810,7 @@ mod tests {
     #[test]
     fn ecdsa_matches_the_backend() {
         let digest = [0x11; 48];
-        let mut rng = Crypto::from_entropy().unwrap();
+        let mut rng = <Crypto as tpm2::crypto::backend::Random>::Rng::default();
         for curve in [
             TpmEccCurve::NistP224,
             TpmEccCurve::NistP256,

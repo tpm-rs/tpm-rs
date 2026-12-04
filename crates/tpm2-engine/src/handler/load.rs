@@ -138,7 +138,7 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
 
         let rsp = responses::Load {
             object_handle: Handle(handle),
-            name: object_name.as_tpm2b(),
+            name: object_name.as_name(),
         };
 
         // 6. Write the response.

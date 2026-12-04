@@ -12,7 +12,7 @@ use tpm2::commands::{ActivateCredential, CreatePrimary, MakeCredential, PolicySe
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{
     Handle, PublicParmsAndId, Tpm2bAuth, Tpm2bDigest, Tpm2bEncryptedSecret, Tpm2bIdObject,
-    Tpm2bName, Tpm2bSensitiveData, TpmSe, TpmaObject, TpmiAlgHash, TpmsSensitiveCreate, TpmtPublic,
+    Name, Tpm2bSensitiveData, TpmSe, TpmaObject, TpmiAlgHash, TpmsSensitiveCreate, TpmtPublic,
 };
 
 /// ActivateCredential of a credential blob with a flipped byte (EK policy session) fails with TPM_RC_INTEGRITY.
@@ -53,7 +53,7 @@ fn corrupted_credential_blob_integrity() {
     // 3. MakeCredential
     let secret = Tpm2bDigest::from_bytes(b"Secrets!!!").unwrap();
     let mc = MakeCredential {
-        handle: ek_resp.object_handle,
+        handle: crate::_common::obj_handle(ek_resp.object_handle),
         credential: secret,
         object_name: srk_resp.name,
     };
@@ -81,7 +81,7 @@ fn corrupted_credential_blob_integrity() {
     .expect("start policy session failed");
 
     let policy_secret_cmd = PolicySecret {
-        auth_handle: Handle::RH_ENDORSEMENT,
+        auth_handle: crate::_common::entity_handle(Handle::RH_ENDORSEMENT),
         policy_session: active_session.session_handle,
         nonce_tpm: active_session.nonce_tpm,
         cp_hash_a: Tpm2bDigest::default(),
@@ -103,8 +103,8 @@ fn corrupted_credential_blob_integrity() {
     .expect("start HMAC session failed");
 
     let ac_cmd = ActivateCredential {
-        activate_handle: srk_resp.object_handle,
-        key_handle: ek_resp.object_handle,
+        activate_handle: crate::_common::obj_handle(srk_resp.object_handle),
+        key_handle: crate::_common::obj_handle(ek_resp.object_handle),
         credential_blob: corrupted_blob,
         secret: mc_resp.secret,
     };
@@ -113,7 +113,7 @@ fn corrupted_credential_blob_integrity() {
     let res = execute_with_hmac_sessions(
         &mut sim,
         &ac_cmd,
-        &[srk_resp.name.get_buffer(), ek_resp.name.get_buffer()], // Names
+        &[crate::_common::name_bytes(srk_resp.name).as_slice(), crate::_common::name_bytes(ek_resp.name).as_slice()], // Names
         &mut sessions,
         &[&[], &[]],
     );
@@ -151,8 +151,8 @@ fn missing_key_handle_rejected() {
 
     // 2. Call ActivateCredential with invalid key handle
     let ac_cmd = ActivateCredential {
-        activate_handle: srk_resp.object_handle,
-        key_handle: Handle::TRANSIENT_LAST, // Invalid handle
+        activate_handle: crate::_common::obj_handle(srk_resp.object_handle),
+        key_handle: crate::_common::obj_handle(Handle::TRANSIENT_LAST), // Invalid handle
         credential_blob: tpm2::Tpm2bIdObject::default(),
         secret: tpm2::Tpm2bEncryptedSecret::default(),
     };
@@ -198,8 +198,8 @@ fn sign_only_key_rejected() {
 
     // 3. Call ActivateCredential
     let ac_cmd = ActivateCredential {
-        activate_handle: srk_resp.object_handle,
-        key_handle: p_resp.object_handle, // Sign key as decryption key
+        activate_handle: crate::_common::obj_handle(srk_resp.object_handle),
+        key_handle: crate::_common::obj_handle(p_resp.object_handle), // Sign key as decryption key
         credential_blob: tpm2::Tpm2bIdObject::default(),
         secret: tpm2::Tpm2bEncryptedSecret::default(),
     };
@@ -221,11 +221,11 @@ fn stripped_ecc_protector_and_error_codes() {
     let srk = owner_srk(&mut sim);
     let ecc_ek = load_stripped_ecc_storage_key(&mut sim, srk);
     let ek_name = read_public(&mut sim, ecc_ek).unwrap().name;
-    let mc = |sim: &mut Tpm, handle: Handle, cred: &[u8], name: Tpm2bName<'static>| {
+    let mc = |sim: &mut Tpm, handle: Handle, cred: &[u8], name: Name<'static>| {
         run(
             sim,
             &MakeCredential {
-                handle,
+                handle: crate::_common::obj_handle(handle),
                 credential: Tpm2bDigest::from_bytes(leak_bytes(cred)).unwrap(),
                 object_name: name,
             },
@@ -243,8 +243,8 @@ fn stripped_ecc_protector_and_error_codes() {
     let activated = run(
         &mut sim,
         &ActivateCredential {
-            activate_handle: ecc_ek,
-            key_handle: ecc_ek,
+            activate_handle: crate::_common::obj_handle(ecc_ek),
+            key_handle: crate::_common::obj_handle(ecc_ek),
             credential_blob: made.credential_blob,
             secret: made.secret,
         },
@@ -265,8 +265,8 @@ fn stripped_ecc_protector_and_error_codes() {
         command_rc(
             sim,
             &ActivateCredential {
-                activate_handle: signer,
-                key_handle: key,
+                activate_handle: crate::_common::obj_handle(signer),
+                key_handle: crate::_common::obj_handle(key),
                 credential_blob: Tpm2bIdObject::from_bytes(leak_bytes(blob)).unwrap(),
                 secret: Tpm2bEncryptedSecret::from_bytes(leak_bytes(secret)).unwrap(),
             },
@@ -283,7 +283,7 @@ fn stripped_ecc_protector_and_error_codes() {
     let made = run(
         &mut sim,
         &MakeCredential {
-            handle: srk,
+            handle: crate::_common::obj_handle(srk),
             credential: Tpm2bDigest::from_bytes(&[5; 20]).unwrap(),
             object_name: signer_name,
         },
@@ -349,8 +349,8 @@ fn symmetric_protector_rejected() {
     let res = exec_command(
         &mut sim,
         &ActivateCredential {
-            activate_handle: target,
-            key_handle: protector_sym,
+            activate_handle: crate::_common::obj_handle(target),
+            key_handle: crate::_common::obj_handle(protector_sym),
             credential_blob: Tpm2bIdObject::default(),
             secret: Tpm2bEncryptedSecret::default(),
         },
@@ -396,7 +396,7 @@ fn credential_round_trips_under_ctr_mode_protector() {
     let made = execute_with_password_sessions(
         &mut sim,
         &MakeCredential {
-            handle: key.object_handle,
+            handle: crate::_common::obj_handle(key.object_handle),
             credential,
             object_name: key.name,
         },
@@ -408,8 +408,8 @@ fn credential_round_trips_under_ctr_mode_protector() {
     let activated = execute_with_password_sessions(
         &mut sim,
         &ActivateCredential {
-            activate_handle: key.object_handle,
-            key_handle: key.object_handle,
+            activate_handle: crate::_common::obj_handle(key.object_handle),
+            key_handle: crate::_common::obj_handle(key.object_handle),
             credential_blob: made.credential_blob,
             secret: made.secret,
         },
@@ -435,7 +435,7 @@ fn integrity_larger_than_largest_digest_is_size_error() {
     let made = execute_with_password_sessions(
         &mut sim,
         &MakeCredential {
-            handle: srk,
+            handle: crate::_common::obj_handle(srk),
             credential: Tpm2bDigest::from_bytes(b"Secrets!!!").unwrap(),
             object_name: name,
         },

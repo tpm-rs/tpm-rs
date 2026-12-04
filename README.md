@@ -13,16 +13,18 @@ TPM 2.0 Implementation in Rust, consisting of:
   - marshalling and unmarshalling code
   - cryptographic interfaces
 - [`tpm2-client`](./crates/tpm2-client/): client-side code for running TPM commands
-  - Includes bindings to the TCP-based simulator.
+- [`tpm2-tcp`](./crates/tpm2-tcp/): TCP connection to the TCG TPM simulator
 - [`tpm2-engine`](./crates/tpm2-engine/): engine code implementing the TPM's core logic
 - [`tpm2-crypto`](./crates/tpm2-crypto/): cryptographic backends (`rust`, `crux`, `bssl`)
   implementing the `tpm2` cryptographic interfaces
+- [`tpm2-rustcrypto`](./crates/tpm2-rustcrypto/), [`tpm2-openssl`](./crates/tpm2-openssl/),
+  and [`tpm2-boringssl`](./crates/tpm2-boringssl/): upstream cryptography backends for `tpm2`
 - [`tpm2-platforms/linux`](./crates/tpm2-platforms/linux/) and
   [`tpm2-simulator`](./crates/tpm2-simulator/): a Linux platform and an MSSIM TPM simulator
 
 ## Status
 
-While `tpm2` is mostly stable, both `tpm2-client` and `tpm2-engine` are expected
+While `tpm2` is mostly stable, the other crates in this workspace are expected
 to undergo significant changes, perhaps on a daily basis. This crate follows
 [SemVer], so any `v0.y.z` code may experience breaking changes.
 
@@ -64,6 +66,13 @@ cargo test --release -p tpm2-engine --no-default-features --features dev_crypto_
 cd crates/tpm2-client && docker compose run --rm simulator_tests
 ```
 
+To use a simulator you built yourself, set `TPM_SIMULATOR_BIN` to its absolute
+path:
+
+```
+TPM_SIMULATOR_BIN=/path/to/Simulator cargo test -p tpm2-client --test simulator -- --ignored
+```
+
 ## Contributing
 
 - You can read our detailed [coding style] and [contribution guide].
@@ -92,6 +101,9 @@ integrated into our CI pipeline.
 [Dependency Status]: https://deps.rs/repo/github/tpm-rs/tpm-rs/status.svg
 
 [v185]: https://www.trustedcomputinggroup.org/resources/documents/tpm-library-specification
+[RustCrypto]: https://github.com/RustCrypto
+[OpenSSL]: https://www.openssl.org/
+[BoringSSL]: https://boringssl.googlesource.com/boringssl
 [semver]: https://semver.org/spec/v2.0.0.html
 [coding style]: ./docs/coding-style.md
 [contribution guide]: ./CONTRIBUTING.md

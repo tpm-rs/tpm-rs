@@ -57,7 +57,7 @@ fn empty_seed_and_duplicate_rejected() {
         &mut sim,
         parent,
         &Import {
-            parent_handle: parent,
+            parent_handle: crate::_common::obj_handle(parent),
             encryption_key: Tpm2bData::default(),
             object_public: target.out_public,
             duplicate: Tpm2bPrivate::default(),
@@ -93,7 +93,7 @@ fn encrypted_duplication_without_inner_key_rejected() {
         &mut sim,
         parent,
         &Import {
-            parent_handle: parent,
+            parent_handle: crate::_common::obj_handle(parent),
             encryption_key: Tpm2bData::default(), // Empty!
             object_public: target.out_public,
             duplicate: Tpm2bPrivate::default(),
@@ -131,7 +131,7 @@ fn encryption_key_size_and_fixed_tpm() {
         ),
     };
     let import_cmd_bad_size = Import {
-        parent_handle,
+        parent_handle: crate::_common::obj_handle(parent_handle),
         encryption_key: Tpm2bData::from_bytes(&[0u8; 32]).unwrap(), // 32 bytes instead of 16 for AES 128
         object_public: tpm2::Tpm2b(child_pub),
         duplicate: Tpm2bPrivate::from_bytes(&[0x11; 32]).unwrap(),
@@ -164,7 +164,7 @@ fn encryption_key_size_and_fixed_tpm() {
         ),
     };
     let import_cmd_bad_attrs = Import {
-        parent_handle,
+        parent_handle: crate::_common::obj_handle(parent_handle),
         encryption_key: Tpm2bData::from_bytes(&[0u8; 16]).unwrap(),
         object_public: tpm2::Tpm2b(child_pub_bad_attrs),
         duplicate: Tpm2bPrivate::from_bytes(&[0x11; 32]).unwrap(),
@@ -208,7 +208,7 @@ fn fixed_tpm_attribute_precedence() {
     };
 
     let import_cmd = Import {
-        parent_handle,
+        parent_handle: crate::_common::obj_handle(parent_handle),
         encryption_key: Tpm2bData::from_bytes(&[0u8; 16]).unwrap(),
         object_public: Tpm2b(bad_pub),
         duplicate: Tpm2bPrivate::default(),
@@ -244,7 +244,7 @@ fn fixed_tpm_object_rejected() {
         &mut sim,
         parent,
         &Import {
-            parent_handle: parent,
+            parent_handle: crate::_common::obj_handle(parent),
             encryption_key: Tpm2bData::default(),
             object_public: Tpm2b(target_public),
             duplicate: Tpm2bPrivate::default(),
@@ -313,7 +313,7 @@ fn import_checks_seed_size_before_attributes() {
     };
 
     let import_cmd = Import {
-        parent_handle,
+        parent_handle: crate::_common::obj_handle(parent_handle),
         encryption_key: Tpm2bData::default(),
         object_public: tpm2::Tpm2b(target_pub),
         duplicate: Tpm2bPrivate::from_bytes(&[0u8; 10]).unwrap(),
@@ -391,8 +391,8 @@ fn malformed_outer_and_inner_duplicate_blobs() {
         target,
         parent,
         &Duplicate {
-            object_handle: target,
-            new_parent_handle: parent,
+            object_handle: crate::_common::obj_handle(target),
+            new_parent_handle: crate::_common::opt_obj_handle(parent),
             encryption_key_in: Tpm2bData::default(),
             symmetric_alg: None,
         },
@@ -405,7 +405,7 @@ fn malformed_outer_and_inner_duplicate_blobs() {
     let res = import(
         &mut sim,
         Import {
-            parent_handle: parent,
+            parent_handle: crate::_common::obj_handle(parent),
             encryption_key: Tpm2bData::default(),
             object_public,
             duplicate: Tpm2bPrivate::from_bytes(&[0x00]).unwrap(),
@@ -426,7 +426,7 @@ fn malformed_outer_and_inner_duplicate_blobs() {
     let res = import(
         &mut sim,
         Import {
-            parent_handle: parent,
+            parent_handle: crate::_common::obj_handle(parent),
             encryption_key: Tpm2bData::default(),
             object_public,
             duplicate: Tpm2bPrivate::from_bytes(&[0x01, 0x00, 0x99]).unwrap(),
@@ -446,7 +446,7 @@ fn malformed_outer_and_inner_duplicate_blobs() {
     let res = import(
         &mut sim,
         Import {
-            parent_handle: parent,
+            parent_handle: crate::_common::obj_handle(parent),
             encryption_key: Tpm2bData::from_bytes(&[0u8; 16]).unwrap(),
             object_public,
             duplicate: Tpm2bPrivate::from_bytes(&[0xaa]).unwrap(),
@@ -481,7 +481,7 @@ fn malformed_outer_and_inner_duplicate_blobs() {
         let res = import(
             &mut sim,
             Import {
-                parent_handle: parent,
+                parent_handle: crate::_common::obj_handle(parent),
                 encryption_key: Tpm2bData::from_bytes(&key).unwrap(),
                 object_public,
                 duplicate: Tpm2bPrivate::from_bytes(&blob).unwrap(),
@@ -551,7 +551,7 @@ fn outer_and_inner_integrity_errors() {
         command_rc(
             sim,
             &Import {
-                parent_handle: parent,
+                parent_handle: crate::_common::obj_handle(parent),
                 encryption_key: Tpm2bData::from_bytes(leak_bytes(&key)).unwrap(),
                 object_public: obj_rsp.out_public,
                 duplicate: Tpm2bPrivate::from_bytes(leak_bytes(&blob)).unwrap(),
@@ -619,8 +619,8 @@ fn outer_wrapped_duplicate_without_seed_rejected() {
         target_handle,
         parent,
         &Duplicate {
-            object_handle: target_handle,
-            new_parent_handle: parent,
+            object_handle: crate::_common::obj_handle(target_handle),
+            new_parent_handle: crate::_common::opt_obj_handle(parent),
             encryption_key_in: Tpm2bData::default(),
             symmetric_alg: None,
         },
@@ -633,7 +633,7 @@ fn outer_wrapped_duplicate_without_seed_rejected() {
         &mut sim,
         parent,
         &Import {
-            parent_handle: parent,
+            parent_handle: crate::_common::obj_handle(parent),
             encryption_key: Tpm2bData::default(),
             object_public: target.out_public,
             duplicate: dup_resp.duplicate, // Valid duplicate!
@@ -685,7 +685,7 @@ fn oversized_ecc_seed_point_rejected() {
         &mut sim,
         parent,
         &Import {
-            parent_handle: parent,
+            parent_handle: crate::_common::obj_handle(parent),
             encryption_key: Tpm2bData::default(),
             object_public: target.out_public,
             duplicate: Tpm2bPrivate::default(),
@@ -803,7 +803,7 @@ fn tampered_duplicate_blobs_rejected() {
         // 1. Create Primary (SRK)
         let in_public = crate::_common::make_template(pub_template);
         let create_srk_cmd = CreateLoaded {
-            parent_handle: Handle(0x40000001), // TPMRH_OWNER
+            parent_handle: crate::_common::entity_handle(Handle(0x40000001)), // TPMRH_OWNER
             in_sensitive: tpm2::Tpm2b(TpmsSensitiveCreate {
                 user_auth: Tpm2bAuth::default(),
                 data: Tpm2bSensitiveData::default(),
@@ -827,7 +827,7 @@ fn tampered_duplicate_blobs_rejected() {
         let (dup_bytes, enc_seed) = create_duplicate_challenged(
             &mut rng,
             &enc_key,
-            sealed_name.get_buffer(),
+            crate::_common::name_bytes(sealed_name).as_slice(),
             &sealed_priv,
             None,
             None,
@@ -838,7 +838,7 @@ fn tampered_duplicate_blobs_rejected() {
             false,
         );
         let import_cmd = Import {
-            parent_handle: srk_handle,
+            parent_handle: crate::_common::obj_handle(srk_handle),
             encryption_key: Tpm2bData::default(),
             object_public: tpm2::Tpm2b(sealed_pub),
             duplicate: Tpm2bPrivate::from_bytes(&dup_bytes).unwrap(),
@@ -858,7 +858,7 @@ fn tampered_duplicate_blobs_rejected() {
         let (dup_bytes, enc_seed) = create_duplicate_challenged(
             &mut rng,
             &enc_key,
-            sealed_name.get_buffer(),
+            crate::_common::name_bytes(sealed_name).as_slice(),
             &sealed_priv,
             None,
             None,
@@ -869,7 +869,7 @@ fn tampered_duplicate_blobs_rejected() {
             false,
         );
         let import_cmd = Import {
-            parent_handle: srk_handle,
+            parent_handle: crate::_common::obj_handle(srk_handle),
             encryption_key: Tpm2bData::default(),
             object_public: tpm2::Tpm2b(sealed_pub),
             duplicate: Tpm2bPrivate::from_bytes(&dup_bytes).unwrap(),
@@ -890,7 +890,7 @@ fn tampered_duplicate_blobs_rejected() {
         let (dup_bytes, enc_seed) = create_duplicate_challenged(
             &mut rng,
             &enc_key,
-            sealed_name.get_buffer(),
+            crate::_common::name_bytes(sealed_name).as_slice(),
             &sealed_priv,
             None,
             None,
@@ -901,7 +901,7 @@ fn tampered_duplicate_blobs_rejected() {
             false,
         );
         let import_cmd = Import {
-            parent_handle: srk_handle,
+            parent_handle: crate::_common::obj_handle(srk_handle),
             encryption_key: Tpm2bData::default(),
             object_public: tpm2::Tpm2b(sealed_pub),
             duplicate: Tpm2bPrivate::from_bytes(&dup_bytes).unwrap(),
@@ -918,11 +918,11 @@ fn tampered_duplicate_blobs_rejected() {
         );
 
         // Challenge 4: Wrong Name in HMAC
-        let wrong_name = vec![0u8; sealed_name.get_size() as usize];
+        let wrong_name = vec![0u8; (crate::_common::name_bytes(sealed_name).len() as u16) as usize];
         let (dup_bytes, enc_seed) = create_duplicate_challenged(
             &mut rng,
             &enc_key,
-            sealed_name.get_buffer(),
+            crate::_common::name_bytes(sealed_name).as_slice(),
             &sealed_priv,
             None,
             None,
@@ -933,7 +933,7 @@ fn tampered_duplicate_blobs_rejected() {
             false,
         );
         let import_cmd = Import {
-            parent_handle: srk_handle,
+            parent_handle: crate::_common::obj_handle(srk_handle),
             encryption_key: Tpm2bData::default(),
             object_public: tpm2::Tpm2b(sealed_pub),
             duplicate: Tpm2bPrivate::from_bytes(&dup_bytes).unwrap(),
@@ -957,7 +957,7 @@ fn tampered_duplicate_blobs_rejected() {
         let (dup_bytes, enc_seed) = create_duplicate_challenged(
             &mut rng,
             &enc_key,
-            sealed_name.get_buffer(),
+            crate::_common::name_bytes(sealed_name).as_slice(),
             &sealed_priv,
             inner_sym_def,
             None, // derive inner key from seed
@@ -968,7 +968,7 @@ fn tampered_duplicate_blobs_rejected() {
             false,
         );
         let import_cmd = Import {
-            parent_handle: srk_handle,
+            parent_handle: crate::_common::obj_handle(srk_handle),
             encryption_key: Tpm2bData::default(),
             object_public: tpm2::Tpm2b(sealed_pub),
             duplicate: Tpm2bPrivate::from_bytes(&dup_bytes).unwrap(),
@@ -991,7 +991,7 @@ fn tampered_duplicate_blobs_rejected() {
         let (dup_bytes, enc_seed) = create_duplicate_challenged(
             &mut rng,
             &enc_key,
-            sealed_name.get_buffer(),
+            crate::_common::name_bytes(sealed_name).as_slice(),
             &sealed_priv,
             inner_sym_def,
             Some(explicit_inner_key),
@@ -1002,7 +1002,7 @@ fn tampered_duplicate_blobs_rejected() {
             false,
         );
         let import_cmd = Import {
-            parent_handle: srk_handle,
+            parent_handle: crate::_common::obj_handle(srk_handle),
             encryption_key: Tpm2bData::from_bytes(explicit_inner_key).unwrap(),
             object_public: tpm2::Tpm2b(sealed_pub),
             duplicate: Tpm2bPrivate::from_bytes(&dup_bytes).unwrap(),
@@ -1011,7 +1011,7 @@ fn tampered_duplicate_blobs_rejected() {
         };
         let import_resp = execute_with_password_sessions(&mut sim, &import_cmd, 1, &[]).unwrap();
         let load_cmd = Load {
-            parent_handle: srk_handle,
+            parent_handle: crate::_common::obj_handle(srk_handle),
             in_private: import_resp.out_private,
             in_public: tpm2::Tpm2b(sealed_pub),
         };
@@ -1021,7 +1021,7 @@ fn tampered_duplicate_blobs_rejected() {
         let unseal_resp = execute_with_password_sessions(
             &mut sim,
             &Unseal {
-                item_handle: loaded_handle,
+                item_handle: crate::_common::obj_handle(loaded_handle),
             },
             1,
             &[],
@@ -1034,7 +1034,7 @@ fn tampered_duplicate_blobs_rejected() {
         let (dup_bytes, enc_seed) = create_duplicate_challenged(
             &mut rng,
             &enc_key,
-            sealed_name.get_buffer(),
+            crate::_common::name_bytes(sealed_name).as_slice(),
             &sealed_priv,
             inner_sym_def,
             // C needs the inner key in encryptionKey (no seed derivation,
@@ -1047,7 +1047,7 @@ fn tampered_duplicate_blobs_rejected() {
             true, // tamper inner hmac
         );
         let import_cmd = Import {
-            parent_handle: srk_handle,
+            parent_handle: crate::_common::obj_handle(srk_handle),
             encryption_key: Tpm2bData::from_bytes(explicit_inner_key).unwrap(),
             object_public: tpm2::Tpm2b(sealed_pub),
             duplicate: Tpm2bPrivate::from_bytes(&dup_bytes).unwrap(),
@@ -1087,7 +1087,7 @@ fn tampered_duplicate_blobs_rejected() {
         };
         let in_public_sign = crate::_common::make_template(&sign_parent_pub);
         let create_sign_parent_cmd = CreateLoaded {
-            parent_handle: Handle(0x40000001),
+            parent_handle: crate::_common::entity_handle(Handle(0x40000001)),
             in_sensitive: tpm2::Tpm2b(TpmsSensitiveCreate {
                 user_auth: Tpm2bAuth::default(),
                 data: Tpm2bSensitiveData::default(),
@@ -1101,7 +1101,7 @@ fn tampered_duplicate_blobs_rejected() {
         let (dup_bytes, enc_seed) = create_duplicate_challenged(
             &mut rng,
             &enc_key,
-            sealed_name.get_buffer(),
+            crate::_common::name_bytes(sealed_name).as_slice(),
             &sealed_priv,
             None,
             None,
@@ -1112,7 +1112,7 @@ fn tampered_duplicate_blobs_rejected() {
             false,
         );
         let import_cmd = Import {
-            parent_handle: sign_parent_handle,
+            parent_handle: crate::_common::obj_handle(sign_parent_handle),
             encryption_key: Tpm2bData::default(),
             object_public: tpm2::Tpm2b(sealed_pub),
             duplicate: Tpm2bPrivate::from_bytes(&dup_bytes).unwrap(),
@@ -1150,7 +1150,7 @@ fn tampered_duplicate_blobs_rejected() {
         let (dup_bytes, enc_seed) = create_duplicate_challenged(
             &mut rng,
             &enc_key,
-            sealed_name.get_buffer(),
+            crate::_common::name_bytes(sealed_name).as_slice(),
             &ecc_sens_buf, // mismatched sensitive area
             None,
             None,
@@ -1161,7 +1161,7 @@ fn tampered_duplicate_blobs_rejected() {
             false,
         );
         let import_cmd = Import {
-            parent_handle: srk_handle,
+            parent_handle: crate::_common::obj_handle(srk_handle),
             encryption_key: Tpm2bData::default(),
             object_public: tpm2::Tpm2b(sealed_pub),
             duplicate: Tpm2bPrivate::from_bytes(&dup_bytes).unwrap(),

@@ -34,7 +34,7 @@ use std::fs::File;
 use std::marker::PhantomData;
 use std::sync::{LazyLock, Mutex, OnceLock};
 use std::time::Instant;
-use tpm2::crypto::{Crypto, CryptoError, Random, Rng};
+use tpm2::crypto::{Crypto, CryptoError, Rng, backend::Random};
 use tpm2::platform::SecureChannel;
 use tpm2::platform::firmware::FirmwareSecretUnavailable;
 use tpm2_engine::storage::IndexState;
@@ -170,6 +170,10 @@ impl LinuxRng {
 }
 
 impl Rng for LinuxRng {
+    fn from_seed(_seed: &[u8]) -> Result<Self, CryptoError> {
+        Err(CryptoError::Unsupported)
+    }
+
     /// Fills `dest` with random bytes from the OS entropy source.
     ///
     /// # Errors
@@ -177,8 +181,9 @@ impl Rng for LinuxRng {
     ///   `/dev/urandom` produced `dest.len()` bytes.
     fn fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), CryptoError> {
         // 1. Try PlatformCryptoProvider (getrandom syscall) in a loop to handle EINTR.
+        let mut rng = <PlatformCryptoProvider as Random>::Rng::default();
         for _ in 0..10_000 {
-            if <PlatformCryptoProvider as Random>::rand_bytes(dest).is_ok() {
+            if rng.fill_bytes(dest).is_ok() {
                 return Ok(());
             }
         }
@@ -375,7 +380,7 @@ impl<C: Crypto, I: IndexState> Platform for LinuxPlatform<'_, C, I> {
     fn crypto_rng(&mut self) -> Result<<C as Random>::Rng, CryptoError> {
         match self.crypto_rng.take() {
             Some(rng) => Ok(rng),
-            None => C::from_entropy(),
+            None => Ok(<C as Random>::Rng::default()),
         }
     }
 

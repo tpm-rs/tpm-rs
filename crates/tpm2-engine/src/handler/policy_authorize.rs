@@ -45,7 +45,10 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
         // of version 185; TPM2_VerifySequenceComplete and TPM2_VerifyDigestSignature (`cc-*`
         // features) produce the latter two, and the ticket comparison below recomputes each
         // with its own *tag* and *metadata* (Part 2, TPMT_TK_VERIFIED).
-        let cmd = request.try_unmarshal_command::<PolicyAuthorize>(handles)?;
+        let approved_policy: tpm2::Tpm2bDigest<'_> = request.try_unmarshal_param(1)?;
+        let policy_ref: tpm2::Tpm2bNonce<'_> = request.try_unmarshal_param(2)?;
+        let key_sign: tpm2::Tpm2bData<'_> = request.try_unmarshal_param(3)?;
+        let check_ticket: tpm2::TpmtTkVerified<'_> = request.try_unmarshal_param(4)?;
         if request.remaining_bytes() != 0 {
             return Err(TpmRc::SIZE.to_rc());
         }
@@ -74,7 +77,8 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
             )
         };
 
-        let mut key_sign_src = cmd.key_sign.get_buffer();
+        let key_sign_bytes = key_sign.get_buffer();
+        let mut key_sign_src = key_sign_bytes;
         if key_sign_src.len() < 2 {
             return Err(TpmRc::SIZE.with(Position::parameter(3)));
         }
@@ -88,11 +92,11 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
 
         if session_type == TpmSe::Policy {
             // Verify approvedPolicy matches current policy digest
-            if cmd.approved_policy.get_buffer() != &policy_digest[..policy_digest_len] {
+            if approved_policy.get_buffer() != &policy_digest[..policy_digest_len] {
                 return Err(TpmRc::VALUE.with(Position::parameter(1)));
             }
 
-            let ticket_hierarchy = cmd.check_ticket.hierarchy().0;
+            let ticket_hierarchy = check_ticket.hierarchy().0;
             // The ticket is recomputed with the proof of its hierarchy first (C
             // `TicketComputeVerified()` -> `HierarchyGetProof()`), so a firmware-limited or
             // SVN-limited hierarchy whose additional secret is unavailable fails with its own
@@ -110,32 +114,29 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
             {
                 return Err(TpmRc::VALUE.with(Position::parameter(4)));
             }
-            if cmd.check_ticket.digest().get_buffer().is_empty() {
+            if check_ticket.digest().get_buffer().is_empty() {
                 return Err(TpmRc::VALUE.with(Position::parameter(4)));
             }
 
-            let expected_hmac = match cmd.check_ticket {
+            let expected_hmac = match check_ticket {
                 tpm2::TpmtTkVerified::Verified(..) => {
                     // re-compute aHash = hash(approvedPolicy || policyRef)
                     let (auth_hash_bytes, auth_hash_len) = self.compute_hash(
                         hash_alg,
-                        &[
-                            cmd.approved_policy.get_buffer(),
-                            cmd.policy_ref.get_buffer(),
-                        ],
+                        &[approved_policy.get_buffer(), policy_ref.get_buffer()],
                     )?;
                     self.compute_verified_ticket_with_meta(
                         ticket_hierarchy,
                         0x8022,
                         &auth_hash_bytes[..auth_hash_len],
-                        cmd.key_sign.get_buffer(),
+                        key_sign_bytes,
                         &[],
                     )?
                 }
                 tpm2::TpmtTkVerified::MessageVerified(..) => {
                     let mut msg = [0u8; 128];
-                    let ap = cmd.approved_policy.get_buffer();
-                    let pr = cmd.policy_ref.get_buffer();
+                    let ap = approved_policy.get_buffer();
+                    let pr = policy_ref.get_buffer();
                     if ap.len() + pr.len() > msg.len() {
                         return Err(TpmRc::SIZE.to_rc());
                     }
@@ -145,30 +146,27 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
                         ticket_hierarchy,
                         0x8026,
                         &msg[..ap.len() + pr.len()],
-                        cmd.key_sign.get_buffer(),
+                        key_sign_bytes,
                         &[],
                     )?
                 }
                 tpm2::TpmtTkVerified::DigestVerified(_, digest_alg, _) => {
                     let (auth_hash_bytes, auth_hash_len) = self.compute_hash(
                         digest_alg,
-                        &[
-                            cmd.approved_policy.get_buffer(),
-                            cmd.policy_ref.get_buffer(),
-                        ],
+                        &[approved_policy.get_buffer(), policy_ref.get_buffer()],
                     )?;
                     let meta_bytes = tpm2::Alg::from(digest_alg).id().to_be_bytes();
                     self.compute_verified_ticket_with_meta(
                         ticket_hierarchy,
                         0x8027,
                         &auth_hash_bytes[..auth_hash_len],
-                        cmd.key_sign.get_buffer(),
+                        key_sign_bytes,
                         &meta_bytes,
                     )?
                 }
             };
 
-            if cmd.check_ticket.digest().get_buffer() != expected_hmac.as_slice() {
+            if check_ticket.digest().get_buffer() != expected_hmac.as_slice() {
                 return Err(TpmRc::VALUE.with(Position::parameter(4)));
             }
         }
@@ -191,14 +189,14 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
             &[
                 &zero_digest[..policy_digest_len],
                 &0x0000016Au32.to_be_bytes(), // TPM_CC_PolicyAuthorize
-                cmd.key_sign.get_buffer(),
+                key_sign_bytes,
             ],
         )?;
 
         // new_digest = hash(digest1 || policyRef)
         let (new_digest, new_digest_len) = self.compute_hash(
             auth_hash,
-            &[&digest1[..digest1_len], cmd.policy_ref.get_buffer()],
+            &[&digest1[..digest1_len], policy_ref.get_buffer()],
         )?;
 
         // Update session state in global_state

@@ -118,8 +118,10 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
         offset += policy_ref_len;
 
         // 4. authName raw bytes
-        let auth_name_len = cmd.auth_name.get_size() as usize;
-        hmac_input[offset..offset + auth_name_len].copy_from_slice(cmd.auth_name.get_buffer());
+        let mut auth_name_buf = [0u8; tpm2::Name::MAX_BYTES];
+        let auth_name_bytes = cmd.auth_name.to_bytes(&mut auth_name_buf);
+        let auth_name_len = auth_name_bytes.len();
+        hmac_input[offset..offset + auth_name_len].copy_from_slice(auth_name_bytes);
         offset += auth_name_len;
 
         // 5. timeout (8 bytes, big endian auth_timeout_masked)
@@ -170,7 +172,7 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
             &[
                 &policy_digest[..policy_digest_len],
                 &cc_val.to_be_bytes(),
-                cmd.auth_name.get_buffer(),
+                auth_name_bytes,
             ],
         )?;
 

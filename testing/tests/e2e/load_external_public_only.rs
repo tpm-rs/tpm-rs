@@ -105,9 +105,9 @@ fn external_alias_survives_primary_recreation() {
 
     // Re-creating the primary must neither flush nor modify the external object.
     let (p2, rsp2) = try_create_primary_in(&mut sim, Handle::RH_OWNER, template, &[]).unwrap();
-    assert_eq!(rsp2.name.get_buffer(), rsp.name.get_buffer());
+    assert_eq!(crate::_common::name_bytes(rsp2.name).as_slice(), crate::_common::name_bytes(rsp.name).as_slice());
     let after = read_public(&mut sim, ext).expect("external object was flushed");
-    assert_eq!(after.qualified_name.get_buffer(), ext_qn.get_buffer());
+    assert_eq!(crate::_common::name_bytes(after.qualified_name).as_slice(), crate::_common::name_bytes(ext_qn).as_slice());
     assert!(read_public(&mut sim, p2).is_ok());
 }
 
@@ -128,7 +128,7 @@ fn external_storage_key_rejected_as_parent() {
         command_rc(
             &mut sim,
             &CreateLoaded {
-                parent_handle: ext,
+                parent_handle: crate::_common::entity_handle(ext),
                 in_sensitive: sensitive_create(&[], b"x"),
                 in_public: make_template(&sealed_template(
                     TpmiAlgHash::Sha256,
@@ -278,6 +278,6 @@ fn unseal_public_only_keyedhash_auth_unavailable() {
     public.parms_and_id =
         PublicParmsAndId::KeyedHash(None, Tpm2bDigest::from_bytes(&[3u8; 32]).unwrap());
     let ext = load_external(&mut sim, public, None, Handle::RH_OWNER).unwrap();
-    let rc = command_rc(&mut sim, &Unseal { item_handle: ext }, 1);
+    let rc = command_rc(&mut sim, &Unseal { item_handle: crate::_common::obj_handle(ext) }, 1);
     assert_eq!(rc, rc0(TpmRc::AUTH_UNAVAILABLE));
 }

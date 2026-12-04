@@ -112,7 +112,7 @@ fn auth_00_is_authorized_by_platform_unique_value() {
     )
     .unwrap();
     let cmd = PolicySecret {
-        auth_handle: Handle::RH_AUTH_00,
+        auth_handle: crate::_common::entity_handle(Handle::RH_AUTH_00),
         policy_session: session.session_handle,
         nonce_tpm: Tpm2bNonce::default(),
         cp_hash_a: Tpm2bDigest::default(),

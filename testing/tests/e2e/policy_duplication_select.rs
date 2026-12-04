@@ -10,9 +10,30 @@ use tpm2::commands::{
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{
     Alg, Handle, PublicParmsAndId, Tpm2bAuth, Tpm2bData, Tpm2bDigest, Tpm2bEncryptedSecret,
-    Tpm2bName, Tpm2bNonce, Tpm2bSensitiveData, TpmCc, TpmEccCurve, TpmSe, TpmaObject, TpmiAlgHash,
+    Name, Tpm2bNonce, Tpm2bSensitiveData, TpmCc, TpmEccCurve, TpmSe, TpmaObject, TpmiAlgHash,
     TpmsEccParms, TpmsEccPoint, TpmsSensitiveCreate, TpmtPublic, *,
 };
+
+fn policy_duplication_select_raw(
+    sim: &mut Tpm,
+    session: Handle,
+    object_name: &[u8],
+    new_parent_name: &[u8],
+    include_object: bool,
+) -> Result<(), u32> {
+    let mut req = Vec::new();
+    req.extend_from_slice(&0x8001u16.to_be_bytes());
+    req.extend_from_slice(&[0u8; 4]);
+    req.extend_from_slice(&TpmCc::PolicyDuplicationSelect.code().to_be_bytes());
+    req.extend_from_slice(&session.0.to_be_bytes());
+    req.extend_from_slice(&(object_name.len() as u16).to_be_bytes());
+    req.extend_from_slice(object_name);
+    req.extend_from_slice(&(new_parent_name.len() as u16).to_be_bytes());
+    req.extend_from_slice(new_parent_name);
+    req.push(u8::from(include_object));
+    let rc = send_raw_rc(sim, req);
+    if rc == 0 { Ok(()) } else { Err(rc) }
+}
 
 /// PolicyDuplicationSelect: includeObject=2 is TPM_RC_VALUE + RC_P3, malformed names accepted, repeat is TPM_RC_CPHASH
 #[test]
@@ -23,8 +44,8 @@ fn invalid_include_object_and_name_inputs() {
     // 1. Invalid include_object (e.g. 2) -> TPM_RC_VALUE + P3
     let cmd_invalid_include = PolicyDuplicationSelect {
         policy_session: session,
-        object_name: Tpm2bName::default(),
-        new_parent_name: Tpm2bName::default(),
+        object_name: Name::Empty,
+        new_parent_name: Name::Empty,
         include_object: true,
     };
     let res = execute_with_corrupted_bytes_status(&mut sim, &cmd_invalid_include, 0, &[], |buf| {
@@ -36,13 +57,7 @@ fn invalid_include_object_and_name_inputs() {
     );
 
     // 2. Malformed object_name (size 3)
-    let cmd_malformed_object_name = PolicyDuplicationSelect {
-        policy_session: session,
-        object_name: Tpm2bName::from_bytes(&[0, 1, 2]).unwrap(),
-        new_parent_name: Tpm2bName::default(),
-        include_object: true,
-    };
-    let res = execute_with_password_sessions(&mut sim, &cmd_malformed_object_name, 0, &[]);
+    let res = policy_duplication_select_raw(&mut sim, session, &[0, 1, 2], &[], true);
     // C does not validate the structure of the names (TPM2B_NAME_Unmarshal only bounds the
     // size, and PolicyDuplicationSelect.c just hashes them), so this succeeds.
     assert!(
@@ -52,13 +67,7 @@ fn invalid_include_object_and_name_inputs() {
     );
 
     // 3. Malformed new_parent_name (size 3)
-    let cmd_malformed_parent_name = PolicyDuplicationSelect {
-        policy_session: session,
-        object_name: Tpm2bName::default(),
-        new_parent_name: Tpm2bName::from_bytes(&[0, 1, 2]).unwrap(),
-        include_object: true,
-    };
-    let res = execute_with_password_sessions(&mut sim, &cmd_malformed_parent_name, 0, &[]);
+    let res = policy_duplication_select_raw(&mut sim, session, &[], &[0, 1, 2], true);
     // The names are not validated (see above), but case 2 already set the session's nameHash,
     // so C returns bare TPM_RC_CPHASH (PolicyDuplicationSelect.c: `nameHash.t.size != 0`).
     assert_eq!(res.err(), Some(TpmRc::CPHASH.get()));
@@ -73,8 +82,8 @@ fn invalid_include_object_rejected() {
 
     // 1. Setup a trial session.
     let start_auth = StartAuthSession {
-        tpm_key: Handle::RH_NULL,
-        bind: Handle::RH_NULL,
+        tpm_key: crate::_common::opt_obj_handle(Handle::RH_NULL),
+        bind: crate::_common::entity_handle(Handle::RH_NULL),
         nonce_caller: Tpm2bNonce::from_bytes(&[0; 16]).unwrap(),
         encrypted_salt: Tpm2bEncryptedSecret::default(),
         session_type: TpmSe::Trial,
@@ -116,13 +125,7 @@ fn name_size_limits_without_include_object() {
     let mut sha512_name = [0u8; 66];
     sha512_name[0..2].copy_from_slice(&0x0012u16.to_be_bytes()); // SHA512 alg id
     sha512_name[2..66].fill(0xaa);
-    let cmd_66 = PolicyDuplicationSelect {
-        policy_session: session_1,
-        object_name: Tpm2bName::from_bytes(&sha512_name).unwrap(),
-        new_parent_name: Tpm2bName::default(),
-        include_object: false,
-    };
-    let res = execute_with_password_sessions(&mut sim, &cmd_66, 0, &[]);
+    let res = policy_duplication_select_raw(&mut sim, session_1, &sha512_name, &[], false);
     assert!(
         res.is_ok(),
         "66-byte name failed when include_object is NO: {:?}",
@@ -134,13 +137,7 @@ fn name_size_limits_without_include_object() {
     let mut name_65 = [0u8; 65];
     name_65[0..2].copy_from_slice(&0x0012u16.to_be_bytes()); // SHA512 alg id
     name_65[2..65].fill(0xbb);
-    let cmd_65 = PolicyDuplicationSelect {
-        policy_session: session_2,
-        object_name: Tpm2bName::from_bytes(&name_65).unwrap(),
-        new_parent_name: Tpm2bName::default(),
-        include_object: false,
-    };
-    let res = execute_with_password_sessions(&mut sim, &cmd_65, 0, &[]);
+    let res = policy_duplication_select_raw(&mut sim, session_2, &name_65, &[], false);
     assert!(
         res.is_ok(),
         "65-byte name failed when include_object is NO: {:?}",
@@ -244,23 +241,16 @@ fn policy_duplication_select_accepts_opaque_short_name() {
     .unwrap();
 
     // Construct an invalid name: SHA256 header but only 10 bytes of digest instead of 32
-    let object_name = Tpm2bName::from_bytes(leak_bytes(
-        &[[0x00, 0x0b].as_slice(), [0x11; 10].as_slice()].concat(),
-    ))
-    .unwrap();
-    let new_parent_name = Tpm2bName::from_bytes(leak_bytes(
-        &[[0x00, 0x0b].as_slice(), [0x22; 32].as_slice()].concat(),
-    ))
-    .unwrap();
+    let object_name = [[0x00, 0x0b].as_slice(), [0x11; 10].as_slice()].concat();
+    let new_parent_name = [[0x00, 0x0b].as_slice(), [0x22; 32].as_slice()].concat();
 
-    let dup_cmd = PolicyDuplicationSelect {
-        policy_session: sess.session_handle,
-        object_name,
-        new_parent_name,
-        include_object: true,
-    };
-
-    let res = execute_with_password_sessions(&mut sim, &dup_cmd, 0, &[]);
+    let res = policy_duplication_select_raw(
+        &mut sim,
+        sess.session_handle,
+        &object_name,
+        &new_parent_name,
+        true,
+    );
     // Names are opaque TPM2B_NAME values: C TPM2_PolicyDuplicationSelect only bounds their size
     // (unmarshaling) and hashes them, so a Name with an unexpected internal structure is accepted.
     assert!(
@@ -293,11 +283,10 @@ fn policy_duplication_select_accepts_sha512_name() {
     let mut name_bytes = [0x11u8; 66];
     name_bytes[0..2].copy_from_slice(&Alg::SHA512.id().to_be_bytes());
 
-    let object_name = Tpm2bName::from_bytes(leak_bytes(&name_bytes)).unwrap();
-    let new_parent_name = Tpm2bName::from_bytes(leak_bytes(
+    let object_name = name_from_bytes(leak_bytes(&name_bytes));
+    let new_parent_name = name_from_bytes(leak_bytes(
         &[[0x00, 0x0b].as_slice(), [0x22; 32].as_slice()].concat(),
-    ))
-    .unwrap();
+    ));
 
     let dup_cmd = PolicyDuplicationSelect {
         policy_session: sess.session_handle,
@@ -324,7 +313,7 @@ fn policy_duplication_select_authorizes_duplicate() {
     let srk_pub = get_ecc_srk_template_unique0();
     let in_public = make_template(&srk_pub);
     let create_srk_cmd = CreateLoaded {
-        parent_handle: Handle(0x40000001), // TPMRH_OWNER
+        parent_handle: crate::_common::entity_handle(Handle(0x40000001)), // TPMRH_OWNER
         in_sensitive: tpm2::Tpm2b(TpmsSensitiveCreate {
             user_auth: Tpm2bAuth::default(),
             data: Tpm2bSensitiveData::default(),
@@ -339,7 +328,7 @@ fn policy_duplication_select_authorizes_duplicate() {
     let ecc_srk_pub = get_ecc_srk_template_with_unique(1);
     let ecc_in_public = make_template(&ecc_srk_pub);
     let create_ecc_srk_cmd = CreateLoaded {
-        parent_handle: Handle(0x4000000B), // TPMRH_ENDORSEMENT
+        parent_handle: crate::_common::entity_handle(Handle(0x4000000B)), // TPMRH_ENDORSEMENT
         in_sensitive: tpm2::Tpm2b(TpmsSensitiveCreate {
             user_auth: Tpm2bAuth::default(),
             data: Tpm2bSensitiveData::default(),
@@ -407,14 +396,14 @@ fn policy_duplication_select_authorizes_duplicate() {
     // Let's do that!
     // Let's compute policy digest for `PolicyDuplicationSelect(new_parent_name, includeObject = NO)`:
     let mut calc = PolicyCalculator::new(TpmiAlgHash::Sha256);
-    calc.policy_duplication_select(&[], new_parent_name.get_buffer(), false);
+    calc.policy_duplication_select(&[], crate::_common::name_bytes(new_parent_name).as_slice(), false);
     let policy_digest = Tpm2bDigest::from_bytes(&calc.policy_digest).unwrap();
 
     // Now create the object with this policy
     obj_pub.auth_policy = policy_digest;
     let obj_in_public = make_template(&obj_pub);
     let create_obj_cmd = CreateLoaded {
-        parent_handle: srk_handle,
+        parent_handle: crate::_common::entity_handle(srk_handle),
         in_sensitive: tpm2::Tpm2b(TpmsSensitiveCreate {
             user_auth: Tpm2bAuth::from_bytes(obj_auth).unwrap(),
             data: Tpm2bSensitiveData::default(),
@@ -455,8 +444,8 @@ fn policy_duplication_select_authorizes_duplicate() {
 
     // Execute Duplicate using this policy session. It should succeed!
     let dup_cmd = Duplicate {
-        object_handle: obj_handle,
-        new_parent_handle,
+        object_handle: crate::_common::obj_handle(obj_handle),
+        new_parent_handle: crate::_common::opt_obj_handle(new_parent_handle),
         encryption_key_in: Tpm2bData::default(),
         symmetric_alg: None,
     };
@@ -499,7 +488,7 @@ fn policy_duplication_select_on_bound_policy_session() {
     let srk_pub = get_ecc_srk_template_unique0();
     let in_public = make_template(&srk_pub);
     let create_cmd = CreateLoaded {
-        parent_handle: Handle(0x40000001), // TPMRH_OWNER
+        parent_handle: crate::_common::entity_handle(Handle(0x40000001)), // TPMRH_OWNER
         in_sensitive: tpm2::Tpm2b(TpmsSensitiveCreate {
             user_auth: Tpm2bAuth::default(),
             data: Tpm2bSensitiveData::default(),
@@ -522,14 +511,12 @@ fn policy_duplication_select_on_bound_policy_session() {
     .unwrap();
 
     // 3. Executing PolicyDuplicationSelect on bound session must fail with TPM_RC_CPHASH (0x151).
-    let object_name = Tpm2bName::from_bytes(leak_bytes(
+    let object_name = name_from_bytes(leak_bytes(
         &[[0x00, 0x0b].as_slice(), [0x11; 32].as_slice()].concat(),
-    ))
-    .unwrap();
-    let new_parent_name = Tpm2bName::from_bytes(leak_bytes(
+    ));
+    let new_parent_name = name_from_bytes(leak_bytes(
         &[[0x00, 0x0b].as_slice(), [0x22; 32].as_slice()].concat(),
-    ))
-    .unwrap();
+    ));
     let dup_cmd = PolicyDuplicationSelect {
         policy_session: sess.session_handle,
         object_name,
@@ -561,7 +548,7 @@ fn policy_duplication_select_on_bound_trial_session() {
     let srk_pub = get_ecc_srk_template_unique0();
     let in_public = make_template(&srk_pub);
     let create_cmd = CreateLoaded {
-        parent_handle: Handle(0x40000001), // TPMRH_OWNER
+        parent_handle: crate::_common::entity_handle(Handle(0x40000001)), // TPMRH_OWNER
         in_sensitive: tpm2::Tpm2b(TpmsSensitiveCreate {
             user_auth: Tpm2bAuth::default(),
             data: Tpm2bSensitiveData::default(),
@@ -584,14 +571,12 @@ fn policy_duplication_select_on_bound_trial_session() {
     .unwrap();
 
     // 3. Executing PolicyDuplicationSelect on bound trial session must fail with TPM_RC_CPHASH (0x151).
-    let object_name = Tpm2bName::from_bytes(leak_bytes(
+    let object_name = name_from_bytes(leak_bytes(
         &[[0x00, 0x0b].as_slice(), [0x11; 32].as_slice()].concat(),
-    ))
-    .unwrap();
-    let new_parent_name = Tpm2bName::from_bytes(leak_bytes(
+    ));
+    let new_parent_name = name_from_bytes(leak_bytes(
         &[[0x00, 0x0b].as_slice(), [0x22; 32].as_slice()].concat(),
-    ))
-    .unwrap();
+    ));
     let dup_cmd = PolicyDuplicationSelect {
         policy_session: sess.session_handle,
         object_name,
@@ -636,14 +621,12 @@ fn policy_duplication_select_rejects_after_policy_command_code() {
     assert!(execute_with_password_sessions(&mut sim, &cmd_code, 0, &[]).is_ok());
 
     // 2. Executing PolicyDuplicationSelect now must fail with TPM_RC_COMMAND_CODE (0x143)
-    let object_name = Tpm2bName::from_bytes(leak_bytes(
+    let object_name = name_from_bytes(leak_bytes(
         &[[0x00, 0x0b].as_slice(), [0x11; 32].as_slice()].concat(),
-    ))
-    .unwrap();
-    let new_parent_name = Tpm2bName::from_bytes(leak_bytes(
+    ));
+    let new_parent_name = name_from_bytes(leak_bytes(
         &[[0x00, 0x0b].as_slice(), [0x22; 32].as_slice()].concat(),
-    ))
-    .unwrap();
+    ));
     let dup_cmd = PolicyDuplicationSelect {
         policy_session: sess.session_handle,
         object_name,
@@ -685,10 +668,9 @@ fn policy_duplication_select_rejects_oversized_name() {
         size: 67,
         buffer: name_bytes,
     };
-    let new_parent_name = Tpm2bName::from_bytes(leak_bytes(
+    let new_parent_name = name_from_bytes(leak_bytes(
         &[[0x00, 0x0b].as_slice(), [0x22; 32].as_slice()].concat(),
-    ))
-    .unwrap();
+    ));
 
     let dup_cmd = TestPolicyDuplicationSelectOversizedCmd {
         policy_session: sess.session_handle,
@@ -724,14 +706,12 @@ fn policy_duplication_select_rejects_second_call() {
     )
     .unwrap();
 
-    let object_name = Tpm2bName::from_bytes(leak_bytes(
+    let object_name = name_from_bytes(leak_bytes(
         &[[0x00, 0x0b].as_slice(), [0x11; 32].as_slice()].concat(),
-    ))
-    .unwrap();
-    let new_parent_name = Tpm2bName::from_bytes(leak_bytes(
+    ));
+    let new_parent_name = name_from_bytes(leak_bytes(
         &[[0x00, 0x0b].as_slice(), [0x22; 32].as_slice()].concat(),
-    ))
-    .unwrap();
+    ));
 
     let dup_cmd = PolicyDuplicationSelect {
         policy_session: sess.session_handle,
@@ -779,14 +759,12 @@ fn policy_duplication_select_with_unassociated_hmac_session() {
     )
     .unwrap();
 
-    let object_name = Tpm2bName::from_bytes(leak_bytes(
+    let object_name = name_from_bytes(leak_bytes(
         &[[0x00, 0x0b].as_slice(), [0x11; 32].as_slice()].concat(),
-    ))
-    .unwrap();
-    let new_parent_name = Tpm2bName::from_bytes(leak_bytes(
+    ));
+    let new_parent_name = name_from_bytes(leak_bytes(
         &[[0x00, 0x0b].as_slice(), [0x22; 32].as_slice()].concat(),
-    ))
-    .unwrap();
+    ));
 
     let dup_cmd = PolicyDuplicationSelect {
         policy_session: sess.session_handle,
@@ -816,8 +794,8 @@ fn repeat_and_cp_hash_after_select_rejected() {
 
     // 1. Setup a trial session.
     let start_auth = StartAuthSession {
-        tpm_key: Handle::RH_NULL,
-        bind: Handle::RH_NULL,
+        tpm_key: crate::_common::opt_obj_handle(Handle::RH_NULL),
+        bind: crate::_common::entity_handle(Handle::RH_NULL),
         nonce_caller: Tpm2bNonce::from_bytes(&[0; 16]).unwrap(),
         encrypted_salt: Tpm2bEncryptedSecret::default(),
         session_type: TpmSe::Trial,

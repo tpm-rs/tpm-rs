@@ -10,7 +10,7 @@ use tpm2::commands::{Create, CreatePrimary, PolicySecret};
 use tpm2::{AlgSym, TpmiAlgCipherMode};
 use tpm2::{Handle, TpmSe, TpmaSession};
 use tpm2::{
-    PublicParmsAndId, Tpm2bAuth, Tpm2bData, Tpm2bDigest, Tpm2bName, Tpm2bNonce, Tpm2bPublicKeyRsa,
+    Name, PublicParmsAndId, Tpm2bAuth, Tpm2bData, Tpm2bDigest, Tpm2bNonce, Tpm2bPublicKeyRsa,
     Tpm2bSensitiveData, TpmaNv, TpmaObject, TpmiAlgHash, TpmiAlgSymMode, TpmsNvPublic,
     TpmsSensitiveCreate, TpmtPublic, TpmtSymDefObject,
 };
@@ -203,7 +203,7 @@ fn calculate_policy_index_name(alg: TpmiAlgHash) {
     };
     let computed = nv_name(&nv_pub);
     assert_eq!(
-        computed.get_buffer(),
+        crate::_common::name_bytes(computed).as_slice(),
         policy_index_name(alg).as_slice(),
         "NVName mismatch"
     );
@@ -238,7 +238,7 @@ fn assert_sha512_name_unrepresentable() {
     let name_bytes = sha512_policy_index_name();
     assert_eq!(name_bytes.len(), 2 + 64);
     assert!(
-        Tpm2bName::from_bytes(&name_bytes).is_err(),
+        name_bytes.len() > Name::MAX_BYTES,
         "a SHA-512 Name must not fit the TPM2B_NAME of a TPM without SHA-512"
     );
 }
@@ -252,7 +252,7 @@ fn calculate_policy_c(alg: TpmiAlgHash) {
     let mut pol = PolicyCalculator::new(alg);
     // PolicyC uses TPM2_PolicyAuthorizeNV(idx) to delegate policy.
     let name_bytes = policy_index_name(alg);
-    let name = Tpm2bName::from_bytes(&name_bytes).unwrap();
+    let name = name_from_bytes(&name_bytes);
     pol.policy_authorize_nv(&name);
     assert_eq!(pol.policy_digest, policy_c(alg), "PolicyC mismatch");
 }
@@ -351,7 +351,7 @@ fn go_ecc_ek_template() -> TpmtPublic<'static> {
 /// on the given policy session.
 fn ek_policy(sim: &mut Tpm, handle: Handle, nonce_tpm: Tpm2bNonce<'static>) {
     let cmd = PolicySecret {
-        auth_handle: Handle::RH_ENDORSEMENT,
+        auth_handle: crate::_common::entity_handle(Handle::RH_ENDORSEMENT),
         policy_session: handle,
         nonce_tpm,
         cp_hash_a: Tpm2bDigest::default(),
@@ -458,8 +458,8 @@ fn start_session(
     };
 
     let cmd = tpm2::commands::StartAuthSession {
-        tpm_key,
-        bind,
+        tpm_key: crate::_common::opt_obj_handle(tpm_key),
+        bind: crate::_common::entity_handle(bind),
         nonce_caller,
         encrypted_salt,
         session_type,
@@ -548,7 +548,7 @@ struct PolicySessionParams<'a> {
 fn execute_create_blob(
     sim: &mut Tpm,
     create_cmd: &Create<'_>,
-    ek_name: &Tpm2bName<'_>,
+    ek_name: Name<'_>,
     case: EkTestCase,
     params: &PolicySessionParams<'_>,
     policy: &mut Option<ActiveSession>,
@@ -590,7 +590,7 @@ fn execute_create_blob(
     let res = execute_with_hmac_sessions(
         sim,
         create_cmd,
-        &[ek_name.get_buffer()],
+        &[crate::_common::name_bytes(ek_name).as_slice()],
         &mut sessions,
         &entity_auths,
     );
@@ -654,13 +654,13 @@ fn ek_test(ek_template: TpmtPublic<'static>, case: EkTestCase) {
         ),
         _ => {}
     }
-    println!("EK name: {:02x?}", ek_name.get_buffer());
+    println!("EK name: {:02x?}", crate::_common::name_bytes(ek_name).as_slice());
 
     // Exercise the EK's auth policy (PolicySecret[RH_ENDORSEMENT])
     // by creating an object under it
     let data: &[u8] = b"secrets";
     let create_blob_cmd = Create {
-        parent_handle: ek_handle,
+        parent_handle: crate::_common::obj_handle(ek_handle),
         in_sensitive: tpm2::Tpm2b(TpmsSensitiveCreate {
             user_auth: Tpm2bAuth::default(),
             data: Tpm2bSensitiveData::from_bytes(data).unwrap(),
@@ -719,7 +719,7 @@ fn ek_test(ek_template: TpmtPublic<'static>, case: EkTestCase) {
     execute_create_blob(
         &mut sim,
         &create_blob_cmd,
-        &ek_name,
+        ek_name,
         case,
         &params,
         &mut policy,
@@ -737,7 +737,7 @@ fn ek_test(ek_template: TpmtPublic<'static>, case: EkTestCase) {
     execute_create_blob(
         &mut sim,
         &create_blob_cmd,
-        &ek_name,
+        ek_name,
         case,
         &params,
         &mut policy,
@@ -752,7 +752,7 @@ fn ek_test(ek_template: TpmtPublic<'static>, case: EkTestCase) {
         let rc = execute_create_blob(
             &mut sim,
             &create_blob_cmd,
-            &ek_name,
+            ek_name,
             case,
             &params,
             &mut policy,

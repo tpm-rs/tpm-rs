@@ -25,7 +25,7 @@ fn unmarshal_handles<const N: usize>(src: &mut &[u8]) -> Result<[Handle; N], Unm
 #[test]
 fn test_marshal_struct_derive() {
     let name_buffer: [u8; 4] = [1, 2, 3, 4];
-    let index_name = Tpm2bName::new(&name_buffer).unwrap();
+    let index_name = Name::Handle(Handle(u32::from_be_bytes(name_buffer)));
     let nv_buffer = [24u8; 10];
     let nv_contents = Tpm2bMaxNvBuffer::new(&nv_buffer).unwrap();
     let info: TpmsNvCertifyInfo = TpmsNvCertifyInfo {
@@ -38,7 +38,7 @@ fn test_marshal_struct_derive() {
 
     // Build the expected output manually.
     let mut expected = Vec::with_capacity(bytes);
-    expected.extend_from_slice(&(index_name.as_slice().len() as u16).to_be_bytes());
+    expected.extend_from_slice(&(name_buffer.len() as u16).to_be_bytes());
     expected.extend_from_slice(&name_buffer);
     expected.extend_from_slice(&info.offset.to_be_bytes());
     expected.extend_from_slice(&(nv_contents.as_slice().len() as u16).to_be_bytes());
@@ -138,9 +138,9 @@ fn test_2b_struct() {
         .unwrap(),
         pcr_digest: Tpm2bDigest::new(&[0x1, 0x2, 0x3, 0x4, 0x5, 0x6, 0x7, 0x8, 0x9]).unwrap(),
         locality: TpmaLocality(0xA),
-        parent_name_alg: Alg::SHA256,
-        parent_name: Tpm2bName::new(&[0xA, 0xB, 0xC, 0xD, 0xE, 0xF]).unwrap(),
-        parent_qualified_name: Tpm2bName::default(),
+        parent_name_alg: Some(TpmiAlgHash::Sha256),
+        parent_name: Name::Digest(TpmtHa::Sha256(&[0xA; 32])),
+        parent_qualified_name: Name::Empty,
         outside_info: Tpm2bData::new(&[0x1; 32]).unwrap(),
     };
     let creation_data_2b: Tpm2bCreationData = Tpm2b(creation_data);
@@ -161,8 +161,8 @@ fn test_start_auth_session_marshalling() {
     }));
 
     let cmd = StartAuthSession {
-        tpm_key: Handle::RH_NULL,
-        bind: Handle::RH_NULL,
+        tpm_key: None,
+        bind: EntityHandle::NULL,
         nonce_caller,
         encrypted_salt,
         session_type: TpmSe::Policy,
@@ -179,7 +179,7 @@ fn test_start_auth_session_marshalling() {
 
     // 2. Test marshalling and check expected layout & size
     // Handles
-    let handles_buf = marshal_handles(&cmd.handles());
+    let handles_buf = marshal_handles(&cmd.handles().map(EntityHandle::handle));
     assert_eq!(handles_buf.len(), 8);
     let expected_handles: [u8; 8] = [
         0x40, 0x00, 0x00, 0x07, // tpm_key: RHNull (0x40000007)
@@ -212,7 +212,7 @@ fn test_start_auth_session_marshalling() {
     assert_eq!(&cmd_buf[..cmd_len], expected_cmd.as_slice());
 
     // Resp Handles
-    let resp_handles_buf = marshal_handles(&rsp.handles());
+    let resp_handles_buf = marshal_handles(&[rsp.handle()]);
     assert_eq!(resp_handles_buf.len(), 4);
     let expected_resp_handles: [u8; 4] = [0x02, 0x00, 0x00, 0x01];
     assert_eq!(resp_handles_buf, expected_resp_handles);
@@ -233,21 +233,24 @@ fn test_start_auth_session_marshalling() {
     let mut handles_slice = &handles_buf[..];
     let unmarshalled_handles = unmarshal_handles(&mut handles_slice).unwrap();
     assert!(handles_slice.is_empty());
-    assert_eq!(unmarshalled_handles, cmd.handles());
+    assert_eq!(
+        unmarshalled_handles,
+        cmd.handles().map(EntityHandle::handle)
+    );
 
     let mut cmd_slice = &cmd_buf[..cmd_len];
     let unmarshalled_cmd =
-        StartAuthSession::unmarshal_with_handles(unmarshalled_handles, &mut cmd_slice).unwrap();
+        StartAuthSession::unmarshal_command(&cmd.handles(), &mut cmd_slice).unwrap();
     assert_eq!(unmarshalled_cmd, cmd);
 
     let mut resp_handles_slice = &resp_handles_buf[..];
-    let unmarshalled_resp_handles = unmarshal_handles(&mut resp_handles_slice).unwrap();
+    let [unmarshalled_resp_handle] = unmarshal_handles(&mut resp_handles_slice).unwrap();
     assert!(resp_handles_slice.is_empty());
-    assert_eq!(unmarshalled_resp_handles, rsp.handles());
+    assert_eq!(unmarshalled_resp_handle, rsp.handle());
 
     let mut rsp_slice = &rsp_buf[..rsp_len];
-    let unmarshalled_rsp = <StartAuthSession as Command>::Response::unmarshal_with_handles(
-        unmarshalled_resp_handles,
+    let unmarshalled_rsp = <StartAuthSession as Command>::Response::unmarshal_response(
+        unmarshalled_resp_handle,
         &mut rsp_slice,
     )
     .unwrap();
@@ -276,7 +279,7 @@ fn test_hash_and_sequence_marshalling() {
     assert_eq!(&hash_cmd_buf[..hash_cmd_len], expected_hash_cmd.as_slice());
 
     let mut hash_cmd_slice = &hash_cmd_buf[..hash_cmd_len];
-    let unmarshalled_hash_cmd = Hash::unmarshal_with_handles([], &mut hash_cmd_slice).unwrap();
+    let unmarshalled_hash_cmd = Hash::unmarshal_command(&[], &mut hash_cmd_slice).unwrap();
     assert_eq!(unmarshalled_hash_cmd, hash_cmd);
 
     let out_hash = Tpm2bDigest::new(&[0x66; 32]).unwrap();
@@ -291,7 +294,7 @@ fn test_hash_and_sequence_marshalling() {
 
     let mut hash_resp_slice = &hash_resp_buf[..hash_resp_len];
     let unmarshalled_hash_resp =
-        <Hash as Command>::Response::unmarshal_with_handles([], &mut hash_resp_slice).unwrap();
+        <Hash as Command>::Response::unmarshal_response((), &mut hash_resp_slice).unwrap();
     assert_eq!(unmarshalled_hash_resp, hash_resp);
 
     // ---- Test TPM2_HashSequenceStart ----
@@ -304,7 +307,7 @@ fn test_hash_and_sequence_marshalling() {
     let hash_seq_start_cmd_len = hash_seq_start_cmd.marshal(&mut hash_seq_start_cmd_buf);
     let mut hash_seq_start_cmd_slice = &hash_seq_start_cmd_buf[..hash_seq_start_cmd_len];
     let unmarshalled_hash_seq_start_cmd =
-        HashSequenceStart::unmarshal_with_handles([], &mut hash_seq_start_cmd_slice).unwrap();
+        HashSequenceStart::unmarshal_command(&[], &mut hash_seq_start_cmd_slice).unwrap();
     assert_eq!(unmarshalled_hash_seq_start_cmd, hash_seq_start_cmd);
 
     let hash_seq_start_null_cmd = HashSequenceStart {
@@ -315,25 +318,25 @@ fn test_hash_and_sequence_marshalling() {
     let hash_seq_start_null_len = hash_seq_start_null_cmd.marshal(&mut hash_seq_start_null_buf);
     let mut hash_seq_start_null_slice = &hash_seq_start_null_buf[..hash_seq_start_null_len];
     let unmarshalled_null_cmd =
-        HashSequenceStart::unmarshal_with_handles([], &mut hash_seq_start_null_slice).unwrap();
+        HashSequenceStart::unmarshal_command(&[], &mut hash_seq_start_null_slice).unwrap();
     assert_eq!(unmarshalled_null_cmd, hash_seq_start_null_cmd);
 
     // The sequence handle is returned in the response handle area.
     let hash_seq_start_rsp = responses::HashSequenceStart {
-        sequence_handle: Handle(0x80000001),
+        sequence_handle: SequenceHandle(Handle(0x80000001)),
     };
-    let hash_seq_start_handles_buf = marshal_handles(&hash_seq_start_rsp.handles());
+    let hash_seq_start_handles_buf = marshal_handles(&[hash_seq_start_rsp.handle()]);
     let mut hash_seq_start_handles_slice = &hash_seq_start_handles_buf[..];
-    let unmarshalled_hash_seq_start_handles =
+    let [unmarshalled_hash_seq_start_handle] =
         unmarshal_handles(&mut hash_seq_start_handles_slice).unwrap();
     assert_eq!(
-        unmarshalled_hash_seq_start_handles,
-        hash_seq_start_rsp.handles()
+        unmarshalled_hash_seq_start_handle,
+        hash_seq_start_rsp.handle()
     );
     let mut hash_seq_start_rsp_slice: &[u8] = &[];
     assert_eq!(
-        responses::HashSequenceStart::unmarshal_with_handles(
-            unmarshalled_hash_seq_start_handles,
+        responses::HashSequenceStart::unmarshal_response(
+            unmarshalled_hash_seq_start_handle,
             &mut hash_seq_start_rsp_slice
         )
         .unwrap(),
@@ -349,8 +352,8 @@ fn test_hash_and_sequence_marshalling() {
     let mut set_primary_policy_buf = [0u8; SetPrimaryPolicy::MAX_SIZE];
     let set_primary_policy_len = set_primary_policy_cmd.marshal(&mut set_primary_policy_buf);
     let mut set_primary_policy_slice = &set_primary_policy_buf[..set_primary_policy_len];
-    let unmarshalled_set_primary_policy = SetPrimaryPolicy::unmarshal_with_handles(
-        set_primary_policy_cmd.handles(),
+    let unmarshalled_set_primary_policy = SetPrimaryPolicy::unmarshal_command(
+        &set_primary_policy_cmd.handles(),
         &mut set_primary_policy_slice,
     )
     .unwrap();
@@ -359,19 +362,23 @@ fn test_hash_and_sequence_marshalling() {
     // ---- Test TPM2_SequenceUpdate ----
     let update_data = Tpm2bMaxBuffer::new(&[0x99; 64]).unwrap();
     let seq_update_cmd = SequenceUpdate {
-        sequence_handle: Handle(0x80000001),
+        sequence_handle: SequenceHandle(Handle(0x80000001)),
         buffer: update_data,
     };
-    let seq_update_handles_buf = marshal_handles(&seq_update_cmd.handles());
+    let seq_update_handles_buf =
+        marshal_handles(&seq_update_cmd.handles().map(EntityHandle::handle));
     let mut seq_update_handles_slice = &seq_update_handles_buf[..];
     let unmarshalled_seq_update_handles = unmarshal_handles(&mut seq_update_handles_slice).unwrap();
-    assert_eq!(unmarshalled_seq_update_handles, seq_update_cmd.handles());
+    assert_eq!(
+        unmarshalled_seq_update_handles,
+        seq_update_cmd.handles().map(EntityHandle::handle)
+    );
 
     let mut seq_update_cmd_buf = [0u8; SequenceUpdate::MAX_SIZE];
     let seq_update_cmd_len = seq_update_cmd.marshal(&mut seq_update_cmd_buf);
     let mut seq_update_cmd_slice = &seq_update_cmd_buf[..seq_update_cmd_len];
-    let unmarshalled_seq_update_cmd = SequenceUpdate::unmarshal_with_handles(
-        unmarshalled_seq_update_handles,
+    let unmarshalled_seq_update_cmd = SequenceUpdate::unmarshal_command(
+        &seq_update_cmd.handles(),
         &mut seq_update_cmd_slice,
     )
     .unwrap();
@@ -380,24 +387,25 @@ fn test_hash_and_sequence_marshalling() {
     // ---- Test TPM2_SequenceComplete ----
     let final_data = Tpm2bMaxBuffer::new(&[0xAA; 16]).unwrap();
     let seq_complete_cmd = SequenceComplete {
-        sequence_handle: Handle(0x80000001),
+        sequence_handle: SequenceHandle(Handle(0x80000001)),
         buffer: final_data,
         hierarchy: Handle::RH_NULL,
     };
-    let seq_complete_handles_buf = marshal_handles(&seq_complete_cmd.handles());
+    let seq_complete_handles_buf =
+        marshal_handles(&seq_complete_cmd.handles().map(EntityHandle::handle));
     let mut seq_complete_handles_slice = &seq_complete_handles_buf[..];
     let unmarshalled_seq_complete_handles =
         unmarshal_handles(&mut seq_complete_handles_slice).unwrap();
     assert_eq!(
         unmarshalled_seq_complete_handles,
-        seq_complete_cmd.handles()
+        seq_complete_cmd.handles().map(EntityHandle::handle)
     );
 
     let mut seq_complete_cmd_buf = [0u8; SequenceComplete::MAX_SIZE];
     let seq_complete_cmd_len = seq_complete_cmd.marshal(&mut seq_complete_cmd_buf);
     let mut seq_complete_cmd_slice = &seq_complete_cmd_buf[..seq_complete_cmd_len];
-    let unmarshalled_seq_complete_cmd = SequenceComplete::unmarshal_with_handles(
-        unmarshalled_seq_complete_handles,
+    let unmarshalled_seq_complete_cmd = SequenceComplete::unmarshal_command(
+        &seq_complete_cmd.handles(),
         &mut seq_complete_cmd_slice,
     )
     .unwrap();
@@ -409,8 +417,8 @@ fn test_hash_and_sequence_marshalling() {
     let seq_complete_resp_len = seq_complete_resp.marshal(&mut seq_complete_resp_buf);
     let mut seq_complete_resp_slice = &seq_complete_resp_buf[..seq_complete_resp_len];
     let unmarshalled_seq_complete_resp =
-        <SequenceComplete as Command>::Response::unmarshal_with_handles(
-            [],
+        <SequenceComplete as Command>::Response::unmarshal_response(
+            (),
             &mut seq_complete_resp_slice,
         )
         .unwrap();
@@ -419,33 +427,39 @@ fn test_hash_and_sequence_marshalling() {
     // ---- Test TPM2_HMAC_Start ----
     let auth = Tpm2bAuth::new(&[0x12; 20]).unwrap();
     let hmac_cmd = HMACStart {
-        handle: Handle(0x80000001),
+        handle: ObjectHandle {
+            handle: Handle(0x80000001),
+            digest: None,
+        },
         auth,
         hash_alg: Some(TpmiAlgHash::Sha256),
     };
-    let hmac_handles_buf = marshal_handles(&hmac_cmd.handles());
+    let hmac_handles_buf = marshal_handles(&hmac_cmd.handles().map(EntityHandle::handle));
     let mut hmac_handles_slice = &hmac_handles_buf[..];
     let unmarshalled_hmac_handles = unmarshal_handles(&mut hmac_handles_slice).unwrap();
-    assert_eq!(unmarshalled_hmac_handles, hmac_cmd.handles());
+    assert_eq!(
+        unmarshalled_hmac_handles,
+        hmac_cmd.handles().map(EntityHandle::handle)
+    );
 
     let mut hmac_cmd_buf = [0u8; HMACStart::MAX_SIZE];
     let hmac_cmd_len = hmac_cmd.marshal(&mut hmac_cmd_buf);
     let mut hmac_cmd_slice = &hmac_cmd_buf[..hmac_cmd_len];
     let unmarshalled_hmac_cmd =
-        HMACStart::unmarshal_with_handles(unmarshalled_hmac_handles, &mut hmac_cmd_slice).unwrap();
+        HMACStart::unmarshal_command(&hmac_cmd.handles(), &mut hmac_cmd_slice).unwrap();
     assert_eq!(unmarshalled_hmac_cmd, hmac_cmd);
 
     let hmac_rsp = responses::HMACStart {
-        sequence_handle: Handle(0x80000002),
+        sequence_handle: SequenceHandle(Handle(0x80000002)),
     };
-    let hmac_resp_handles_buf = marshal_handles(&hmac_rsp.handles());
+    let hmac_resp_handles_buf = marshal_handles(&[hmac_rsp.handle()]);
     let mut hmac_resp_handles_slice = &hmac_resp_handles_buf[..];
-    let unmarshalled_hmac_resp_handles = unmarshal_handles(&mut hmac_resp_handles_slice).unwrap();
-    assert_eq!(unmarshalled_hmac_resp_handles, hmac_rsp.handles());
+    let [unmarshalled_hmac_resp_handle] = unmarshal_handles(&mut hmac_resp_handles_slice).unwrap();
+    assert_eq!(unmarshalled_hmac_resp_handle, hmac_rsp.handle());
     let mut hmac_rsp_slice: &[u8] = &[];
     assert_eq!(
-        responses::HMACStart::unmarshal_with_handles(
-            unmarshalled_hmac_resp_handles,
+        responses::HMACStart::unmarshal_response(
+            unmarshalled_hmac_resp_handle,
             &mut hmac_rsp_slice
         )
         .unwrap(),
@@ -532,11 +546,15 @@ fn test_tpml_pcr_selection_marshalling() {
 
 #[test]
 fn test_nv_undefine_space_marshalling() {
+    let nv_digest = [0x42u8; 32];
     let cmd = NVUndefineSpace {
         auth_handle: Handle::RH_OWNER,
-        nv_index: Handle(0x01000001),
+        nv_index: NvHandle {
+            handle: Handle(0x01000001),
+            digest: TpmtHa::Sha256(&nv_digest),
+        },
     };
-    let handles_buf = marshal_handles(&cmd.handles());
+    let handles_buf = marshal_handles(&cmd.handles().map(EntityHandle::handle));
 
     let mut expected_handles = Vec::new();
     expected_handles.extend_from_slice(&0x40000001u32.to_be_bytes()); // RHOwner (0x40000001)
@@ -547,7 +565,10 @@ fn test_nv_undefine_space_marshalling() {
 
     let mut handles_slice = &handles_buf[..];
     let unmarshalled_handles = unmarshal_handles(&mut handles_slice).unwrap();
-    assert_eq!(unmarshalled_handles, cmd.handles());
+    assert_eq!(
+        unmarshalled_handles,
+        cmd.handles().map(EntityHandle::handle)
+    );
 
     let mut cmd_buf = [0u8; NVUndefineSpace::MAX_SIZE];
     let cmd_len = cmd.marshal(&mut cmd_buf);
@@ -555,7 +576,7 @@ fn test_nv_undefine_space_marshalling() {
 
     let mut cmd_slice = &cmd_buf[..cmd_len];
     let unmarshalled_cmd =
-        NVUndefineSpace::unmarshal_with_handles(unmarshalled_handles, &mut cmd_slice).unwrap();
+        NVUndefineSpace::unmarshal_command(&cmd.handles(), &mut cmd_slice).unwrap();
     assert_eq!(unmarshalled_cmd, cmd);
 }
 
@@ -609,7 +630,7 @@ fn test_command_and_struct_validated_spec_types() {
     assert_eq!(&hc_buf[..hc_len], &[0x40, 0x00, 0x00, 0x01, 0x01]);
     let mut hc_slice = &hc_buf[..hc_len];
     assert_eq!(
-        HierarchyControl::unmarshal_with_handles(hc.handles(), &mut hc_slice),
+        HierarchyControl::unmarshal_command(&hc.handles(), &mut hc_slice),
         Ok(hc)
     );
 
@@ -618,7 +639,7 @@ fn test_command_and_struct_validated_spec_types() {
         let invalid_buf = [0x40, 0x00, 0x00, 0x01, invalid_state];
         let mut src = &invalid_buf[..];
         assert_eq!(
-            HierarchyControl::unmarshal_with_handles(hc.handles(), &mut src),
+            HierarchyControl::unmarshal_command(&hc.handles(), &mut src),
             Err(UnmarshalError::VALUE.in_parameter(2))
         );
     }
@@ -633,7 +654,7 @@ fn test_command_and_struct_validated_spec_types() {
     assert_eq!(&cc_buf[..cc_len], &[0x00]);
     let mut cc_slice = &cc_buf[..cc_len];
     assert_eq!(
-        ClearControl::unmarshal_with_handles(cc.handles(), &mut cc_slice),
+        ClearControl::unmarshal_command(&cc.handles(), &mut cc_slice),
         Ok(cc)
     );
 
@@ -642,7 +663,7 @@ fn test_command_and_struct_validated_spec_types() {
         let invalid_buf = [invalid_disable];
         let mut src = &invalid_buf[..];
         assert_eq!(
-            ClearControl::unmarshal_with_handles(cc.handles(), &mut src),
+            ClearControl::unmarshal_command(&cc.handles(), &mut src),
             Err(UnmarshalError::VALUE.in_parameter(1))
         );
     }
@@ -657,7 +678,7 @@ fn test_command_and_struct_validated_spec_types() {
     assert_eq!(&cra_buf[..cra_len], &[(-3i8) as u8]);
     let mut cra_slice = &cra_buf[..cra_len];
     assert_eq!(
-        ClockRateAdjust::unmarshal_with_handles(cra.handles(), &mut cra_slice),
+        ClockRateAdjust::unmarshal_command(&cra.handles(), &mut cra_slice),
         Ok(cra)
     );
 
@@ -666,7 +687,7 @@ fn test_command_and_struct_validated_spec_types() {
         let invalid_buf = [invalid_adj as u8];
         let mut src = &invalid_buf[..];
         assert_eq!(
-            ClockRateAdjust::unmarshal_with_handles(cra.handles(), &mut src),
+            ClockRateAdjust::unmarshal_command(&cra.handles(), &mut src),
             Err(UnmarshalError::VALUE.in_parameter(1))
         );
     }
@@ -699,7 +720,7 @@ fn test_command_and_struct_validated_spec_types() {
 #[test]
 fn test_nv_digest_certify_info_and_tpmu_attest() {
     let nv_digest_info = TpmsNvDigestCertifyInfo {
-        index_name: Tpm2bName::new(&[0x00, 0x0B, 0x11, 0x22]).unwrap(),
+        index_name: Name::Digest(TpmtHa::Sha256(&[0x11; 32])),
         nv_digest: Tpm2bDigest::new(&[0xAA; 32]).unwrap(),
     };
 
@@ -712,7 +733,7 @@ fn test_nv_digest_certify_info_and_tpmu_attest() {
 
     let attest = TpmsAttest {
         magic: TpmGenerated,
-        qualified_signer: Tpm2bName::new(&[0x00, 0x0B, 0x33, 0x44]).unwrap(),
+        qualified_signer: Name::Digest(TpmtHa::Sha256(&[0x33; 32])),
         extra_data: Tpm2bData::new(&[0x55, 0x66]).unwrap(),
         clock_info: TpmsClockInfo {
             clock: 12345,
@@ -776,8 +797,8 @@ fn test_tpms_capability_data_all_variants() {
 
     // 3. TPM_CAP_SPDM_SESSION_INFO -> TpmsCapabilityData::SpdmSessionInfo
     let spdm_info = TpmsSpdmSessionInfo {
-        req_key_name: Tpm2bName::new(&[0x01, 0x02]).unwrap(),
-        tpm_key_name: Tpm2bName::new(&[0x03, 0x04]).unwrap(),
+        req_key_name: Name::Digest(TpmtHa::Sha256(&[0x01; 32])),
+        tpm_key_name: Name::Digest(TpmtHa::Sha256(&[0x03; 32])),
     };
     let spdm_list = TpmlSpdmSessionInfo::from_slice(&[spdm_info]).unwrap();
     let cap_spdm = TpmsCapabilityData::SpdmSessionInfo(spdm_list);
@@ -807,6 +828,7 @@ fn test_tpms_capability_data_all_variants() {
 
 #[test]
 fn test_tpml_digest_count_validation() {
+    let policy_handles = [EntityHandle::Handle(Handle(0x0300_0000))];
     let d1 = Tpm2bDigest::new(&[0x11; 32]).unwrap();
     let d2 = Tpm2bDigest::new(&[0x22; 32]).unwrap();
 
@@ -817,7 +839,7 @@ fn test_tpml_digest_count_validation() {
     // PolicyOR::unmarshal rejects count = 0 with parameter 1 SIZE error
     let mut src = &zero_buf[..];
     assert_eq!(
-        commands::PolicyOR::unmarshal_with_handles(Default::default(), &mut src),
+        commands::PolicyOR::unmarshal_command(&policy_handles, &mut src),
         Err(UnmarshalError::SIZE.in_parameter(1))
     );
 
@@ -825,7 +847,7 @@ fn test_tpml_digest_count_validation() {
     let one_no_elem_buf = 1u32.to_be_bytes();
     let mut src = &one_no_elem_buf[..];
     assert_eq!(
-        commands::PolicyOR::unmarshal_with_handles(Default::default(), &mut src),
+        commands::PolicyOR::unmarshal_command(&policy_handles, &mut src),
         Err(UnmarshalError::SIZE.in_parameter(1))
     );
     // whereas general TpmlDigest::unmarshal attempts to read 1 element and returns INSUFFICIENT
@@ -844,7 +866,7 @@ fn test_tpml_digest_count_validation() {
     // PolicyOR::unmarshal rejects count = 1 with parameter 1 SIZE error
     let mut src = &one_buf[..one_len];
     assert_eq!(
-        commands::PolicyOR::unmarshal_with_handles(Default::default(), &mut src),
+        commands::PolicyOR::unmarshal_command(&policy_handles, &mut src),
         Err(UnmarshalError::SIZE.in_parameter(1))
     );
 
@@ -854,7 +876,7 @@ fn test_tpml_digest_count_validation() {
     assert_eq!(TpmlDigest::unmarshal(&mut src), Err(UnmarshalError::SIZE));
     let mut src = &nine_buf[..];
     assert_eq!(
-        commands::PolicyOR::unmarshal_with_handles(Default::default(), &mut src),
+        commands::PolicyOR::unmarshal_command(&policy_handles, &mut src),
         Err(UnmarshalError::SIZE.in_parameter(1))
     );
 
@@ -866,7 +888,7 @@ fn test_tpml_digest_count_validation() {
     assert_eq!(TpmlDigest::unmarshal(&mut src).unwrap(), two_list);
     let mut src = &two_buf[..two_len];
     assert_eq!(
-        commands::PolicyOR::unmarshal_with_handles(Default::default(), &mut src)
+        commands::PolicyOR::unmarshal_command(&policy_handles, &mut src)
             .unwrap()
             .p_hash_list,
         two_list
@@ -1031,13 +1053,13 @@ fn test_command_handles_and_parameters_tpmi_validation() {
     let len = bad_hash.marshal(&mut buf);
     let mut slice = &buf[..len];
     assert_eq!(
-        Hash::unmarshal_with_handles([], &mut slice),
+        Hash::unmarshal_command(&[], &mut slice),
         Err(UnmarshalError::VALUE.in_parameter(3))
     );
 
     // SequenceComplete: parameter 2 (hierarchy: TPMI_RH_HIERARCHY)
     let bad_seq_complete = SequenceComplete {
-        sequence_handle: Handle(0x8000_0001),
+        sequence_handle: SequenceHandle(Handle(0x8000_0001)),
         buffer: Tpm2bMaxBuffer::default(),
         hierarchy: Handle(0x8000_0000),
     };
@@ -1045,21 +1067,24 @@ fn test_command_handles_and_parameters_tpmi_validation() {
     let len = bad_seq_complete.marshal(&mut buf);
     let mut slice = &buf[..len];
     assert_eq!(
-        SequenceComplete::unmarshal_with_handles(bad_seq_complete.handles(), &mut slice),
+        SequenceComplete::unmarshal_command(&bad_seq_complete.handles(), &mut slice),
         Err(UnmarshalError::VALUE.in_parameter(2))
     );
 
     // EvictControl: parameter 1 (persistent_handle: TPMI_DH_PERSISTENT)
     let bad_evict = EvictControl {
         auth: Handle::RH_OWNER,
-        object_handle: Handle(0x8000_0001),
+        object_handle: ObjectHandle {
+            handle: Handle(0x8000_0001),
+            digest: None,
+        },
         persistent_handle: Handle(0x8000_0000), // Transient instead of Persistent
     };
     let mut buf = [0u8; EvictControl::MAX_SIZE];
     let len = bad_evict.marshal(&mut buf);
     let mut slice = &buf[..len];
     assert_eq!(
-        EvictControl::unmarshal_with_handles(bad_evict.handles(), &mut slice),
+        EvictControl::unmarshal_command(&bad_evict.handles(), &mut slice),
         Err(UnmarshalError::VALUE.in_parameter(1))
     );
 
@@ -1073,7 +1098,7 @@ fn test_command_handles_and_parameters_tpmi_validation() {
     let len = bad_hc.marshal(&mut buf);
     let mut slice = &buf[..len];
     assert_eq!(
-        HierarchyControl::unmarshal_with_handles(bad_hc.handles(), &mut slice),
+        HierarchyControl::unmarshal_command(&bad_hc.handles(), &mut slice),
         Err(UnmarshalError::VALUE.in_parameter(1))
     );
 
@@ -1088,7 +1113,7 @@ fn test_command_handles_and_parameters_tpmi_validation() {
     let len = bad_pcr_policy.marshal(&mut buf);
     let mut slice = &buf[..len];
     assert_eq!(
-        PCRSetAuthPolicy::unmarshal_with_handles(bad_pcr_policy.handles(), &mut slice),
+        PCRSetAuthPolicy::unmarshal_command(&bad_pcr_policy.handles(), &mut slice),
         Err(UnmarshalError::VALUE.in_parameter(3))
     );
 
@@ -1167,7 +1192,7 @@ fn test_tpmt_tk_verified_all_variants_and_metadata() {
     let rsp_len = vsc_rsp.marshal(&mut rsp_buf);
     let mut rsp_src = &rsp_buf[..rsp_len];
     assert_eq!(
-        VerifySequenceCompleteRsp::unmarshal_with_handles([], &mut rsp_src).unwrap(),
+        VerifySequenceCompleteRsp::unmarshal_response((), &mut rsp_src).unwrap(),
         vsc_rsp
     );
 
@@ -1203,7 +1228,7 @@ fn test_tpmt_tk_verified_all_variants_and_metadata() {
     let rsp_len = vds_rsp.marshal(&mut rsp_buf);
     let mut rsp_src = &rsp_buf[..rsp_len];
     assert_eq!(
-        VerifyDigestSignatureRsp::unmarshal_with_handles([], &mut rsp_src).unwrap(),
+        VerifyDigestSignatureRsp::unmarshal_response((), &mut rsp_src).unwrap(),
         vds_rsp
     );
 
@@ -1213,14 +1238,14 @@ fn test_tpmt_tk_verified_all_variants_and_metadata() {
             policy_session: Handle(0x0300_0000),
             approved_policy: hmac_digest,
             policy_ref: Tpm2bNonce::from_bytes(&[1, 2, 3, 4]).unwrap(),
-            key_sign: Tpm2bName::from_bytes(&[0x00, 0x0B, 0x11, 0x22]).unwrap(),
+            key_sign: Name::Digest(TpmtHa::Sha256(&[0x11; 32])),
             check_ticket,
         };
         let mut pa_buf = [0u8; PolicyAuthorize::MAX_SIZE];
         let pa_len = pa.marshal(&mut pa_buf);
         let mut pa_src = &pa_buf[..pa_len];
         assert_eq!(
-            PolicyAuthorize::unmarshal_with_handles(pa.handles(), &mut pa_src).unwrap(),
+            PolicyAuthorize::unmarshal_command(&pa.handles(), &mut pa_src).unwrap(),
             pa
         );
         assert!(pa_src.is_empty());
@@ -1252,7 +1277,7 @@ fn test_tpmt_tk_verified_all_variants_and_metadata() {
     let rsp_len = vs_rsp.marshal(&mut rsp_buf);
     let mut rsp_src = &rsp_buf[..rsp_len];
     assert_eq!(
-        VerifySignatureRsp::unmarshal_with_handles([], &mut rsp_src).unwrap(),
+        VerifySignatureRsp::unmarshal_response((), &mut rsp_src).unwrap(),
         vs_rsp
     );
 }
@@ -1362,7 +1387,7 @@ fn test_specific_unmarshal_error_codes_and_positions() {
     nv_def_cmd_buf[2..18].copy_from_slice(&bad_nv_pub_buf);
     let mut src_nv_cmd = &nv_def_cmd_buf[..];
     let err =
-        NVDefineSpace::unmarshal_with_handles(Default::default(), &mut src_nv_cmd).unwrap_err();
+        NVDefineSpace::unmarshal_command(&[EntityHandle::OWNER], &mut src_nv_cmd).unwrap_err();
     assert_eq!(
         err.to_rc(),
         TpmRc::RESERVED_BITS.with(Position::parameter(2)),
@@ -1373,7 +1398,7 @@ fn test_specific_unmarshal_error_codes_and_positions() {
     let cp_cmd_buf = [0x00u8, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
     let mut src_cp_cmd = &cp_cmd_buf[..];
     let err_cp =
-        CreatePrimary::unmarshal_with_handles(Default::default(), &mut src_cp_cmd).unwrap_err();
+        CreatePrimary::unmarshal_command(&[EntityHandle::OWNER], &mut src_cp_cmd).unwrap_err();
     assert_eq!(
         err_cp.to_rc(),
         TpmRc::SIZE.with(Position::parameter(2)),
@@ -1436,7 +1461,7 @@ fn test_rsa_key_bits_and_sensitive_and_ecc_point_unmarshalling() {
     let cp_zero_sens = [0x00u8, 0x00, 0x00, 0x00];
     let mut src_cp_zero = &cp_zero_sens[..];
     let err_cp_p1 =
-        CreatePrimary::unmarshal_with_handles(Default::default(), &mut src_cp_zero).unwrap_err();
+        CreatePrimary::unmarshal_command(&[EntityHandle::OWNER], &mut src_cp_zero).unwrap_err();
     assert_eq!(
         err_cp_p1.to_rc(),
         TpmRc::SIZE.with(Position::parameter(1)),
@@ -1455,7 +1480,7 @@ fn test_rsa_key_bits_and_sensitive_and_ecc_point_unmarshalling() {
     // LoadExternal with bad inPrivate (param 1) returns TPM_RC_TYPE + P1 even when inPublic (param 2) is size 0
     let le_bad_priv = [0x00u8, 0x02, 0x00, 0x99, 0x00, 0x00, 0x40, 0x00, 0x00, 0x07];
     let mut src_le = &le_bad_priv[..];
-    let err_le = LoadExternal::unmarshal_with_handles([], &mut src_le).unwrap_err();
+    let err_le = LoadExternal::unmarshal_command(&[], &mut src_le).unwrap_err();
     assert_eq!(
         err_le.to_rc(),
         TpmRc::TYPE.with(Position::parameter(1)),
@@ -1481,7 +1506,11 @@ fn test_rsa_key_bits_and_sensitive_and_ecc_point_unmarshalling() {
     // ECDHZGen rejects size == 0 inPoint with TPM_RC_SIZE + P1
     let zero_pt = [0x00u8, 0x00];
     let mut src_ecdh = &zero_pt[..];
-    let err_ecdh = ECDHZGen::unmarshal_with_handles(Default::default(), &mut src_ecdh).unwrap_err();
+    let ecdh_handles = [EntityHandle::from(ObjectHandle {
+        handle: Handle(0x8000_0001),
+        digest: None,
+    })];
+    let err_ecdh = ECDHZGen::unmarshal_command(&ecdh_handles, &mut src_ecdh).unwrap_err();
     assert_eq!(
         err_ecdh.to_rc(),
         TpmRc::SIZE.with(Position::parameter(1)),
@@ -1752,4 +1781,215 @@ fn test_tpmt_nv_public_2_marshalling() {
     let unmarshaled = TpmtNvPublic2::unmarshal(&mut reader).unwrap();
     assert_eq!(unmarshaled, nv_public);
     assert!(reader.is_empty());
+}
+
+#[test]
+fn test_unmarshal_tpma_reserved_bits() {
+    // Reserved bits of TPM 2.0 Part 2: Structures (v185), Table 37 (TPMA_OBJECT),
+    // Table 249 (TPMA_NV) and Table 250 (TPMA_NV_EXP).
+    const TPMA_OBJECT_RESERVED: u32 = 0xFFF0_F009;
+    const TPMA_NV_RESERVED: u32 = 0x01F0_0300;
+    const TPMA_NV_EXP_RESERVED: u64 = 0xFFFF_FFF8_01F0_0300;
+
+    // Each single bit unmarshals only if it is not reserved.
+    for bit in 0..u32::BITS {
+        let value = 1u32 << bit;
+        assert_eq!(
+            TpmaObject::unmarshal(&mut &value.to_be_bytes()[..]).is_ok(),
+            value & TPMA_OBJECT_RESERVED == 0,
+            "TPMA_OBJECT bit {bit}"
+        );
+        assert_eq!(
+            TpmaNv::unmarshal(&mut &value.to_be_bytes()[..]).is_ok(),
+            value & TPMA_NV_RESERVED == 0,
+            "TPMA_NV bit {bit}"
+        );
+    }
+    for bit in 0..u64::BITS {
+        let value = 1u64 << bit;
+        assert_eq!(
+            TpmaNvExp::unmarshal(&mut &value.to_be_bytes()[..]).is_ok(),
+            value & TPMA_NV_EXP_RESERVED == 0,
+            "TPMA_NV_EXP bit {bit}"
+        );
+    }
+
+    // All defined bits together still unmarshal.
+    assert_eq!(
+        TpmaObject::unmarshal(&mut &(!TPMA_OBJECT_RESERVED).to_be_bytes()[..]),
+        Ok(TpmaObject(!TPMA_OBJECT_RESERVED))
+    );
+    assert_eq!(
+        TpmaNv::unmarshal(&mut &(!TPMA_NV_RESERVED).to_be_bytes()[..]),
+        Ok(TpmaNv(!TPMA_NV_RESERVED))
+    );
+    assert_eq!(
+        TpmaNvExp::unmarshal(&mut &(!TPMA_NV_EXP_RESERVED).to_be_bytes()[..]),
+        Ok(TpmaNvExp(!TPMA_NV_EXP_RESERVED))
+    );
+
+    // A reserved bit next to defined bits is rejected.
+    let object = 0x0006_0072u32;
+    assert!(TpmaObject::unmarshal(&mut &object.to_be_bytes()[..]).is_ok());
+    for reserved in [1u32 << 0, 1 << 3] {
+        let value = object | reserved;
+        assert_eq!(
+            TpmaObject::unmarshal(&mut &value.to_be_bytes()[..]),
+            Err(tpm2::errors::UnmarshalError::RESERVED_BITS)
+        );
+    }
+    assert_eq!(
+        TpmaNv::unmarshal(&mut &0x0004_0104u32.to_be_bytes()[..]),
+        Err(tpm2::errors::UnmarshalError::RESERVED_BITS)
+    );
+    assert_eq!(
+        TpmaNvExp::unmarshal(&mut &0x0000_0008_0004_0004u64.to_be_bytes()[..]),
+        Err(tpm2::errors::UnmarshalError::RESERVED_BITS)
+    );
+}
+
+// Hierarchies that are and are not values of `TPMI_RH_HIERARCHY+`, defined in TPM 2.0 Part 2:
+// Structures (v185), Section 9.13 (Table 59).
+const HIERARCHIES: [Handle; 14] = [
+    Handle::RH_OWNER,
+    Handle::RH_ENDORSEMENT,
+    Handle::RH_PLATFORM,
+    Handle::RH_NULL,
+    Handle::RH_FW_OWNER,
+    Handle::RH_FW_ENDORSEMENT,
+    Handle::RH_FW_PLATFORM,
+    Handle::RH_FW_NULL,
+    Handle::RH_SVN_OWNER_BASE,
+    Handle(0x4001_FFFF),
+    Handle::RH_SVN_ENDORSEMENT_BASE,
+    Handle::RH_SVN_PLATFORM_BASE,
+    Handle::RH_SVN_NULL_BASE,
+    Handle(0x4004_FFFF),
+];
+const NOT_HIERARCHIES: [Handle; 8] = [
+    Handle(0),
+    Handle(0x4000_0002),
+    Handle::RS_PW,
+    Handle::RH_LOCKOUT,
+    Handle::RH_PLATFORM_NV,
+    Handle(0x4000_FFFF),
+    Handle(0x4005_0000),
+    Handle(0x8000_0000),
+];
+
+fn tpms_context_unmarshals(saved_handle: Handle, hierarchy: Handle) -> bool {
+    let context = TpmsContext {
+        sequence: 1,
+        saved_handle,
+        hierarchy,
+        context_blob: Tpm2bContextData::new(&[1, 2, 3, 4]).unwrap(),
+    };
+    let mut buffer = [0u8; TpmsContext::MAX_SIZE];
+    let len = context.marshal(&mut buffer);
+    match TpmsContext::unmarshal(&mut &buffer[..len]) {
+        Ok(unmarshaled) => {
+            assert_eq!(unmarshaled, context);
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+#[test]
+fn test_unmarshal_tpms_context_handles() {
+    // `savedHandle` is a `TPMI_DH_SAVED`, defined in Section 9.12 (Table 58).
+    for saved_handle in [
+        Handle::HMAC_SESSION_FIRST.0,
+        0x0200_0001,
+        Handle::HMAC_SESSION_LAST.0,
+        Handle::POLICY_SESSION_FIRST.0,
+        Handle::POLICY_SESSION_LAST.0,
+        0x8000_0000,
+        0x8000_0001,
+        0x8000_0002,
+    ] {
+        assert!(
+            tpms_context_unmarshals(Handle(saved_handle), Handle::RH_OWNER),
+            "savedHandle {saved_handle:#010x}"
+        );
+    }
+    for saved_handle in [
+        0x0000_0000,
+        0x0100_0000,
+        0x0400_0000,
+        0x4000_0001,
+        0x7FFF_FFFF,
+        0x8000_0003,
+        0x80FF_FFFF,
+        0x8100_0001,
+    ] {
+        assert!(
+            !tpms_context_unmarshals(Handle(saved_handle), Handle::RH_OWNER),
+            "savedHandle {saved_handle:#010x}"
+        );
+    }
+
+    for hierarchy in HIERARCHIES {
+        assert!(
+            tpms_context_unmarshals(Handle(0x8000_0000), hierarchy),
+            "hierarchy {hierarchy:?}"
+        );
+    }
+    for hierarchy in NOT_HIERARCHIES {
+        assert!(
+            !tpms_context_unmarshals(Handle(0x8000_0000), hierarchy),
+            "hierarchy {hierarchy:?}"
+        );
+    }
+}
+
+#[test]
+fn test_unmarshal_ticket_hierarchy() {
+    // A ticket is a tag, a hierarchy and a digest (Section 10.6, Tables 110, 113, 114 and 115).
+    // The digest of `TPM_ST_DIGEST_VERIFIED` follows a hash algorithm.
+    fn ticket_bytes(tag: TpmSt, hierarchy: Handle) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        let mut tag_buffer = [0u8; TpmSt::MAX_SIZE];
+        let len = tag.marshal(&mut tag_buffer);
+        bytes.extend_from_slice(&tag_buffer[..len]);
+        bytes.extend_from_slice(&hierarchy.0.to_be_bytes());
+        if tag == TpmSt::DIGEST_VERIFIED {
+            let mut alg_buffer = [0u8; Alg::MAX_SIZE];
+            let len = Alg::SHA256.marshal(&mut alg_buffer);
+            bytes.extend_from_slice(&alg_buffer[..len]);
+        }
+        bytes.extend_from_slice(&[0, 4, 1, 2, 3, 4]);
+        bytes
+    }
+    fn ticket_unmarshals(tag: TpmSt, hierarchy: Handle) -> bool {
+        let bytes = ticket_bytes(tag, hierarchy);
+        let mut src = &bytes[..];
+        let unmarshaled = match tag {
+            TpmSt::CREATION => TpmtTkCreation::unmarshal(&mut src).is_ok(),
+            TpmSt::VERIFIED | TpmSt::MESSAGE_VERIFIED | TpmSt::DIGEST_VERIFIED => {
+                TpmtTkVerified::unmarshal(&mut src).is_ok()
+            }
+            TpmSt::AUTH_SIGNED | TpmSt::AUTH_SECRET => TpmtTkAuth::unmarshal(&mut src).is_ok(),
+            _ => TpmtTkHashcheck::unmarshal(&mut src).is_ok(),
+        };
+        assert!(!unmarshaled || src.is_empty());
+        unmarshaled
+    }
+
+    for (name, tag) in [
+        ("CREATION", TpmSt::CREATION),
+        ("VERIFIED", TpmSt::VERIFIED),
+        ("MESSAGE_VERIFIED", TpmSt::MESSAGE_VERIFIED),
+        ("DIGEST_VERIFIED", TpmSt::DIGEST_VERIFIED),
+        ("AUTH_SIGNED", TpmSt::AUTH_SIGNED),
+        ("AUTH_SECRET", TpmSt::AUTH_SECRET),
+        ("HASHCHECK", TpmSt::HASHCHECK),
+    ] {
+        for hierarchy in HIERARCHIES {
+            assert!(ticket_unmarshals(tag, hierarchy), "{name} {hierarchy:?}");
+        }
+        for hierarchy in NOT_HIERARCHIES {
+            assert!(!ticket_unmarshals(tag, hierarchy), "{name} {hierarchy:?}");
+        }
+    }
 }

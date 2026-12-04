@@ -8,9 +8,9 @@ mod common;
 
 use common::FakePlatform;
 use common::{FakeStorage, FakeTimer};
-use tpm2::commands::{Command, Message, UnmarshalMessage};
+use tpm2::commands::{Command, CommandHandles, Response, UnmarshalResponse};
 use tpm2::{
-    AlgSym, PublicParmsAndId, Tpm2bAuth, Tpm2bData, Tpm2bDigest, Tpm2bName, Tpm2bPrivate,
+    AlgSym, Name, ObjectHandle, PublicParmsAndId, Tpm2bAuth, Tpm2bData, Tpm2bDigest, Tpm2bPrivate,
     Tpm2bPublicKeyRsa, TpmaObject, TpmiAlgCipherMode, TpmiAlgHash, TpmsAuthCommand, TpmtPublic,
     TpmtSymDefObject,
 };
@@ -79,13 +79,13 @@ where
     // Command code
     request_buf[6..10].copy_from_slice(&(C::CMD_CODE.code()).to_be_bytes());
 
-    for handle in cmd.handles().as_ref() {
+    for handle in cmd.handles().as_slice() {
         let handle_slice: &mut [u8; Handle::MAX_SIZE] = (&mut request_buf
             [offset..offset + Handle::MAX_SIZE])
             .try_into()
             .map_err(|_| ())
             .unwrap();
-        offset += handle.marshal(handle_slice);
+        offset += handle.handle().marshal(handle_slice);
     }
 
     // Marshal auth area if tag is 0x8002
@@ -129,15 +129,14 @@ where
     // Skip the header (10), then read the response handles.
     let mut unmarshal_buf: &'static [u8] =
         std::vec::Vec::leak(response_buf[10..resp_size].to_vec());
-    let mut resp_handles = <C::Response<'static> as Message>::Handles::default();
-    for handle in resp_handles.as_mut() {
-        *handle = Handle::unmarshal(&mut unmarshal_buf).map_err(|_| TpmRc::FAILURE.get())?;
-    }
+    let resp_handle =
+        <<C::Response<'static> as Response>::Handle as Unmarshal>::unmarshal(&mut unmarshal_buf)
+            .map_err(|_| TpmRc::FAILURE.get())?;
     if resp_tag == 0x8002 {
         // Skip the parameter size (4).
         unmarshal_buf = &unmarshal_buf[4..];
     }
-    let resp = <C::Response<'static>>::unmarshal_with_handles(resp_handles, &mut unmarshal_buf)
+    let resp = <C::Response<'static>>::unmarshal_response(resp_handle, &mut unmarshal_buf)
         .map_err(|_| TpmRc::FAILURE.get())?;
     Ok(resp)
 }
@@ -235,7 +234,7 @@ fn test_duplicate_import_load_roundtrip() {
         seed_len: 32,
         external: false,
         public_only: false,
-        name: (Tpm2bName::from_bytes(&[4, 5, 6]).unwrap()).into(),
+        name: tpm2_engine::owned::OwnedName::new(&[4, 5, 6]).unwrap(),
         auth: (Tpm2bAuth::default()).into(),
         public: (TpmtPublic {
             name_alg: Some(TpmiAlgHash::Sha256),
@@ -260,24 +259,29 @@ fn test_duplicate_import_load_roundtrip() {
         .into(),
         private: [0x55; tpm2_engine::handler::MAX_PRIVATE_KEY_SIZE],
         private_len: 128,
-        qualified_name: (Tpm2bName::from_bytes(&[4, 5, 6]).unwrap()).into(),
+        qualified_name: tpm2_engine::owned::OwnedName::new(&[4, 5, 6]).unwrap(),
         hierarchy: 0x40000001,
         st_clear: false,
     };
     tpm.state.transient_objects[1] = Some(parent_obj);
 
+    let obj_handle = |h: u32| ObjectHandle {
+        handle: Handle(h),
+        digest: None,
+    };
+
     // 3. Test Duplicate Edge Cases:
     // A. Invalid target object handle -> returns TpmRc::HANDLE.with(Position::handle(1))
     let dup_cmd = tpm2::commands::Duplicate {
-        object_handle: Handle(target_handle),
-        new_parent_handle: Handle(parent_handle),
+        object_handle: obj_handle(target_handle),
+        new_parent_handle: Some(obj_handle(parent_handle)),
         encryption_key_in: Tpm2bData::default(),
         symmetric_alg: None,
     };
     // An in-range transient handle that references no loaded object (with
     // `MAX_LOADED_OBJECTS = 3`, a handle beyond `TRANSIENT_LAST` would be `TPM_RC_VALUE`).
     let dup_cmd_bad = tpm2::commands::Duplicate {
-        object_handle: Handle(0x80000000),
+        object_handle: obj_handle(0x80000000),
         ..dup_cmd
     };
     let res = execute_tpm_command_with_auths(&mut tpm, &dup_cmd_bad, &[]);
@@ -306,7 +310,7 @@ fn test_duplicate_import_load_roundtrip() {
 
     // C. New parent handle not found -> returns TpmRc::HANDLE.with(Position::handle(2))
     let dup_cmd_bad_parent = tpm2::commands::Duplicate {
-        new_parent_handle: Handle(0x80000000),
+        new_parent_handle: Some(obj_handle(0x80000000)),
         ..dup_cmd
     };
     let res = execute_tpm_command_with_auths(&mut tpm, &dup_cmd_bad_parent, &[]);
@@ -319,7 +323,7 @@ fn test_duplicate_import_load_roundtrip() {
         seed_len: 32,
         external: false,
         public_only: false,
-        name: (Tpm2bName::default()).into(),
+        name: Default::default(),
         auth: (Tpm2bAuth::default()).into(),
         public: (TpmtPublic {
             name_alg: Some(TpmiAlgHash::Sha256),
@@ -336,13 +340,13 @@ fn test_duplicate_import_load_roundtrip() {
         .into(),
         private: [0; tpm2_engine::handler::MAX_PRIVATE_KEY_SIZE],
         private_len: 16,
-        qualified_name: (Tpm2bName::default()).into(),
+        qualified_name: Default::default(),
         hierarchy: 0x40000001,
         st_clear: false,
     };
     tpm.state.transient_objects[2] = Some(bad_parent_obj);
     let dup_cmd_bad_type = tpm2::commands::Duplicate {
-        new_parent_handle: Handle(0x80000000),
+        new_parent_handle: Some(obj_handle(0x80000000)),
         ..dup_cmd
     };
     let dup_auth = dup_policy_auth(&mut tpm.state);
@@ -356,8 +360,8 @@ fn test_duplicate_import_load_roundtrip() {
         mode: Some(TpmiAlgCipherMode::Cfb.into()),
     };
     let dup_cmd_sym = tpm2::commands::Duplicate {
-        object_handle: Handle(target_handle),
-        new_parent_handle: Handle(parent_handle),
+        object_handle: obj_handle(target_handle),
+        new_parent_handle: Some(obj_handle(parent_handle)),
         encryption_key_in: Tpm2bData::default(), // TPM should generate one
         symmetric_alg: Some(sym_alg),
     };
@@ -377,7 +381,7 @@ fn test_duplicate_import_load_roundtrip() {
         .insert(TpmaObject::FIXED_TPM);
     let bad_object_public_2b = tpm2::Tpm2b(bad_target_public);
     let import_cmd_bad = tpm2::commands::Import {
-        parent_handle: Handle(parent_handle),
+        parent_handle: obj_handle(parent_handle),
         encryption_key: dup_resp.encryption_key_out,
         object_public: bad_object_public_2b,
         duplicate: dup_resp.duplicate,
@@ -393,7 +397,7 @@ fn test_duplicate_import_load_roundtrip() {
 
     // B. Encryption key size mismatch -> returns TpmRc::SIZE.with(Position::parameter(1))
     let import_cmd_bad_key = tpm2::commands::Import {
-        parent_handle: Handle(parent_handle),
+        parent_handle: obj_handle(parent_handle),
         encryption_key: Tpm2bData::from_bytes(&[0u8; 32]).unwrap(), // 32 bytes instead of 16
         object_public: object_public_2b,
         duplicate: dup_resp.duplicate,
@@ -416,7 +420,7 @@ fn test_duplicate_import_load_roundtrip() {
     tampered_bytes[last_idx] ^= 1; // Tamper with the duplicate bytes
     let tampered_duplicate = Tpm2bPrivate::from_bytes(&tampered_bytes).unwrap();
     let import_cmd_bad_hmac = tpm2::commands::Import {
-        parent_handle: Handle(parent_handle),
+        parent_handle: obj_handle(parent_handle),
         encryption_key: dup_resp.encryption_key_out,
         object_public: object_public_2b,
         duplicate: tampered_duplicate,
@@ -437,7 +441,7 @@ fn test_duplicate_import_load_roundtrip() {
 
     // 6. Success Import
     let import_cmd = tpm2::commands::Import {
-        parent_handle: Handle(parent_handle),
+        parent_handle: obj_handle(parent_handle),
         encryption_key: dup_resp.encryption_key_out,
         object_public: object_public_2b,
         duplicate: dup_resp.duplicate,
@@ -452,12 +456,12 @@ fn test_duplicate_import_load_roundtrip() {
     // 7. Test Load Edge Cases:
     // A. Parent transient object not found -> returns TpmRc::HANDLE
     let load_cmd = tpm2::commands::Load {
-        parent_handle: Handle(parent_handle),
+        parent_handle: obj_handle(parent_handle),
         in_private: import_resp.out_private,
         in_public: object_public_2b,
     };
     let load_cmd_bad = tpm2::commands::Load {
-        parent_handle: Handle(0x80000000),
+        parent_handle: obj_handle(0x80000000),
         ..load_cmd
     };
     let res =
@@ -488,7 +492,7 @@ fn test_duplicate_import_load_roundtrip() {
     tampered_bytes[last_idx] ^= 1; // Tamper with the private bytes
     let tampered_private = Tpm2bPrivate::from_bytes(&tampered_bytes).unwrap();
     let load_cmd_bad_hmac = tpm2::commands::Load {
-        parent_handle: Handle(parent_handle),
+        parent_handle: obj_handle(parent_handle),
         in_private: tampered_private,
         in_public: object_public_2b,
     };
@@ -504,7 +508,7 @@ fn test_duplicate_import_load_roundtrip() {
     // D. Name alg is not implemented (SM3_256, which the `tpm2` types of this TPM cannot represent,
     // so it is patched into the marshaled `inPublic`).
     let load_cmd_bad_alg = tpm2::commands::Load {
-        parent_handle: Handle(parent_handle),
+        parent_handle: obj_handle(parent_handle),
         in_private: import_resp.out_private,
         in_public: tpm2::Tpm2b(target_public),
     };
@@ -530,7 +534,9 @@ fn test_duplicate_import_load_roundtrip() {
     let load_resp =
         execute_tpm_command_with_auths(&mut tpm, &load_cmd, &[common::password_auth(b"")])
             .expect("Load failed");
-    assert!(load_resp.name.get_size() > 0);
+    assert_ne!(load_resp.name, Name::Empty);
+    let mut name_buf = [0u8; Name::MAX_BYTES];
+    let load_name_bytes = load_resp.name.to_bytes(&mut name_buf);
 
     // Verify loaded object is now in transient storage and matches target
     let loaded_obj = tpm
@@ -538,7 +544,7 @@ fn test_duplicate_import_load_roundtrip() {
         .transient_objects
         .iter()
         .flatten()
-        .find(|obj| obj.name == load_resp.name)
+        .find(|obj| obj.name.get_buffer() == load_name_bytes)
         .expect("Loaded object not found in transient objects");
     assert_eq!(loaded_obj.auth.get_buffer(), target_obj.auth.get_buffer());
     assert_eq!(

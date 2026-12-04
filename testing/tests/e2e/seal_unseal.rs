@@ -66,7 +66,7 @@ fn derive_structure_round_trips_through_seal() {
     let unseal = execute_with_password_sessions(
         &mut sim,
         &Unseal {
-            item_handle: create_rsp.object_handle,
+            item_handle: crate::_common::obj_handle(create_rsp.object_handle),
         },
         1,
         password,
@@ -113,7 +113,7 @@ fn primary_sealed_object_unseals() {
 
     // Unseal the sealed data object
     let unseal_cmd = Unseal {
-        item_handle: object_handle,
+        item_handle: crate::_common::obj_handle(object_handle),
     };
     let unseal_resp =
         execute_tpm_command_offsets::<Unseal>(&mut sim, &unseal_cmd, &[empty_password_auth()])
@@ -150,7 +150,7 @@ fn seal_unseal_auth_value_trailing_zeros() {
             parms_and_id: PublicParmsAndId::KeyedHash(None, Tpm2bDigest::default()),
         });
         let create_cmd = Create {
-            parent_handle: srk_handle,
+            parent_handle: crate::_common::obj_handle(srk_handle),
             in_sensitive,
             in_public,
             outside_info: Tpm2bData::default(),
@@ -161,7 +161,7 @@ fn seal_unseal_auth_value_trailing_zeros() {
 
         // Load
         let load_cmd = tpm2::commands::Load {
-            parent_handle: srk_handle,
+            parent_handle: crate::_common::obj_handle(srk_handle),
             in_private: create_rsp.out_private,
             in_public: create_rsp.out_public,
         };
@@ -169,7 +169,7 @@ fn seal_unseal_auth_value_trailing_zeros() {
 
         // Unseal with empty auth
         let unseal_cmd = Unseal {
-            item_handle: load_rsp.object_handle,
+            item_handle: crate::_common::obj_handle(load_rsp.object_handle),
         };
         let unseal_rsp = execute_with_password_sessions(&mut sim, &unseal_cmd, 1, auth).unwrap();
         assert_eq!(unseal_rsp.out_data.get_buffer(), data);
@@ -197,7 +197,7 @@ fn seal_unseal_auth_value_trailing_zeros() {
             parms_and_id: PublicParmsAndId::KeyedHash(None, Tpm2bDigest::default()),
         });
         let create_cmd = Create {
-            parent_handle: srk_handle,
+            parent_handle: crate::_common::obj_handle(srk_handle),
             in_sensitive,
             in_public,
             outside_info: Tpm2bData::default(),
@@ -208,7 +208,7 @@ fn seal_unseal_auth_value_trailing_zeros() {
 
         // Load
         let load_cmd = tpm2::commands::Load {
-            parent_handle: srk_handle,
+            parent_handle: crate::_common::obj_handle(srk_handle),
             in_private: create_rsp.out_private,
             in_public: create_rsp.out_public,
         };
@@ -229,7 +229,7 @@ fn seal_unseal_auth_value_trailing_zeros() {
 
         // Verify unseal works when client uses stripped auth "p@ssw0rd"
         let unseal_cmd = Unseal {
-            item_handle: load_rsp.object_handle,
+            item_handle: crate::_common::obj_handle(load_rsp.object_handle),
         };
         let unseal_res = execute_with_hmac_sessions(
             &mut sim,
@@ -266,7 +266,7 @@ fn seal_unseal_auth_value_trailing_zeros() {
             parms_and_id: PublicParmsAndId::KeyedHash(None, Tpm2bDigest::default()),
         });
         let create_cmd = Create {
-            parent_handle: srk_handle,
+            parent_handle: crate::_common::obj_handle(srk_handle),
             in_sensitive,
             in_public,
             outside_info: Tpm2bData::default(),
@@ -277,7 +277,7 @@ fn seal_unseal_auth_value_trailing_zeros() {
 
         // Load
         let load_cmd = tpm2::commands::Load {
-            parent_handle: srk_handle,
+            parent_handle: crate::_common::obj_handle(srk_handle),
             in_private: create_rsp.out_private,
             in_public: create_rsp.out_public,
         };
@@ -285,7 +285,7 @@ fn seal_unseal_auth_value_trailing_zeros() {
 
         // Unseal
         let unseal_cmd = Unseal {
-            item_handle: load_rsp.object_handle,
+            item_handle: crate::_common::obj_handle(load_rsp.object_handle),
         };
         let unseal_rsp = execute_with_password_sessions(&mut sim, &unseal_cmd, 1, &auth).unwrap();
         assert_eq!(unseal_rsp.out_data.get_buffer(), data);
@@ -323,7 +323,7 @@ fn seal_unseal_payload_size_bounds() {
             parms_and_id: PublicParmsAndId::KeyedHash(None, Tpm2bDigest::default()),
         });
         let create_cmd = Create {
-            parent_handle: srk_handle,
+            parent_handle: crate::_common::obj_handle(srk_handle),
             in_sensitive,
             in_public,
             outside_info: Tpm2bData::default(),
@@ -355,7 +355,7 @@ fn seal_unseal_payload_size_bounds() {
             parms_and_id: PublicParmsAndId::KeyedHash(None, Tpm2bDigest::default()),
         });
         let create_cmd = Create {
-            parent_handle: srk_handle,
+            parent_handle: crate::_common::obj_handle(srk_handle),
             in_sensitive,
             in_public,
             outside_info: Tpm2bData::default(),
@@ -366,7 +366,7 @@ fn seal_unseal_payload_size_bounds() {
 
         // Load
         let load_cmd = tpm2::commands::Load {
-            parent_handle: srk_handle,
+            parent_handle: crate::_common::obj_handle(srk_handle),
             in_private: create_rsp.out_private,
             in_public: create_rsp.out_public,
         };
@@ -374,7 +374,7 @@ fn seal_unseal_payload_size_bounds() {
 
         // Unseal
         let unseal_cmd = Unseal {
-            item_handle: load_rsp.object_handle,
+            item_handle: crate::_common::obj_handle(load_rsp.object_handle),
         };
         let unseal_rsp = execute_with_password_sessions(&mut sim, &unseal_cmd, 1, auth).unwrap();
         assert_eq!(unseal_rsp.out_data.get_buffer(), data);

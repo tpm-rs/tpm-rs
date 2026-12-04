@@ -39,7 +39,7 @@ fn ecc_signature_updates_digest() {
     assert!(matches!(auth, TpmtSignature::Ecdsa(..)));
 
     let cmd = PolicySigned {
-        auth_object: key_handle,
+        auth_object: crate::_common::obj_handle(key_handle),
         policy_session: session.session_handle,
         nonce_tpm: nonce_tpm_input,
         cp_hash_a,
@@ -53,7 +53,7 @@ fn ecc_signature_updates_digest() {
     // expected new_digest = SHA256(digest1 (32) || policyRef (4))
     let mut expected_update1 = vec![0u8; 32];
     expected_update1.extend_from_slice(&TpmCc::PolicySigned.code().to_be_bytes());
-    expected_update1.extend_from_slice(auth_name.get_buffer());
+    expected_update1.extend_from_slice(crate::_common::name_bytes(auth_name).as_slice());
     let digest1 = sha256_bytes(&expected_update1);
 
     let mut expected_update2 = digest1.to_vec();
@@ -92,7 +92,7 @@ fn handle_validated_before_parameter_checks() {
     let err = run_command(
         &mut sim,
         PolicySigned {
-            auth_object: Handle(0x8000_0002),
+            auth_object: crate::_common::obj_handle(Handle(0x8000_0002)),
             policy_session: policy,
             nonce_tpm: Tpm2bNonce::from_bytes(&[0xEE; 16]).unwrap(),
             cp_hash_a: Tpm2bDigest::default(),
@@ -161,7 +161,7 @@ fn incorrect_signature_rejected() {
     });
 
     let cmd = PolicySigned {
-        auth_object: key_handle,
+        auth_object: crate::_common::obj_handle(key_handle),
         policy_session: session.session_handle,
         nonce_tpm: session.nonce_tpm,
         cp_hash_a: Tpm2bDigest::default(),
@@ -359,7 +359,7 @@ fn policy_signed_trial_session_updates_digest() {
     let res = run_command(
         &mut sim,
         PolicySigned {
-            auth_object: key,
+            auth_object: crate::_common::obj_handle(key),
             policy_session: session,
             nonce_tpm: Tpm2bNonce::default(),
             cp_hash_a: Tpm2bDigest::default(),
@@ -454,7 +454,7 @@ fn rsa_signature_updates_digest() {
     assert!(matches!(auth, TpmtSignature::Rsassa(..)));
 
     let cmd = PolicySigned {
-        auth_object: key_handle,
+        auth_object: crate::_common::obj_handle(key_handle),
         policy_session: session.session_handle,
         nonce_tpm: nonce_tpm_input,
         cp_hash_a,

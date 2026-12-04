@@ -16,20 +16,20 @@
 pub use crate::tpm::{SimulatorPlatformSignal, Tpm, sleep};
 pub use tpm2::Connection;
 use tpm2::commands::{
-    Command, FlushContext, GetCapability, Message, ReadPublic, StartAuthSession, UnmarshalMessage,
-    responses,
+    Command, CommandHandles, FlushContext, GetCapability, ReadPublic, Response, StartAuthSession,
+    UnmarshalCommand, UnmarshalResponse, responses,
 };
-use tpm2::{Handle, TpmCc, TpmEccCurve, TpmSe, TpmSt};
+use tpm2::{EntityHandle, Handle, Name, TpmCc, TpmEccCurve, TpmSe, TpmSt};
 use tpm2::{Marshal, Unmarshal};
 
 use tpm2::crypto::{
     CipherInput, CryptoError, Direction, EccPrivateKey, EccPublicKey, HashContext,
-    MAX_ECC_COORD_BYTES, Random, RsaEncryptScheme, RsaPublicKey, SymmetricKey, kdfa_bits,
+    MAX_ECC_COORD_BYTES, Rng, RsaEncryptScheme, RsaPublicKey, SymmetricKey, kdfa_bits,
 };
 
 use tpm2::Tpm2b;
 use tpm2::{
-    AlgSym, PublicParmsAndId, Tpm2bAuth, Tpm2bDigest, Tpm2bEncryptedSecret, Tpm2bName, Tpm2bNonce,
+    AlgSym, PublicParmsAndId, Tpm2bAuth, Tpm2bDigest, Tpm2bEncryptedSecret, Tpm2bNonce,
     Tpm2bPublicKeyRsa, Tpm2bSensitiveCreate, Tpm2bSensitiveData, Tpm2bTemplate, TpmaObject,
     TpmaSession, TpmiAlgCipherMode, TpmiAlgHash, TpmiAlgSymMode, TpmiRsaKeyBits, TpmiStCommandTag,
     TpmsAuthCommand, TpmsAuthResponse, TpmsEccParms, TpmsNvPublic, TpmsRsaParms,
@@ -251,7 +251,7 @@ pub fn client_random(dest: &mut [u8]) -> Result<(), CryptoError> {
     if seeded {
         Ok(())
     } else {
-        ClientCrypto::rand_bytes(dest)
+        Rng::fill_bytes(&mut <ClientCrypto as tpm2::crypto::backend::Random>::Rng::default(), dest)
     }
 }
 
@@ -276,10 +276,11 @@ pub fn client_rng() -> ClientRng {
 ///
 /// It is seeded with 32 bytes of [`client_random`], so it is reproducible like the rest of the
 /// client randomness when a run is reproduced with [`crate::seed::SEED_ENV`].
-pub fn client_crypto_rng() -> <ClientCrypto as Random>::Rng {
+pub fn client_crypto_rng() -> <ClientCrypto as tpm2::crypto::backend::Random>::Rng {
     let mut seed = [0u8; 32];
     client_random(&mut seed).expect("client RNG failure");
-    ClientCrypto::from_seed(&seed).expect("client crypto RNG")
+    <<ClientCrypto as tpm2::crypto::backend::Random>::Rng as tpm2::crypto::Rng>::from_seed(&seed)
+        .expect("client crypto RNG")
 }
 
 impl rand::RngCore for ClientRng {
@@ -339,7 +340,7 @@ where
 /// The `*_status` and `*_raw` helpers return it where exp's helpers returned
 /// `C::RespHandles`. The other helpers return the full response, which carries
 /// the same handles in its fields (e.g. `rsp.object_handle`).
-pub type RespHandles<C> = <<C as Command>::Response<'static> as Message>::Handles;
+pub type RespHandles<C> = <<C as Command>::Response<'static> as Response>::Handle;
 
 /// Marshals the handle area `handles` into `buf` (one big-endian `u32` per
 /// handle, the same bytes exp's `XxxHandles` produced) and returns the number
@@ -352,15 +353,64 @@ fn marshal_handles(handles: &[Handle], buf: &mut [u8]) -> usize {
     written
 }
 
-/// Unmarshals the handle area of message `M` (`M::Handles`) from `src`.
-///
-/// Panics if `src` is too short.
-fn unmarshal_handles<M: Message>(src: &mut &[u8]) -> M::Handles {
-    let mut handles = M::Handles::default();
-    for handle in handles.as_mut() {
-        *handle = Handle::unmarshal(src).unwrap();
+fn marshal_entity_handles(handles: &[EntityHandle<'_>], buf: &mut [u8]) -> usize {
+    let mut written = 0;
+    for handle in handles {
+        written += marshal_to_slice(&handle.handle(), &mut buf[written..]);
     }
-    handles
+    written
+}
+
+fn unmarshal_handles<M: Response>(src: &mut &[u8]) -> M::Handle {
+    M::Handle::unmarshal(src).unwrap()
+}
+
+pub fn name_from_bytes<'a>(mut bytes: &'a [u8]) -> Name<'a> {
+    match bytes.len() {
+        0 => Name::Empty,
+        Handle::MAX_SIZE => Name::Handle(Handle::unmarshal(&mut bytes).unwrap()),
+        _ => Name::Digest(tpm2::TpmtHa::unmarshal(&mut bytes).unwrap()),
+    }
+}
+
+pub fn name_bytes(name: Name<'_>) -> Vec<u8> {
+    let mut buf = [0u8; Name::MAX_BYTES];
+    name.to_bytes(&mut buf).to_vec()
+}
+
+pub const fn obj_handle(handle: Handle) -> tpm2::ObjectHandle<'static> {
+    tpm2::ObjectHandle {
+        handle,
+        digest: None,
+    }
+}
+
+pub const fn opt_obj_handle(handle: Handle) -> Option<tpm2::ObjectHandle<'static>> {
+    if handle.0 == Handle::RH_NULL.0 {
+        None
+    } else {
+        Some(obj_handle(handle))
+    }
+}
+
+pub const fn nv_handle(handle: Handle) -> tpm2::NvHandle<'static> {
+    tpm2::NvHandle {
+        handle,
+        digest: tpm2::TpmtHa::DEFAULT_HA,
+    }
+}
+
+pub fn entity_handle(handle: Handle) -> EntityHandle<'static> {
+    if handle == Handle::RH_NULL {
+        return EntityHandle::NULL;
+    }
+    match handle.handle_type() {
+        Some(tpm2::TpmHt::NVIndex | tpm2::TpmHt::ExternalNV | tpm2::TpmHt::PermanentNV) => {
+            EntityHandle::Digest(handle, tpm2::TpmtHa::DEFAULT_HA)
+        }
+        Some(tpm2::TpmHt::Transient | tpm2::TpmHt::Persistent) => EntityHandle::Empty(handle),
+        _ => EntityHandle::Handle(handle),
+    }
 }
 
 /// Marshals `cmd` (header, the command's handle area, `num_sessions` password
@@ -392,7 +442,7 @@ where
         code: CmdT::CMD_CODE,
     };
     let mut written = cmd_header.marshal((&mut cmd_buffer[0..10]).try_into().unwrap());
-    let handles_len = marshal_handles(cmd.handles().as_ref(), &mut cmd_buffer[written..]);
+    let handles_len = marshal_entity_handles(cmd.handles().as_slice(), &mut cmd_buffer[written..]);
     written += handles_len;
 
     let mut auth_val = Tpm2bAuth::default();
@@ -446,20 +496,20 @@ where
 /// `parameterSize` if the response has sessions.
 ///
 /// Returns the handles and the offset of the response parameter area.
-fn parse_response_handles<M: Message>(
+fn parse_response_handles<M: Response>(
     resp_buffer: &[u8],
     resp_header: &RespHeader,
-) -> (M::Handles, usize) {
+) -> (M::Handle, usize) {
     let mut slice = &resp_buffer[10..];
     let orig_handles_len = slice.len();
-    let resp_handles = unmarshal_handles::<M>(&mut slice);
+    let resp_handle = M::Handle::unmarshal(&mut slice).unwrap();
     let handles_consumed = orig_handles_len - slice.len();
     let mut param_start = 10 + handles_consumed;
     if resp_header.tag == TpmSt::SESSIONS {
         let _param_size = u32::unmarshal(&mut slice).unwrap();
         param_start += 4;
     }
-    (resp_handles, param_start)
+    (resp_handle, param_start)
 }
 
 /// Runs `cmd` like [`execute_with_password_sessions`], but unmarshals the
@@ -481,7 +531,7 @@ where
     let (resp_handles, param_start) =
         parse_response_handles::<CmdT::Response<'a>>(resp_buffer, &resp_header);
     let mut slice = &resp_buffer[param_start..resp_header.size as usize];
-    Ok(<CmdT::Response<'a>>::unmarshal_with_handles(resp_handles, &mut slice).unwrap())
+    Ok(<CmdT::Response<'a>>::unmarshal_response(resp_handles, &mut slice).unwrap())
 }
 
 /// Marshals one authorization session (`TPMS_AUTH_COMMAND`) into `buf` and
@@ -547,7 +597,7 @@ where
     let (param_start, resp_size, resp_handles) =
         execute_with_password_sessions_raw(tpm, cmd, num_sessions, auth_value, &mut resp_buffer)?;
     let mut slice: &'static [u8] = leak_bytes(&resp_buffer[param_start..resp_size]);
-    let resp = <CmdT::Response<'static>>::unmarshal_with_handles(resp_handles, &mut slice).unwrap();
+    let resp = <CmdT::Response<'static>>::unmarshal_response(resp_handles, &mut slice).unwrap();
     Ok(resp)
 }
 
@@ -764,7 +814,7 @@ where
         &mut resp_buffer,
     )?;
     let mut slice: &'static [u8] = leak_bytes(&resp_buffer[param_start..resp_size]);
-    let resp = <CmdT::Response<'static>>::unmarshal_with_handles(resp_handles, &mut slice).unwrap();
+    let resp = <CmdT::Response<'static>>::unmarshal_response(resp_handles, &mut slice).unwrap();
     Ok(resp)
 }
 
@@ -776,9 +826,9 @@ pub fn flush_context(tpm: &mut Tpm, handle: Handle) -> Result<(), u32> {
     execute_with_password_sessions(tpm, &cmd, 0, &[]).map(|_| ())
 }
 
-pub fn read_public_name(tpm: &mut Tpm, handle: Handle) -> Tpm2bName<'static> {
+pub fn read_public_name(tpm: &mut Tpm, handle: Handle) -> Name<'static> {
     let cmd = ReadPublic {
-        object_handle: handle,
+        object_handle: obj_handle(handle),
     };
     let resp = execute_with_password_sessions(tpm, &cmd, 0, &[]).unwrap();
     resp.name
@@ -933,8 +983,8 @@ pub fn start_auth_session(
     let nonce_caller = Tpm2bNonce::from_bytes(leak_bytes(&nonce_bytes)).unwrap();
 
     let cmd = StartAuthSession {
-        tpm_key,
-        bind,
+        tpm_key: opt_obj_handle(tpm_key),
+        bind: entity_handle(bind),
         nonce_caller,
         encrypted_salt: Tpm2bEncryptedSecret::default(),
         session_type,
@@ -1015,16 +1065,16 @@ fn session_cfb_alg(symmetric: &Option<TpmtSymDefObject>) -> TpmtSymDefObject {
 pub fn entity_name(tpm: &mut Tpm, handle: Handle) -> Vec<u8> {
     if (handle.0 >> 24 == 0x80 || handle.0 >> 24 == 0x81)
         && let Ok(resp) = tpm.execute(ReadPublic {
-            object_handle: handle,
+            object_handle: obj_handle(handle),
         })
     {
-        return resp.name.get_buffer().to_vec();
+        return name_bytes(resp.name);
     }
     // NV Indices are named by nameAlg || H(nvPublic), as reported by TPM2_NV_ReadPublic.
     if handle.0 >> 24 == 0x01
-        && let Ok(resp) = tpm.execute(tpm2::commands::NVReadPublic { nv_index: handle })
+        && let Ok(resp) = tpm.execute(tpm2::commands::NVReadPublic { nv_index: nv_handle(handle) })
     {
-        return resp.nv_name.get_buffer().to_vec();
+        return name_bytes(resp.nv_name);
     }
     handle.0.to_be_bytes().to_vec()
 }
@@ -1111,7 +1161,7 @@ where
     };
 
     let mut written = cmd_header.marshal((&mut cmd_buffer[0..10]).try_into().unwrap());
-    let handles_len = marshal_handles(cmd.handles().as_ref(), &mut cmd_buffer[written..]);
+    let handles_len = marshal_entity_handles(cmd.handles().as_slice(), &mut cmd_buffer[written..]);
     written += handles_len;
 
     let session_size_pos = written;
@@ -1500,7 +1550,7 @@ where
         execute_with_hmac_sessions_raw(tpm, cmd, handle_names, sessions, entity_auths)?;
     let mut slice_params: &'static [u8] = leak_bytes(&decrypted_param_buf);
     let resp =
-        <CmdT::Response<'static>>::unmarshal_with_handles(resp_handles, &mut slice_params).unwrap();
+        <CmdT::Response<'static>>::unmarshal_response(resp_handles, &mut slice_params).unwrap();
     Ok(resp)
 }
 
@@ -1538,7 +1588,7 @@ where
     };
 
     let mut written = cmd_header.marshal((&mut cmd_buffer[0..10]).try_into().unwrap());
-    let handles_len = marshal_handles(cmd.handles().as_ref(), &mut cmd_buffer[written..]);
+    let handles_len = marshal_entity_handles(cmd.handles().as_slice(), &mut cmd_buffer[written..]);
     written += handles_len;
 
     let session_size_pos = written;
@@ -1922,7 +1972,7 @@ where
     // Unmarshal final response from decrypted parameters
     let mut slice_params: &'static [u8] = leak_bytes(&decrypted_param_buf[..parameter_size]);
     let resp =
-        <CmdT::Response<'static>>::unmarshal_with_handles(resp_handles, &mut slice_params).unwrap();
+        <CmdT::Response<'static>>::unmarshal_response(resp_handles, &mut slice_params).unwrap();
 
     Ok(resp)
 }
@@ -1952,7 +2002,7 @@ where
     };
 
     let mut written = cmd_header.marshal((&mut cmd_buffer[0..10]).try_into().unwrap());
-    let handles_len = marshal_handles(cmd.handles().as_ref(), &mut cmd_buffer[written..]);
+    let handles_len = marshal_entity_handles(cmd.handles().as_slice(), &mut cmd_buffer[written..]);
     written += handles_len;
 
     let session_size_pos = written;
@@ -2372,7 +2422,7 @@ where
     // Unmarshal final response from decrypted parameters
     let mut slice_params: &'static [u8] = leak_bytes(&decrypted_param_buf[..parameter_size]);
     let resp =
-        <CmdT::Response<'static>>::unmarshal_with_handles(resp_handles, &mut slice_params).unwrap();
+        <CmdT::Response<'static>>::unmarshal_response(resp_handles, &mut slice_params).unwrap();
 
     Ok(resp)
 }
@@ -2421,13 +2471,13 @@ impl PolicyCalculator {
         self.policy_digest = new_digest;
     }
 
-    pub fn policy_authorize_nv(&mut self, nv_name: &Tpm2bName) {
+    pub fn policy_authorize_nv(&mut self, nv_name: &Name) {
         let new_digest = compute_client_hash(
             self.auth_hash,
             &[
                 &self.policy_digest,
                 &(tpm2::TpmCc::PolicyAuthorizeNV.code()).to_be_bytes(),
-                nv_name.get_buffer(),
+                &name_bytes(*nv_name),
             ],
         );
         self.policy_digest = new_digest;
@@ -2518,7 +2568,7 @@ impl PolicyCalculator {
         operand_b: &[u8],
         offset: u16,
         operation: tpm2::TpmEo,
-        nv_name: &Tpm2bName,
+        nv_name: &Name,
     ) {
         let offset_bytes = offset.to_be_bytes();
         let operation_bytes = u16::from(operation).to_be_bytes();
@@ -2532,7 +2582,7 @@ impl PolicyCalculator {
                 &self.policy_digest,
                 &(tpm2::TpmCc::PolicyNV.code()).to_be_bytes(),
                 &args,
-                nv_name.get_buffer(),
+                &name_bytes(*nv_name),
             ],
         );
         self.policy_digest = new_digest;
@@ -2584,14 +2634,14 @@ impl PolicyCalculator {
 }
 
 /// Computes the Name of an NV Index from its public area (`nameAlg || H(TPMS_NV_PUBLIC)`).
-pub fn nv_name(nv_public: &TpmsNvPublic<'_>) -> Tpm2bName<'static> {
+pub fn nv_name(nv_public: &TpmsNvPublic<'_>) -> Name<'static> {
     let mut buf = [0u8; 1024];
     let len = marshal_to_slice(nv_public, &mut buf);
     let digest = compute_client_hash(nv_public.name_alg, &[&buf[..len]]);
     let mut name_bytes = [0u8; 66];
     name_bytes[0..2].copy_from_slice(&tpm2::Alg::from(nv_public.name_alg).id().to_be_bytes());
     name_bytes[2..2 + digest.len()].copy_from_slice(&digest);
-    Tpm2bName::from_bytes(leak_bytes(&name_bytes[..2 + digest.len()])).unwrap()
+    name_from_bytes(leak_bytes(&name_bytes[..2 + digest.len()]))
 }
 
 /// The TCG default RSA-2048 Endorsement Key template (EK Credential Profile, template L-1).
@@ -3505,11 +3555,11 @@ pub fn build(tag: u16, cc: u32, handles: &[u32], auth: Option<&[u8]>, params: &[
 
 /// The marshalled handle area of `cmd` (one big-endian `u32` per handle of
 /// [`Message::handles`]).
-pub fn handle_area<C: Message>(cmd: &C) -> Vec<u8> {
+pub fn handle_area<C: Command>(cmd: &C) -> Vec<u8> {
     cmd.handles()
-        .as_ref()
+        .as_slice()
         .iter()
-        .flat_map(|h| h.0.to_be_bytes())
+        .flat_map(|h| h.handle().0.to_be_bytes())
         .collect()
 }
 
@@ -3518,15 +3568,12 @@ pub fn handle_area<C: Message>(cmd: &C) -> Vec<u8> {
 /// the response parameters, which borrow leaked memory.
 pub fn unmarshal_response<C: Command>(rsp: &[u8]) -> Result<C::Response<'static>, UnmarshalError> {
     let mut slice: &'static [u8] = leak_bytes(rsp.get(10..).ok_or(UnmarshalError::INSUFFICIENT)?);
-    let mut handles = <C::Response<'static> as Message>::Handles::default();
-    for handle in handles.as_mut() {
-        *handle = Handle::unmarshal(&mut slice)?;
-    }
+    let handle = <<C::Response<'static> as Response>::Handle>::unmarshal(&mut slice)?;
     if rsp[0..2] == [0x80, 0x02] {
         let size = u32::unmarshal(&mut slice)? as usize;
         slice = slice.get(..size).ok_or(UnmarshalError::INSUFFICIENT)?;
     }
-    <C::Response<'static>>::unmarshal_with_handles(handles, &mut slice)
+    <C::Response<'static>>::unmarshal_response(handle, &mut slice)
 }
 
 /// Marshals the authorization sessions `auths` (without the `authorizationSize` prefix).
@@ -3650,8 +3697,8 @@ pub fn build_raw_cmd(
 /// authorization handles (objectHandle ADMIN, signHandle USER).
 pub fn certify_cmd_and_handles(key_handle: Handle) -> Certify<'static> {
     Certify {
-        object_handle: key_handle,
-        sign_handle: key_handle,
+        object_handle: obj_handle(key_handle),
+        sign_handle: opt_obj_handle(key_handle),
         qualifying_data: Tpm2bData::default(),
         in_scheme: None,
     }
@@ -4750,18 +4797,24 @@ impl tpm2::Marshal for LocalHmacCmd {
     }
 }
 
-impl Message for LocalHmacCmd {
-    type Handles = [Handle; 1];
+impl Command for LocalHmacCmd {
+    const CMD_CODE: TpmCc = TpmCc::MAC;
+    type Handles = [EntityHandle<'static>; 1];
+    type Response<'a> = LocalMacRsp;
     fn handles(&self) -> Self::Handles {
-        [self.handle]
+        [EntityHandle::Empty(self.handle)]
     }
 }
 
-impl<'a> UnmarshalMessage<'a> for LocalHmacCmd {
-    fn unmarshal_with_handles(
-        [handle]: Self::Handles,
+impl<'a> UnmarshalCommand<'a> for LocalHmacCmd {
+    fn unmarshal_command(
+        handles: &[EntityHandle<'a>],
         src: &mut &'a [u8],
     ) -> Result<Self, tpm2::errors::UnmarshalError> {
+        let &[handle] = handles else {
+            return Err(tpm2::errors::UnmarshalError::INSUFFICIENT);
+        };
+        let handle = handle.handle();
         let orig_len = src.len();
         let mut leaked: &'static [u8] = std::vec::Vec::leak(src.to_vec());
         let res = (|| -> Result<Self, tpm2::errors::UnmarshalError> {
@@ -4781,11 +4834,6 @@ impl<'a> UnmarshalMessage<'a> for LocalHmacCmd {
         }
         res
     }
-}
-
-impl Command for LocalHmacCmd {
-    const CMD_CODE: TpmCc = TpmCc::MAC;
-    type Response<'a> = LocalMacRsp;
 }
 
 /// `TPM2_HMAC` command (`handle`; parameters `buffer`, `hashAlg`); a `None` hash algorithm is
@@ -4815,18 +4863,24 @@ impl tpm2::Marshal for LocalHmacCmdExplicitNullAlg {
     }
 }
 
-impl Message for LocalHmacCmdExplicitNullAlg {
-    type Handles = [Handle; 1];
+impl Command for LocalHmacCmdExplicitNullAlg {
+    const CMD_CODE: TpmCc = TpmCc::MAC;
+    type Handles = [EntityHandle<'static>; 1];
+    type Response<'a> = LocalMacRsp;
     fn handles(&self) -> Self::Handles {
-        [self.handle]
+        [EntityHandle::Empty(self.handle)]
     }
 }
 
-impl<'a> UnmarshalMessage<'a> for LocalHmacCmdExplicitNullAlg {
-    fn unmarshal_with_handles(
-        [handle]: Self::Handles,
+impl<'a> UnmarshalCommand<'a> for LocalHmacCmdExplicitNullAlg {
+    fn unmarshal_command(
+        handles: &[EntityHandle<'a>],
         src: &mut &'a [u8],
     ) -> Result<Self, tpm2::errors::UnmarshalError> {
+        let &[handle] = handles else {
+            return Err(tpm2::errors::UnmarshalError::INSUFFICIENT);
+        };
+        let handle = handle.handle();
         let orig_len = src.len();
         let mut leaked: &'static [u8] = std::vec::Vec::leak(src.to_vec());
         let res = (|| -> Result<Self, tpm2::errors::UnmarshalError> {
@@ -4846,11 +4900,6 @@ impl<'a> UnmarshalMessage<'a> for LocalHmacCmdExplicitNullAlg {
         }
         res
     }
-}
-
-impl Command for LocalHmacCmdExplicitNullAlg {
-    const CMD_CODE: TpmCc = TpmCc::MAC;
-    type Response<'a> = LocalMacRsp;
 }
 
 /// Response parameters of `TPM2_HMAC`/`TPM2_MAC`: the computed `outHMAC`.
@@ -4885,16 +4934,14 @@ impl<'a> tpm2::Unmarshal<'a> for LocalMacRsp {
     }
 }
 
-impl Message for LocalMacRsp {
-    type Handles = [Handle; 0];
-    fn handles(&self) -> Self::Handles {
-        []
-    }
+impl Response for LocalMacRsp {
+    type Handle = ();
+    fn handle(&self) {}
 }
 
-impl<'a> UnmarshalMessage<'a> for LocalMacRsp {
-    fn unmarshal_with_handles(
-        []: Self::Handles,
+impl<'a> UnmarshalResponse<'a> for LocalMacRsp {
+    fn unmarshal_response(
+        (): (),
         src: &mut &'a [u8],
     ) -> Result<Self, tpm2::errors::UnmarshalError> {
         <Self as tpm2::Unmarshal>::unmarshal(src)
@@ -4927,18 +4974,24 @@ impl tpm2::Marshal for LocalMacStartCmd {
     }
 }
 
-impl Message for LocalMacStartCmd {
-    type Handles = [Handle; 1];
+impl Command for LocalMacStartCmd {
+    const CMD_CODE: TpmCc = TpmCc::MACStart;
+    type Handles = [EntityHandle<'static>; 1];
+    type Response<'a> = LocalMacStartRsp;
     fn handles(&self) -> Self::Handles {
-        [self.handle]
+        [EntityHandle::Empty(self.handle)]
     }
 }
 
-impl<'a> UnmarshalMessage<'a> for LocalMacStartCmd {
-    fn unmarshal_with_handles(
-        [handle]: Self::Handles,
+impl<'a> UnmarshalCommand<'a> for LocalMacStartCmd {
+    fn unmarshal_command(
+        handles: &[EntityHandle<'a>],
         src: &mut &'a [u8],
     ) -> Result<Self, tpm2::errors::UnmarshalError> {
+        let &[handle] = handles else {
+            return Err(tpm2::errors::UnmarshalError::INSUFFICIENT);
+        };
+        let handle = handle.handle();
         let orig_len = src.len();
         let mut leaked: &'static [u8] = std::vec::Vec::leak(src.to_vec());
         let res = (|| -> Result<Self, tpm2::errors::UnmarshalError> {
@@ -4960,11 +5013,6 @@ impl<'a> UnmarshalMessage<'a> for LocalMacStartCmd {
     }
 }
 
-impl Command for LocalMacStartCmd {
-    const CMD_CODE: TpmCc = TpmCc::MACStart;
-    type Response<'a> = LocalMacStartRsp;
-}
-
 /// `TPM2_MAC_Start` response: the response handle `sequenceHandle` (the new sequence) and no
 /// parameters.
 #[derive(Clone, Copy, PartialEq, Default, Debug)]
@@ -4980,16 +5028,16 @@ impl tpm2::Marshal for LocalMacStartRsp {
     }
 }
 
-impl Message for LocalMacStartRsp {
-    type Handles = [Handle; 1];
-    fn handles(&self) -> Self::Handles {
-        [self.sequence_handle]
+impl Response for LocalMacStartRsp {
+    type Handle = Handle;
+    fn handle(&self) -> Self::Handle {
+        self.sequence_handle
     }
 }
 
-impl<'a> UnmarshalMessage<'a> for LocalMacStartRsp {
-    fn unmarshal_with_handles(
-        [sequence_handle]: Self::Handles,
+impl<'a> UnmarshalResponse<'a> for LocalMacStartRsp {
+    fn unmarshal_response(
+        sequence_handle: Self::Handle,
         _src: &mut &'a [u8],
     ) -> Result<Self, tpm2::errors::UnmarshalError> {
         Ok(Self { sequence_handle })
@@ -5031,18 +5079,24 @@ impl tpm2::Marshal for LocalRSADecryptCmd {
     }
 }
 
-impl Message for LocalRSADecryptCmd {
-    type Handles = [Handle; 1];
+impl tpm2::commands::Command for LocalRSADecryptCmd {
+    const CMD_CODE: tpm2::TpmCc = tpm2::TpmCc::RSADecrypt;
+    type Handles = [EntityHandle<'static>; 1];
+    type Response<'a> = LocalRSADecryptRsp;
     fn handles(&self) -> Self::Handles {
-        [self.key_handle]
+        [EntityHandle::Empty(self.key_handle)]
     }
 }
 
-impl<'a> UnmarshalMessage<'a> for LocalRSADecryptCmd {
-    fn unmarshal_with_handles(
-        [key_handle]: Self::Handles,
+impl<'a> UnmarshalCommand<'a> for LocalRSADecryptCmd {
+    fn unmarshal_command(
+        handles: &[EntityHandle<'a>],
         src: &mut &'a [u8],
     ) -> Result<Self, tpm2::errors::UnmarshalError> {
+        let &[key_handle] = handles else {
+            return Err(tpm2::errors::UnmarshalError::INSUFFICIENT);
+        };
+        let key_handle = key_handle.handle();
         let orig_len = src.len();
         let mut leaked: &'static [u8] = std::vec::Vec::leak(src.to_vec());
         let res = (|| -> Result<Self, tpm2::errors::UnmarshalError> {
@@ -5064,11 +5118,6 @@ impl<'a> UnmarshalMessage<'a> for LocalRSADecryptCmd {
         }
         res
     }
-}
-
-impl tpm2::commands::Command for LocalRSADecryptCmd {
-    const CMD_CODE: tpm2::TpmCc = tpm2::TpmCc::RSADecrypt;
-    type Response<'a> = LocalRSADecryptRsp;
 }
 
 /// Response parameters of `TPM2_RSA_Decrypt`: the decrypted `message`.
@@ -5103,16 +5152,14 @@ impl<'a> tpm2::Unmarshal<'a> for LocalRSADecryptRsp {
     }
 }
 
-impl Message for LocalRSADecryptRsp {
-    type Handles = [Handle; 0];
-    fn handles(&self) -> Self::Handles {
-        []
-    }
+impl Response for LocalRSADecryptRsp {
+    type Handle = ();
+    fn handle(&self) {}
 }
 
-impl<'a> UnmarshalMessage<'a> for LocalRSADecryptRsp {
-    fn unmarshal_with_handles(
-        []: Self::Handles,
+impl<'a> UnmarshalResponse<'a> for LocalRSADecryptRsp {
+    fn unmarshal_response(
+        (): (),
         src: &mut &'a [u8],
     ) -> Result<Self, tpm2::errors::UnmarshalError> {
         <Self as tpm2::Unmarshal>::unmarshal(src)
@@ -5159,19 +5206,19 @@ pub struct TestPolicyDuplicationSelectOversizedCmd {
     /// The policy session (the command's handle area).
     pub policy_session: Handle,
     pub object_name: OversizedTpm2bName,
-    pub new_parent_name: Tpm2bName<'static>,
+    pub new_parent_name: Name<'static>,
     pub include_object: bool,
 }
 
 impl tpm2::Marshal for TestPolicyDuplicationSelectOversizedCmd {
-    const MAX_SIZE: usize = 2048 + Tpm2bName::MAX_SIZE + bool::MAX_SIZE;
+    const MAX_SIZE: usize = 2048 + Name::MAX_SIZE + bool::MAX_SIZE;
     type MaxBuffer = [u8; Self::MAX_SIZE];
     fn marshal(&self, dst: &mut Self::MaxBuffer) -> usize {
         let mut offset = self
             .object_name
             .marshal((&mut dst[0..2048]).try_into().unwrap());
         offset += self.new_parent_name.marshal(
-            (&mut dst[offset..offset + Tpm2bName::MAX_SIZE])
+            (&mut dst[offset..offset + Name::MAX_SIZE])
                 .try_into()
                 .unwrap(),
         );
@@ -5184,22 +5231,28 @@ impl tpm2::Marshal for TestPolicyDuplicationSelectOversizedCmd {
     }
 }
 
-impl Message for TestPolicyDuplicationSelectOversizedCmd {
-    type Handles = [Handle; 1];
+impl tpm2::commands::Command for TestPolicyDuplicationSelectOversizedCmd {
+    const CMD_CODE: TpmCc = TpmCc::PolicyDuplicationSelect;
+    type Handles = [EntityHandle<'static>; 1];
+    type Response<'a> = ();
     fn handles(&self) -> Self::Handles {
-        [self.policy_session]
+        [EntityHandle::Handle(self.policy_session)]
     }
 }
 
-impl<'a> UnmarshalMessage<'a> for TestPolicyDuplicationSelectOversizedCmd {
-    fn unmarshal_with_handles(
-        [policy_session]: Self::Handles,
+impl<'a> UnmarshalCommand<'a> for TestPolicyDuplicationSelectOversizedCmd {
+    fn unmarshal_command(
+        handles: &[EntityHandle<'a>],
         src: &mut &'a [u8],
     ) -> Result<Self, tpm2::errors::UnmarshalError> {
+        let &[policy_session] = handles else {
+            return Err(tpm2::errors::UnmarshalError::INSUFFICIENT);
+        };
+        let policy_session = policy_session.try_into()?;
         let orig_len = src.len();
         let mut leaked: &'static [u8] = crate::test_utils::leak_bytes(src);
         let object_name = OversizedTpm2bName::unmarshal(&mut leaked)?;
-        let new_parent_name = Tpm2bName::unmarshal(&mut leaked)?;
+        let new_parent_name = Name::unmarshal(&mut leaked)?;
         let include_object = bool::unmarshal(&mut leaked)?;
         let consumed = orig_len - leaked.len();
         *src = &src[consumed..];
@@ -5210,11 +5263,6 @@ impl<'a> UnmarshalMessage<'a> for TestPolicyDuplicationSelectOversizedCmd {
             include_object,
         })
     }
-}
-
-impl tpm2::commands::Command for TestPolicyDuplicationSelectOversizedCmd {
-    const CMD_CODE: TpmCc = TpmCc::PolicyDuplicationSelect;
-    type Response<'a> = ();
 }
 
 // ===========================================================================
@@ -5401,7 +5449,7 @@ pub fn auth_command(cc: tpm2::TpmCc, auth_handle: u32, tag: u16, params: &[u8]) 
 /// Builds a `TPM2_NV_ChangeAuth` command for `nv_index` setting `new_auth`.
 pub fn change_auth_cmd(nv_index: Handle, new_auth: &[u8]) -> NVChangeAuth<'static> {
     NVChangeAuth {
-        nv_index,
+        nv_index: nv_handle(nv_index),
         new_auth: Tpm2bAuth::from_bytes(leak_bytes(new_auth)).unwrap(),
     }
 }
@@ -5554,7 +5602,7 @@ pub fn create_primary_with_auth_and_data(
     public: TpmtPublic<'static>,
     user_auth: &'static [u8],
     data: &'static [u8],
-) -> (Handle, Tpm2bName<'static>) {
+) -> (Handle, Name<'static>) {
     let cmd = CreatePrimary {
         primary_handle: Handle::RH_OWNER,
         in_sensitive: Tpm2b(TpmsSensitiveCreate {
@@ -5610,7 +5658,7 @@ pub fn create_storage_primary_with_auth(
     };
     let rsp = execute_with_password_sessions(sim, &cmd, 1, auth)
         .unwrap_or_else(|rc| panic!("CreatePrimary({hierarchy:?}) failed: {rc:#x}"));
-    (rsp.object_handle, rsp.name.get_buffer().to_vec())
+    (rsp.object_handle, name_bytes(rsp.name))
 }
 
 // auth-role-dup-admin-and-policy-commandcode-bypass (NV_ChangeAuth part) and
@@ -5956,7 +6004,7 @@ pub fn session_audit_info(sim: &mut Sim, session: u32) -> (bool, Vec<u8>) {
     let resp = sim
         .execute(GetSessionAuditDigest {
             privacy_admin_handle: Handle::RH_ENDORSEMENT,
-            sign_handle: Handle::RH_NULL,
+            sign_handle: opt_obj_handle(Handle::RH_NULL),
             session_handle: Handle(session),
             qualifying_data: Default::default(),
             in_scheme: None,
@@ -6076,8 +6124,8 @@ pub fn start_session_handle(sim: &mut Tpm, session_type: TpmSe) -> Handle {
     crate::_common::client_random(&mut nonce).unwrap();
     let rsp = sim
         .execute(StartAuthSession {
-            tpm_key: Handle::RH_NULL,
-            bind: Handle::RH_NULL,
+            tpm_key: opt_obj_handle(Handle::RH_NULL),
+            bind: entity_handle(Handle::RH_NULL),
             nonce_caller: Tpm2bNonce::from_bytes(&nonce).unwrap(),
             encrypted_salt: Tpm2bEncryptedSecret::default(),
             session_type,
@@ -6169,8 +6217,8 @@ pub fn start_session_with_nonce(
     let rsp = execute_with_password_sessions(
         sim,
         &StartAuthSession {
-            tpm_key: Handle::RH_NULL,
-            bind: Handle::RH_NULL,
+            tpm_key: opt_obj_handle(Handle::RH_NULL),
+            bind: entity_handle(Handle::RH_NULL),
             nonce_caller: Tpm2bNonce::from_bytes(nonce_caller).unwrap(),
             encrypted_salt: tpm2::Tpm2bEncryptedSecret::default(),
             session_type,
@@ -6187,8 +6235,8 @@ pub fn start_session_with_nonce(
 /// Starts an unbound, unsalted SHA-256 trial session and returns its handle.
 pub fn start_trial_session(sim: &mut Tpm) -> Handle {
     let start_cmd = StartAuthSession {
-        tpm_key: Handle::RH_NULL,
-        bind: Handle::RH_NULL,
+        tpm_key: opt_obj_handle(Handle::RH_NULL),
+        bind: entity_handle(Handle::RH_NULL),
         nonce_caller: Tpm2bNonce::from_bytes(&[1; 32]).unwrap(),
         encrypted_salt: Tpm2bEncryptedSecret::default(),
         session_type: TpmSe::Trial,
@@ -6284,8 +6332,8 @@ pub fn dup_policy_session(sim: &mut Tpm, auth_hash: TpmiAlgHash) -> Handle {
     let h = exec_command(
         sim,
         &StartAuthSession {
-            tpm_key: Handle::RH_NULL,
-            bind: Handle::RH_NULL,
+            tpm_key: opt_obj_handle(Handle::RH_NULL),
+            bind: entity_handle(Handle::RH_NULL),
             nonce_caller: Tpm2bNonce::from_bytes(random_bytes(16)).unwrap(),
             encrypted_salt: Tpm2bEncryptedSecret::default(),
             session_type: TpmSe::Policy,
@@ -6370,8 +6418,8 @@ pub fn duplicate_with_policy(
     execute_with_hmac_sessions(
         sim,
         &Duplicate {
-            object_handle: object,
-            new_parent_handle: Handle::RH_NULL,
+            object_handle: obj_handle(object),
+            new_parent_handle: opt_obj_handle(Handle::RH_NULL),
             encryption_key_in: Tpm2bData::default(),
             symmetric_alg: None,
         },
@@ -6461,7 +6509,7 @@ pub fn policy_authorize(
     session: Handle,
     approved_policy: &[u8],
     policy_ref: &[u8],
-    key_sign: Tpm2bName<'static>,
+    key_sign: Name<'static>,
     check_ticket: TpmtTkVerified<'static>,
 ) -> Result<(), u32> {
     run_command(
@@ -6621,16 +6669,21 @@ pub fn policy_duplication_select(
     new_parent_name: &[u8],
     include_object: bool,
 ) -> Result<(), u32> {
-    run_command(
-        sim,
-        PolicyDuplicationSelect {
-            policy_session: session,
-            object_name: Tpm2bName::from_bytes(leak_bytes(object_name)).unwrap(),
-            new_parent_name: Tpm2bName::from_bytes(leak_bytes(new_parent_name)).unwrap(),
-            include_object,
-        },
-    )
-    .map(|_| ())
+    let mut params = Vec::new();
+    params.extend_from_slice(&(object_name.len() as u16).to_be_bytes());
+    params.extend_from_slice(object_name);
+    params.extend_from_slice(&(new_parent_name.len() as u16).to_be_bytes());
+    params.extend_from_slice(new_parent_name);
+    params.push(u8::from(include_object));
+    let cmd = build_raw_cmd(
+        TpmSt::NO_SESSIONS.id(),
+        TpmCc::PolicyDuplicationSelect.code(),
+        &[session.0],
+        None,
+        &params,
+    );
+    let rc = send_raw_rc(sim, cmd);
+    if rc == 0 { Ok(()) } else { Err(rc) }
 }
 
 /// `TPM2_PolicyDuplicationSelect` with a 66-byte (SHA-512) object name and a
@@ -6641,11 +6694,11 @@ pub fn policy_duplication_select_66(include_object: bool) -> Result<(), u32> {
 
     let mut object_name_bytes = [0u8; 66];
     object_name_bytes[0..2].copy_from_slice(&Alg::SHA512.id().to_be_bytes()); // SHA512
-    let object_name = Tpm2bName::from_bytes(&object_name_bytes).unwrap();
+    let object_name = name_from_bytes(&object_name_bytes);
 
     let mut parent_name_bytes = [0u8; 34];
     parent_name_bytes[0..2].copy_from_slice(&Alg::from(TpmiAlgHash::Sha256).id().to_be_bytes()); // SHA256
-    let new_parent_name = Tpm2bName::from_bytes(&parent_name_bytes).unwrap();
+    let new_parent_name = name_from_bytes(&parent_name_bytes);
 
     let cmd = PolicyDuplicationSelect {
         policy_session: session.session_handle,
@@ -6792,7 +6845,7 @@ pub fn policy_secret(
     run_pw(
         sim,
         PolicySecret {
-            auth_handle,
+            auth_handle: entity_handle(auth_handle),
             policy_session: session.session_handle,
             nonce_tpm,
             cp_hash_a: to_digest(cp_hash_a),
@@ -6845,7 +6898,7 @@ pub fn policy_signed(
     run_command(
         sim,
         PolicySigned {
-            auth_object,
+            auth_object: obj_handle(auth_object),
             policy_session: session,
             nonce_tpm: Tpm2bNonce::default(),
             cp_hash_a: Tpm2bDigest::default(),
@@ -6875,7 +6928,7 @@ pub fn policy_signed_with_nonce(
     run_command(
         sim,
         PolicySigned {
-            auth_object,
+            auth_object: obj_handle(auth_object),
             policy_session: session,
             nonce_tpm,
             cp_hash_a: Tpm2bDigest::default(),
@@ -6903,7 +6956,7 @@ pub fn policy_ticket(
             timeout: Tpm2bTimeout::from_bytes(leak_bytes(timeout)).unwrap(),
             cp_hash_a: to_digest(cp_hash_a),
             policy_ref: Tpm2bNonce::default(),
-            auth_name: Tpm2bName::from_bytes(leak_bytes(auth_name)).unwrap(),
+            auth_name: name_from_bytes(leak_bytes(auth_name)),
             ticket,
         },
     )
@@ -6978,14 +7031,14 @@ pub fn run_policy_dup_select_for_alg(alg: TpmiAlgHash, include_obj: bool) {
     )
     .unwrap();
 
-    let object_name = Tpm2bName::from_bytes(crate::test_utils::leak_bytes(
+    let object_name = name_from_bytes(crate::test_utils::leak_bytes(
         &[[0x00, 0x0b].as_slice(), [0x11; 32].as_slice()].concat(),
     ))
-    .unwrap();
-    let new_parent_name = Tpm2bName::from_bytes(crate::test_utils::leak_bytes(
+    ;
+    let new_parent_name = name_from_bytes(crate::test_utils::leak_bytes(
         &[[0x00, 0x0b].as_slice(), [0x22; 32].as_slice()].concat(),
     ))
-    .unwrap();
+    ;
 
     let dup_cmd = PolicyDuplicationSelect {
         policy_session: sess.session_handle,
@@ -7011,8 +7064,8 @@ pub fn run_policy_dup_select_for_alg(alg: TpmiAlgHash, include_obj: bool) {
 
     let mut calc = PolicyCalculator::new(alg);
     calc.policy_duplication_select(
-        object_name.get_buffer(),
-        new_parent_name.get_buffer(),
+        &name_bytes(object_name),
+        &name_bytes(new_parent_name),
         include_obj,
     );
 
@@ -7048,7 +7101,7 @@ pub fn set_primary_policy(sim: &mut Tpm, auth_handle: Handle, policy: &[u8]) -> 
         hash_alg: Some(TpmiAlgHash::Sha256),
     };
     match execute_with_password_sessions_status(sim, &cmd, 1, &[]) {
-        Ok([]) => 0,
+        Ok(()) => 0,
         Err(rc) => rc,
     }
 }
@@ -7076,7 +7129,7 @@ pub fn act_set_timeout_with(
         start_timeout,
     };
     match execute_with_password_sessions_status(sim, &cmd, 1, auth) {
-        Ok([]) => 0,
+        Ok(()) => 0,
         Err(rc) => rc,
     }
 }
@@ -7213,7 +7266,7 @@ pub fn create_primary_returning_public(
 pub fn create_signing_key_with_parms(
     sim: &mut Tpm,
     parms_and_id: PublicParmsAndId<'static>,
-) -> (Handle, Tpm2bName<'static>) {
+) -> (Handle, Name<'static>) {
     let public = TpmtPublic {
         name_alg: Some(TpmiAlgHash::Sha256),
         object_attributes: TpmaObject::FIXED_TPM
@@ -7241,7 +7294,7 @@ pub fn create_srk_with_template(
     sim: &mut Tpm,
     srk_template: &TpmtPublic,
     srk_auth: &[u8],
-) -> (Handle, Tpm2bName<'static>) {
+) -> (Handle, Name<'static>) {
     let sensitive_create = TpmsSensitiveCreate {
         user_auth: Tpm2bAuth::from_bytes(srk_auth).unwrap(),
         data: Tpm2bSensitiveData::default(),
@@ -7589,7 +7642,7 @@ pub fn empty_sensitive() -> tpm2::Tpm2b<TpmsSensitiveCreate<'static>> {
 
 /// Sends `TPM2_TestParms(parameters)` and returns its response code as a `Result`.
 pub fn execute_test_parms(sim: &mut Tpm, parameters: TpmtPublicParms) -> Result<(), u32> {
-    execute_with_password_sessions_status(sim, &TestParms { parameters }, 0, &[]).map(|[]| ())
+    execute_with_password_sessions_status(sim, &TestParms { parameters }, 0, &[]).map(|()| ())
 }
 
 /// Sends `TPM2_TestParms(parameters)` after `corrupt_fn` has modified the marshaled
@@ -7600,7 +7653,7 @@ pub fn execute_test_parms_corrupted(
     corrupt_fn: impl FnOnce(&mut [u8]),
 ) -> Result<(), u32> {
     execute_with_corrupted_bytes_status(sim, &TestParms { parameters }, 0, &[], corrupt_fn)
-        .map(|[]| ())
+        .map(|()| ())
 }
 
 /// A public-only RSA-2048 storage key public area with a fake (but well-formed) modulus.
@@ -8687,7 +8740,7 @@ pub fn read_public(sim: &mut Tpm, handle: Handle) -> Result<responses::ReadPubli
     run(
         sim,
         &ReadPublic {
-            object_handle: handle,
+            object_handle: obj_handle(handle),
         },
         0,
     )
@@ -9067,7 +9120,7 @@ pub fn test_ek_policy_with_template(ek_template: TpmtPublic) {
     let ek_name = create_primary_resp.name;
 
     let read_pub_cmd = ReadPublic {
-        object_handle: ek_handle,
+        object_handle: obj_handle(ek_handle),
     };
     let read_pub_resp = execute_with_password_sessions(&mut sim, &read_pub_cmd, 0, &[]).unwrap();
     assert_eq!(
@@ -9087,7 +9140,7 @@ pub fn test_ek_policy_with_template(ek_template: TpmtPublic) {
     .unwrap();
 
     let policy_secret_cmd = PolicySecret {
-        auth_handle: Handle::RH_ENDORSEMENT,
+        auth_handle: entity_handle(Handle::RH_ENDORSEMENT),
         policy_session: session.session_handle,
         nonce_tpm: session.nonce_tpm,
         cp_hash_a: Tpm2bDigest::default(),
@@ -9106,7 +9159,7 @@ pub fn test_ek_policy_with_template(ek_template: TpmtPublic) {
     );
 
     let create_cmd = Create {
-        parent_handle: ek_handle,
+        parent_handle: obj_handle(ek_handle),
         in_sensitive: tpm2::Tpm2b(TpmsSensitiveCreate {
             user_auth: Tpm2bAuth::default(),
             data: Tpm2bSensitiveData::from_bytes(b"secrets").unwrap(),
@@ -9128,7 +9181,7 @@ pub fn test_ek_policy_with_template(ek_template: TpmtPublic) {
     let _ = execute_with_hmac_sessions(
         &mut sim,
         &create_cmd,
-        &[ek_name.get_buffer()],
+        &[&name_bytes(ek_name)],
         &mut sessions,
         &[&[]],
     )
@@ -9186,7 +9239,7 @@ pub fn assert_load_rejected(
 }
 
 /// Computes an object's Name (`nameAlg || H(TPMT_PUBLIC)`) client-side.
-pub fn compute_object_name(public: &TpmtPublic) -> Tpm2bName<'static> {
+pub fn compute_object_name(public: &TpmtPublic) -> Name<'static> {
     let mut pub_buf = vec![0u8; 4096];
     let pub_len = marshal_to_slice(public, &mut pub_buf);
     pub_buf.truncate(pub_len);
@@ -9208,7 +9261,7 @@ pub fn compute_object_name(public: &TpmtPublic) -> Tpm2bName<'static> {
     let mut name_bytes = vec![0u8; 2 + digest_bytes.len()];
     name_bytes[0..2].copy_from_slice(&Alg::from(public.name_alg.unwrap()).id().to_be_bytes());
     name_bytes[2..].copy_from_slice(&digest_bytes);
-    Tpm2bName::from_bytes(crate::test_utils::leak_bytes(&name_bytes)).unwrap()
+    name_from_bytes(crate::test_utils::leak_bytes(&name_bytes))
 }
 
 /// Loads `context` with `TPM2_ContextLoad` and returns the loaded handle or the response code.
@@ -9261,7 +9314,7 @@ pub fn create(
     data: &[u8],
 ) -> Result<responses::Create<'static>, u32> {
     let cmd = Create {
-        parent_handle: parent,
+        parent_handle: obj_handle(parent),
         in_sensitive: sensitive_create(auth, data),
         in_public: Tpm2b(template),
         outside_info: Default::default(),
@@ -9303,7 +9356,7 @@ pub fn create_child(
     auth: &[u8],
 ) -> (Tpm2bPrivate<'static>, Tpm2bPublic<'static>) {
     let cmd = Create {
-        parent_handle: parent,
+        parent_handle: obj_handle(parent),
         in_sensitive: Tpm2b(TpmsSensitiveCreate {
             user_auth: Tpm2bAuth::from_bytes(auth).unwrap(),
             data: Tpm2bSensitiveData::default(),
@@ -9358,7 +9411,7 @@ pub fn create_dup_target(sim: &mut Tpm, parent: Handle) -> (Handle, Tpm2bPublic<
     let created = exec_command(
         sim,
         &Create {
-            parent_handle: parent,
+            parent_handle: obj_handle(parent),
             in_sensitive: Tpm2b(TpmsSensitiveCreate {
                 user_auth: Tpm2bAuth::default(),
                 data: Tpm2bSensitiveData::default(),
@@ -9373,7 +9426,7 @@ pub fn create_dup_target(sim: &mut Tpm, parent: Handle) -> (Handle, Tpm2bPublic<
     let loaded = exec_command(
         sim,
         &Load {
-            parent_handle: parent,
+            parent_handle: obj_handle(parent),
             in_private: created.out_private,
             in_public: created.out_public,
         },
@@ -9803,7 +9856,7 @@ pub fn create_duplicate_challenged(
 }
 
 /// Creates a NIST P-256 signing key.
-pub fn create_ecc_key(sim: &mut Tpm) -> (Handle, Tpm2bName<'static>) {
+pub fn create_ecc_key(sim: &mut Tpm) -> (Handle, Name<'static>) {
     create_signing_key_with_parms(
         sim,
         PublicParmsAndId::Ecc(
@@ -9831,7 +9884,7 @@ pub fn create_ecc_parent_key(sim: &mut Tpm) -> Handle {
     let in_public_template = crate::test_utils::make_template(&pub_area);
 
     let load_cmd = CreateLoaded {
-        parent_handle: Handle::RH_OWNER,
+        parent_handle: entity_handle(Handle::RH_OWNER),
         in_sensitive,
         in_public: in_public_template,
     };
@@ -9925,7 +9978,7 @@ pub fn create_primary(sim: &mut Tpm, public: TpmtPublic<'static>) -> (Handle, Ve
     };
     let resp = execute_with_password_sessions(sim, &cmd, 1, &[])
         .unwrap_or_else(|rc| panic!("TPM2_CreatePrimary failed: {rc:#x}"));
-    (resp.object_handle, resp.name.get_buffer().to_vec())
+    (resp.object_handle, name_bytes(resp.name))
 }
 
 /// Creates the key of [`create_primary_params`] under the owner hierarchy and returns its handle.
@@ -10120,7 +10173,7 @@ pub fn create_primary_raw_handle(sim: &mut Tpm, public: TpmtPublic<'static>) -> 
         creation_pcr: TpmlPcrSelection::default(),
     };
     execute_with_password_sessions_status(sim, &cmd, 1, &[])
-        .unwrap_or_else(|rc| panic!("CreatePrimary failed: {rc:#x}"))[0]
+        .unwrap_or_else(|rc| panic!("CreatePrimary failed: {rc:#x}"))
         .0
 }
 
@@ -10161,7 +10214,7 @@ pub fn create_primary_with_data(
         creation_pcr: Default::default(),
     };
     let rsp = execute_with_password_sessions(sim, &cmd, 1, &[]).expect("CreatePrimary");
-    (rsp.object_handle, rsp.name.get_buffer().to_vec())
+    (rsp.object_handle, name_bytes(rsp.name))
 }
 
 /// `TPM2_CreatePrimary` under the owner hierarchy with an empty authValue.
@@ -10190,7 +10243,7 @@ pub fn create_primary_with_data_handle(
 }
 
 /// Creates an RSA-2048 signing key.
-pub fn create_rsa_key(sim: &mut Tpm) -> (Handle, Tpm2bName<'static>) {
+pub fn create_rsa_key(sim: &mut Tpm) -> (Handle, Name<'static>) {
     create_signing_key_with_parms(
         sim,
         PublicParmsAndId::Rsa(
@@ -10497,7 +10550,7 @@ pub fn create_test_primary(sim: &mut Tpm) -> Handle {
         outside_info: Tpm2bData::default(),
         creation_pcr: TpmlPcrSelection::default(),
     };
-    execute_with_password_sessions_status(sim, &cmd, 1, &[]).expect("CreatePrimary failed")[0]
+    execute_with_password_sessions_status(sim, &cmd, 1, &[]).expect("CreatePrimary failed")
 }
 
 /// Creates a keyed-hash (HMAC) primary key under the owner hierarchy and
@@ -10537,7 +10590,7 @@ pub fn create_unwrap(
     exec_command(
         sim,
         &Create {
-            parent_handle: parent,
+            parent_handle: obj_handle(parent),
             in_sensitive: Tpm2b(TpmsSensitiveCreate {
                 user_auth: Tpm2bAuth::default(),
                 data: Tpm2bSensitiveData::from_bytes(data).unwrap(),
@@ -10596,8 +10649,8 @@ pub fn dup_import_load(
         target,
         parent,
         &Duplicate {
-            object_handle: target,
-            new_parent_handle: parent,
+            object_handle: obj_handle(target),
+            new_parent_handle: opt_obj_handle(parent),
             encryption_key_in,
             symmetric_alg: sym_alg,
         },
@@ -10610,7 +10663,7 @@ pub fn dup_import_load(
         sim,
         parent,
         &Import {
-            parent_handle: parent,
+            parent_handle: obj_handle(parent),
             encryption_key: encryption_key_in,
             object_public: target_public,
             duplicate: dup_resp.duplicate,
@@ -10649,8 +10702,8 @@ pub fn duplicate_alg(
 ) -> Result<responses::Duplicate<'static>, u32> {
     let sess = dup_policy_session_alg(sim, alg);
     let cmd = Duplicate {
-        object_handle: object,
-        new_parent_handle: new_parent,
+        object_handle: obj_handle(object),
+        new_parent_handle: opt_obj_handle(new_parent),
         encryption_key_in: Tpm2bData::default(),
         symmetric_alg: symmetric,
     };
@@ -10670,8 +10723,8 @@ pub fn duplicate_command(
     let session = exec_command(
         sim,
         &StartAuthSession {
-            tpm_key: Handle::RH_NULL,
-            bind: Handle::RH_NULL,
+            tpm_key: opt_obj_handle(Handle::RH_NULL),
+            bind: entity_handle(Handle::RH_NULL),
             nonce_caller: Tpm2bNonce::from_bytes(random_bytes(16)).unwrap(),
             encrypted_salt: Tpm2bEncryptedSecret::default(),
             session_type: TpmSe::Policy,
@@ -10699,8 +10752,8 @@ pub fn duplicate_command(
     exec_command(
         sim,
         &Duplicate {
-            object_handle: object,
-            new_parent_handle: new_parent,
+            object_handle: obj_handle(object),
+            new_parent_handle: opt_obj_handle(new_parent),
             ..*cmd
         },
         &[auth],
@@ -10727,8 +10780,8 @@ pub fn duplicate_command_with_name_alg(
     let res = exec_command(
         sim,
         &Duplicate {
-            object_handle: object,
-            new_parent_handle: new_parent,
+            object_handle: obj_handle(object),
+            new_parent_handle: opt_obj_handle(new_parent),
             ..*cmd
         },
         &[auth],
@@ -10762,7 +10815,7 @@ pub fn ecc_key(object_attributes: TpmaObject, scheme: TpmtEccScheme) -> TpmtPubl
 pub fn evict(sim: &mut Tpm, auth: Handle, object: Handle, persistent: u32) {
     let cmd = EvictControl {
         auth,
-        object_handle: object,
+        object_handle: obj_handle(object),
         persistent_handle: Handle(persistent),
     };
     execute_with_password_sessions(sim, &cmd, 1, &[])
@@ -10778,7 +10831,7 @@ pub fn evict_control(
 ) -> Result<(), u32> {
     let cmd = EvictControl {
         auth,
-        object_handle: object,
+        object_handle: obj_handle(object),
         persistent_handle: persistent,
     };
     run(sim, &cmd, 1).map(|_| ())
@@ -10793,7 +10846,7 @@ pub fn evict_control_rc(
 ) -> u32 {
     let cmd = EvictControl {
         auth,
-        object_handle: Handle(object_handle),
+        object_handle: obj_handle(Handle(object_handle)),
         persistent_handle: Handle(persistent_handle),
     };
     execute_with_password_sessions(sim, &cmd, 1, &[]).map_or_else(|rc| rc, |_| 0)
@@ -10806,7 +10859,7 @@ pub fn evict_owner(sim: &mut Tpm, object: Handle, persistent: Handle) {
         sim,
         &EvictControl {
             auth: Handle::RH_OWNER,
-            object_handle: object,
+            object_handle: obj_handle(object),
             persistent_handle: persistent,
         },
         &[pw_with(b"")],
@@ -10915,7 +10968,7 @@ pub fn import(
     seed: Tpm2bEncryptedSecret<'static>,
 ) -> Result<Tpm2bPrivate<'static>, u32> {
     let cmd = Import {
-        parent_handle: parent,
+        parent_handle: obj_handle(parent),
         encryption_key: Tpm2bData::default(),
         object_public: public,
         duplicate,
@@ -10963,7 +11016,7 @@ pub fn import_command(
     exec_command(
         sim,
         &Import {
-            parent_handle: parent,
+            parent_handle: obj_handle(parent),
             ..*cmd
         },
         &[pw()],
@@ -11063,7 +11116,7 @@ pub fn load(
     public: Tpm2bPublic<'static>,
 ) -> Result<Handle, u32> {
     let cmd = Load {
-        parent_handle: parent,
+        parent_handle: obj_handle(parent),
         in_private: private,
         in_public: public,
     };
@@ -11078,13 +11131,13 @@ pub fn load_child(
     in_public: Tpm2bPublic<'static>,
 ) -> (Handle, Vec<u8>) {
     let cmd = Load {
-        parent_handle: parent,
+        parent_handle: obj_handle(parent),
         in_private,
         in_public,
     };
     let rsp = execute_tpm_command(sim, &cmd, &[password_auth(b"")])
         .unwrap_or_else(|rc| panic!("Load failed: {rc:#x}"));
-    (rsp.object_handle, rsp.name.get_buffer().to_vec())
+    (rsp.object_handle, name_bytes(rsp.name))
 }
 
 /// Loads a saved context with `TPM2_ContextLoad`, returning the new handle or the response code.
@@ -11299,13 +11352,13 @@ pub fn load_with_name(
     exec_command(
         sim,
         &Load {
-            parent_handle: parent,
+            parent_handle: obj_handle(parent),
             in_private: private,
             in_public: public,
         },
         &[pw()],
     )
-    .map(|r| (r.object_handle, r.name.get_buffer().to_vec()))
+    .map(|r| (r.object_handle, name_bytes(r.name)))
 }
 
 /// Loads `public` with its sensitive area into the NULL hierarchy.
@@ -11394,14 +11447,14 @@ pub fn make_sealed_blob(
 /// Returns whether a persistent/transient object handle is present (`TPM2_ReadPublic`).
 pub fn object_exists(sim: &mut Tpm, handle: u32) -> bool {
     sim.execute(ReadPublic {
-        object_handle: Handle(handle),
+        object_handle: obj_handle(Handle(handle)),
     })
     .is_ok()
 }
 
 /// The Name of a loaded or persistent object.
 pub fn object_name(sim: &mut Tpm, h: u32) -> Vec<u8> {
-    read_public_name(sim, Handle(h)).get_buffer().to_vec()
+    name_bytes(read_public_name(sim, Handle(h)))
 }
 
 /// Creates the default fixed RSA storage primary key under the owner hierarchy.
@@ -11484,12 +11537,12 @@ pub fn rewrap(
     old_parent: Handle,
     new_parent: Handle,
     in_duplicate: Tpm2bPrivate<'static>,
-    name: Tpm2bName<'static>,
+    name: Name<'static>,
     in_sym_seed: Tpm2bEncryptedSecret<'static>,
 ) -> Result<responses::Rewrap<'static>, u32> {
     let cmd = Rewrap {
-        old_parent,
-        new_parent,
+        old_parent: opt_obj_handle(old_parent),
+        new_parent: opt_obj_handle(new_parent),
         in_duplicate,
         name,
         in_sym_seed,
@@ -11596,7 +11649,7 @@ pub fn try_create_owner_primary(
         },
         &[pw()],
     )
-    .map(|r| (r.object_handle, r.name.get_buffer().to_vec()))
+    .map(|r| (r.object_handle, name_bytes(r.name)))
 }
 
 /// `TPM2_CreatePrimary` under the owner hierarchy (empty authValue); returns the handle and the
@@ -11646,7 +11699,7 @@ pub fn unseal(sim: &mut Tpm, object: Handle, password: &[u8]) -> u32 {
     execute_with_password_sessions_status(
         sim,
         &Unseal {
-            item_handle: object,
+            item_handle: obj_handle(object),
         },
         1,
         password,
@@ -11826,7 +11879,7 @@ pub fn try_create_aes_key_with_mode(sim: &mut Tpm, mode: Alg) -> Result<Handle, 
         let auth_policy = tpm2b_public_name_alg(tpm2b_end(params, 0)) + 2 + 4;
         put_u16(params, tpm2b_end(params, auth_policy) + 4, mode.id());
     })?;
-    Ok(handles.as_ref()[0])
+    Ok(handles)
 }
 
 /// The offset just past the `TPM2B` (a `UINT16` size and its buffer) at `offset` in `buf`.
@@ -11866,7 +11919,7 @@ pub fn create_ecc_signing_key(
     sim: &mut Tpm,
     hierarchy: Handle,
     restricted: bool,
-) -> (Handle, Tpm2bName<'static>) {
+) -> (Handle, Name<'static>) {
     let mut object_attributes = TpmaObject::FIXED_TPM
         | TpmaObject::FIXED_PARENT
         | TpmaObject::SENSITIVE_DATA_ORIGIN
@@ -11992,7 +12045,7 @@ pub fn create_keyed_hash_object_with_attrs(sim: &mut Tpm, extra_attributes: Tpma
 
 /// Creates an RSA decryption-only (no `sign`) primary key and returns its handle and Name; panics
 /// on failure.
-pub fn create_non_signing_key_rsa(sim: &mut Tpm) -> (Handle, tpm2::Tpm2bName<'static>) {
+pub fn create_non_signing_key_rsa(sim: &mut Tpm) -> (Handle, tpm2::Name<'static>) {
     // A key without SIGN_ENCRYPT, e.g. DECRYPT only
     let public_area = TpmtPublic {
         name_alg: Some(TpmiAlgHash::Sha256),
@@ -12082,7 +12135,7 @@ pub fn create_rsa_decrypt_key(sim: &mut Tpm) -> Handle {
 
 /// Creates an ECDSA P-256 unrestricted signing primary key under the owner hierarchy and returns
 /// its handle and Name; panics on failure.
-pub fn create_signing_key(sim: &mut Tpm) -> (Handle, Tpm2bName<'static>) {
+pub fn create_signing_key(sim: &mut Tpm) -> (Handle, Name<'static>) {
     let ecc_parms = TpmsEccParms {
         symmetric: None,
         scheme: Some(TpmtEccScheme::Ecdsa(TpmiAlgHash::Sha256)),
@@ -12123,7 +12176,7 @@ pub fn create_signing_key(sim: &mut Tpm) -> (Handle, Tpm2bName<'static>) {
 
 /// Creates an ECDSA P-256 signing primary key with authValue `auth` (see
 /// [`create_signing_key_ecc_with_unique`] with `unique = 0`).
-pub fn create_signing_key_ecc(sim: &mut Tpm, auth: &[u8]) -> (Handle, tpm2::Tpm2bName<'static>) {
+pub fn create_signing_key_ecc(sim: &mut Tpm, auth: &[u8]) -> (Handle, tpm2::Name<'static>) {
     create_signing_key_ecc_with_unique(sim, auth, 0)
 }
 
@@ -12133,7 +12186,7 @@ pub fn create_signing_key_ecc_with_unique(
     sim: &mut Tpm,
     auth: &[u8],
     unique: u8,
-) -> (Handle, tpm2::Tpm2bName<'static>) {
+) -> (Handle, tpm2::Name<'static>) {
     let public_area = TpmtPublic {
         name_alg: Some(TpmiAlgHash::Sha256),
         object_attributes: TpmaObject::FIXED_TPM
@@ -12186,7 +12239,7 @@ pub fn create_signing_key_ecc_with_unique(
 
 /// Creates an ECDSA P-256 signing primary key with an empty `unique` field (see
 /// [`create_signing_key_with_unique`]).
-pub fn create_signing_key_empty_unique(sim: &mut Tpm) -> (Handle, Tpm2bName<'static>) {
+pub fn create_signing_key_empty_unique(sim: &mut Tpm) -> (Handle, Name<'static>) {
     create_signing_key_with_unique(sim, &[])
 }
 
@@ -12253,7 +12306,7 @@ pub fn create_signing_key_name_bytes(sim: &mut Tpm) -> (Handle, Vec<u8>) {
 pub fn create_signing_key_with_unique(
     sim: &mut Tpm,
     unique_id: &[u8],
-) -> (Handle, Tpm2bName<'static>) {
+) -> (Handle, Name<'static>) {
     let ecc_parms = TpmsEccParms {
         symmetric: None,
         scheme: Some(TpmtEccScheme::Ecdsa(TpmiAlgHash::Sha256)),
@@ -12326,10 +12379,10 @@ pub fn digest_values(digests: &[(u16, Vec<u8>)]) -> Vec<u8> {
 }
 
 /// A SHA-256 Name `0x000B || [3; 32]` of a (non-existent) authorizing key.
-pub fn dummy_key_sign() -> Tpm2bName<'static> {
+pub fn dummy_key_sign() -> Name<'static> {
     let mut key_sign_bytes = [3u8; 34];
     key_sign_bytes[0..2].copy_from_slice(&0x000Bu16.to_be_bytes());
-    Tpm2bName::from_bytes(leak_bytes(&key_sign_bytes)).unwrap()
+    name_from_bytes(leak_bytes(&key_sign_bytes))
 }
 
 /// Attributes of a duplicable signing key (plus `extra`).
@@ -12385,9 +12438,7 @@ where
     };
 
     let mut written = cmd_header.marshal((&mut cmd_buffer[0..10]).try_into().unwrap());
-    for handle in cmd.handles().as_ref() {
-        written += handle.marshal((&mut cmd_buffer[written..written + 4]).try_into().unwrap());
-    }
+    written += marshal_entity_handles(cmd.handles().as_slice(), &mut cmd_buffer[written..]);
 
     let session_size_pos = written;
     if !sessions.is_empty() {
@@ -12582,10 +12633,7 @@ where
         return Err(resp_header.rc);
     }
 
-    let mut resp_handles = RespHandles::<CmdT>::default();
-    for handle in resp_handles.as_mut() {
-        *handle = Handle::unmarshal(&mut unmarsh).unwrap();
-    }
+    let resp_handles = RespHandles::<CmdT>::unmarshal(&mut unmarsh).unwrap();
     let mut parameter_size = 0;
     if resp_header.tag == TpmSt::SESSIONS {
         parameter_size = u32::unmarshal(&mut unmarsh).unwrap() as usize;
@@ -12606,7 +12654,7 @@ where
 
     let mut resp_unmarsh: &'static [u8] = crate::test_utils::leak_bytes(encrypted_param_buf);
     let resp_struct =
-        <CmdT::Response<'static>>::unmarshal_with_handles(resp_handles, &mut resp_unmarsh).unwrap();
+        <CmdT::Response<'static>>::unmarshal_response(resp_handles, &mut resp_unmarsh).unwrap();
 
     Ok(resp_struct)
 }
@@ -12625,7 +12673,7 @@ where
     let (buf, handles) = execute_with_hmac_sessions_custom_raw(tpm, cmd, sessions, entity_auths)?;
     let mut resp_unmarsh: &'static [u8] = crate::test_utils::leak_bytes(&buf);
     let resp_struct =
-        <CmdT::Response<'static>>::unmarshal_with_handles(handles, &mut resp_unmarsh).unwrap();
+        <CmdT::Response<'static>>::unmarshal_response(handles, &mut resp_unmarsh).unwrap();
     Ok(resp_struct)
 }
 
@@ -12652,7 +12700,7 @@ where
     };
 
     let mut written = cmd_header.marshal((&mut cmd_buffer[0..10]).try_into().unwrap());
-    written += marshal_handles(cmd.handles().as_ref(), &mut cmd_buffer[written..]);
+    written += marshal_entity_handles(cmd.handles().as_slice(), &mut cmd_buffer[written..]);
 
     let session_size_pos = written;
     if !sessions.is_empty() {
@@ -12864,10 +12912,7 @@ where
         return Err(resp_header.rc);
     }
 
-    let mut resp_handles = RespHandles::<CmdT>::default();
-    for handle in resp_handles.as_mut() {
-        *handle = Handle::unmarshal(&mut unmarsh).unwrap();
-    }
+    let resp_handles = RespHandles::<CmdT>::unmarshal(&mut unmarsh).unwrap();
 
     let mut parameter_size = 0;
     if resp_header.tag == TpmSt::SESSIONS {
@@ -13050,7 +13095,7 @@ pub fn get_session_audit_digest(
         sim,
         &GetSessionAuditDigest {
             privacy_admin_handle,
-            sign_handle: Handle::RH_NULL,
+            sign_handle: opt_obj_handle(Handle::RH_NULL),
             session_handle: Handle(session_handle),
             qualifying_data: Tpm2bData::default(),
             in_scheme: None,
@@ -13136,6 +13181,7 @@ pub fn hash_sequence_start(sim: &mut Tpm) -> Handle {
     run(sim, &cmd, 0)
         .expect("HashSequenceStart")
         .sequence_handle
+        .0
 }
 
 /// Sends `_TPM_Hash_Start`.
@@ -13472,7 +13518,7 @@ pub fn session_audit_digest(sim: &mut Tpm, session: u32) -> Vec<u8> {
         sim,
         &GetSessionAuditDigest {
             privacy_admin_handle: Handle::RH_ENDORSEMENT,
-            sign_handle: Handle::RH_NULL,
+            sign_handle: opt_obj_handle(Handle::RH_NULL),
             session_handle: Handle(session),
             qualifying_data: Tpm2bData::default(),
             in_scheme: None,
@@ -13582,7 +13628,7 @@ pub fn sign(
     in_scheme: Option<TpmtSigScheme>,
 ) -> Result<TpmtSignature<'static>, u32> {
     let cmd = Sign {
-        key_handle: key,
+        key_handle: obj_handle(key),
         digest: Tpm2bDigest::from_bytes(digest).unwrap(),
         in_scheme,
         validation: TpmtTkHashcheck::new(Handle::RH_NULL, Tpm2bDigest::default()),
@@ -13595,7 +13641,7 @@ pub fn sign(
 #[allow(deprecated)] // `TPM2_Sign` is deprecated upstream.
 pub fn sign_cmd_and_handles(key_handle: Handle) -> Sign<'static> {
     Sign {
-        key_handle,
+        key_handle: obj_handle(key_handle),
         digest: Tpm2bDigest::from_bytes(&[0u8; 32]).unwrap(),
         in_scheme: None,
         validation: TpmtTkHashcheck::new(Handle::RH_NULL, Tpm2bDigest::default()),
@@ -13614,7 +13660,7 @@ pub fn sign_params() -> Vec<u8> {
 #[allow(deprecated)] // `TPM2_Sign` is deprecated upstream.
 pub fn sign_pss(sim: &mut Tpm, key: Handle, digest: &[u8]) -> TpmtSignature<'static> {
     let cmd = Sign {
-        key_handle: key,
+        key_handle: obj_handle(key),
         digest: Tpm2bDigest::from_bytes(leak_bytes(digest)).unwrap(),
         in_scheme: Some(TpmtSigScheme::Rsapss(TpmiAlgHash::Sha256)),
         validation: TpmtTkHashcheck::new(Handle::RH_NULL, Tpm2bDigest::default()),
@@ -13632,7 +13678,7 @@ pub fn sign_unwrap(
     scheme: TpmtSigScheme,
 ) -> TpmtSignature<'static> {
     let cmd = Sign {
-        key_handle: key,
+        key_handle: obj_handle(key),
         digest: Tpm2bDigest::from_bytes(leak_bytes(digest)).unwrap(),
         in_scheme: Some(scheme),
         validation: TpmtTkHashcheck::new(Handle::RH_NULL, Tpm2bDigest::default()),
@@ -13648,7 +13694,7 @@ pub fn start_hash_sequence(sim: &mut Tpm, alg: Option<TpmiAlgHash>) -> Handle {
         hash_alg: alg,
     };
     let rsp = execute_with_password_sessions(sim, &cmd, 0, &[]).unwrap();
-    rsp.sequence_handle
+    rsp.sequence_handle.0
 }
 
 /// Starts an unbound, unsalted SHA-256 HMAC session.
@@ -13710,7 +13756,7 @@ pub fn verify_signature(
     signature: TpmtSignature<'static>,
 ) -> Result<TpmtTkVerified<'static>, u32> {
     let cmd = VerifySignature {
-        key_handle: key,
+        key_handle: obj_handle(key),
         digest: Tpm2bDigest::from_bytes(digest).unwrap(),
         signature,
     };
@@ -13728,7 +13774,7 @@ pub fn verify_signature_unwrap(
     run_command(
         sim,
         VerifySignature {
-            key_handle: key,
+            key_handle: obj_handle(key),
             digest: Tpm2bDigest::from_bytes(leak_bytes(digest)).unwrap(),
             signature,
         },
@@ -13745,8 +13791,8 @@ pub fn write_digest_to_nv(sim: &mut Tpm, nv_index_val: u32, alg: TpmiAlgHash, di
     data.extend_from_slice(digest);
 
     let write_cmd = NVWrite {
-        auth_handle: Handle::RH_OWNER,
-        nv_index: Handle(nv_index_val),
+        auth_handle: entity_handle(Handle::RH_OWNER),
+        nv_index: nv_handle(Handle(nv_index_val)),
         data: Tpm2bMaxNvBuffer::from_bytes(&data).unwrap(),
         offset: 0,
     };
@@ -13929,7 +13975,7 @@ pub fn pcr_allocate_cmd(auth_handle: Handle, selections: &[TpmsPcrSelection]) ->
     req.extend_from_slice(&[0u8; 4]);
     req.extend_from_slice(&TpmCc::PCRAllocate.code().to_be_bytes());
     for handle in cmd.handles() {
-        req.extend_from_slice(&handle.0.to_be_bytes());
+        req.extend_from_slice(&handle.handle().0.to_be_bytes());
     }
     // authHandle (platform) has the USER auth role; C requires a session even for an empty
     // authValue (TPM_RC_AUTH_MISSING otherwise, SessionProcess.c CheckAuthNoSession).
@@ -14200,7 +14246,7 @@ pub fn check_nv_written_on_non_nv_entity(sim: &mut Sim) {
 
 /// Defines a policy-read/write NV index (`0x01800001`) and returns its handle and Name; panics on
 /// failure.
-pub fn create_nv_index(sim: &mut Tpm) -> (Handle, Tpm2bName<'static>) {
+pub fn create_nv_index(sim: &mut Tpm) -> (Handle, Name<'static>) {
     let nv_public = TpmsNvPublic {
         nv_index: Handle(0x01800001),
         name_alg: TpmiAlgHash::Sha256,
@@ -14221,7 +14267,7 @@ pub fn create_nv_index(sim: &mut Tpm) -> (Handle, Tpm2bName<'static>) {
 
     // Read the NV index Name
     let read_pub = tpm2::commands::NVReadPublic {
-        nv_index: Handle(0x01800001),
+        nv_index: nv_handle(Handle(0x01800001)),
     };
     let read_pub_rsp =
         execute_with_password_sessions(sim, &read_pub, 0, &[]).expect("could not read NV public");
@@ -14371,9 +14417,9 @@ pub fn nv_certify(
     sessions: usize,
 ) -> Result<TpmsAttest<'static>, u32> {
     let cmd = NVCertify {
-        sign_handle,
-        auth_handle,
-        nv_index,
+        sign_handle: opt_obj_handle(sign_handle),
+        auth_handle: entity_handle(auth_handle),
+        nv_index: nv_handle(nv_index),
         qualifying_data: Tpm2bData::default(),
         in_scheme,
         size,
@@ -14403,7 +14449,7 @@ pub fn nv_certify_pw(
     }
     let mut body = Vec::new();
     for handle in cmd.handles() {
-        body.extend_from_slice(&handle.0.to_be_bytes());
+        body.extend_from_slice(&handle.handle().0.to_be_bytes());
     }
     body.extend_from_slice(&(auth_area.len() as u32).to_be_bytes());
     body.extend_from_slice(&auth_area);
@@ -14423,10 +14469,10 @@ pub fn nv_certify_pw(
 pub fn nv_index_name(sim: &mut Tpm, index: u32) -> Vec<u8> {
     let rsp = sim
         .execute(NVReadPublic {
-            nv_index: Handle(index),
+            nv_index: nv_handle(Handle(index)),
         })
         .expect("NV_ReadPublic failed");
-    rsp.nv_name.get_buffer().to_vec()
+    name_bytes(rsp.nv_name)
 }
 
 /// Makes NV unavailable to the TPM.
@@ -14458,8 +14504,8 @@ pub fn nv_read(sim: &mut Tpm, nv_index: Handle, size: u16, offset: u16) -> Resul
     execute_with_password_sessions(
         sim,
         &NVRead {
-            auth_handle: nv_index,
-            nv_index,
+            auth_handle: entity_handle(nv_index),
+            nv_index: nv_handle(nv_index),
             size,
             offset,
         },
@@ -14493,8 +14539,8 @@ pub fn nv_read_status(sim: &mut Tpm, index: u32, size: u16) -> Result<(), u32> {
     execute_with_password_sessions(
         sim,
         &NVRead {
-            auth_handle: Handle::RH_OWNER,
-            nv_index: Handle(index),
+            auth_handle: entity_handle(Handle::RH_OWNER),
+            nv_index: nv_handle(Handle(index)),
             size,
             offset: 0,
         },
@@ -14514,8 +14560,8 @@ pub fn nv_write(sim: &mut Tpm, nv_index: Handle, data: &[u8]) -> Result<(), u32>
     execute_with_password_sessions(
         sim,
         &NVWrite {
-            auth_handle: nv_index,
-            nv_index,
+            auth_handle: entity_handle(nv_index),
+            nv_index: nv_handle(nv_index),
             data: Tpm2bMaxNvBuffer::from_bytes(data).unwrap(),
             offset: 0,
         },
@@ -14531,8 +14577,8 @@ pub fn nv_write_index(sim: &mut Tpm, index: u32, data: &[u8]) -> Result<(), u32>
     execute_with_password_sessions(
         sim,
         &NVWrite {
-            auth_handle: Handle::RH_OWNER,
-            nv_index: Handle(index),
+            auth_handle: entity_handle(Handle::RH_OWNER),
+            nv_index: nv_handle(Handle(index)),
             data: Tpm2bMaxNvBuffer::from_bytes(data).unwrap(),
             offset: 0,
         },
@@ -14560,8 +14606,8 @@ pub fn policy_authorize_nv(
     run_pw(
         sim,
         PolicyAuthorizeNV {
-            auth_handle,
-            nv_index: Handle(nv_index),
+            auth_handle: entity_handle(auth_handle),
+            nv_index: nv_handle(Handle(nv_index)),
             policy_session: session,
         },
     )
@@ -14580,8 +14626,8 @@ pub fn policy_authorize_nv_with_policy_auth(
     execute_with_hmac_sessions(
         sim,
         &PolicyAuthorizeNV {
-            auth_handle: Handle(index),
-            nv_index: Handle(index),
+            auth_handle: entity_handle(Handle(index)),
+            nv_index: nv_handle(Handle(index)),
             policy_session: target,
         },
         &[],
@@ -14604,8 +14650,8 @@ pub fn policy_nv(
     run_pw(
         sim,
         PolicyNV {
-            auth_handle,
-            nv_index: Handle(nv_index),
+            auth_handle: entity_handle(auth_handle),
+            nv_index: nv_handle(Handle(nv_index)),
             policy_session: session,
             operand_b: Tpm2bOperand::from_bytes(leak_bytes(operand_b)).unwrap(),
             offset,
@@ -14637,8 +14683,8 @@ pub fn write_nv_owner(sim: &mut Tpm, index: u32, data: &[u8]) {
     run_pw(
         sim,
         NVWrite {
-            auth_handle: Handle::RH_OWNER,
-            nv_index: Handle(index),
+            auth_handle: entity_handle(Handle::RH_OWNER),
+            nv_index: nv_handle(Handle(index)),
             data: tpm2::Tpm2bMaxNvBuffer::from_bytes(leak_bytes(data)).unwrap(),
             offset: 0,
         },
@@ -14817,7 +14863,7 @@ pub fn get_time(
 ) -> Result<tpm2::commands::responses::GetTime<'static>, u32> {
     let cmd = GetTime {
         privacy_admin_handle,
-        sign_handle,
+        sign_handle: opt_obj_handle(sign_handle),
         qualifying_data: Tpm2bData::from_bytes(b"attest-findings").unwrap(),
         in_scheme,
     };
@@ -15130,8 +15176,8 @@ pub fn certify(
     in_scheme: Option<TpmtSigScheme>,
 ) -> Result<tpm2::commands::responses::Certify<'static>, u32> {
     let cmd = Certify {
-        object_handle,
-        sign_handle,
+        object_handle: obj_handle(object_handle),
+        sign_handle: opt_obj_handle(sign_handle),
         qualifying_data: Tpm2bData::from_bytes(b"nonce").unwrap(),
         in_scheme,
     };
@@ -15151,8 +15197,8 @@ pub fn certify_creation(
     in_scheme: Option<TpmtSigScheme>,
 ) -> Result<tpm2::commands::responses::CertifyCreation<'static>, u32> {
     let cmd = CertifyCreation {
-        sign_handle,
-        object_handle,
+        sign_handle: opt_obj_handle(sign_handle),
+        object_handle: obj_handle(object_handle),
         qualifying_data: Tpm2bData::default(),
         creation_hash,
         in_scheme,
@@ -15166,7 +15212,7 @@ pub fn certify_creation(
 /// Runs TPM2_Commit without P1/P2 and returns the commit counter.
 pub fn commit(sim: &mut Tpm, key: Handle, auth: &[u8]) -> Result<u16, u32> {
     let cmd = Commit {
-        sign_handle: key,
+        sign_handle: obj_handle(key),
         p1: Tpm2bEccPoint::default(),
         s2: Tpm2bSensitiveData::default(),
         y2: Tpm2bEccParameter::default(),
@@ -15218,7 +15264,7 @@ pub fn event_sequence_complete(
 ) -> Result<usize, u32> {
     let cmd = EventSequenceComplete {
         pcr_handle: pcr,
-        sequence_handle: seq,
+        sequence_handle: tpm2::SequenceHandle(seq),
         buffer: Tpm2bMaxBuffer::from_bytes(data).unwrap(),
     };
     execute_with_password_sessions(sim, &cmd, 2, &[]).map(|rsp| rsp.results.digests().count())
@@ -15235,7 +15281,7 @@ pub fn fill_sequence_slots(sim: &mut Tpm) -> Vec<Handle> {
     let mut handles = Vec::new();
     loop {
         match execute_tpm_command_via_send(sim, &start_cmd, &[]) {
-            Ok(resp) => handles.push(resp.sequence_handle),
+            Ok(resp) => handles.push(resp.sequence_handle.0),
             Err(rc) => {
                 assert_eq!(rc, TpmRc::OBJECT_MEMORY.get());
                 break;
@@ -15296,7 +15342,7 @@ pub fn incremental_self_test(sim: &mut Tpm, algs: &[Alg]) -> Result<Vec<Alg>, u3
 /// Whether `TPM2_ReadPublic` of `handle` succeeds.
 pub fn is_accessible(sim: &mut Tpm, handle: u32) -> bool {
     let cmd = ReadPublic {
-        object_handle: Handle(handle),
+        object_handle: obj_handle(Handle(handle)),
     };
     execute_with_password_sessions(sim, &cmd, 0, &[]).is_ok()
 }
@@ -15341,8 +15387,8 @@ pub fn null_secret_ticket() -> TpmtTkAuth<'static> {
 /// `TPM2_NV_Write` of `data` at `offset`, authorized by `TPM_RH_OWNER`.
 pub fn owner_write(sim: &mut Tpm, index: u32, offset: u16, data: &[u8]) -> Result<(), u32> {
     let cmd = NVWrite {
-        auth_handle: Handle::RH_OWNER,
-        nv_index: Handle(index),
+        auth_handle: entity_handle(Handle::RH_OWNER),
+        nv_index: nv_handle(Handle(index)),
         data: Tpm2bMaxNvBuffer::from_bytes(leak_bytes(data)).unwrap(),
         offset,
     };
@@ -15476,7 +15522,7 @@ pub fn private_area_format_round_trip() {
     let unsealed = run(
         &mut sim,
         &Unseal {
-            item_handle: handle,
+            item_handle: obj_handle(handle),
         },
         1,
     )
@@ -15496,7 +15542,7 @@ pub fn quote(
     in_scheme: Option<TpmtSigScheme>,
 ) -> Result<tpm2::commands::responses::Quote<'static>, u32> {
     let cmd = Quote {
-        sign_handle,
+        sign_handle: opt_obj_handle(sign_handle),
         qualifying_data: Tpm2bData::from_bytes(b"nonce").unwrap(),
         in_scheme,
         pcr_select: TpmlPcrSelection::default(),
@@ -15523,8 +15569,8 @@ pub fn read_as(
     size: u16,
 ) -> Result<Vec<u8>, u32> {
     let cmd = NVRead {
-        auth_handle,
-        nv_index: Handle(index),
+        auth_handle: entity_handle(auth_handle),
+        nv_index: nv_handle(Handle(index)),
         size,
         offset,
     };
@@ -15570,7 +15616,7 @@ pub fn sequence_complete(
     hierarchy: Handle,
 ) -> Result<TpmtTkHashcheck<'static>, u32> {
     let cmd = SequenceComplete {
-        sequence_handle: seq,
+        sequence_handle: tpm2::SequenceHandle(seq),
         buffer: Tpm2bMaxBuffer::from_bytes(data).unwrap(),
         hierarchy,
     };
@@ -15580,7 +15626,7 @@ pub fn sequence_complete(
 /// Feeds `data` into a sequence.
 pub fn sequence_update(sim: &mut Tpm, seq: Handle, data: &'static [u8]) -> Result<(), u32> {
     let cmd = SequenceUpdate {
-        sequence_handle: seq,
+        sequence_handle: tpm2::SequenceHandle(seq),
         buffer: Tpm2bMaxBuffer::from_bytes(data).unwrap(),
     };
     execute_with_password_sessions(sim, &cmd, 1, &[]).map(|_| ())
@@ -15633,8 +15679,8 @@ pub fn start_salted(sim: &mut Tpm, tpm_key: Handle, bind: Handle, salt: &[u8]) -
     run_command(
         sim,
         StartAuthSession {
-            tpm_key,
-            bind,
+            tpm_key: opt_obj_handle(tpm_key),
+            bind: entity_handle(bind),
             nonce_caller: Tpm2bNonce::from_bytes(&[1; 16]).unwrap(),
             encrypted_salt: Tpm2bEncryptedSecret::from_bytes(leak_bytes(salt)).unwrap(),
             session_type: TpmSe::HMAC,
@@ -15652,7 +15698,7 @@ pub fn start_sequence(sim: &mut Tpm, hash_alg: Option<TpmiAlgHash>) -> Handle {
         hash_alg,
     };
     let resp = execute_tpm_command_via_send(sim, &start_cmd, &[]).unwrap();
-    resp.sequence_handle
+    resp.sequence_handle.0
 }
 
 /// Starts a hash sequence for `alg` and returns its handle.
@@ -15662,7 +15708,7 @@ pub fn start_sequence_alg(sim: &mut Tpm, alg: TpmiAlgHash) -> Handle {
         hash_alg: Some(alg),
     };
     let start_resp = execute_tpm_command_auto_pw_unwrap(sim, &start_cmd).unwrap();
-    start_resp.sequence_handle
+    start_resp.sequence_handle.0
 }
 
 /// Attributes of a storage key (restricted decryption key).
@@ -16001,11 +16047,11 @@ pub fn sign_sequence_start(
     context: &'static [u8],
 ) -> Result<Handle, u32> {
     let cmd = tpm2::commands::SignSequenceStart {
-        key_handle: key,
+        key_handle: obj_handle(key),
         auth: Tpm2bAuth::from_bytes(auth).unwrap(),
         context: tpm2::Tpm2bSignatureCtx::from_bytes(context).unwrap(),
     };
-    execute_with_password_sessions(sim, &cmd, 0, &[]).map(|rsp| rsp.sequence_handle)
+    execute_with_password_sessions(sim, &cmd, 0, &[]).map(|rsp| rsp.sequence_handle.0)
 }
 
 /// `TPM2_VerifySequenceStart(key, auth, hint, context)` (no sessions); returns the sequence
@@ -16018,12 +16064,12 @@ pub fn verify_sequence_start(
     context: &'static [u8],
 ) -> Result<Handle, u32> {
     let cmd = tpm2::commands::VerifySequenceStart {
-        key_handle: key,
+        key_handle: obj_handle(key),
         auth: Tpm2bAuth::from_bytes(auth).unwrap(),
         hint: tpm2::Tpm2bSignatureHint::from_bytes(hint).unwrap(),
         context: tpm2::Tpm2bSignatureCtx::from_bytes(context).unwrap(),
     };
-    execute_with_password_sessions(sim, &cmd, 0, &[]).map(|rsp| rsp.sequence_handle)
+    execute_with_password_sessions(sim, &cmd, 0, &[]).map(|rsp| rsp.sequence_handle.0)
 }
 
 /// `TPM2_SequenceUpdate(seq, data)` authorized by the password `seq_auth`.
@@ -16034,7 +16080,7 @@ pub fn sequence_update_with_auth(
     data: &'static [u8],
 ) -> Result<(), u32> {
     let cmd = SequenceUpdate {
-        sequence_handle: seq,
+        sequence_handle: tpm2::SequenceHandle(seq),
         buffer: Tpm2bMaxBuffer::from_bytes(data).unwrap(),
     };
     exec_pws(sim, &cmd, &[seq_auth]).map(|_| ())
@@ -16051,8 +16097,8 @@ pub fn sign_sequence_complete(
     buffer: &'static [u8],
 ) -> Result<TpmtSignature<'static>, u32> {
     let cmd = tpm2::commands::SignSequenceComplete {
-        sequence_handle: seq,
-        key_handle: key,
+        sequence_handle: tpm2::SequenceHandle(seq),
+        key_handle: obj_handle(key),
         buffer: Tpm2bMaxBuffer::from_bytes(buffer).unwrap(),
     };
     exec_pws(sim, &cmd, &[seq_auth, key_auth]).map(|rsp| rsp.signature)
@@ -16068,8 +16114,8 @@ pub fn verify_sequence_complete(
     signature: TpmtSignature<'static>,
 ) -> Result<TpmtTkVerified<'static>, u32> {
     let cmd = tpm2::commands::VerifySequenceComplete {
-        sequence_handle: seq,
-        key_handle: key,
+        sequence_handle: tpm2::SequenceHandle(seq),
+        key_handle: obj_handle(key),
         signature,
     };
     exec_pws(sim, &cmd, &[seq_auth]).map(|rsp| rsp.validation)
@@ -16085,7 +16131,7 @@ pub fn sign_digest(
     validation: TpmtTkHashcheck<'static>,
 ) -> Result<TpmtSignature<'static>, u32> {
     let cmd = tpm2::commands::SignDigest {
-        key_handle: key,
+        key_handle: obj_handle(key),
         context: tpm2::Tpm2bSignatureCtx::from_bytes(context).unwrap(),
         digest: Tpm2bDigest::from_bytes(digest).unwrap(),
         validation,
@@ -16103,7 +16149,7 @@ pub fn verify_digest_signature(
     signature: TpmtSignature<'static>,
 ) -> Result<TpmtTkVerified<'static>, u32> {
     let cmd = tpm2::commands::VerifyDigestSignature {
-        key_handle: key,
+        key_handle: obj_handle(key),
         context: tpm2::Tpm2bSignatureCtx::from_bytes(context).unwrap(),
         digest: Tpm2bDigest::from_bytes(digest).unwrap(),
         signature,
@@ -16652,8 +16698,8 @@ pub fn start_salted_session_with_salt(
     let rsp = execute_with_password_sessions(
         tpm,
         &StartAuthSession {
-            tpm_key,
-            bind: Handle::RH_NULL,
+            tpm_key: opt_obj_handle(tpm_key),
+            bind: entity_handle(Handle::RH_NULL),
             nonce_caller,
             encrypted_salt: Tpm2bEncryptedSecret::from_bytes(leak_bytes(encrypted_salt)).unwrap(),
             session_type: TpmSe::HMAC,

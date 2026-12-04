@@ -167,8 +167,8 @@ fn certify_creation_rejects_bad_ticket() {
 
     // 1. Correct ticket should pass
     let certify_creation_cmd = CertifyCreation {
-        sign_handle: object_handle,
-        object_handle,
+        sign_handle: crate::_common::opt_obj_handle(object_handle),
+        object_handle: crate::_common::obj_handle(object_handle),
         qualifying_data: Tpm2bData::default(),
         creation_hash: create_rsp.creation_hash,
         in_scheme,
@@ -295,8 +295,8 @@ fn ticket_and_auth_validation() {
     // 2. Verify mismatching ticket hierarchy (should fail with Ticket error)
     let bad_hier_ticket = TpmtTkCreation::Creation(Handle::RH_PLATFORM, *ticket.digest());
     let cert_cmd_hier = CertifyCreation {
-        sign_handle,
-        object_handle,
+        sign_handle: crate::_common::opt_obj_handle(sign_handle),
+        object_handle: crate::_common::obj_handle(object_handle),
         qualifying_data: Tpm2bData::default(),
         creation_hash,
         in_scheme: None,
@@ -316,8 +316,8 @@ fn ticket_and_auth_validation() {
         Tpm2bDigest::from_bytes(&[0xAA; 32]).unwrap(),
     );
     let cert_cmd_digest = CertifyCreation {
-        sign_handle,
-        object_handle,
+        sign_handle: crate::_common::opt_obj_handle(sign_handle),
+        object_handle: crate::_common::obj_handle(object_handle),
         qualifying_data: Tpm2bData::default(),
         creation_hash,
         in_scheme: None,

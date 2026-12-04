@@ -20,7 +20,7 @@ fn evict_control_auth_missing_after_handle_checks() {
     let created = execute_with_password_sessions(
         &mut sim,
         &CreateLoaded {
-            parent_handle: Handle::RH_OWNER,
+            parent_handle: crate::_common::entity_handle(Handle::RH_OWNER),
             in_sensitive,
             in_public,
         },
@@ -31,7 +31,7 @@ fn evict_control_auth_missing_after_handle_checks() {
 
     let evict_cmd = EvictControl {
         auth: Handle::RH_OWNER,
-        object_handle: created.object_handle,
+        object_handle: crate::_common::obj_handle(created.object_handle),
         persistent_handle: Handle::RH_PLATFORM, // 0x4000000C Invalid
     };
 
@@ -60,7 +60,7 @@ fn missing_authorization_rejected() {
     let created = execute_with_password_sessions(
         &mut sim,
         &tpm2::commands::CreateLoaded {
-            parent_handle: Handle::RH_OWNER,
+            parent_handle: crate::_common::entity_handle(Handle::RH_OWNER),
             in_sensitive,
             in_public,
         },
@@ -70,7 +70,7 @@ fn missing_authorization_rejected() {
     .unwrap();
     let cmd = EvictControl {
         auth: Handle::RH_OWNER,
-        object_handle: created.object_handle,
+        object_handle: crate::_common::obj_handle(created.object_handle),
         persistent_handle: Handle(0x81000000),
     };
 
@@ -115,7 +115,7 @@ fn owner_cannot_evict_platform_persistent_object() {
     let persistent_handle = Handle(0x81800000);
     let evict_cmd = EvictControl {
         auth: Handle::RH_PLATFORM,
-        object_handle: rsp_handles.object_handle,
+        object_handle: crate::_common::obj_handle(rsp_handles.object_handle),
         persistent_handle,
     };
     execute_with_password_sessions(&mut sim, &evict_cmd, 1, &[]).unwrap();
@@ -123,7 +123,7 @@ fn owner_cannot_evict_platform_persistent_object() {
     // Owner tries to evict it
     let evict_cmd2 = EvictControl {
         auth: Handle::RH_OWNER,
-        object_handle: persistent_handle,
+        object_handle: crate::_common::obj_handle(persistent_handle),
         persistent_handle,
     };
     let res = execute_with_password_sessions(&mut sim, &evict_cmd2, 1, &[]);
@@ -164,14 +164,14 @@ fn platform_can_evict_owner_object() {
     let persistent_handle = Handle(0x81000000);
     let make_pers_cmd = EvictControl {
         auth: Handle::RH_OWNER,
-        object_handle: owner_transient_handle,
+        object_handle: crate::_common::obj_handle(owner_transient_handle),
         persistent_handle,
     };
     execute_with_password_sessions(&mut sim, &make_pers_cmd, 1, &[]).unwrap();
 
     let evict_cmd = EvictControl {
         auth: Handle::RH_PLATFORM,
-        object_handle: persistent_handle,
+        object_handle: crate::_common::obj_handle(persistent_handle),
         persistent_handle,
     };
     let evict_res = execute_with_password_sessions(&mut sim, &evict_cmd, 1, &[]);
@@ -212,7 +212,7 @@ fn platform_cannot_persist_endorsement_object() {
     // The current Rust implementation will ALLOW this!
     let evict_cmd = EvictControl {
         auth: Handle::RH_PLATFORM,
-        object_handle: rsp_handles_ek.object_handle,
+        object_handle: crate::_common::obj_handle(rsp_handles_ek.object_handle),
         persistent_handle: Handle(0x81800001),
     };
     let res = execute_with_password_sessions(&mut sim, &evict_cmd, 1, &[]);
@@ -238,7 +238,7 @@ fn platform_cannot_persist_endorsement_object() {
     // 4. Owner Auth makes it persistent
     let evict_owner_cmd = EvictControl {
         auth: Handle::RH_OWNER,
-        object_handle: rsp_handles_owner.object_handle,
+        object_handle: crate::_common::obj_handle(rsp_handles_owner.object_handle),
         persistent_handle: Handle(0x81000001),
     };
     execute_with_password_sessions(&mut sim, &evict_owner_cmd, 1, &[]).unwrap();
@@ -247,7 +247,7 @@ fn platform_cannot_persist_endorsement_object() {
     // The current Rust implementation will FAIL this!
     let evict_plat_cmd = EvictControl {
         auth: Handle::RH_PLATFORM,
-        object_handle: Handle(0x81000001),
+        object_handle: crate::_common::obj_handle(Handle(0x81000001)),
         persistent_handle: Handle(0x81000001),
     };
     let res2 = execute_with_password_sessions(&mut sim, &evict_plat_cmd, 1, &[]);
@@ -283,7 +283,7 @@ fn platform_cannot_persist_endorsement_primary() {
     // Try to persist with Platform auth
     let cmd = EvictControl {
         auth: Handle::RH_PLATFORM,
-        object_handle: end_transient_handle,
+        object_handle: crate::_common::obj_handle(end_transient_handle),
         persistent_handle: Handle(0x81800005),
     };
 

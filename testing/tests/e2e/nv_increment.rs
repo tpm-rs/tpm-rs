@@ -29,8 +29,8 @@ fn counter_increments_and_ordinary_rejected() {
         execute_with_password_sessions(
             sim,
             &NVIncrement {
-                auth_handle: nv_index,
-                nv_index,
+                auth_handle: crate::_common::entity_handle(nv_index),
+                nv_index: crate::_common::nv_handle(nv_index),
             },
             1,
             &[],
@@ -87,8 +87,8 @@ fn new_counter_starts_above_deleted_max() {
         pw(
             sim,
             &NVIncrement {
-                auth_handle: Handle::RH_OWNER,
-                nv_index: Handle(index),
+                auth_handle: crate::_common::entity_handle(Handle::RH_OWNER),
+                nv_index: crate::_common::nv_handle(Handle(index)),
             },
             1,
         )
@@ -110,7 +110,7 @@ fn new_counter_starts_above_deleted_max() {
         &mut sim,
         &NVUndefineSpace {
             auth_handle: Handle::RH_OWNER,
-            nv_index: Handle(first),
+            nv_index: crate::_common::nv_handle(Handle(first)),
         },
         1,
     )
@@ -134,8 +134,8 @@ fn platform_auth_without_ppwrite_rejected() {
         pw(
             &mut sim,
             &NVIncrement {
-                auth_handle: Handle::RH_PLATFORM,
-                nv_index: Handle(index)
+                auth_handle: crate::_common::entity_handle(Handle::RH_PLATFORM),
+                nv_index: crate::_common::nv_handle(Handle(index))
             },
             1
         )
@@ -161,8 +161,8 @@ fn policywrite_increment_with_policy_session() {
     with_session(
         &mut sim,
         &NVIncrement {
-            auth_handle: Handle(index),
-            nv_index: Handle(index),
+            auth_handle: crate::_common::entity_handle(Handle(index)),
+            nv_index: crate::_common::nv_handle(Handle(index)),
         },
         &[&name, &name],
         &mut session,
@@ -198,8 +198,8 @@ fn recreated_counter_never_rolls_back() {
     };
     let auths = [make_auth_session(&[])];
     let read_cmd = NVRead {
-        auth_handle: Handle::RH_OWNER,
-        nv_index,
+        auth_handle: crate::_common::entity_handle(Handle::RH_OWNER),
+        nv_index: crate::_common::nv_handle(nv_index),
         size: 8,
         offset: 0,
     };
@@ -214,8 +214,8 @@ fn recreated_counter_never_rolls_back() {
         execute_tpm_command_with_auths(
             &mut sim,
             &NVIncrement {
-                auth_handle: Handle::RH_OWNER,
-                nv_index,
+                auth_handle: crate::_common::entity_handle(Handle::RH_OWNER),
+                nv_index: crate::_common::nv_handle(nv_index),
             },
             &auths,
         )
@@ -228,7 +228,7 @@ fn recreated_counter_never_rolls_back() {
         &mut sim,
         &NVUndefineSpace {
             auth_handle: Handle::RH_OWNER,
-            nv_index,
+            nv_index: crate::_common::nv_handle(nv_index),
         },
         &auths,
     )
@@ -239,8 +239,8 @@ fn recreated_counter_never_rolls_back() {
     execute_tpm_command_with_auths(
         &mut sim,
         &NVIncrement {
-            auth_handle: Handle::RH_OWNER,
-            nv_index,
+            auth_handle: crate::_common::entity_handle(Handle::RH_OWNER),
+            nv_index: crate::_common::nv_handle(nv_index),
         },
         &auths,
     )
@@ -252,7 +252,7 @@ fn recreated_counter_never_rolls_back() {
         &mut sim,
         &NVUndefineSpace {
             auth_handle: Handle::RH_OWNER,
-            nv_index,
+            nv_index: crate::_common::nv_handle(nv_index),
         },
         &auths,
     )
@@ -265,8 +265,8 @@ fn recreated_counter_never_rolls_back() {
     execute_tpm_command_with_auths(
         &mut sim,
         &NVIncrement {
-            auth_handle: Handle::RH_OWNER,
-            nv_index,
+            auth_handle: crate::_common::entity_handle(Handle::RH_OWNER),
+            nv_index: crate::_common::nv_handle(nv_index),
         },
         &auths,
     )

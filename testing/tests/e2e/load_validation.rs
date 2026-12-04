@@ -22,7 +22,7 @@ fn load_with_hierarchy_parent_rejected() {
         | TpmaObject::DECRYPT;
     let in_public_srk = crate::test_utils::make_template(&srk_pub);
     let create_srk_cmd = CreateLoaded {
-        parent_handle: Handle::RH_OWNER,
+        parent_handle: crate::_common::entity_handle(Handle::RH_OWNER),
         in_sensitive: tpm2::Tpm2b(TpmsSensitiveCreate {
             user_auth: Tpm2bAuth::default(),
             data: Tpm2bSensitiveData::default(),
@@ -35,7 +35,7 @@ fn load_with_hierarchy_parent_rejected() {
     // Try to load the private area using Load command, passing Handle::RH_OWNER as parent.
     // This should fail because parent cannot be a hierarchy handle for Load command.
     let load_cmd = Load {
-        parent_handle: Handle::RH_OWNER,
+        parent_handle: crate::_common::obj_handle(Handle::RH_OWNER),
         in_private: create_srk_rsp.out_private,
         in_public: create_srk_rsp.out_public,
     };

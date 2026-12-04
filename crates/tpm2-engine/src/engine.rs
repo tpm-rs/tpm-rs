@@ -99,7 +99,7 @@ pub struct TpmEngine<P: Platform> {
     /// It is not part of the [`State`] and is not serialized; its persistent state
     /// ([`tpm2::crypto::Rng::save_state`]) is kept in NV as the reference's `go.drbgState`
     /// ([`crate::OrderlyState::drbg_state`]).
-    pub crypto_rng: <P::Crypto as tpm2::crypto::Random>::Rng,
+    pub crypto_rng: <P::Crypto as tpm2::crypto::backend::Random>::Rng,
 }
 
 /// Error returned by the [`tpm2::Connection`] implementation of [`TpmEngine`] when the response

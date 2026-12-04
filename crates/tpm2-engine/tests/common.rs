@@ -6,9 +6,10 @@ extern crate std;
 use alloc::vec::Vec;
 use core::marker::PhantomData;
 use tpm2::crypto::backend::{
-    CmacState, EccCurve, HashState, HmacState, PrivateKey, RsaKey, SymmetricState, default_crypt,
+    CmacState, EccCurve, HashState, HmacState, PrivateKey, Random, RsaKey, SymmetricState,
+    default_crypt,
 };
-use tpm2::crypto::{Block, CipherInput, CryptoError, Direction, Random, Rng};
+use tpm2::crypto::{Block, CipherInput, CryptoError, Direction, Rng};
 use tpm2::platform::SecureChannel;
 use tpm2::{Handle, TpmSe};
 use tpm2::{Tpm2bNonce, TpmiAlgHash};
@@ -123,6 +124,10 @@ impl FakeRng {
 }
 
 impl Rng for FakeRng {
+    fn from_seed(_seed: &[u8]) -> Result<Self, CryptoError> {
+        Ok(Self::default())
+    }
+
     fn fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), CryptoError> {
         for b in dest {
             *b = self.counter;
@@ -142,6 +147,10 @@ impl Rng for FakeRng {
 pub struct ConstRng<const B: u8>;
 
 impl<const B: u8> Rng for ConstRng<B> {
+    fn from_seed(_seed: &[u8]) -> Result<Self, CryptoError> {
+        Ok(Self)
+    }
+
     fn fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), CryptoError> {
         dest.fill(B);
         Ok(())
@@ -676,15 +685,8 @@ macro_rules! impl_fake_crypto {
             type Mlkem768 = !;
             type Mlkem1024 = !;
         }
-        impl tpm2::crypto::Random for $t {
+        impl tpm2::crypto::backend::Random for $t {
             type Rng = $rng;
-
-            fn from_entropy() -> Result<$rng, tpm2::crypto::CryptoError> {
-                Ok(<$rng>::default())
-            }
-            fn from_seed(_seed: &[u8]) -> Result<$rng, tpm2::crypto::CryptoError> {
-                Ok(<$rng>::default())
-            }
         }
         impl tpm2::crypto::Crypto for $t {
             /// Its algorithms are fakes, which fail the known-answer self tests.
@@ -840,7 +842,7 @@ where
     for<'b> &'b mut <C as tpm2::Marshal>::MaxBuffer: TryFrom<&'b mut [u8]>,
 {
     use tpm2::Unmarshal;
-    use tpm2::commands::{Message, UnmarshalMessage};
+    use tpm2::commands::{CommandHandles, Response, UnmarshalResponse};
 
     let mut req = Vec::new();
     req.extend_from_slice(
@@ -853,8 +855,8 @@ where
     );
     req.extend_from_slice(&[0u8; 4]); // commandSize, patched below
     req.extend_from_slice(&C::CMD_CODE.code().to_be_bytes());
-    for handle in cmd.handles().as_ref() {
-        req.extend_from_slice(&handle.0.to_be_bytes());
+    for handle in cmd.handles().as_slice() {
+        req.extend_from_slice(&handle.handle().0.to_be_bytes());
     }
     if !auths.is_empty() {
         let area = marshal_auth_area(auths);
@@ -875,14 +877,13 @@ where
     }
     let body: &'static [u8] = Vec::leak(rsp[10..rsp_len].to_vec());
     let mut slice = body;
-    let mut resp_handles = <C::Response<'static> as Message>::Handles::default();
-    for handle in resp_handles.as_mut() {
-        *handle = Handle::unmarshal(&mut slice).expect("response handles");
-    }
+    let resp_handle =
+        <<C::Response<'static> as Response>::Handle as Unmarshal>::unmarshal(&mut slice)
+            .expect("response handle");
     if rsp[0..2] == 0x8002u16.to_be_bytes() {
         let _param_size = u32::unmarshal(&mut slice).expect("parameterSize");
     }
-    let resp = <C::Response<'static>>::unmarshal_with_handles(resp_handles, &mut slice)
+    let resp = <C::Response<'static>>::unmarshal_response(resp_handle, &mut slice)
         .expect("response parameters");
     Ok(resp)
 }
@@ -949,7 +950,7 @@ where
     /// The TPM's random number generator that [`tpm2_engine::Platform::crypto_rng`] hands to the
     /// next [`tpm2_engine::TpmEngine::new`] ([`FakePlatform::with_crypto_rng`]); `None` (the
     /// default) is a new generator of the backend ([`tpm2::crypto::Random::from_entropy`]).
-    pub crypto_rng: Option<<C as tpm2::crypto::Random>::Rng>,
+    pub crypto_rng: Option<<C as tpm2::crypto::backend::Random>::Rng>,
     /// The type of the TPM's NV data structure ([`tpm2_engine::Platform::IndexState`]).
     index: PhantomData<fn() -> I>,
 }
@@ -976,7 +977,7 @@ where
 
     /// Gives the TPM the random number generator `rng` (see
     /// [`tpm2_engine::Platform::crypto_rng`]).
-    pub fn with_crypto_rng(mut self, rng: <C as tpm2::crypto::Random>::Rng) -> Self {
+    pub fn with_crypto_rng(mut self, rng: <C as tpm2::crypto::backend::Random>::Rng) -> Self {
         self.crypto_rng = Some(rng);
         self
     }
@@ -1030,10 +1031,10 @@ where
 
     fn crypto_rng(
         &mut self,
-    ) -> Result<<C as tpm2::crypto::Random>::Rng, tpm2::crypto::CryptoError> {
+    ) -> Result<<C as tpm2::crypto::backend::Random>::Rng, tpm2::crypto::CryptoError> {
         match self.crypto_rng.take() {
             Some(rng) => Ok(rng),
-            None => <C as tpm2::crypto::Random>::from_entropy(),
+            None => Ok(Default::default()),
         }
     }
 

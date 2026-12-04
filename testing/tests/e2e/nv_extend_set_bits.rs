@@ -40,8 +40,8 @@ fn extend_hashes_data_into_index() {
     }
 
     let extend_cmd = NVExtend {
-        auth_handle: nv_extend_idx,
-        nv_index: nv_extend_idx,
+        auth_handle: crate::_common::entity_handle(nv_extend_idx),
+        nv_index: crate::_common::nv_handle(nv_extend_idx),
         data: Tpm2bMaxNvBuffer::from_bytes(&input_data).unwrap(),
     };
     execute_tpm_command_with_auths(&mut sim, &extend_cmd, core::slice::from_ref(&auth_session))
@@ -49,8 +49,8 @@ fn extend_hashes_data_into_index() {
 
     // 3. Verify using NV_Read that the stored index equals SHA256(zeros || input)
     let read_cmd = NVRead {
-        auth_handle: nv_extend_idx,
-        nv_index: nv_extend_idx,
+        auth_handle: crate::_common::entity_handle(nv_extend_idx),
+        nv_index: crate::_common::nv_handle(nv_extend_idx),
         size: 32,
         offset: 0,
     };
@@ -95,8 +95,8 @@ fn extend_on_ordinary_index_rejected() {
 
     // 2. Call NV_Extend on the Ordinary index and verify it fails with TPM_RC_ATTRIBUTES
     let extend_cmd = NVExtend {
-        auth_handle: nv_ord_idx,
-        nv_index: nv_ord_idx,
+        auth_handle: crate::_common::entity_handle(nv_ord_idx),
+        nv_index: crate::_common::nv_handle(nv_ord_idx),
         data: Tpm2bMaxNvBuffer::from_bytes(&[1u8; 32]).unwrap(),
     };
     let res =
@@ -139,8 +139,8 @@ fn set_bits_ors_values() {
     execute_tpm_command_with_auths(
         &mut sim,
         &NVSetBits {
-            auth_handle: nv_bits_idx,
-            nv_index: nv_bits_idx,
+            auth_handle: crate::_common::entity_handle(nv_bits_idx),
+            nv_index: crate::_common::nv_handle(nv_bits_idx),
             bits: 0x0F0F,
         },
         core::slice::from_ref(&auth_session),
@@ -149,8 +149,8 @@ fn set_bits_ors_values() {
 
     // Verify value is 0x0F0F via NV_Read
     let read_cmd = NVRead {
-        auth_handle: nv_bits_idx,
-        nv_index: nv_bits_idx,
+        auth_handle: crate::_common::entity_handle(nv_bits_idx),
+        nv_index: crate::_common::nv_handle(nv_bits_idx),
         size: 8,
         offset: 0,
     };
@@ -164,8 +164,8 @@ fn set_bits_ors_values() {
     execute_tpm_command_with_auths(
         &mut sim,
         &NVSetBits {
-            auth_handle: nv_bits_idx,
-            nv_index: nv_bits_idx,
+            auth_handle: crate::_common::entity_handle(nv_bits_idx),
+            nv_index: crate::_common::nv_handle(nv_bits_idx),
             bits: 0xF0F0,
         },
         core::slice::from_ref(&auth_session),
@@ -192,16 +192,16 @@ fn write_lock_checked_before_index_type() {
     pw(
         &mut sim,
         &NVWriteLock {
-            auth_handle: Handle::RH_OWNER,
-            nv_index: Handle(ordinary),
+            auth_handle: crate::_common::entity_handle(Handle::RH_OWNER),
+            nv_index: crate::_common::nv_handle(Handle(ordinary)),
         },
         1,
     )
     .unwrap();
 
     let cmd = NVExtend {
-        auth_handle: Handle::RH_OWNER,
-        nv_index: Handle(ordinary),
+        auth_handle: crate::_common::entity_handle(Handle::RH_OWNER),
+        nv_index: crate::_common::nv_handle(Handle(ordinary)),
         data: Tpm2bMaxNvBuffer::from_bytes(&[1]).unwrap(),
     };
     assert_eq!(pw(&mut sim, &cmd, 1).unwrap_err(), TpmRc::NV_LOCKED.get());
@@ -209,8 +209,8 @@ fn write_lock_checked_before_index_type() {
         pw(
             &mut sim,
             &NVSetBits {
-                auth_handle: Handle::RH_OWNER,
-                nv_index: Handle(ordinary),
+                auth_handle: crate::_common::entity_handle(Handle::RH_OWNER),
+                nv_index: crate::_common::nv_handle(Handle(ordinary)),
                 bits: 1
             },
             1
@@ -226,7 +226,7 @@ fn write_lock_checked_before_index_type() {
         pw(
             &mut sim,
             &NVExtend {
-                nv_index: Handle(other),
+                nv_index: crate::_common::nv_handle(Handle(other)),
                 ..cmd
             },
             1
@@ -238,8 +238,8 @@ fn write_lock_checked_before_index_type() {
         pw(
             &mut sim,
             &NVSetBits {
-                auth_handle: Handle::RH_OWNER,
-                nv_index: Handle(other),
+                auth_handle: crate::_common::entity_handle(Handle::RH_OWNER),
+                nv_index: crate::_common::nv_handle(Handle(other)),
                 bits: 1
             },
             1
@@ -252,8 +252,8 @@ fn write_lock_checked_before_index_type() {
         pw(
             &mut sim,
             &NVWriteLock {
-                auth_handle: Handle::RH_OWNER,
-                nv_index: Handle(other)
+                auth_handle: crate::_common::entity_handle(Handle::RH_OWNER),
+                nv_index: crate::_common::nv_handle(Handle(other))
             },
             1
         )
@@ -264,8 +264,8 @@ fn write_lock_checked_before_index_type() {
         pw(
             &mut sim,
             &NVReadLock {
-                auth_handle: Handle::RH_OWNER,
-                nv_index: Handle(other)
+                auth_handle: crate::_common::entity_handle(Handle::RH_OWNER),
+                nv_index: crate::_common::nv_handle(Handle(other))
             },
             1
         )
@@ -307,8 +307,8 @@ fn write_lock_precedes_owner_write_check() {
     execute_tpm_command_with_auths(
         &mut sim,
         &NVWriteLock {
-            auth_handle: nv_idx_ext,
-            nv_index: nv_idx_ext,
+            auth_handle: crate::_common::entity_handle(nv_idx_ext),
+            nv_index: crate::_common::nv_handle(nv_idx_ext),
         },
         core::slice::from_ref(&auth_session),
     )
@@ -316,8 +316,8 @@ fn write_lock_precedes_owner_write_check() {
 
     // Call NV_Extend using RHOwner (where OWNERWRITE = 0) on locked index
     let ext_cmd = NVExtend {
-        auth_handle: Handle::RH_OWNER,
-        nv_index: nv_idx_ext,
+        auth_handle: crate::_common::entity_handle(Handle::RH_OWNER),
+        nv_index: crate::_common::nv_handle(nv_idx_ext),
         data: Tpm2bMaxNvBuffer::from_bytes(&[0xaa; 32]).unwrap(),
     };
     let res_ext =
@@ -352,8 +352,8 @@ fn write_lock_precedes_owner_write_check() {
     execute_tpm_command_with_auths(
         &mut sim,
         &NVWriteLock {
-            auth_handle: nv_idx_bits,
-            nv_index: nv_idx_bits,
+            auth_handle: crate::_common::entity_handle(nv_idx_bits),
+            nv_index: crate::_common::nv_handle(nv_idx_bits),
         },
         core::slice::from_ref(&auth_session),
     )
@@ -363,8 +363,8 @@ fn write_lock_precedes_owner_write_check() {
     let res_bits = execute_tpm_command_with_auths(
         &mut sim,
         &NVSetBits {
-            auth_handle: Handle::RH_OWNER,
-            nv_index: nv_idx_bits,
+            auth_handle: crate::_common::entity_handle(Handle::RH_OWNER),
+            nv_index: crate::_common::nv_handle(nv_idx_bits),
             bits: 0x01,
         },
         core::slice::from_ref(&auth_session),

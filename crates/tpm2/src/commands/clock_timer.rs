@@ -8,9 +8,9 @@
 //! - Advancing or adjusting the clock and timer values
 //!
 //! Each command includes its request (handles first, then parameters), its
-//! response, and the [`Command`] / [`Message`] / [`UnmarshalMessage`] trait
+//! response, and the [`Command`] / [`Response`] / [`UnmarshalCommand`] / [`UnmarshalResponse`] trait
 //! implementations.
-use super::{Command, Message, UnmarshalMessage};
+use super::{Command, Response, UnmarshalCommand, UnmarshalResponse};
 use crate::{errors::UnmarshalError, *};
 
 /// [TPM2.0 1.83] 29.1 TPM2_ReadClock (Command)
@@ -27,10 +27,8 @@ pub struct ReadClockRsp {
 
 impl Command for ReadClock {
     const CMD_CODE: TpmCc = TpmCc::ReadClock;
+    type Handles = [EntityHandle<'static>; 0];
     type Response<'a> = ReadClockRsp;
-}
-impl Message for ReadClock {
-    type Handles = [Handle; 0];
     fn handles(&self) -> Self::Handles {
         []
     }
@@ -42,17 +40,21 @@ impl Marshal for ReadClock {
         0
     }
 }
-impl<'a> UnmarshalMessage<'a> for ReadClock {
-    fn unmarshal_with_handles([]: Self::Handles, _: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+impl<'a> UnmarshalCommand<'a> for ReadClock {
+    fn unmarshal_command(
+        handles: &[EntityHandle<'a>],
+        _: &mut &'a [u8],
+    ) -> Result<Self, UnmarshalError> {
+        let &[] = handles else {
+            return Err(UnmarshalError::INSUFFICIENT);
+        };
         Ok(Self)
     }
 }
 
-impl Message for ReadClockRsp {
-    type Handles = [Handle; 0];
-    fn handles(&self) -> Self::Handles {
-        []
-    }
+impl Response for ReadClockRsp {
+    type Handle = ();
+    fn handle(&self) {}
 }
 impl Marshal for ReadClockRsp {
     const MAX_SIZE: usize = TpmsTimeInfo::MAX_SIZE;
@@ -61,11 +63,8 @@ impl Marshal for ReadClockRsp {
         self.current_time.marshal(dst)
     }
 }
-impl<'a> UnmarshalMessage<'a> for ReadClockRsp {
-    fn unmarshal_with_handles(
-        []: Self::Handles,
-        src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
+impl<'a> UnmarshalResponse<'a> for ReadClockRsp {
+    fn unmarshal_response((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(Self {
             current_time: Unmarshal::unmarshal(src)?,
         })
@@ -83,12 +82,10 @@ pub struct ClockSet {
 
 impl Command for ClockSet {
     const CMD_CODE: TpmCc = TpmCc::ClockSet;
+    type Handles = [EntityHandle<'static>; 1];
     type Response<'a> = ();
-}
-impl Message for ClockSet {
-    type Handles = [Handle; 1];
     fn handles(&self) -> Self::Handles {
-        [self.auth]
+        [EntityHandle::Handle(self.auth)]
     }
 }
 impl Marshal for ClockSet {
@@ -98,13 +95,16 @@ impl Marshal for ClockSet {
         self.new_time.marshal(dst)
     }
 }
-impl<'a> UnmarshalMessage<'a> for ClockSet {
-    fn unmarshal_with_handles(
-        [auth]: Self::Handles,
+impl<'a> UnmarshalCommand<'a> for ClockSet {
+    fn unmarshal_command(
+        handles: &[EntityHandle<'a>],
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
+        let &[auth] = handles else {
+            return Err(UnmarshalError::INSUFFICIENT);
+        };
         Ok(Self {
-            auth,
+            auth: auth.try_into()?,
             new_time: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(1))?,
         })
     }
@@ -121,12 +121,10 @@ pub struct ClockRateAdjust {
 
 impl Command for ClockRateAdjust {
     const CMD_CODE: TpmCc = TpmCc::ClockRateAdjust;
+    type Handles = [EntityHandle<'static>; 1];
     type Response<'a> = ();
-}
-impl Message for ClockRateAdjust {
-    type Handles = [Handle; 1];
     fn handles(&self) -> Self::Handles {
-        [self.auth]
+        [EntityHandle::Handle(self.auth)]
     }
 }
 impl Marshal for ClockRateAdjust {
@@ -136,13 +134,16 @@ impl Marshal for ClockRateAdjust {
         self.rate_adjust.marshal(dst)
     }
 }
-impl<'a> UnmarshalMessage<'a> for ClockRateAdjust {
-    fn unmarshal_with_handles(
-        [auth]: Self::Handles,
+impl<'a> UnmarshalCommand<'a> for ClockRateAdjust {
+    fn unmarshal_command(
+        handles: &[EntityHandle<'a>],
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
+        let &[auth] = handles else {
+            return Err(UnmarshalError::INSUFFICIENT);
+        };
         Ok(Self {
-            auth,
+            auth: auth.try_into()?,
             rate_adjust: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(1))?,
         })
     }
@@ -159,12 +160,10 @@ pub struct ACTSetTimeout {
 
 impl Command for ACTSetTimeout {
     const CMD_CODE: TpmCc = TpmCc::ACTSetTimeout;
+    type Handles = [EntityHandle<'static>; 1];
     type Response<'a> = ();
-}
-impl Message for ACTSetTimeout {
-    type Handles = [Handle; 1];
     fn handles(&self) -> Self::Handles {
-        [self.act_handle]
+        [EntityHandle::Handle(self.act_handle)]
     }
 }
 impl Marshal for ACTSetTimeout {
@@ -174,13 +173,16 @@ impl Marshal for ACTSetTimeout {
         self.start_timeout.marshal(dst)
     }
 }
-impl<'a> UnmarshalMessage<'a> for ACTSetTimeout {
-    fn unmarshal_with_handles(
-        [act_handle]: Self::Handles,
+impl<'a> UnmarshalCommand<'a> for ACTSetTimeout {
+    fn unmarshal_command(
+        handles: &[EntityHandle<'a>],
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
+        let &[act_handle] = handles else {
+            return Err(UnmarshalError::INSUFFICIENT);
+        };
         Ok(Self {
-            act_handle,
+            act_handle: act_handle.try_into()?,
             start_timeout: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(1))?,
         })
     }

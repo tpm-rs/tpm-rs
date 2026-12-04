@@ -35,7 +35,17 @@ impl RustCryptoRng {
     }
 }
 
+impl Default for RustCryptoRng {
+    fn default() -> Self {
+        Self::os()
+    }
+}
+
 impl Rng for RustCryptoRng {
+    fn from_seed(seed: &[u8]) -> Result<Self, CryptoError> {
+        Ok(Self::seeded(seed))
+    }
+
     fn fill_bytes(&mut self, out: &mut [u8]) -> Result<(), CryptoError> {
         match self {
             Self::Os(rng) => rng.try_fill_bytes(out).map_err(|_| CryptoError::Internal),

@@ -17,7 +17,7 @@ fn decrypt_key_rejected() {
     let (decrypt_handle, _) = create_rsa_primary(&mut sim, TpmaObject::DECRYPT, None);
 
     let cmd = Quote {
-        sign_handle: decrypt_handle,
+        sign_handle: crate::_common::opt_obj_handle(decrypt_handle),
         qualifying_data: Tpm2bData::default(),
         in_scheme: Some(TpmtSigScheme::Rsassa(TpmiAlgHash::Sha256)),
         pcr_select: pcr0_sha256_selection(),
@@ -79,7 +79,7 @@ fn null_sign_handle_is_scheme_error() {
 fn null_sign_handle_rejected_by_scheme() {
     let mut sim = Tpm::new();
     let cmd = Quote {
-        sign_handle: Handle::RH_NULL,
+        sign_handle: crate::_common::opt_obj_handle(Handle::RH_NULL),
         qualifying_data: Tpm2bData::default(),
         in_scheme: None,
         pcr_select: TpmlPcrSelection::default(),
@@ -103,13 +103,13 @@ fn qualified_signer_matches_read_public() {
     let (signer_handle, _) = create_restricted_signer(&mut sim);
 
     let rp_cmd = ReadPublic {
-        object_handle: signer_handle,
+        object_handle: crate::_common::obj_handle(signer_handle),
     };
     let rp = execute_with_password_sessions(&mut sim, &rp_cmd, 0, &[]).unwrap();
     let signer_qn = rp.qualified_name;
 
     let cmd = Quote {
-        sign_handle: signer_handle,
+        sign_handle: crate::_common::opt_obj_handle(signer_handle),
         qualifying_data: Tpm2bData::from_bytes(&[10, 20]).unwrap(),
         in_scheme: Some(TpmtSigScheme::Rsassa(TpmiAlgHash::Sha256)),
         pcr_select: pcr0_sha256_selection(),
@@ -118,7 +118,7 @@ fn qualified_signer_matches_read_public() {
     let resp = execute_with_password_sessions(&mut sim, &cmd, 1, &[])
         .unwrap_or_else(|rc| panic!("Quote failed: {rc:#x}"));
     let attest = resp.quoted.0;
-    assert_eq!(attest.qualified_signer.get_buffer(), signer_qn.get_buffer());
+    assert_eq!(crate::_common::name_bytes(attest.qualified_signer).as_slice(), crate::_common::name_bytes(signer_qn).as_slice());
 }
 
 /// An RSASSA quote attests the expected PCR 0 digest and verifies with the signer's public key.
@@ -148,7 +148,7 @@ fn rsassa_quote_attests_pcr_digest() {
     assert_ne!(pcr0, [0u8; 32]);
 
     let cmd = Quote {
-        sign_handle: signer_handle,
+        sign_handle: crate::_common::opt_obj_handle(signer_handle),
         qualifying_data: Tpm2bData::from_bytes(&[10, 20, 30]).unwrap(),
         in_scheme: Some(TpmtSigScheme::Rsassa(TpmiAlgHash::Sha256)),
         pcr_select: pcr0_sha256_selection(),

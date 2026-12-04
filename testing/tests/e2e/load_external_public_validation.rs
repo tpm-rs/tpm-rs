@@ -133,15 +133,13 @@ fn inconsistent_public_size_rejected() {
             off
         }
     }
-    impl tpm2::commands::Message for BadLoadExternal<'_> {
-        type Handles = [Handle; 0];
+    impl tpm2::Command for BadLoadExternal<'_> {
+        const CMD_CODE: tpm2::TpmCc = tpm2::TpmCc::LoadExternal;
+        type Handles = [tpm2::EntityHandle<'static>; 0];
+        type Response<'a> = ();
         fn handles(&self) -> Self::Handles {
             []
         }
-    }
-    impl tpm2::Command for BadLoadExternal<'_> {
-        const CMD_CODE: tpm2::TpmCc = tpm2::TpmCc::LoadExternal;
-        type Response<'a> = ();
     }
 
     let cmd = BadLoadExternal {

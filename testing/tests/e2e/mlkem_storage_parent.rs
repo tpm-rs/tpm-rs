@@ -12,7 +12,7 @@ use tpm2::commands::{ActivateCredential, Create, Import, MakeCredential};
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{
     Handle, Tpm2b, Tpm2bAuth, Tpm2bData, Tpm2bDigest, Tpm2bEncryptedSecret, Tpm2bIdObject,
-    Tpm2bName, Tpm2bPrivate, Tpm2bSensitiveData, TpmaObject, TpmiAlgHash, TpmiMlkemParms,
+    Name, Tpm2bPrivate, Tpm2bSensitiveData, TpmaObject, TpmiAlgHash, TpmiMlkemParms,
     TpmlPcrSelection, TpmsSensitiveCreate, TpmtEccScheme, TpmtPublic, TpmtSensitive, TpmtSigScheme,
     TpmuSensitiveComposite,
 };
@@ -338,7 +338,7 @@ fn create_with_session(sim: &mut Tpm, parent: Handle, session: ActiveSession) ->
         outside_info: Tpm2bData::default(),
         creation_pcr: TpmlPcrSelection::default(),
     };
-    let parent_name: Tpm2bName = read_public_name(sim, parent);
+    let parent_name: Name = read_public_name(sim, parent);
     execute_with_hmac_sessions(
         sim,
         &cmd,

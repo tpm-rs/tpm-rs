@@ -15,7 +15,7 @@ fn command_audit_digest_rejects_owner_and_platform() {
     for admin in [Handle::RH_OWNER, Handle::RH_PLATFORM] {
         let cmd = GetCommandAuditDigest {
             privacy_handle: admin,
-            sign_handle: Handle::RH_NULL,
+            sign_handle: crate::_common::opt_obj_handle(Handle::RH_NULL),
             qualifying_data: Tpm2bData::default(),
             in_scheme: None,
         };
@@ -37,7 +37,7 @@ fn get_time_rejects_null_owner_platform() {
 
     let get_time_cmd = GetTime {
         privacy_admin_handle: Handle::RH_NULL,
-        sign_handle: key_handle,
+        sign_handle: crate::_common::opt_obj_handle(key_handle),
         qualifying_data: Tpm2bData::from_bytes(b"data").unwrap(),
         in_scheme: None,
     };

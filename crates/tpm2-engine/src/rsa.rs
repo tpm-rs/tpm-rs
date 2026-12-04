@@ -187,7 +187,8 @@ fn oaep_decrypt<C: Crypto>(
 mod tests {
     use super::*;
     use tpm2::TpmiRsaKeyBits;
-    use tpm2::crypto::Random;
+    use tpm2::crypto::Rng;
+    use tpm2::crypto::backend::Random;
     #[cfg(feature = "dev_crypto_bssl")]
     type Dev = tpm2_crypto_bssl::BsslCryptoProvider;
     #[cfg(feature = "dev_crypto_crux")]
@@ -196,7 +197,7 @@ mod tests {
     use tpm2_crypto_rust::RustCryptoProvider as Dev;
 
     fn key() -> (RsaPrivateKey<Dev>, RsaPublicKey<Dev>) {
-        let mut rng = Dev::from_seed(b"engine OAEP test key").unwrap();
+        let mut rng = <Dev as Random>::Rng::from_seed(b"engine OAEP test key").unwrap();
         let private = RsaPrivateKey::<Dev>::generate(&mut rng, TpmiRsaKeyBits::Rsa2048, 0).unwrap();
         let mut n = [0u8; MAX_MODULUS];
         let n = private.modulus(&mut n).unwrap();
@@ -210,7 +211,7 @@ mod tests {
     #[test]
     fn engine_oaep_matches_the_backend() {
         let (private, public) = key();
-        let mut rng = Dev::from_entropy().unwrap();
+        let mut rng = <Dev as Random>::Rng::default();
         let label = b"DUPLICATE\0";
         let message = [0x5au8; 32];
         for hash in [TpmiAlgHash::Sha1, TpmiAlgHash::Sha256] {
@@ -265,7 +266,7 @@ mod tests {
     #[test]
     fn labels_with_embedded_zeros_round_trip() {
         let (private, public) = key();
-        let mut rng = Dev::from_entropy().unwrap();
+        let mut rng = <Dev as Random>::Rng::default();
         let label = b"A\0B\0";
         let (mut ct, mut pt) = ([0u8; MAX_MODULUS], [0u8; MAX_MODULUS]);
         let hash = Alg::SHA256;

@@ -23,7 +23,7 @@
 use crate::Platform;
 use crate::engine::{DRBG_STATE_SIZE, DrbgState, TpmEngine};
 use crate::storage::IndexState;
-use tpm2::crypto::{Random, Rng};
+use tpm2::crypto::{Rng, backend::Random};
 use tpm2::errors::TpmRc;
 
 /// The state size of the TPM's DRBG of the platform `P`.

@@ -68,7 +68,7 @@ fn flushed_session_use_returns_reference_s0() {
     )
     .unwrap();
     flush_context(&mut sim, sess.session_handle).unwrap();
-    let read_cmd = ReadPublic { object_handle };
+    let read_cmd = ReadPublic { object_handle: crate::_common::obj_handle(object_handle) };
     let err = match execute_with_hmac_sessions(&mut sim, &read_cmd, &[], &mut [sess], &[&[]]) {
         Ok(_) => panic!("expected error"),
         Err(e) => e,

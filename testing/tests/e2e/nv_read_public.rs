@@ -6,7 +6,7 @@ use testing::tpm::Tpm;
 use tpm2::commands::{CreatePrimary, NVDefineSpace, NVReadPublic};
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{
-    Alg, AlgSym, Handle, PublicParmsAndId, Tpm2bAuth, Tpm2bDigest, Tpm2bName, TpmaNv, TpmaObject,
+    Alg, AlgSym, Handle, PublicParmsAndId, Tpm2bAuth, Tpm2bDigest, TpmaNv, TpmaObject,
     TpmiAlgCipherMode, TpmiAlgHash, TpmiAlgSymMode, TpmsEccParms, TpmsNvPublic, TpmtPublic,
     TpmtSymDefObject,
 };
@@ -39,7 +39,7 @@ fn high_index_value_round_trips() {
 
     // Read public area back
     let read_cmd = NVReadPublic {
-        nv_index: Handle(nv_index_val),
+        nv_index: crate::_common::nv_handle(Handle(nv_index_val)),
     };
 
     let read_rsp = sim
@@ -78,7 +78,7 @@ fn name_alg_nv_index_names_and_unsupported_primary() {
             .expect("could not call TPM2_DefineSpace with SHA384");
 
         let read_public = tpm2::commands::NVReadPublic {
-            nv_index: Handle(0x01800010),
+            nv_index: crate::_common::nv_handle(Handle(0x01800010)),
         };
 
         let rsp = execute_with_password_sessions(&mut sim, &read_public, 0, &[])
@@ -99,9 +99,9 @@ fn name_alg_nv_index_names_and_unsupported_primary() {
         name_bytes[0..2].copy_from_slice(&Alg::from(TpmiAlgHash::Sha384).id().to_be_bytes());
         name_bytes[2..50].copy_from_slice(digest);
         let expected_name =
-            Tpm2bName::from_bytes(crate::test_utils::leak_bytes(&name_bytes)).unwrap();
+            name_from_bytes(crate::test_utils::leak_bytes(&name_bytes));
 
-        assert_eq!(rsp.nv_name.get_buffer(), expected_name.get_buffer());
+        assert_eq!(crate::_common::name_bytes(rsp.nv_name).as_slice(), crate::_common::name_bytes(expected_name).as_slice());
     }
 
     // 2. SHA512 NV Name calculation
@@ -135,7 +135,7 @@ fn name_alg_nv_index_names_and_unsupported_primary() {
                 .expect("could not call TPM2_DefineSpace with SHA512");
 
             let read_public = tpm2::commands::NVReadPublic {
-                nv_index: Handle(0x01800011),
+                nv_index: crate::_common::nv_handle(Handle(0x01800011)),
             };
 
             let rsp = execute_with_password_sessions(&mut sim, &read_public, 0, &[])
@@ -156,9 +156,9 @@ fn name_alg_nv_index_names_and_unsupported_primary() {
             name_bytes[0..2].copy_from_slice(&Alg::SHA512.id().to_be_bytes());
             name_bytes[2..66].copy_from_slice(digest);
             let expected_name =
-                Tpm2bName::from_bytes(crate::test_utils::leak_bytes(&name_bytes)).unwrap();
+                name_from_bytes(crate::test_utils::leak_bytes(&name_bytes));
 
-            assert_eq!(rsp.nv_name.get_buffer(), expected_name.get_buffer());
+            assert_eq!(crate::_common::name_bytes(rsp.nv_name).as_slice(), crate::_common::name_bytes(expected_name).as_slice());
         }
         // Without the `sha512` feature, SHA-512 is not an implemented hash: the nameAlg
         // (`TPMI_ALG_HASH`, after auth (TPM2B), publicInfo.size and nvIndex) is sent as
@@ -210,13 +210,13 @@ fn name_alg_nv_index_names_and_unsupported_primary() {
             .expect("could not call TPM2_DefineSpace with SHA1");
 
         let read_public = tpm2::commands::NVReadPublic {
-            nv_index: Handle(0x01800012),
+            nv_index: crate::_common::nv_handle(Handle(0x01800012)),
         };
 
         let rsp = execute_with_password_sessions(&mut sim, &read_public, 0, &[])
             .expect("could not call TPM2_ReadPublic on SHA1 NV index");
         assert_eq!(
-            &rsp.nv_name.get_buffer()[0..2],
+            &crate::_common::name_bytes(rsp.nv_name).as_slice()[0..2],
             &Alg::from(TpmiAlgHash::Sha1).id().to_be_bytes()
         );
     }
@@ -296,7 +296,7 @@ fn undefined_index_returns_handle_h1() {
 
     // Read public area of an undefined index should fail with Handle (0x08B or 0x10B depending on format)
     let read_cmd = NVReadPublic {
-        nv_index: Handle(0x01500002),
+        nv_index: crate::_common::nv_handle(Handle(0x01500002)),
     };
 
     let err = sim.execute(read_cmd).unwrap_err();

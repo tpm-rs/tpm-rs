@@ -467,8 +467,8 @@ pub type TpmlSpdmSessionInfo<'a> = Tpml<TpmsSpdmSessionInfo<'a>, TPM2_MAX_SPDM_S
 impl_marshal!(TpmlSpdmSessionInfo<'_>);
 impl<'a> TpmlElement for TpmsSpdmSessionInfo<'a> {
     const DEFAULT: Self = Self {
-        req_key_name: Tpm2bName::new(&[]).unwrap(),
-        tpm_key_name: Tpm2bName::new(&[]).unwrap(),
+        req_key_name: Name::Empty,
+        tpm_key_name: Name::Empty,
     };
 }
 impl<'a, const CAP: usize> Tpml<TpmsSpdmSessionInfo<'a>, CAP> {

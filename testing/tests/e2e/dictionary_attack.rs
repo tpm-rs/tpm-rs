@@ -503,7 +503,7 @@ fn self_heal_and_lock_reset_need_nv() {
     let rc = execute_with_password_sessions(
         &mut sim,
         &Create {
-            parent_handle: key,
+            parent_handle: crate::_common::obj_handle(key),
             in_sensitive: Tpm2b(TpmsSensitiveCreate {
                 user_auth: Tpm2bAuth::default(),
                 data: Tpm2bSensitiveData::default(),

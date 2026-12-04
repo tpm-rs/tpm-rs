@@ -23,8 +23,8 @@ fn encrypted_salt_requires_tpm_key() {
     // When tpmKey is RHNull, encrypted_salt must be empty.
     // If not empty (e.g. 10 bytes), should fail with TPM_RC_VALUE (0x2C4)
     let cmd = StartAuthSession {
-        tpm_key: Handle::RH_NULL,
-        bind: Handle::RH_NULL,
+        tpm_key: crate::_common::opt_obj_handle(Handle::RH_NULL),
+        bind: crate::_common::entity_handle(Handle::RH_NULL),
         nonce_caller: Tpm2bNonce::from_bytes(&[0u8; 16]).unwrap(),
         encrypted_salt: Tpm2bEncryptedSecret::from_bytes(&[1u8; 10]).unwrap(),
         session_type: TpmSe::HMAC,
@@ -43,7 +43,7 @@ fn encrypted_salt_requires_tpm_key() {
 
     // Retrieve the public key modulus to encrypt a valid salt
     let read_cmd = tpm2::commands::ReadPublic {
-        object_handle: key_handle,
+        object_handle: crate::_common::obj_handle(key_handle),
     };
     let read_rsp = execute_with_password_sessions(&mut sim, &read_cmd, 0, &[]).unwrap();
     let out_pub = read_rsp.out_public.0;
@@ -63,8 +63,8 @@ fn encrypted_salt_requires_tpm_key() {
     let enc_salt = rsa.encrypt(&mut rng, oaep, &salt).unwrap();
 
     let cmd = StartAuthSession {
-        tpm_key: key_handle,
-        bind: Handle::RH_NULL,
+        tpm_key: crate::_common::opt_obj_handle(key_handle),
+        bind: crate::_common::entity_handle(Handle::RH_NULL),
         nonce_caller: Tpm2bNonce::from_bytes(&[0u8; 16]).unwrap(),
         encrypted_salt: Tpm2bEncryptedSecret::from_bytes(leak_bytes(&enc_salt)).unwrap(),
         session_type: TpmSe::HMAC,
@@ -125,8 +125,8 @@ fn keyedhash_tpm_key_rejected() {
 
     // Call StartAuthSession with KeyedHash key as tpm_key
     let cmd = StartAuthSession {
-        tpm_key: keyedhash_key_handle,
-        bind: Handle::RH_NULL,
+        tpm_key: crate::_common::opt_obj_handle(keyedhash_key_handle),
+        bind: crate::_common::entity_handle(Handle::RH_NULL),
         nonce_caller: Tpm2bNonce::from_bytes(&[0u8; 16]).unwrap(),
         encrypted_salt: Tpm2bEncryptedSecret::default(),
         session_type: TpmSe::HMAC,
@@ -155,8 +155,8 @@ fn malformed_encrypted_salt_rejected() {
     let malformed_salt = vec![0xAAu8; 256];
 
     let cmd = StartAuthSession {
-        tpm_key: key_handle,
-        bind: Handle::RH_NULL,
+        tpm_key: crate::_common::opt_obj_handle(key_handle),
+        bind: crate::_common::entity_handle(Handle::RH_NULL),
         nonce_caller: Tpm2bNonce::from_bytes(&[0u8; 16]).unwrap(),
         encrypted_salt: Tpm2bEncryptedSecret::from_bytes(&malformed_salt).unwrap(),
         session_type: TpmSe::HMAC,
@@ -186,8 +186,8 @@ fn public_only_tpm_key_rejected() {
     // A non-empty salt: C checks `encryptedSalt.size == 0` (TPM_RCS_VALUE + RC_P2) before the
     // publicOnly / DECRYPT checks.
     let cmd = StartAuthSession {
-        tpm_key: public_key_handle,
-        bind: Handle::RH_NULL,
+        tpm_key: crate::_common::opt_obj_handle(public_key_handle),
+        bind: crate::_common::entity_handle(Handle::RH_NULL),
         nonce_caller: Tpm2bNonce::from_bytes(&[0u8; 16]).unwrap(),
         encrypted_salt: Tpm2bEncryptedSecret::from_bytes(&[0x11; 256]).unwrap(),
         session_type: TpmSe::HMAC,
@@ -213,7 +213,7 @@ fn salt_size_bounded_by_name_alg() {
     let key_handle = create_rsa_decrypt_key(&mut sim);
 
     let read_cmd = tpm2::commands::ReadPublic {
-        object_handle: key_handle,
+        object_handle: crate::_common::obj_handle(key_handle),
     };
     let read_rsp = execute_with_password_sessions(&mut sim, &read_cmd, 0, &[]).unwrap();
     let out_pub = read_rsp.out_public.0;
@@ -234,8 +234,8 @@ fn salt_size_bounded_by_name_alg() {
     let oaep = Oaep::new_with_label::<sha2::Sha256, _>("SECRET\0");
     let enc_salt = rsa.encrypt(&mut rng, oaep, &salt).unwrap();
     let cmd = StartAuthSession {
-        tpm_key: key_handle,
-        bind: Handle::RH_NULL,
+        tpm_key: crate::_common::opt_obj_handle(key_handle),
+        bind: crate::_common::entity_handle(Handle::RH_NULL),
         nonce_caller: Tpm2bNonce::from_bytes(&[0u8; 16]).unwrap(),
         encrypted_salt: Tpm2bEncryptedSecret::from_bytes(leak_bytes(&enc_salt)).unwrap(),
         session_type: TpmSe::HMAC,
@@ -252,8 +252,8 @@ fn salt_size_bounded_by_name_alg() {
     let oaep_err = Oaep::new_with_label::<sha2::Sha256, _>("SECRET\0");
     let enc_salt = rsa.encrypt(&mut rng, oaep_err, &salt).unwrap();
     let cmd = StartAuthSession {
-        tpm_key: key_handle,
-        bind: Handle::RH_NULL,
+        tpm_key: crate::_common::opt_obj_handle(key_handle),
+        bind: crate::_common::entity_handle(Handle::RH_NULL),
         nonce_caller: Tpm2bNonce::from_bytes(&[0u8; 16]).unwrap(),
         encrypted_salt: Tpm2bEncryptedSecret::from_bytes(leak_bytes(&enc_salt)).unwrap(),
         session_type: TpmSe::HMAC,
@@ -315,8 +315,8 @@ fn tpm_key_without_decrypt_rejected() {
     // A non-empty salt: C checks `encryptedSalt.size == 0` (TPM_RCS_VALUE + RC_P2) before the
     // publicOnly / DECRYPT checks.
     let cmd = StartAuthSession {
-        tpm_key: rsa_key_handle,
-        bind: Handle::RH_NULL,
+        tpm_key: crate::_common::opt_obj_handle(rsa_key_handle),
+        bind: crate::_common::entity_handle(Handle::RH_NULL),
         nonce_caller: Tpm2bNonce::from_bytes(&[0u8; 16]).unwrap(),
         encrypted_salt: Tpm2bEncryptedSecret::from_bytes(&[0x11; 256]).unwrap(),
         session_type: TpmSe::HMAC,
@@ -340,8 +340,8 @@ fn tpm_key_without_decrypt_rejected() {
 fn unloaded_tpm_key_handle_rejected() {
     let mut sim = Tpm::new();
     let cmd = StartAuthSession {
-        tpm_key: Handle::TRANSIENT_LAST, // Unloaded transient handle
-        bind: Handle::RH_NULL,
+        tpm_key: crate::_common::opt_obj_handle(Handle::TRANSIENT_LAST), // Unloaded transient handle
+        bind: crate::_common::entity_handle(Handle::RH_NULL),
         nonce_caller: Tpm2bNonce::from_bytes(&[0u8; 16]).unwrap(),
         encrypted_salt: Tpm2bEncryptedSecret::default(),
         session_type: TpmSe::HMAC,

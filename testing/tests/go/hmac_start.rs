@@ -75,7 +75,7 @@ fn update_and_complete_sequence(
 ) -> Vec<u8> {
     while data.len() > MAX_INPUT_BUFFER {
         let cmd_update = SequenceUpdate {
-            sequence_handle,
+            sequence_handle: tpm2::SequenceHandle(sequence_handle),
             buffer: tpm2::Tpm2bMaxBuffer::from_bytes(&data[..MAX_INPUT_BUFFER]).unwrap(),
         };
         execute_with_password_sessions(sim, &cmd_update, 1, password)
@@ -84,7 +84,7 @@ fn update_and_complete_sequence(
     }
 
     let cmd_complete = SequenceComplete {
-        sequence_handle,
+        sequence_handle: tpm2::SequenceHandle(sequence_handle),
         buffer: tpm2::Tpm2bMaxBuffer::from_bytes(data).unwrap(),
         hierarchy,
     };
@@ -115,21 +115,21 @@ fn run_hmac_start(sim: &mut Tpm, data: &[u8], password: &[u8], hierarchy: Handle
     let name = create_rsp.name;
 
     let start_cmd = HMACStart {
-        handle: object_handle,
+        handle: crate::_common::obj_handle(object_handle),
         auth: Tpm2bAuth::from_bytes(password).unwrap(),
         hash_alg: None,
     };
     let start_rsp = execute_with_hmac_sessions(
         sim,
         &start_cmd,
-        &[name.get_buffer()],
+        &[crate::_common::name_bytes(name).as_slice()],
         core::slice::from_mut(&mut sas),
         &[&[]],
     )
     .expect("HmacStart failed");
 
     let result =
-        update_and_complete_sequence(sim, start_rsp.sequence_handle, data, password, hierarchy);
+        update_and_complete_sequence(sim, start_rsp.sequence_handle.0, data, password, hierarchy);
 
     // Deferred cleanup in Go runs in LIFO order: flush the key, then the session.
     let _ = flush_context(sim, object_handle);
@@ -155,7 +155,7 @@ fn run_hmac_start_no_key_auth(
     let object_handle = create_rsp.object_handle;
 
     let start_cmd = HMACStart {
-        handle: object_handle,
+        handle: crate::_common::obj_handle(object_handle),
         auth: Tpm2bAuth::from_bytes(password).unwrap(),
         hash_alg: None,
     };
@@ -163,7 +163,7 @@ fn run_hmac_start_no_key_auth(
         execute_with_password_sessions(sim, &start_cmd, 1, &[]).expect("HmacStart failed");
 
     let result =
-        update_and_complete_sequence(sim, start_rsp.sequence_handle, data, password, hierarchy);
+        update_and_complete_sequence(sim, start_rsp.sequence_handle.0, data, password, hierarchy);
 
     let _ = flush_context(sim, object_handle);
 
@@ -298,7 +298,7 @@ fn test_hmac_start_same_key_multiple_sequences() {
     let name = create_rsp.name;
 
     let start_cmd = HMACStart {
-        handle: object_handle,
+        handle: crate::_common::obj_handle(object_handle),
         auth: Tpm2bAuth::from_bytes(&password).unwrap(),
         hash_alg: None,
     };
@@ -306,7 +306,7 @@ fn test_hmac_start_same_key_multiple_sequences() {
     let start_rsp1 = execute_with_hmac_sessions(
         &mut sim,
         &start_cmd,
-        &[name.get_buffer()],
+        &[crate::_common::name_bytes(name).as_slice()],
         core::slice::from_mut(&mut sas),
         &[&[]],
     )
@@ -315,7 +315,7 @@ fn test_hmac_start_same_key_multiple_sequences() {
     let start_rsp2 = execute_with_hmac_sessions(
         &mut sim,
         &start_cmd,
-        &[name.get_buffer()],
+        &[crate::_common::name_bytes(name).as_slice()],
         core::slice::from_mut(&mut sas),
         &[&[]],
     )

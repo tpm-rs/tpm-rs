@@ -800,7 +800,7 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
 
         let rsp = responses::NVReadPublic {
             nv_public: public_info,
-            nv_name: nv_name.as_tpm2b(),
+            nv_name: nv_name.as_name(),
         };
 
         let response = request.into_response();
@@ -1272,7 +1272,7 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
                 )
                 .map_err(|_| TpmRc::FAILURE)?;
             TpmuAttest::Nv(TpmsNvCertifyInfo {
-                index_name: nv_name.as_tpm2b(),
+                index_name: nv_name.as_name(),
                 offset: cmd.offset,
                 nv_contents: Tpm2bMaxNvBuffer::from_bytes(&nv_data[..cmd.size as usize])
                     .map_err(|_| TpmRc::FAILURE)?,
@@ -1308,7 +1308,7 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
                 self.compute_hash(hash_alg, &[&nv_data[..data_size as usize]])?;
             digest = OwnedDigest::from_bytes(&hash[..hash_len]).map_err(|_| TpmRc::FAILURE)?;
             TpmuAttest::NvDigest(TpmsNvDigestCertifyInfo {
-                index_name: nv_name.as_tpm2b(),
+                index_name: nv_name.as_name(),
                 nv_digest: digest.as_tpm2b(),
             })
         };

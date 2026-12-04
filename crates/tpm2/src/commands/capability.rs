@@ -7,9 +7,9 @@
 //! commands, attributes, and property values.
 //!
 //! Each command includes its request (handles first, then parameters), its
-//! response, and the [`Command`] / [`Message`] / [`UnmarshalMessage`] trait
+//! response, and the [`Command`] / [`Response`] / [`UnmarshalCommand`] / [`UnmarshalResponse`] trait
 //! implementations.
-use super::{Command, Message, UnmarshalMessage};
+use super::{Command, Response, UnmarshalCommand, UnmarshalResponse};
 use crate::{errors::UnmarshalError, marshal::marshal_helper, *};
 
 /// [TPM2.0 1.83] 30.2 TPM2_GetCapability (Command)
@@ -31,10 +31,8 @@ pub struct GetCapabilityRsp<'a> {
 
 impl Command for GetCapability {
     const CMD_CODE: TpmCc = TpmCc::GetCapability;
+    type Handles = [EntityHandle<'static>; 0];
     type Response<'a> = GetCapabilityRsp<'a>;
-}
-impl Message for GetCapability {
-    type Handles = [Handle; 0];
     fn handles(&self) -> Self::Handles {
         []
     }
@@ -48,11 +46,14 @@ impl Marshal for GetCapability {
         marshal_helper(&self.property_count, dst, count)
     }
 }
-impl<'a> UnmarshalMessage<'a> for GetCapability {
-    fn unmarshal_with_handles(
-        []: Self::Handles,
+impl<'a> UnmarshalCommand<'a> for GetCapability {
+    fn unmarshal_command(
+        handles: &[EntityHandle<'a>],
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
+        let &[] = handles else {
+            return Err(UnmarshalError::INSUFFICIENT);
+        };
         Ok(Self {
             capability: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(1))?,
             property: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(2))?,
@@ -61,11 +62,9 @@ impl<'a> UnmarshalMessage<'a> for GetCapability {
     }
 }
 
-impl Message for GetCapabilityRsp<'_> {
-    type Handles = [Handle; 0];
-    fn handles(&self) -> Self::Handles {
-        []
-    }
+impl Response for GetCapabilityRsp<'_> {
+    type Handle = ();
+    fn handle(&self) {}
 }
 impl Marshal for GetCapabilityRsp<'_> {
     const MAX_SIZE: usize = bool::MAX_SIZE + TpmsCapabilityData::MAX_SIZE;
@@ -75,11 +74,8 @@ impl Marshal for GetCapabilityRsp<'_> {
         marshal_helper(&self.capability_data, dst, count)
     }
 }
-impl<'a> UnmarshalMessage<'a> for GetCapabilityRsp<'a> {
-    fn unmarshal_with_handles(
-        []: Self::Handles,
-        src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
+impl<'a> UnmarshalResponse<'a> for GetCapabilityRsp<'a> {
+    fn unmarshal_response((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(Self {
             more_data: Unmarshal::unmarshal(src)?,
             capability_data: Unmarshal::unmarshal(src)?,
@@ -97,10 +93,8 @@ pub struct TestParms {
 
 impl Command for TestParms {
     const CMD_CODE: TpmCc = TpmCc::TestParms;
+    type Handles = [EntityHandle<'static>; 0];
     type Response<'a> = ();
-}
-impl Message for TestParms {
-    type Handles = [Handle; 0];
     fn handles(&self) -> Self::Handles {
         []
     }
@@ -112,11 +106,14 @@ impl Marshal for TestParms {
         self.parameters.marshal(dst)
     }
 }
-impl<'a> UnmarshalMessage<'a> for TestParms {
-    fn unmarshal_with_handles(
-        []: Self::Handles,
+impl<'a> UnmarshalCommand<'a> for TestParms {
+    fn unmarshal_command(
+        handles: &[EntityHandle<'a>],
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
+        let &[] = handles else {
+            return Err(UnmarshalError::INSUFFICIENT);
+        };
         Ok(Self {
             parameters: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(1))?,
         })
@@ -134,12 +131,10 @@ pub struct SetCapability<'a> {
 
 impl Command for SetCapability<'_> {
     const CMD_CODE: TpmCc = TpmCc::SetCapability;
+    type Handles = [EntityHandle<'static>; 1];
     type Response<'a> = ();
-}
-impl Message for SetCapability<'_> {
-    type Handles = [Handle; 1];
     fn handles(&self) -> Self::Handles {
-        [self.auth_handle]
+        [EntityHandle::Handle(self.auth_handle)]
     }
 }
 impl Marshal for SetCapability<'_> {
@@ -149,13 +144,16 @@ impl Marshal for SetCapability<'_> {
         self.set_capability_data.marshal(dst)
     }
 }
-impl<'a> UnmarshalMessage<'a> for SetCapability<'a> {
-    fn unmarshal_with_handles(
-        [auth_handle]: Self::Handles,
+impl<'a> UnmarshalCommand<'a> for SetCapability<'a> {
+    fn unmarshal_command(
+        handles: &[EntityHandle<'a>],
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
+        let &[auth_handle] = handles else {
+            return Err(UnmarshalError::INSUFFICIENT);
+        };
         Ok(Self {
-            auth_handle,
+            auth_handle: auth_handle.try_into()?,
             set_capability_data: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(1))?,
         })
     }

@@ -1,7 +1,7 @@
 use rsa::traits::PublicKeyParts as _;
 use tpm2::crypto::backend::{Rsa, RsaKey};
 use tpm2::crypto::{
-    CryptoError, EccPrivateKey, EccPublicKey, MAX_ECC_COORD_BYTES, Random, RsaEncryptScheme,
+    CryptoError, EccPrivateKey, EccPublicKey, MAX_ECC_COORD_BYTES, backend::Random, RsaEncryptScheme,
     RsaPrivateKey, RsaPublicKey, ecc_mul_generator,
 };
 use tpm2::{
@@ -17,7 +17,7 @@ type Coord = [u8; MAX_ECC_COORD_BYTES];
 const MAX_PUB_KEY_BYTES: usize = TpmiRsaKeyBits::MAX_PUB_KEY_BYTES;
 
 fn rng() -> <C as Random>::Rng {
-    C::from_entropy().unwrap()
+    <C as tpm2::crypto::backend::Random>::Rng::default()
 }
 
 fn coord() -> Coord {
@@ -418,15 +418,15 @@ fn adv_test_rsa_keygen_with_seed() {
     let seed2 = b"deterministic seed 2";
     let bits = TpmiRsaKeyBits::Rsa1024;
 
-    let key1 = RsaPrivateKey::<C>::generate(&mut C::from_seed(seed1).unwrap(), bits, 0).unwrap();
+    let key1 = RsaPrivateKey::<C>::generate(&mut <<C as tpm2::crypto::backend::Random>::Rng as tpm2::crypto::Rng>::from_seed(seed1).unwrap(), bits, 0).unwrap();
 
     // Generate again with same seed, must be identical
     let key1_bis =
-        RsaPrivateKey::<C>::generate(&mut C::from_seed(seed1).unwrap(), bits, 0).unwrap();
+        RsaPrivateKey::<C>::generate(&mut <<C as tpm2::crypto::backend::Random>::Rng as tpm2::crypto::Rng>::from_seed(seed1).unwrap(), bits, 0).unwrap();
     assert_eq!(rsa_parts(&key1), rsa_parts(&key1_bis));
 
     // Generate with different seed, must be different
-    let key2 = RsaPrivateKey::<C>::generate(&mut C::from_seed(seed2).unwrap(), bits, 0).unwrap();
+    let key2 = RsaPrivateKey::<C>::generate(&mut <<C as tpm2::crypto::backend::Random>::Rng as tpm2::crypto::Rng>::from_seed(seed2).unwrap(), bits, 0).unwrap();
     assert_ne!(rsa_parts(&key1).1, rsa_parts(&key2).1);
     assert_ne!(rsa_parts(&key1).0, rsa_parts(&key2).0);
 }
@@ -438,7 +438,7 @@ fn adv_test_ecc_keygen_with_seed() {
     let curve = TpmEccCurve::NistP256;
 
     let gen_key = |seed: &[u8]| {
-        EccPrivateKey::<C>::generate(&mut C::from_seed(seed).unwrap(), curve, None).unwrap()
+        EccPrivateKey::<C>::generate(&mut <<C as tpm2::crypto::backend::Random>::Rng as tpm2::crypto::Rng>::from_seed(seed).unwrap(), curve, None).unwrap()
     };
     let (pub1, priv1) = ecc_parts(&gen_key(seed1));
     let (pub1_bis, priv1_bis) = ecc_parts(&gen_key(seed1));
@@ -674,7 +674,7 @@ fn adv_test_ecc_bn_p256_keygen_with_seed() {
     let curve = TpmEccCurve::BNP256;
 
     let gen_key = |seed: &[u8]| {
-        EccPrivateKey::<C>::generate(&mut C::from_seed(seed).unwrap(), curve, None).unwrap()
+        EccPrivateKey::<C>::generate(&mut <<C as tpm2::crypto::backend::Random>::Rng as tpm2::crypto::Rng>::from_seed(seed).unwrap(), curve, None).unwrap()
     };
     let (pub1, priv1) = ecc_parts(&gen_key(seed1));
 
@@ -699,10 +699,10 @@ fn adv_test_keygen_empty_seed() {
     let bits = TpmiRsaKeyBits::Rsa1024;
 
     // RSA with empty seed
-    let key1 = RsaPrivateKey::<C>::generate(&mut C::from_seed(&[]).unwrap(), bits, 0).unwrap();
+    let key1 = RsaPrivateKey::<C>::generate(&mut <<C as tpm2::crypto::backend::Random>::Rng as tpm2::crypto::Rng>::from_seed(&[]).unwrap(), bits, 0).unwrap();
 
     // Re-generate with empty seed, must be identical
-    let key1_bis = RsaPrivateKey::<C>::generate(&mut C::from_seed(&[]).unwrap(), bits, 0).unwrap();
+    let key1_bis = RsaPrivateKey::<C>::generate(&mut <<C as tpm2::crypto::backend::Random>::Rng as tpm2::crypto::Rng>::from_seed(&[]).unwrap(), bits, 0).unwrap();
 
     assert_eq!(rsa_parts(&key1), rsa_parts(&key1_bis));
 }

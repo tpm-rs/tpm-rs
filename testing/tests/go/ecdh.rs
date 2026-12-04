@@ -89,7 +89,7 @@ fn test_ecdh() {
 
     // Compute shared secret in TPM: Z_tpm = d_tpm * Q_sw
     let ecdh_cmd = ECDHZGen {
-        key_handle: create_rsp.object_handle,
+        key_handle: crate::_common::obj_handle(create_rsp.object_handle),
         in_point: sw_tpm2b_point,
     };
 

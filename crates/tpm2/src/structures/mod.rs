@@ -6,21 +6,23 @@
 //! Internally, the types are partitioned into submodules according to their
 //! naming prefixes in the specification:
 //!
-//! - `tpma`: Attribute types (`TPMA_` prefix). Typically represented using
-//!   the `bitflags` macro (e.g., [`TpmaLocality`], [`TpmaNv`]).
-//! - `tpmi`: Interface types (`TPMI_` prefix). Constrained subsets of larger types
-//!   (e.g., algorithm or handle subsets) that implement `TryFrom` validation
-//!   (e.g., [`TpmiAlgHash`], [`TpmiAlgKdf`]).
-//! - `tpmt`: Template/Tagged Union types (`TPMT_` prefix). Modeled directly as Rust
-//!   enums carrying data variants (e.g., [`TpmtPublic`], [`TpmtSensitive`], [`TpmtHa`]).
-//! - `tpms`: Structure types (`TPMS_` prefix). Plain-old-data structs representing
-//!   fixed parameter bundles (e.g., [`TpmsClockInfo`], [`TpmsPcrSelect`], [`TpmsPcrSelection`]).
-//! - `tpml`: List types (`TPML_` prefix). Counted arrays containing lists of handles,
-//!   digests, or algorithms (e.g., [`TpmlPcrSelection`], [`TpmlDigest`]).
-//! - `tpm2b`: Buffer types (`TPM2B_` prefix). Size-prefixed byte array wraps
-//!   commonly used for marshalling variables and keys (e.g., [`Tpm2bDigest`], [`Tpm2bData`]).
-//! - `tpmu`: Union types (`TPMU_` prefix). Raw unions that are not encapsulated
-//!   inside tagged enum templates (e.g., [`TpmuAttest`], [`TpmuSensitiveComposite`]).
+//! - [`tpm2b`]: Buffer types (`TPM2B_` prefix). Size-prefixed byte arrays which
+//!   are either used for fixed-capacity buffers (e.g. [`Tpm2bDigest`]), or to
+//!   wrap other types for encryption/decryption (e.g. [`Tpm2bPublic`]).
+//! - [`tpma`]: Attribute types (`TPMA_` prefix). Typically represented via the
+//!   `bitflags` crate (e.g., [`TpmaLocality`], [`TpmaNv`]).
+//! - [`tpmi`]: Interface types (`TPMI_` prefix). Constrained subsets of larger
+//!   types (e.g. [`TpmiAlgHash`], [`TpmiAlgKdf`]), which support conversion to
+//!   and from the larger type.
+//! - [`tpml`]: List types (`TPML_` prefix). Counted arrays containing lists of
+//!   handles, digests, algorithms, etc... which have a fixed maximum capacity
+//!   (e.g., [`TpmlPcrSelection`], [`TpmlDigest`]).
+//! - [`tpms`]: Structure types (`TPMS_` prefix). Plain-old-data structs for
+//!   fixed parameter bundles (e.g., [`TpmsClockInfo`], [`TpmsPcrSelection`]).
+//! - [`tpmt`]: Template/Tagged Union types (`TPMT_` prefix). Modeled directly
+//!   as Rust enums carrying data variants (e.g., [`TpmtPublic`], [`TpmtSignature`]).
+//! - [`tpmu`]: Union types (`TPMU_` prefix). Unions which need special handling
+//!   not done for [`tpmt`], just [`TpmuAttest`] and [`TpmuSensitiveComposite`].
 //!
 //! We also have `headers`, which exports [`CommandHeader`] and [`ResponseHeader`].
 //!

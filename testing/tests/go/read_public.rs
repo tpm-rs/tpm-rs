@@ -2,9 +2,9 @@ use crate::test_utils::{execute_with_password_sessions, flush_context};
 use testing::tpm::Tpm;
 use tpm2::commands::{CreatePrimary, ReadPublic};
 use tpm2::{
-    AlgSym, PublicParmsAndId, Tpm2bAuth, Tpm2bDigest, Tpm2bEccParameter, Tpm2bName,
-    Tpm2bSensitiveData, TpmaObject, TpmiAlgCipherMode, TpmiAlgHash, TpmiAlgSymMode, TpmsEccParms,
-    TpmsEccPoint, TpmsSensitiveCreate, TpmtEccScheme, TpmtPublic, TpmtSymDefObject,
+    AlgSym, Name, PublicParmsAndId, Tpm2bAuth, Tpm2bDigest, Tpm2bEccParameter, Tpm2bSensitiveData,
+    TpmaObject, TpmiAlgCipherMode, TpmiAlgHash, TpmiAlgSymMode, TpmsEccParms, TpmsEccPoint,
+    TpmsSensitiveCreate, TpmtEccScheme, TpmtPublic, TpmtSymDefObject,
 };
 use tpm2::{Handle, TpmEccCurve};
 
@@ -91,7 +91,7 @@ fn test_read_public_key() {
 
     let object_handle = create_rsp.object_handle;
 
-    let read_cmd = ReadPublic { object_handle };
+    let read_cmd = ReadPublic { object_handle: crate::_common::obj_handle(object_handle) };
 
     let read_rsp =
         execute_with_password_sessions(&mut sim, &read_cmd, 0, &[]).expect("ReadPublic failed");
@@ -117,7 +117,7 @@ fn test_read_public_key() {
 /// Shared setup of the `TestReadPublicWithHMACSession` subtests: creates an
 /// owner primary key from go-tpm's `ECCSRKTemplate` and returns its handle and
 /// name.
-fn read_public_with_hmac_session_setup(sim: &mut Tpm) -> (Handle, Tpm2bName<'static>) {
+fn read_public_with_hmac_session_setup(sim: &mut Tpm) -> (Handle, Name<'static>) {
     let create_cmd = CreatePrimary {
         primary_handle: Handle::RH_OWNER,
         in_sensitive: tpm2::Tpm2b(TpmsSensitiveCreate {
@@ -158,12 +158,12 @@ fn test_read_public_with_hmac_session_read_public_with_hmac_session() {
 
     session.attributes.insert(TpmaSession::ENCRYPT); // Encrypt output parameter (response)
 
-    let read_cmd = ReadPublic { object_handle };
+    let read_cmd = ReadPublic { object_handle: crate::_common::obj_handle(object_handle) };
 
     execute_with_hmac_sessions(
         &mut sim,
         &read_cmd,
-        &[name.get_buffer()],
+        &[crate::_common::name_bytes(name).as_slice()],
         &mut [session],
         &[&[]],
     )
@@ -178,7 +178,7 @@ fn test_read_public_with_hmac_session_read_public_without_hmac_session() {
     let mut sim = Tpm::new();
     let (object_handle, _name) = read_public_with_hmac_session_setup(&mut sim);
 
-    let read_cmd = ReadPublic { object_handle };
+    let read_cmd = ReadPublic { object_handle: crate::_common::obj_handle(object_handle) };
 
     execute_with_password_sessions(&mut sim, &read_cmd, 0, &[]).expect("ReadPublic failed");
 

@@ -60,7 +60,7 @@ fn create_loaded_exhausting_object_slots_does_not_panic() {
     let in_public = make_template(&pub_area);
 
     let create = CreateLoaded {
-        parent_handle: Handle(0x40000001),
+        parent_handle: crate::_common::entity_handle(Handle(0x40000001)),
         in_sensitive,
         in_public,
     };
@@ -90,7 +90,7 @@ fn flush_aborts_hash_sequence_and_frees_slot() {
 
     // Verify it is aborted (SequenceUpdate returns ReferenceH0)
     let update_cmd = SequenceUpdate {
-        sequence_handle: seq_handle,
+        sequence_handle: tpm2::SequenceHandle(seq_handle),
         buffer: Tpm2bMaxBuffer::from_bytes(b"data").unwrap(),
     };
     let update_res = execute_tpm_command_via_send(&mut sim, &update_cmd, &[]);
@@ -135,7 +135,7 @@ fn hash_sequence_slots_recover_after_complete() {
 
     // Complete one sequence
     let complete_cmd = SequenceComplete {
-        sequence_handle: handles[0],
+        sequence_handle: tpm2::SequenceHandle(handles[0]),
         buffer: Tpm2bMaxBuffer::default(),
         hierarchy: Handle::RH_NULL,
     };
@@ -159,7 +159,7 @@ fn hash_sequences_share_transient_handles() {
     let mut handles = [0u32; 3];
     for h in &mut handles {
         let resp = execute_tpm_command_via_send(&mut sim, &start_cmd, &[]).unwrap();
-        *h = resp.sequence_handle.0;
+        *h = resp.sequence_handle.0.0;
     }
     assert_eq!(handles, [0x80000000, 0x80000001, 0x80000002]);
 
@@ -178,7 +178,7 @@ fn hmac_sequences_share_object_slots() {
 
     let auths = [password_auth(b"keyauth")];
     let start_cmd = HMACStart {
-        handle: key_handle,
+        handle: crate::_common::obj_handle(key_handle),
         auth: Tpm2bAuth::from_bytes(b"seqauth").unwrap(),
         hash_alg: Some(TpmiAlgHash::Sha256),
     };

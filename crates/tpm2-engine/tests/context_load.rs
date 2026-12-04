@@ -1,7 +1,8 @@
 use common::marshal_to_slice;
 use tpm2::errors::{Position, TpmRc};
 
-use tpm2::{Unmarshal, UnmarshalMessage};
+use tpm2::Unmarshal;
+use tpm2::commands::UnmarshalResponse;
 mod common;
 
 use common::FakePlatform;
@@ -37,12 +38,12 @@ fn test_context_save_load_uses_hierarchy_proof_and_ignores_sp_seed() {
         seed_len: 32,
         external: false,
         public_only: false,
-        name: (tpm2::Tpm2bName::default()).into(),
+        name: Default::default(),
         auth: (tpm2::Tpm2bAuth::default()).into(),
         public: (tpm2::TpmtPublic::unmarshal(&mut (&tpmt_public_buf[..])).unwrap()).into(),
         private: [0u8; tpm2_engine::handler::MAX_PRIVATE_KEY_SIZE],
         private_len: 0,
-        qualified_name: (tpm2::Tpm2bName::default()).into(),
+        qualified_name: Default::default(),
         hierarchy: 0x40000001, // RH_OWNER
         st_clear: false,
     });
@@ -59,8 +60,8 @@ fn test_context_save_load_uses_hierarchy_proof_and_ignores_sp_seed() {
 
     let mut unmarshal_buf = &rsp1[10..rsp1_len];
     let rsp1_parsed =
-        <tpm2::commands::ContextSave as tpm2::commands::Command>::Response::unmarshal_with_handles(
-            [],
+        <tpm2::commands::ContextSave as tpm2::commands::Command>::Response::unmarshal_response(
+            (),
             &mut unmarshal_buf,
         )
         .unwrap();

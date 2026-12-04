@@ -22,41 +22,34 @@
 
 use super::CryptoError;
 
-/// Random number generation for a cryptography backend.
+/// A stateful random number generator.
 ///
-/// Backends implement this trait alongside the [`backend`](super::backend)
-/// family traits, and implement [`Rng`] on their [`Self::Rng`] type.
-pub trait Random {
-    /// The backend's stateful random number generator.
-    type Rng: Rng;
-
-    /// Instantiates a new RNG from the backend's entropy source.
-    ///
-    /// Used to initialize the global TPM RNG.
-    fn from_entropy() -> Result<Self::Rng, CryptoError>;
-
+/// Backends expose their [`Rng`] implementation via
+/// [`backend::Random::Rng`](super::backend::Random::Rng).
+///
+/// [`Default::default`] creates an RNG for non-deterministic use (the global
+/// TPM RNG). It must leave the RNG in either:
+/// - a working entropy-backed state (e.g. delegating to a system RNG), or
+/// - a fail-closed state where [`fill_bytes`](Self::fill_bytes) and
+///   [`stir_bytes`](Self::stir_bytes) return `Err(`[`CryptoError::Internal`]`)`
+///   until seeded via a backend-specific method (e.g. by the platform during
+///   `TPM2_Startup`).
+///
+/// [`from_seed`](Self::from_seed) and [`instantiate_seeded`](Self::instantiate_seeded)
+/// create a deterministic RNG for primary-key generation (`TPM2_CreatePrimary`).
+///
+/// Every method after [`stir_bytes`](Self::stir_bytes) is an optional
+/// tpm-rs extension.
+pub trait Rng: Default {
     /// Instantiates a deterministic RNG from `seed`.
     ///
-    /// Used for deterministic primary-key generation (`TPM2_CreatePrimary`).
     /// The same `seed`, followed by the same sequence of [`Rng`] calls, must
-    /// always produce the same output (across runs, versions, and platforms).
-    fn from_seed(seed: &[u8]) -> Result<Self::Rng, CryptoError>;
-
-    /// Fills `out` with random bytes in one shot.
+    /// always produce the same output across runs, versions, and platforms.
     ///
-    /// Used for stateless random byte generation (e.g. session nonces).
-    ///
-    /// Defaults to filling `out` from a new [`from_entropy`](Self::from_entropy)
-    /// RNG. Backends with a stateless system RNG (e.g. `RAND_bytes`) can
-    /// override this.
-    #[inline(never)]
-    fn rand_bytes(out: &mut [u8]) -> Result<(), CryptoError> {
-        // Use the RNG inside the `Result`: moving it out would copy it.
-        match &mut Self::from_entropy() {
-            Ok(rng) => rng.fill_bytes(out),
-            Err(e) => Err(*e),
-        }
-    }
+    /// Only passed to key generation, never to operations whose output depends
+    /// on randomness (e.g. signing or encryption); see
+    /// [`backend`](super::backend).
+    fn from_seed(seed: &[u8]) -> Result<Self, CryptoError>;
 
     /// Instantiates the deterministic RNG of a Primary Object from the
     /// hierarchy's Primary Seed `seed`, the DRBG purpose `purpose` (e.g.
@@ -65,20 +58,15 @@ pub trait Random {
     /// "Primary Object Generation"; the reference implementation's
     /// `DRBG_InstantiateSeeded()`).
     ///
-    /// This is a tpm-rs extension. The same inputs must always give an RNG
-    /// with the same output (see [`from_seed`](Self::from_seed)), and
-    /// different inputs should give unrelated RNGs. Defaults to
-    /// [`from_seed`](Self::from_seed)`(seed)` followed by
-    /// [`Rng::stir_bytes`] of the big-endian 16-bit length and the bytes of
-    /// `purpose`, `name` and `additional`, in this order (so that the inputs
-    /// are separated); the reference RNG of `tpm2-platform-linux` uses the
-    /// reference's own derivation.
+    /// This is a tpm-rs extension. Defaults to [`from_seed`](Self::from_seed)`(seed)`
+    /// followed by [`Rng::stir_bytes`] of the big-endian 16-bit length and the bytes of
+    /// `purpose`, `name` and `additional`, in this order.
     fn instantiate_seeded(
         seed: &[u8],
         purpose: &[u8],
         name: &[u8],
         additional: &[u8],
-    ) -> Result<Self::Rng, CryptoError> {
+    ) -> Result<Self, CryptoError> {
         let mut rng = Self::from_seed(seed)?;
         for input in [purpose, name, additional] {
             let len = u16::try_from(input.len()).map_err(|_| CryptoError::Unsupported)?;
@@ -87,35 +75,18 @@ pub trait Random {
         }
         Ok(rng)
     }
-}
-
-/// A stateful random number generator.
-///
-/// Created via [`Random::from_entropy`] (for the global TPM RNG),
-/// [`Random::from_seed`] or [`Random::instantiate_seeded`] (for deterministic
-/// primary-key generation in `TPM2_CreatePrimary`).
-///
-/// Every method after [`stir_bytes`](Self::stir_bytes) is an optional
-/// tpm-rs extension: the lifecycle hooks ([`init`](Self::init),
-/// [`startup`](Self::startup), [`self_test`](Self::self_test)), the
-/// persistence of the generator's state ([`STATE_SIZE`](Self::STATE_SIZE),
-/// [`save_state`](Self::save_state), [`load_state`](Self::load_state)) and
-/// [`is_system_rng`](Self::is_system_rng). An RNG implements no random
-/// algorithm: the algorithms draw what they need with
-/// [`fill_bytes`](Self::fill_bytes) (see [`is_system_rng`](Self::is_system_rng)
-/// and the encodings [`rsa_oaep_encode`](super::rsa_oaep_encode),
-/// [`rsa_pkcs1v15_encode`](super::rsa_pkcs1v15_encode) and
-/// [`rsa_pss_encode`](super::rsa_pss_encode)).
-pub trait Rng {
     /// Fills `out` with generated bytes.
     fn fill_bytes(&mut self, out: &mut [u8]) -> Result<(), CryptoError>;
 
     /// Mixes `data` into the RNG state.
     ///
-    /// Used for `TPM2_StirRandom` on the global RNG, and for mixing object
+    /// Used for `TPM2_StirRandom` on the global RNG and for mixing object
     /// parameters and hierarchy proof values into a seeded RNG in
-    /// `TPM2_CreatePrimary`. For an RNG created by [`Random::from_seed`], this
-    /// must be deterministic.
+    /// `TPM2_CreatePrimary`.
+    ///
+    /// May be a no-op (`Ok(())`) on a non-deterministic RNG (e.g. a system
+    /// RNG). For an RNG created by [`from_seed`](Self::from_seed), this must
+    /// be deterministic.
     fn stir_bytes(&mut self, data: &[u8]) -> Result<(), CryptoError>;
 
     /// (Re)initializes the generator's entropy source when the TPM is initialized

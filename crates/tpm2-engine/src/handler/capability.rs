@@ -1226,8 +1226,8 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
                         more_data = true;
                     } else {
                         list.add(&tpm2::TpmsSpdmSessionInfo {
-                            req_key_name: req_key_name.as_tpm2b(),
-                            tpm_key_name: tpm_key_name.as_tpm2b(),
+                            req_key_name: req_key_name.as_name(),
+                            tpm_key_name: tpm_key_name.as_name(),
                         })?;
                     }
                 }

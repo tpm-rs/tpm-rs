@@ -123,7 +123,7 @@ fn test_duplicate() {
         ),
     };
     let create_obj_cmd = CreateLoaded {
-        parent_handle: srk_handle,
+        parent_handle: crate::_common::entity_handle(srk_handle),
         in_sensitive: tpm2::Tpm2b(TpmsSensitiveCreate {
             user_auth: Tpm2bAuth::from_bytes(key_pass).unwrap(),
             data: Tpm2bSensitiveData::default(),
@@ -160,8 +160,8 @@ fn test_duplicate() {
     execute_with_password_sessions(&mut sim, &policy_cc_cmd, 0, &[]).unwrap();
 
     let dup_cmd = Duplicate {
-        object_handle: obj_handle,
-        new_parent_handle,
+        object_handle: crate::_common::obj_handle(obj_handle),
+        new_parent_handle: crate::_common::opt_obj_handle(new_parent_handle),
         encryption_key_in: Tpm2bData::default(),
         symmetric_alg: None,
     };
@@ -173,7 +173,7 @@ fn test_duplicate() {
 
     // ### Import Object
     let import_cmd = Import {
-        parent_handle: new_parent_handle,
+        parent_handle: crate::_common::obj_handle(new_parent_handle),
         encryption_key: Tpm2bData::default(),
         object_public: obj_resp.out_public,
         duplicate: dup_resp.duplicate,
@@ -185,7 +185,7 @@ fn test_duplicate() {
 
     // ### Load Imported Object
     let load_cmd = Load {
-        parent_handle: new_parent_handle,
+        parent_handle: crate::_common::obj_handle(new_parent_handle),
         in_private: import_resp.out_private,
         in_public: obj_resp.out_public,
     };

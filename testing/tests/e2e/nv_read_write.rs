@@ -43,8 +43,8 @@ fn access_checked_before_range() {
 
     // NV_Write by platform on an owner-only index: NV_AUTHORIZATION before the type check.
     let cmd = NVWrite {
-        auth_handle: Handle::RH_PLATFORM,
-        nv_index: Handle(index),
+        auth_handle: crate::_common::entity_handle(Handle::RH_PLATFORM),
+        nv_index: crate::_common::nv_handle(Handle(index)),
         data: Tpm2bMaxNvBuffer::from_bytes(&[1; 32]).unwrap(),
         offset: 0,
     };
@@ -124,7 +124,7 @@ fn first_partial_write_clears_rest() {
         &mut sim,
         &NVUndefineSpace {
             auth_handle: Handle::RH_OWNER,
-            nv_index: Handle(index),
+            nv_index: crate::_common::nv_handle(Handle(index)),
         },
         1,
     )
@@ -221,8 +221,8 @@ fn non_ordinary_index_types_rejected() {
         execute_with_password_sessions(&mut sim, &cmd, 1, &[]).unwrap();
 
         let write_cmd = NVWrite {
-            auth_handle: Handle::RH_OWNER,
-            nv_index: Handle(nv_index_val),
+            auth_handle: crate::_common::entity_handle(Handle::RH_OWNER),
+            nv_index: crate::_common::nv_handle(Handle(nv_index_val)),
             data: Tpm2bMaxNvBuffer::from_bytes(&[0x11; 8]).unwrap(),
             offset: 0,
         };
@@ -250,8 +250,8 @@ fn non_ordinary_index_types_rejected() {
         execute_with_password_sessions(&mut sim, &cmd, 1, &[]).unwrap();
 
         let write_cmd = NVWrite {
-            auth_handle: Handle::RH_OWNER,
-            nv_index: Handle(nv_index_val),
+            auth_handle: crate::_common::entity_handle(Handle::RH_OWNER),
+            nv_index: crate::_common::nv_handle(Handle(nv_index_val)),
             data: Tpm2bMaxNvBuffer::from_bytes(&[0x11; 8]).unwrap(),
             offset: 0,
         };
@@ -279,8 +279,8 @@ fn non_ordinary_index_types_rejected() {
         execute_with_password_sessions(&mut sim, &cmd, 1, &[]).unwrap();
 
         let write_cmd = NVWrite {
-            auth_handle: Handle::RH_OWNER,
-            nv_index: Handle(nv_index_val),
+            auth_handle: crate::_common::entity_handle(Handle::RH_OWNER),
+            nv_index: crate::_common::nv_handle(Handle(nv_index_val)),
             data: Tpm2bMaxNvBuffer::from_bytes(&[0x11; 32]).unwrap(),
             offset: 0,
         };
@@ -311,8 +311,8 @@ fn offset_overflow_rejected() {
 
     // 4. Wrapping overflow write: offset = 65530, size = 10 -> offset + size = 65540 -> wraps to 4.
     let write_cmd_overflow = NVWrite {
-        auth_handle: Handle::RH_OWNER,
-        nv_index: Handle(nv_index_val),
+        auth_handle: crate::_common::entity_handle(Handle::RH_OWNER),
+        nv_index: crate::_common::nv_handle(Handle(nv_index_val)),
         data: Tpm2bMaxNvBuffer::from_bytes(&[0xDD; 10]).unwrap(),
         offset: 65530,
     };
@@ -355,8 +355,8 @@ fn offset_plus_size_boundaries() {
 
     // 1. Normal write (offset = 0, size = 10)
     let write_cmd = NVWrite {
-        auth_handle: Handle::RH_OWNER,
-        nv_index: Handle(nv_index_val),
+        auth_handle: crate::_common::entity_handle(Handle::RH_OWNER),
+        nv_index: crate::_common::nv_handle(Handle(nv_index_val)),
         data: Tpm2bMaxNvBuffer::from_bytes(&[0xAA; 10]).unwrap(),
         offset: 0,
     };
@@ -364,8 +364,8 @@ fn offset_plus_size_boundaries() {
 
     // 2. Normal write at boundary (offset = 54, size = 10)
     let write_cmd_boundary = NVWrite {
-        auth_handle: Handle::RH_OWNER,
-        nv_index: Handle(nv_index_val),
+        auth_handle: crate::_common::entity_handle(Handle::RH_OWNER),
+        nv_index: crate::_common::nv_handle(Handle(nv_index_val)),
         data: Tpm2bMaxNvBuffer::from_bytes(&[0xBB; 10]).unwrap(),
         offset: 54,
     };
@@ -373,8 +373,8 @@ fn offset_plus_size_boundaries() {
 
     // 3. Out of bounds write (offset = 55, size = 10)
     let write_cmd_oob = NVWrite {
-        auth_handle: Handle::RH_OWNER,
-        nv_index: Handle(nv_index_val),
+        auth_handle: crate::_common::entity_handle(Handle::RH_OWNER),
+        nv_index: crate::_common::nv_handle(Handle(nv_index_val)),
         data: Tpm2bMaxNvBuffer::from_bytes(&[0xCC; 10]).unwrap(),
         offset: 55,
     };
@@ -471,8 +471,8 @@ fn write_after_write_lock_rejected() {
 
     // Normal write -> success
     let write_cmd = NVWrite {
-        auth_handle: Handle::RH_OWNER,
-        nv_index: Handle(nv_index_val),
+        auth_handle: crate::_common::entity_handle(Handle::RH_OWNER),
+        nv_index: crate::_common::nv_handle(Handle(nv_index_val)),
         data: Tpm2bMaxNvBuffer::from_bytes(&[0xAA; 10]).unwrap(),
         offset: 0,
     };
@@ -482,8 +482,8 @@ fn write_after_write_lock_rejected() {
     execute_with_password_sessions(
         &mut sim,
         &NVWriteLock {
-            auth_handle: Handle::RH_OWNER,
-            nv_index: Handle(nv_index_val),
+            auth_handle: crate::_common::entity_handle(Handle::RH_OWNER),
+            nv_index: crate::_common::nv_handle(Handle(nv_index_val)),
         },
         1,
         &[],
@@ -526,8 +526,8 @@ fn write_lock_precedes_range_error() {
     execute_tpm_command_with_auths(
         &mut sim,
         &NVWriteLock {
-            auth_handle: nv_idx,
-            nv_index: nv_idx,
+            auth_handle: crate::_common::entity_handle(nv_idx),
+            nv_index: crate::_common::nv_handle(nv_idx),
         },
         core::slice::from_ref(&auth_session),
     )
@@ -535,8 +535,8 @@ fn write_lock_precedes_range_error() {
 
     // Attempt NV_Write with offset + size > 16 on write-locked index
     let write_cmd = NVWrite {
-        auth_handle: nv_idx,
-        nv_index: nv_idx,
+        auth_handle: crate::_common::entity_handle(nv_idx),
+        nv_index: crate::_common::nv_handle(nv_idx),
         data: Tpm2bMaxNvBuffer::from_bytes(&[0x11; 10]).unwrap(),
         offset: 10,
     };
@@ -569,8 +569,8 @@ fn writeall_requires_full_write() {
 
     // 1. Partial write (size = 8 != 16) -> must fail with NvRange (0x146)
     let write_cmd_partial = NVWrite {
-        auth_handle: Handle::RH_OWNER,
-        nv_index: Handle(nv_index_val),
+        auth_handle: crate::_common::entity_handle(Handle::RH_OWNER),
+        nv_index: crate::_common::nv_handle(Handle(nv_index_val)),
         data: Tpm2bMaxNvBuffer::from_bytes(&[0xAA; 8]).unwrap(),
         offset: 0,
     };
@@ -579,8 +579,8 @@ fn writeall_requires_full_write() {
 
     // 2. Full write (size = 16) -> success
     let write_cmd_full = NVWrite {
-        auth_handle: Handle::RH_OWNER,
-        nv_index: Handle(nv_index_val),
+        auth_handle: crate::_common::entity_handle(Handle::RH_OWNER),
+        nv_index: crate::_common::nv_handle(Handle(nv_index_val)),
         data: Tpm2bMaxNvBuffer::from_bytes(&[0xAA; 16]).unwrap(),
         offset: 0,
     };

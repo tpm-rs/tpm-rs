@@ -60,7 +60,7 @@ fn cmac_mode_rejected() {
     let cmac_key = crate::_common::try_create_aes_key_with_mode(&mut sim, tpm2::Alg::CMAC);
     if cfg!(feature = "cmac") {
         let cmd = EncryptDecrypt {
-            key_handle: cmac_key.unwrap(),
+            key_handle: crate::_common::obj_handle(cmac_key.unwrap()),
             decrypt: false,
             mode: None,
             iv_in: Tpm2bIv::from_bytes(&[0u8; 16]).unwrap(),
@@ -79,7 +79,7 @@ fn cmac_mode_rejected() {
     let key_handle = create_aes_key(&mut sim, TpmiAlgSymMode::Cipher(TpmiAlgCipherMode::Cfb));
 
     let cmd = EncryptDecrypt {
-        key_handle,
+        key_handle: crate::_common::obj_handle(key_handle),
         decrypt: false,
         mode: None,
         iv_in: Tpm2bIv::from_bytes(&[0u8; 16]).unwrap(),
@@ -97,7 +97,7 @@ fn cmac_mode_rejected() {
 
     // 3. EncryptDecrypt2 with mode parameter corrupted to TPM_ALG_CMAC (0x003F) -> unmarshalling fails with TPM_RC_MODE + TPM_RC_P + TPM_RC_3
     let cmd2 = EncryptDecrypt2 {
-        key_handle,
+        key_handle: crate::_common::obj_handle(key_handle),
         in_data: Tpm2bMaxBuffer::from_bytes(&[0u8; 16]).unwrap(),
         decrypt: false,
         mode: None,
@@ -120,7 +120,7 @@ fn encrypt_decrypt2_decrypt_flag_value_rejected() {
     let key_handle = create_aes_key(&mut sim, TpmiAlgSymMode::Cipher(TpmiAlgCipherMode::Cfb));
 
     let cmd = EncryptDecrypt2 {
-        key_handle,
+        key_handle: crate::_common::obj_handle(key_handle),
         in_data: Tpm2bMaxBuffer::default(),
         decrypt: false,
         mode: Some(TpmiAlgCipherMode::Cfb),
@@ -168,7 +168,7 @@ fn encrypt_decrypt2_rejects_invalid_decrypt_flag() {
     let key_handle = cp_resp.object_handle;
 
     let cmd = EncryptDecrypt2 {
-        key_handle,
+        key_handle: crate::_common::obj_handle(key_handle),
         in_data: Tpm2bMaxBuffer::default(),
         decrypt: false,
         mode: Some(TpmiAlgCipherMode::Cfb),
@@ -197,7 +197,7 @@ fn encrypt_decrypt_decrypt_flag_value_rejected() {
     let key_handle = create_aes_key(&mut sim, TpmiAlgSymMode::Cipher(TpmiAlgCipherMode::Cfb));
 
     let cmd = EncryptDecrypt {
-        key_handle,
+        key_handle: crate::_common::obj_handle(key_handle),
         decrypt: false,
         mode: Some(TpmiAlgCipherMode::Cfb),
         iv_in: Tpm2bIv::default(),
@@ -246,7 +246,7 @@ fn encrypt_decrypt_rejects_cmac_mode() {
 
     // 1. EncryptDecrypt with mode corrupted to TPM_ALG_CMAC (0x003F)
     let cmd = EncryptDecrypt {
-        key_handle,
+        key_handle: crate::_common::obj_handle(key_handle),
         decrypt: false,
         mode: Some(TpmiAlgCipherMode::Cfb),
         iv_in: Tpm2bIv::from_bytes(&[0u8; 16]).unwrap(),
@@ -268,7 +268,7 @@ fn encrypt_decrypt_rejects_cmac_mode() {
 
     // 2. EncryptDecrypt2 with mode corrupted to TPM_ALG_CMAC (0x003F)
     let cmd2 = EncryptDecrypt2 {
-        key_handle,
+        key_handle: crate::_common::obj_handle(key_handle),
         in_data: Tpm2bMaxBuffer::default(),
         decrypt: false,
         mode: Some(TpmiAlgCipherMode::Cfb),
@@ -320,7 +320,7 @@ fn encrypt_decrypt_rejects_invalid_decrypt_flag() {
     let key_handle = cp_resp.object_handle;
 
     let cmd = EncryptDecrypt {
-        key_handle,
+        key_handle: crate::_common::obj_handle(key_handle),
         decrypt: false,
         mode: Some(TpmiAlgCipherMode::Cfb),
         iv_in: Tpm2bIv::default(),
@@ -352,7 +352,7 @@ fn public_only_key_returns_auth_unavailable() {
     let mut sim = Tpm::new();
     let key = load_public_only_sym_key(&mut sim);
     let cmd = EncryptDecrypt {
-        key_handle: key,
+        key_handle: crate::_common::obj_handle(key),
         decrypt: false,
         mode: None,
         iv_in: Tpm2bIv::from_bytes(&[0u8; 16]).unwrap(),

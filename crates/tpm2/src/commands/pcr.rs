@@ -8,7 +8,7 @@
 //!
 //! Each command includes its corresponding request parameters, handle list,
 //! response parameters, and [`Command`] trait implementation.
-use super::{Command, Message, UnmarshalMessage};
+use super::{Command, Response, UnmarshalCommand, UnmarshalResponse};
 use crate::{errors::UnmarshalError, marshal::marshal_helper, *};
 
 /// [TPM2.0 1.83] 22.2 TPM2_PCR_Extend (Command)
@@ -22,14 +22,12 @@ pub struct PCRExtend<'a> {
     pub digests: TpmlDigestValues<'a>,
 }
 
-impl Command for PCRExtend<'_> {
+impl<'a> Command for PCRExtend<'a> {
     const CMD_CODE: TpmCc = TpmCc::PCRExtend;
-    type Response<'a> = ();
-}
-impl Message for PCRExtend<'_> {
-    type Handles = [Handle; 1];
+    type Handles = [EntityHandle<'a>; 1];
+    type Response<'r> = ();
     fn handles(&self) -> Self::Handles {
-        [self.pcr_handle]
+        [EntityHandle::Handle(self.pcr_handle)]
     }
 }
 impl Marshal for PCRExtend<'_> {
@@ -39,13 +37,16 @@ impl Marshal for PCRExtend<'_> {
         self.digests.marshal(dst)
     }
 }
-impl<'a> UnmarshalMessage<'a> for PCRExtend<'a> {
-    fn unmarshal_with_handles(
-        [pcr_handle]: Self::Handles,
+impl<'a> UnmarshalCommand<'a> for PCRExtend<'a> {
+    fn unmarshal_command(
+        handles: &[EntityHandle<'a>],
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
+        let &[pcr_handle] = handles else {
+            return Err(UnmarshalError::INSUFFICIENT);
+        };
         Ok(Self {
-            pcr_handle,
+            pcr_handle: pcr_handle.try_into()?,
             digests: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(1))?,
         })
     }
@@ -69,14 +70,12 @@ pub struct PCREventRsp<'a> {
     pub digests: TpmlDigestValues<'a>,
 }
 
-impl Command for PCREvent<'_> {
+impl<'a> Command for PCREvent<'a> {
     const CMD_CODE: TpmCc = TpmCc::PCREvent;
-    type Response<'a> = PCREventRsp<'a>;
-}
-impl Message for PCREvent<'_> {
-    type Handles = [Handle; 1];
+    type Handles = [EntityHandle<'a>; 1];
+    type Response<'r> = PCREventRsp<'r>;
     fn handles(&self) -> Self::Handles {
-        [self.pcr_handle]
+        [EntityHandle::Handle(self.pcr_handle)]
     }
 }
 impl Marshal for PCREvent<'_> {
@@ -86,23 +85,24 @@ impl Marshal for PCREvent<'_> {
         self.event_data.marshal(dst)
     }
 }
-impl<'a> UnmarshalMessage<'a> for PCREvent<'a> {
-    fn unmarshal_with_handles(
-        [pcr_handle]: Self::Handles,
+impl<'a> UnmarshalCommand<'a> for PCREvent<'a> {
+    fn unmarshal_command(
+        handles: &[EntityHandle<'a>],
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
+        let &[pcr_handle] = handles else {
+            return Err(UnmarshalError::INSUFFICIENT);
+        };
         Ok(Self {
-            pcr_handle,
+            pcr_handle: pcr_handle.try_into()?,
             event_data: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(1))?,
         })
     }
 }
 
-impl Message for PCREventRsp<'_> {
-    type Handles = [Handle; 0];
-    fn handles(&self) -> Self::Handles {
-        []
-    }
+impl Response for PCREventRsp<'_> {
+    type Handle = ();
+    fn handle(&self) {}
 }
 impl Marshal for PCREventRsp<'_> {
     const MAX_SIZE: usize = TpmlDigestValues::MAX_SIZE;
@@ -111,11 +111,8 @@ impl Marshal for PCREventRsp<'_> {
         self.digests.marshal(dst)
     }
 }
-impl<'a> UnmarshalMessage<'a> for PCREventRsp<'a> {
-    fn unmarshal_with_handles(
-        []: Self::Handles,
-        src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
+impl<'a> UnmarshalResponse<'a> for PCREventRsp<'a> {
+    fn unmarshal_response((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(Self {
             digests: Unmarshal::unmarshal(src)?,
         })
@@ -144,10 +141,8 @@ pub struct PCRReadRsp<'a> {
 
 impl Command for PCRRead {
     const CMD_CODE: TpmCc = TpmCc::PCRRead;
+    type Handles = [EntityHandle<'static>; 0];
     type Response<'a> = PCRReadRsp<'a>;
-}
-impl Message for PCRRead {
-    type Handles = [Handle; 0];
     fn handles(&self) -> Self::Handles {
         []
     }
@@ -159,22 +154,23 @@ impl Marshal for PCRRead {
         self.pcr_selection_in.marshal(dst)
     }
 }
-impl<'a> UnmarshalMessage<'a> for PCRRead {
-    fn unmarshal_with_handles(
-        []: Self::Handles,
+impl<'a> UnmarshalCommand<'a> for PCRRead {
+    fn unmarshal_command(
+        handles: &[EntityHandle<'a>],
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
+        let &[] = handles else {
+            return Err(UnmarshalError::INSUFFICIENT);
+        };
         Ok(Self {
             pcr_selection_in: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(1))?,
         })
     }
 }
 
-impl Message for PCRReadRsp<'_> {
-    type Handles = [Handle; 0];
-    fn handles(&self) -> Self::Handles {
-        []
-    }
+impl Response for PCRReadRsp<'_> {
+    type Handle = ();
+    fn handle(&self) {}
 }
 impl Marshal for PCRReadRsp<'_> {
     const MAX_SIZE: usize = u32::MAX_SIZE + TpmlPcrSelection::MAX_SIZE + TpmlDigest::MAX_SIZE;
@@ -185,11 +181,8 @@ impl Marshal for PCRReadRsp<'_> {
         marshal_helper(&self.pcr_values, dst, count)
     }
 }
-impl<'a> UnmarshalMessage<'a> for PCRReadRsp<'a> {
-    fn unmarshal_with_handles(
-        []: Self::Handles,
-        src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
+impl<'a> UnmarshalResponse<'a> for PCRReadRsp<'a> {
+    fn unmarshal_response((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(Self {
             pcr_update_counter: Unmarshal::unmarshal(src)?,
             pcr_selection_out: Unmarshal::unmarshal(src)?,
@@ -224,12 +217,10 @@ pub struct PCRAllocateRsp {
 
 impl Command for PCRAllocate {
     const CMD_CODE: TpmCc = TpmCc::PCRAllocate;
+    type Handles = [EntityHandle<'static>; 1];
     type Response<'a> = PCRAllocateRsp;
-}
-impl Message for PCRAllocate {
-    type Handles = [Handle; 1];
     fn handles(&self) -> Self::Handles {
-        [self.auth_handle]
+        [EntityHandle::Handle(self.auth_handle)]
     }
 }
 impl Marshal for PCRAllocate {
@@ -239,23 +230,24 @@ impl Marshal for PCRAllocate {
         self.pcr_allocation.marshal(dst)
     }
 }
-impl<'a> UnmarshalMessage<'a> for PCRAllocate {
-    fn unmarshal_with_handles(
-        [auth_handle]: Self::Handles,
+impl<'a> UnmarshalCommand<'a> for PCRAllocate {
+    fn unmarshal_command(
+        handles: &[EntityHandle<'a>],
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
+        let &[auth_handle] = handles else {
+            return Err(UnmarshalError::INSUFFICIENT);
+        };
         Ok(Self {
-            auth_handle,
+            auth_handle: auth_handle.try_into()?,
             pcr_allocation: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(1))?,
         })
     }
 }
 
-impl Message for PCRAllocateRsp {
-    type Handles = [Handle; 0];
-    fn handles(&self) -> Self::Handles {
-        []
-    }
+impl Response for PCRAllocateRsp {
+    type Handle = ();
+    fn handle(&self) {}
 }
 impl Marshal for PCRAllocateRsp {
     const MAX_SIZE: usize = bool::MAX_SIZE + u32::MAX_SIZE + u32::MAX_SIZE + u32::MAX_SIZE;
@@ -267,11 +259,8 @@ impl Marshal for PCRAllocateRsp {
         marshal_helper(&self.size_available, dst, count)
     }
 }
-impl<'a> UnmarshalMessage<'a> for PCRAllocateRsp {
-    fn unmarshal_with_handles(
-        []: Self::Handles,
-        src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
+impl<'a> UnmarshalResponse<'a> for PCRAllocateRsp {
+    fn unmarshal_response((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(Self {
             allocation_success: Unmarshal::unmarshal(src)?,
             max_pcr: Unmarshal::unmarshal(src)?,
@@ -292,14 +281,12 @@ pub struct PCRSetAuthPolicy<'a> {
     pub pcr_num: Handle,
 }
 
-impl Command for PCRSetAuthPolicy<'_> {
+impl<'a> Command for PCRSetAuthPolicy<'a> {
     const CMD_CODE: TpmCc = TpmCc::PCRSetAuthPolicy;
-    type Response<'a> = ();
-}
-impl Message for PCRSetAuthPolicy<'_> {
-    type Handles = [Handle; 1];
+    type Handles = [EntityHandle<'a>; 1];
+    type Response<'r> = ();
     fn handles(&self) -> Self::Handles {
-        [self.auth_handle]
+        [EntityHandle::Handle(self.auth_handle)]
     }
 }
 impl Marshal for PCRSetAuthPolicy<'_> {
@@ -312,13 +299,16 @@ impl Marshal for PCRSetAuthPolicy<'_> {
         marshal_helper(&self.pcr_num, dst, count)
     }
 }
-impl<'a> UnmarshalMessage<'a> for PCRSetAuthPolicy<'a> {
-    fn unmarshal_with_handles(
-        [auth_handle]: Self::Handles,
+impl<'a> UnmarshalCommand<'a> for PCRSetAuthPolicy<'a> {
+    fn unmarshal_command(
+        handles: &[EntityHandle<'a>],
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
+        let &[auth_handle] = handles else {
+            return Err(UnmarshalError::INSUFFICIENT);
+        };
         Ok(Self {
-            auth_handle,
+            auth_handle: auth_handle.try_into()?,
             auth_policy: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(1))?,
             hash_alg: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(2))?,
             // `pcrNum` is a `TPMI_DH_PCR` command parameter (not a handle), so its
@@ -339,14 +329,12 @@ pub struct PCRSetAuthValue<'a> {
     pub auth: Tpm2bDigest<'a>,
 }
 
-impl Command for PCRSetAuthValue<'_> {
+impl<'a> Command for PCRSetAuthValue<'a> {
     const CMD_CODE: TpmCc = TpmCc::PCRSetAuthValue;
-    type Response<'a> = ();
-}
-impl Message for PCRSetAuthValue<'_> {
-    type Handles = [Handle; 1];
+    type Handles = [EntityHandle<'a>; 1];
+    type Response<'r> = ();
     fn handles(&self) -> Self::Handles {
-        [self.pcr_handle]
+        [EntityHandle::Handle(self.pcr_handle)]
     }
 }
 impl Marshal for PCRSetAuthValue<'_> {
@@ -356,13 +344,16 @@ impl Marshal for PCRSetAuthValue<'_> {
         self.auth.marshal(dst)
     }
 }
-impl<'a> UnmarshalMessage<'a> for PCRSetAuthValue<'a> {
-    fn unmarshal_with_handles(
-        [pcr_handle]: Self::Handles,
+impl<'a> UnmarshalCommand<'a> for PCRSetAuthValue<'a> {
+    fn unmarshal_command(
+        handles: &[EntityHandle<'a>],
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
+        let &[pcr_handle] = handles else {
+            return Err(UnmarshalError::INSUFFICIENT);
+        };
         Ok(Self {
-            pcr_handle,
+            pcr_handle: pcr_handle.try_into()?,
             auth: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(1))?,
         })
     }
@@ -379,12 +370,10 @@ pub struct PCRReset {
 
 impl Command for PCRReset {
     const CMD_CODE: TpmCc = TpmCc::PCRReset;
+    type Handles = [EntityHandle<'static>; 1];
     type Response<'a> = ();
-}
-impl Message for PCRReset {
-    type Handles = [Handle; 1];
     fn handles(&self) -> Self::Handles {
-        [self.pcr_handle]
+        [EntityHandle::Handle(self.pcr_handle)]
     }
 }
 impl Marshal for PCRReset {
@@ -394,12 +383,17 @@ impl Marshal for PCRReset {
         0
     }
 }
-impl<'a> UnmarshalMessage<'a> for PCRReset {
-    fn unmarshal_with_handles(
-        [pcr_handle]: Self::Handles,
+impl<'a> UnmarshalCommand<'a> for PCRReset {
+    fn unmarshal_command(
+        handles: &[EntityHandle<'a>],
         _: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
-        Ok(Self { pcr_handle })
+        let &[pcr_handle] = handles else {
+            return Err(UnmarshalError::INSUFFICIENT);
+        };
+        Ok(Self {
+            pcr_handle: pcr_handle.try_into()?,
+        })
     }
 }
 

@@ -19,11 +19,11 @@ use tpm2::*;
 
 /// Defines a typed view of a command's handle area, as validated by the TPM.
 ///
-/// Command structs hold plain [`Handle`]s. The TPM checks each handle of the handle area
-/// against its `TPMI_*` interface type, in handle order, and attributes a failure to that
-/// handle (`UnmarshalError::in_handle(n)`). `unmarshal` performs exactly these checks with
-/// the `tpm2` interface types. The fields must be the command's handles, in handle order;
-/// their number is checked at compile time against `<$cmd as Message>::Handles`.
+/// The TPM checks each handle of the handle area against its `TPMI_*` interface type, in
+/// handle order, and attributes a failure to that handle (`UnmarshalError::in_handle(n)`).
+/// `unmarshal` performs exactly these checks with the `tpm2` interface types. The fields
+/// must be the command's handles, in handle order; their number is checked at compile time
+/// against `<$cmd as Command>::Handles`.
 macro_rules! command_handle_area {
     ($name:ident for $cmd:ty { $($field:ident: $tpmi:ty),+ $(,)? }) => {
         #[allow(dead_code)] // Some fields are only compared through `PartialEq`/`Debug`.
@@ -41,7 +41,7 @@ macro_rules! command_handle_area {
                     let $field: Handle =
                         <$tpmi>::unmarshal(src).map_err(|e| e.in_handle(position))?.into();
                 )+
-                let _: <$cmd as Message>::Handles = [$($field),+];
+                let _: <$cmd as Command>::Handles = [$(EntityHandle::Handle($field)),+];
                 Ok(Self { $($field),+ })
             }
         }
@@ -51,21 +51,19 @@ macro_rules! command_handle_area {
 /// Like [`command_handle_area`], for a response handle area: each handle is checked
 /// against its `TPMI_*` interface type, and failures carry no handle position.
 macro_rules! response_handle_area {
-    ($name:ident for $rsp:ty { $($field:ident: $tpmi:ty),+ $(,)? }) => {
+    ($name:ident for $rsp:ty { $field:ident: $tpmi:ty $(,)? }) => {
         #[allow(dead_code)] // Some fields are only compared through `PartialEq`/`Debug`.
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         struct $name {
-            $($field: Handle),+
+            $field: Handle,
         }
 
         impl $name {
             #[allow(deprecated)] // Some of the responses are deprecated.
             fn unmarshal(src: &mut &[u8]) -> Result<Self, UnmarshalError> {
-                $(
-                    let $field: Handle = <$tpmi>::unmarshal(src)?.into();
-                )+
-                let _: <$rsp as Message>::Handles = [$($field),+];
-                Ok(Self { $($field),+ })
+                let $field: Handle = <$tpmi>::unmarshal(src)?.into();
+                let _: <$rsp as Response>::Handle = $field;
+                Ok(Self { $field })
             }
         }
     };
@@ -645,7 +643,7 @@ fn test_field_upgrade_data_rsp_marshal_unmarshal_with_next_digest() {
     assert_eq!(&buf[36..68], &first_bytes);
 
     let mut src = &buf[..len];
-    let decoded = FieldUpgradeDataRsp::unmarshal_with_handles([], &mut src).unwrap();
+    let decoded = FieldUpgradeDataRsp::unmarshal_response((), &mut src).unwrap();
     assert!(src.is_empty());
     assert_eq!(decoded, rsp);
 }
@@ -667,7 +665,7 @@ fn test_field_upgrade_data_rsp_marshal_unmarshal_null_next_digest() {
     assert_eq!(&buf[4..36], &first_bytes);
 
     let mut src = &buf[..len];
-    let decoded = FieldUpgradeDataRsp::unmarshal_with_handles([], &mut src).unwrap();
+    let decoded = FieldUpgradeDataRsp::unmarshal_response((), &mut src).unwrap();
     assert!(src.is_empty());
     assert_eq!(decoded, rsp);
 }
@@ -680,7 +678,7 @@ fn test_field_upgrade_data_rsp_rejects_null_first_digest() {
     buf[2..4].copy_from_slice(&Alg::NULL.id().to_be_bytes());
 
     let mut src = &buf[..];
-    let err = FieldUpgradeDataRsp::unmarshal_with_handles([], &mut src).unwrap_err();
+    let err = FieldUpgradeDataRsp::unmarshal_response((), &mut src).unwrap_err();
     assert_eq!(err, UnmarshalError::HASH);
     // Verify nextDigest (first 2 bytes) was parsed as None before firstDigest failed
     assert!(src.is_empty());
@@ -691,11 +689,11 @@ fn test_field_upgrade_data_rsp_rejects_null_first_digest() {
 #[test]
 fn test_flush_context_models_flush_handle_as_parameter() {
     // Verify zero command handles and zero response handles/parameters
-    let no_handles: [Handle; 0] = <FlushContext as Message>::Handles::default();
-    assert_eq!(no_handles.len(), 0);
-    let no_resp_handles: [Handle; 0] =
-        <<FlushContext as Command>::Response<'static> as Message>::Handles::default();
-    assert_eq!(no_resp_handles.len(), 0);
+    assert_eq!(
+        <<FlushContext as Command>::Handles as CommandHandles>::NUM_HANDLES,
+        0
+    );
+    let (): <<FlushContext as Command>::Response<'static> as Response>::Handle = ();
     assert_eq!(
         <<FlushContext as Command>::Response<'static> as Marshal>::MAX_SIZE,
         0
@@ -715,7 +713,7 @@ fn test_flush_context_models_flush_handle_as_parameter() {
         let len = cmd.marshal(&mut buf);
         assert_eq!(len, 4);
         let mut slice = &buf[..];
-        let unmarshalled = FlushContext::unmarshal_with_handles([], &mut slice).unwrap();
+        let unmarshalled = FlushContext::unmarshal_command(&[], &mut slice).unwrap();
         assert_eq!(unmarshalled, cmd);
         assert!(slice.is_empty());
     }
@@ -723,7 +721,7 @@ fn test_flush_context_models_flush_handle_as_parameter() {
     // Verify truncated buffer returns INSUFFICIENT with parameter(1) modifier (not handle(1))
     let short = [0x80u8, 0x00, 0x00];
     let mut slice = &short[..];
-    let err = FlushContext::unmarshal_with_handles([], &mut slice).unwrap_err();
+    let err = FlushContext::unmarshal_command(&[], &mut slice).unwrap_err();
     assert_eq!(err, UnmarshalError::INSUFFICIENT.in_parameter(1));
     assert_eq!(err.position, Some(Position::parameter(1)));
 
@@ -739,7 +737,7 @@ fn test_flush_context_models_flush_handle_as_parameter() {
     ] {
         let bytes = invalid.to_be_bytes();
         let mut slice = &bytes[..];
-        let err = FlushContext::unmarshal_with_handles([], &mut slice).unwrap_err();
+        let err = FlushContext::unmarshal_command(&[], &mut slice).unwrap_err();
         assert_eq!(err, UnmarshalError::VALUE.in_parameter(1));
         assert_eq!(err.position, Some(Position::parameter(1)));
     }
@@ -757,7 +755,7 @@ fn test_incremental_self_test_unmarshal_accepts_reserved_algs_and_preserves_trai
         buf[6] = 0xAA;
 
         let mut slice = &buf[..];
-        let cmd = IncrementalSelfTest::unmarshal_with_handles([], &mut slice)
+        let cmd = IncrementalSelfTest::unmarshal_command(&[], &mut slice)
             .expect("IncrementalSelfTest::unmarshal should accept reserved TPM_ALG_ID values");
         assert_eq!(cmd.to_test.count(), 1);
         assert_eq!(cmd.to_test.algorithms()[0].id(), reserved_id);
@@ -780,7 +778,7 @@ fn test_incremental_self_test_unmarshal_truncated_after_reserved_alg_returns_ins
         assert_eq!(err_tpml, UnmarshalError::INSUFFICIENT);
 
         let mut slice = &buf[..];
-        let err = IncrementalSelfTest::unmarshal_with_handles([], &mut slice).unwrap_err();
+        let err = IncrementalSelfTest::unmarshal_command(&[], &mut slice).unwrap_err();
         assert_eq!(err, UnmarshalError::INSUFFICIENT.in_parameter(1));
     }
 }
@@ -805,11 +803,16 @@ fn test_set_capability_handles_validation() {
         };
         let [auth_handle] = cmd.handles();
         let mut buf = [0u8; Handle::MAX_SIZE];
-        let written = auth_handle.marshal(&mut buf);
+        let written = auth_handle.handle().marshal(&mut buf);
         assert_eq!(written, 4);
         let mut slice = &buf[..];
         let unmarshaled = SetCapabilityHandles::unmarshal(&mut slice).unwrap();
-        assert_eq!(unmarshaled, SetCapabilityHandles { auth_handle });
+        assert_eq!(
+            unmarshaled,
+            SetCapabilityHandles {
+                auth_handle: auth_handle.handle()
+            }
+        );
         assert!(slice.is_empty());
     }
 
@@ -851,18 +854,20 @@ fn test_set_capability_marshal_includes_tpm2b_size_prefix() {
     // then rejects TpmCap::Algs in TPMU_SET_CAPABILITIES with TPM_RC_SELECTOR + TPM_RC_P + 1.
     let mut slice = &buf[..written];
     assert_eq!(
-        SetCapability::unmarshal_with_handles(Default::default(), &mut slice),
+        SetCapability::unmarshal_command(&cmd.handles(), &mut slice),
         Err(UnmarshalError::SELECTOR.in_parameter(1))
     );
 }
 
 #[test]
 fn test_set_capability_unmarshal_rejects_zero_size_and_invalid_selectors() {
+    let handles = [EntityHandle::OWNER];
+
     // 1. TPM2B_SET_CAPABILITY_DATA.size == 0 must fail with TPM_RC_SIZE + TPM_RC_P + 1
     let zero_size_wire = [0x00u8, 0x00];
     let mut slice = &zero_size_wire[..];
     assert_eq!(
-        SetCapability::unmarshal_with_handles(Default::default(), &mut slice),
+        SetCapability::unmarshal_command(&handles, &mut slice),
         Err(UnmarshalError::SIZE.in_parameter(1))
     );
 
@@ -870,7 +875,7 @@ fn test_set_capability_unmarshal_rejects_zero_size_and_invalid_selectors() {
     let short_wire = [0x00u8];
     let mut slice = &short_wire[..];
     assert_eq!(
-        SetCapability::unmarshal_with_handles(Default::default(), &mut slice),
+        SetCapability::unmarshal_command(&handles, &mut slice),
         Err(UnmarshalError::INSUFFICIENT.in_parameter(1))
     );
 
@@ -878,7 +883,7 @@ fn test_set_capability_unmarshal_rejects_zero_size_and_invalid_selectors() {
     let invalid_cap_wire = [0x00u8, 0x04, 0xFF, 0xFF, 0xFF, 0xFF];
     let mut slice = &invalid_cap_wire[..];
     assert_eq!(
-        SetCapability::unmarshal_with_handles(Default::default(), &mut slice),
+        SetCapability::unmarshal_command(&handles, &mut slice),
         Err(UnmarshalError::VALUE.in_parameter(1))
     );
 
@@ -906,7 +911,7 @@ fn test_set_capability_unmarshal_rejects_zero_size_and_invalid_selectors() {
         wire[6..10].copy_from_slice(&0u32.to_be_bytes());
         let mut slice = &wire[..];
         assert_eq!(
-            SetCapability::unmarshal_with_handles(Default::default(), &mut slice),
+            SetCapability::unmarshal_command(&handles, &mut slice),
             Err(UnmarshalError::SELECTOR.in_parameter(1))
         );
     }
@@ -917,6 +922,12 @@ fn test_set_capability_unmarshal_rejects_zero_size_and_invalid_selectors() {
 #[cfg(feature = "rsa")]
 #[test]
 fn test_rsa_encrypt_and_decrypt_reject_signature_schemes_on_unmarshal() {
+    let key_obj = ObjectHandle {
+        handle: Handle(0x8000_0001),
+        digest: None,
+    };
+    let key_handles = [EntityHandle::from(key_obj)];
+
     for invalid_alg in [
         Alg::RSASSA,
         Alg::RSAPSS,
@@ -938,7 +949,7 @@ fn test_rsa_encrypt_and_decrypt_reject_signature_schemes_on_unmarshal() {
 
         let mut src_enc = &buf[..];
         assert_eq!(
-            RSAEncrypt::unmarshal_with_handles(Default::default(), &mut src_enc),
+            RSAEncrypt::unmarshal_command(&key_handles, &mut src_enc),
             Err(UnmarshalError::VALUE.in_parameter(2)),
             "RSAEncrypt should reject scheme {:?} with VALUE in parameter 2",
             invalid_alg
@@ -946,7 +957,7 @@ fn test_rsa_encrypt_and_decrypt_reject_signature_schemes_on_unmarshal() {
 
         let mut src_dec = &buf[..];
         assert_eq!(
-            RSADecrypt::unmarshal_with_handles(Default::default(), &mut src_dec),
+            RSADecrypt::unmarshal_command(&key_handles, &mut src_dec),
             Err(UnmarshalError::VALUE.in_parameter(2)),
             "RSADecrypt should reject scheme {:?} with VALUE in parameter 2",
             invalid_alg
@@ -963,12 +974,12 @@ fn test_rsa_encrypt_and_decrypt_reject_signature_schemes_on_unmarshal() {
 
     let mut src_enc = &buf[..];
     assert_eq!(
-        RSAEncrypt::unmarshal_with_handles(Default::default(), &mut src_enc),
+        RSAEncrypt::unmarshal_command(&key_handles, &mut src_enc),
         Err(UnmarshalError::HASH.in_parameter(2))
     );
     let mut src_dec = &buf[..];
     assert_eq!(
-        RSADecrypt::unmarshal_with_handles(Default::default(), &mut src_dec),
+        RSADecrypt::unmarshal_command(&key_handles, &mut src_dec),
         Err(UnmarshalError::HASH.in_parameter(2))
     );
 
@@ -980,7 +991,7 @@ fn test_rsa_encrypt_and_decrypt_reject_signature_schemes_on_unmarshal() {
         Some(TpmtRsaDecrypt::Oaep(TpmiAlgHash::Sha256)),
     ] {
         let enc = RSAEncrypt {
-            key_handle: Handle(0x8000_0001),
+            key_handle: key_obj,
             message: Tpm2bPublicKeyRsa::from_bytes(&[0xAA, 0xBB]).unwrap(),
             in_scheme: scheme,
             label: Tpm2bData::default(),
@@ -989,13 +1000,13 @@ fn test_rsa_encrypt_and_decrypt_reject_signature_schemes_on_unmarshal() {
         let len = enc.marshal(&mut dst);
         let mut src = &dst[..len];
         assert_eq!(
-            RSAEncrypt::unmarshal_with_handles(enc.handles(), &mut src),
+            RSAEncrypt::unmarshal_command(&enc.handles(), &mut src),
             Ok(enc)
         );
         assert!(src.is_empty());
 
         let dec = RSADecrypt {
-            key_handle: Handle(0x8000_0001),
+            key_handle: key_obj,
             cipher_text: Tpm2bPublicKeyRsa::from_bytes(&[0xCC, 0xDD]).unwrap(),
             in_scheme: scheme,
             label: Tpm2bData::default(),
@@ -1004,7 +1015,7 @@ fn test_rsa_encrypt_and_decrypt_reject_signature_schemes_on_unmarshal() {
         let len = dec.marshal(&mut dst);
         let mut src = &dst[..len];
         assert_eq!(
-            RSADecrypt::unmarshal_with_handles(dec.handles(), &mut src),
+            RSADecrypt::unmarshal_command(&dec.handles(), &mut src),
             Ok(dec)
         );
         assert!(src.is_empty());
@@ -1014,6 +1025,10 @@ fn test_rsa_encrypt_and_decrypt_reject_signature_schemes_on_unmarshal() {
 #[cfg(all(feature = "ecc", feature = "ecc"))]
 #[test]
 fn test_zgen_2phase_in_scheme_rejects_null_and_roundtrips_valid_schemes() {
+    let key_obj = ObjectHandle {
+        handle: Handle(0x8000_0001),
+        digest: None,
+    };
     let point_a = Tpm2bEccPoint::new(TpmsEccPoint {
         x: Tpm2bEccParameter::from_bytes(&[0x01, 0x02]).unwrap(),
         y: Tpm2bEccParameter::from_bytes(&[0x03, 0x04]).unwrap(),
@@ -1033,7 +1048,7 @@ fn test_zgen_2phase_in_scheme_rejects_null_and_roundtrips_valid_schemes() {
     ];
     for &valid_scheme in valid_schemes {
         let cmd = ZGen2Phase {
-            key_a: Handle(0x8000_0001),
+            key_a: key_obj,
             in_qs_b: point_a,
             in_qe_b: point_b,
             in_scheme: valid_scheme,
@@ -1043,7 +1058,7 @@ fn test_zgen_2phase_in_scheme_rejects_null_and_roundtrips_valid_schemes() {
         let len = cmd.marshal(&mut dst);
         let mut src = &dst[..len];
         assert_eq!(
-            ZGen2Phase::unmarshal_with_handles(cmd.handles(), &mut src),
+            ZGen2Phase::unmarshal_command(&cmd.handles(), &mut src),
             Ok(cmd)
         );
         assert!(src.is_empty());
@@ -1052,7 +1067,7 @@ fn test_zgen_2phase_in_scheme_rejects_null_and_roundtrips_valid_schemes() {
     // Verify TPM_ALG_NULL (0x0010) and other invalid schemes are rejected with
     // TPM_RC_SCHEME + TPM_RC_P + TPM_RC_3.
     let base_cmd = ZGen2Phase {
-        key_a: Handle(0x8000_0001),
+        key_a: key_obj,
         in_qs_b: point_a,
         in_qe_b: point_b,
         in_scheme: TpmiEccKeyExchange::Ecdh,
@@ -1074,7 +1089,7 @@ fn test_zgen_2phase_in_scheme_rejects_null_and_roundtrips_valid_schemes() {
     ] {
         dst[scheme_offset..scheme_offset + 2].copy_from_slice(&invalid_alg.id().to_be_bytes());
         let mut src = &dst[..len];
-        let err = ZGen2Phase::unmarshal_with_handles(base_cmd.handles(), &mut src).unwrap_err();
+        let err = ZGen2Phase::unmarshal_command(&base_cmd.handles(), &mut src).unwrap_err();
         assert_eq!(
             err,
             UnmarshalError::SCHEME.in_parameter(3),
@@ -1141,7 +1156,7 @@ fn test_ntc2_commands_marshal_and_unmarshal() {
     assert_eq!(pre.marshal(&mut buf), 18);
     let mut src = &buf[..];
     assert_eq!(
-        Ntc2PreConfig::unmarshal_with_handles([], &mut src).unwrap(),
+        Ntc2PreConfig::unmarshal_command(&[], &mut src).unwrap(),
         pre
     );
     assert!(pre.handles().is_empty());
@@ -1149,7 +1164,7 @@ fn test_ntc2_commands_marshal_and_unmarshal() {
     // A truncated configuration is TPM_RC_INSUFFICIENT on parameter 1.
     let mut short = &buf[..17];
     assert_eq!(
-        Ntc2PreConfig::unmarshal_with_handles([], &mut short),
+        Ntc2PreConfig::unmarshal_command(&[], &mut short),
         Err(UnmarshalError::INSUFFICIENT.in_parameter(1))
     );
 
@@ -1160,7 +1175,7 @@ fn test_ntc2_commands_marshal_and_unmarshal() {
     assert_eq!(rsp.marshal(&mut buf), 18);
     let mut src = &buf[..];
     assert_eq!(
-        responses::Ntc2GetConfig::unmarshal_with_handles([], &mut src).unwrap(),
+        responses::Ntc2GetConfig::unmarshal_response((), &mut src).unwrap(),
         rsp
     );
 }

@@ -8,7 +8,7 @@ use tpm2::commands::{
 };
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{
-    Handle, Tpm2bAuth, Tpm2bDigest, Tpm2bEncryptedSecret, Tpm2bName, Tpm2bNonce,
+    Handle, Tpm2bAuth, Tpm2bDigest, Tpm2bEncryptedSecret, Tpm2bNonce,
     Tpm2bSensitiveData, TpmSe, TpmiAlgHash, TpmlDigest, TpmsSensitiveCreate,
 };
 
@@ -20,8 +20,8 @@ fn bound_policy_session_accepts_cp_hash() {
 
     // Start a trial session bound to 'sk'.
     let start_auth = StartAuthSession {
-        tpm_key: Handle::RH_NULL,
-        bind: sk,
+        tpm_key: crate::_common::opt_obj_handle(Handle::RH_NULL),
+        bind: crate::_common::entity_handle(sk),
         nonce_caller: Tpm2bNonce::from_bytes(&[0; 16]).unwrap(),
         encrypted_salt: Tpm2bEncryptedSecret::default(),
         session_type: TpmSe::Trial,
@@ -96,8 +96,8 @@ fn cp_hash_size_and_redefinition_rejected() {
 
     // 1. Setup a trial session.
     let start_auth = StartAuthSession {
-        tpm_key: Handle::RH_NULL,
-        bind: Handle::RH_NULL,
+        tpm_key: crate::_common::opt_obj_handle(Handle::RH_NULL),
+        bind: crate::_common::entity_handle(Handle::RH_NULL),
         nonce_caller: Tpm2bNonce::from_bytes(&[0; 16]).unwrap(),
         encrypted_salt: Tpm2bEncryptedSecret::default(),
         session_type: TpmSe::Trial,
@@ -204,14 +204,12 @@ fn policy_cp_hash_conflicts_with_duplication_select() {
     };
     assert!(execute_with_password_sessions(&mut sim, &cp_hash_cmd, 0, &[]).is_ok());
 
-    let object_name = Tpm2bName::from_bytes(leak_bytes(
+    let object_name = name_from_bytes(leak_bytes(
         &[[0x00, 0x0b].as_slice(), [0x11; 32].as_slice()].concat(),
-    ))
-    .unwrap();
-    let new_parent_name = Tpm2bName::from_bytes(leak_bytes(
+    ));
+    let new_parent_name = name_from_bytes(leak_bytes(
         &[[0x00, 0x0b].as_slice(), [0x22; 32].as_slice()].concat(),
-    ))
-    .unwrap();
+    ));
     let dup_cmd = PolicyDuplicationSelect {
         policy_session: sess_a.session_handle,
         object_name,
@@ -274,7 +272,7 @@ fn policy_cp_hash_on_bound_policy_session() {
     let srk_pub = get_ecc_srk_template_unique0();
     let in_public = make_template(&srk_pub);
     let create_cmd = CreateLoaded {
-        parent_handle: Handle(0x40000001), // TPMRH_OWNER
+        parent_handle: crate::_common::entity_handle(Handle(0x40000001)), // TPMRH_OWNER
         in_sensitive: tpm2::Tpm2b(TpmsSensitiveCreate {
             user_auth: Tpm2bAuth::default(),
             data: Tpm2bSensitiveData::default(),
@@ -327,7 +325,7 @@ fn policy_cp_hash_on_bound_trial_session() {
     let srk_pub = get_ecc_srk_template_unique0();
     let in_public = make_template(&srk_pub);
     let create_cmd = CreateLoaded {
-        parent_handle: Handle(0x40000001), // TPMRH_OWNER
+        parent_handle: crate::_common::entity_handle(Handle(0x40000001)), // TPMRH_OWNER
         in_sensitive: tpm2::Tpm2b(TpmsSensitiveCreate {
             user_auth: Tpm2bAuth::default(),
             data: Tpm2bSensitiveData::default(),
@@ -586,8 +584,8 @@ fn unassociated_audit_session_on_policy_command() {
 
     // 1. Setup a trial session.
     let start_auth = StartAuthSession {
-        tpm_key: Handle::RH_NULL,
-        bind: Handle::RH_NULL,
+        tpm_key: crate::_common::opt_obj_handle(Handle::RH_NULL),
+        bind: crate::_common::entity_handle(Handle::RH_NULL),
         nonce_caller: Tpm2bNonce::from_bytes(&[0; 16]).unwrap(),
         encrypted_salt: Tpm2bEncryptedSecret::default(),
         session_type: TpmSe::Trial,

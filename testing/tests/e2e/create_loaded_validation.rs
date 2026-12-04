@@ -11,7 +11,7 @@ use testing::tpm::Tpm;
 use tpm2::commands::{CreateLoaded, CreatePrimary};
 use tpm2::errors::TpmRc;
 use tpm2::{
-    Command, Handle, Marshal, Message, PublicParmsAndId, Tpm2bAuth, Tpm2bData, Tpm2bDigest,
+    Command, Handle, Marshal, PublicParmsAndId, Tpm2bAuth, Tpm2bData, Tpm2bDigest,
     Tpm2bEccParameter, Tpm2bPublicKeyRsa, Tpm2bSensitiveCreate, Tpm2bSensitiveData, Tpm2bTemplate,
     TpmCc, TpmEccCurve, TpmaObject, TpmiAlgHash, TpmsEccParms, TpmsEccPoint, TpmsRsaParms,
     TpmsSchemeEcdaa, TpmsSensitiveCreate, TpmtEccScheme, TpmtPublic, TpmtRsaScheme,
@@ -49,7 +49,7 @@ fn auth_longer_than_name_alg_digest_rejected() {
     };
 
     let create = CreateLoaded {
-        parent_handle: Handle(tpm2::Handle::RH_OWNER.0),
+        parent_handle: crate::_common::entity_handle(Handle(tpm2::Handle::RH_OWNER.0)),
         in_sensitive,
         in_public: make_template(&pub_area),
     };
@@ -116,7 +116,7 @@ fn create_loaded_primary_discards_large_sensitive_data() {
     let in_public = make_template(&pub_area);
 
     let create = CreateLoaded {
-        parent_handle: Handle(0x40000001),
+        parent_handle: crate::_common::entity_handle(Handle(0x40000001)),
         in_sensitive,
         in_public,
     };
@@ -172,7 +172,7 @@ fn invalid_permanent_parent_rejected() {
     let in_public = make_template(&pub_area);
 
     let create = CreateLoaded {
-        parent_handle: Handle(0xFFFFFFFF), // Invalid permanent handle
+        parent_handle: crate::_common::entity_handle(Handle(0xFFFFFFFF)), // Invalid permanent handle
         in_sensitive,
         in_public,
     };
@@ -237,7 +237,7 @@ fn non_storage_parent_rejected() {
     let pub_len = marshal_to_slice(&public_child, &mut pub_buf);
 
     let cmd2 = CreateLoaded {
-        parent_handle,
+        parent_handle: crate::_common::entity_handle(parent_handle),
         in_sensitive: tpm2::Tpm2b(tpm2::TpmsSensitiveCreate {
             user_auth: Default::default(),
             data: Default::default(),
@@ -295,7 +295,7 @@ fn null_hierarchy_parent_succeeds() {
     let in_public = make_template(&pub_area);
 
     let create = CreateLoaded {
-        parent_handle: Handle(0x40000007),
+        parent_handle: crate::_common::entity_handle(Handle(0x40000007)),
         in_sensitive,
         in_public,
     };
@@ -318,7 +318,7 @@ fn null_name_alg_rejected_as_hash_error() {
     let rc = command_rc(
         &mut sim,
         &CreateLoaded {
-            parent_handle: srk,
+            parent_handle: crate::_common::entity_handle(srk),
             in_sensitive: sensitive_create(&[], b"x"),
             in_public: make_template(&t),
         },
@@ -372,7 +372,7 @@ fn trailing_bytes_in_public_rejected() {
     let in_public = Tpm2bTemplate::from_bytes(&bad_buf).unwrap();
 
     let create = CreateLoaded {
-        parent_handle: Handle(0x40000001), // TPM_RH_OWNER
+        parent_handle: crate::_common::entity_handle(Handle(0x40000001)), // TPM_RH_OWNER
         in_sensitive,
         in_public,
     };
@@ -456,12 +456,10 @@ fn trailing_bytes_in_sensitive_rejected() {
     }
     impl Command for BadCreateLoaded<'_> {
         const CMD_CODE: TpmCc = TpmCc::CreateLoaded;
+        type Handles = [tpm2::EntityHandle<'static>; 1];
         type Response<'a> = ();
-    }
-    impl Message for BadCreateLoaded<'_> {
-        type Handles = [Handle; 1];
         fn handles(&self) -> Self::Handles {
-            [self.parent_handle]
+            [crate::_common::entity_handle(self.parent_handle)]
         }
     }
 
@@ -517,7 +515,7 @@ fn unloaded_parent_rejected() {
     };
     let in_public = make_template(&pub_area);
     let create = CreateLoaded {
-        parent_handle: Handle(0x8000000F),
+        parent_handle: crate::_common::entity_handle(Handle(0x8000000F)),
         in_sensitive,
         in_public,
     };

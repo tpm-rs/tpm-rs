@@ -4,7 +4,7 @@
 use tpm2::errors::UnmarshalError;
 use tpm2::{
     Alg, Handle, Marshal, PublicParmsAndId, Tpm2b, Tpm2bAuth, Tpm2bData, Tpm2bDigest,
-    Tpm2bEccParameter, Tpm2bLabel, Tpm2bName, Tpm2bNonce, Tpm2bNvPublic, Tpm2bPrivateKeyMldsa,
+    Tpm2bEccParameter, Tpm2bLabel, Tpm2bNonce, Tpm2bNvPublic, Tpm2bPrivateKeyMldsa, Name,
     Tpm2bPrivateKeyMlkem, Tpm2bPrivateKeyRsa, Tpm2bPublic, Tpm2bPublicKeyMldsa,
     Tpm2bPublicKeyMlkem, Tpm2bPublicKeyRsa, Tpm2bSensitiveData, Tpm2bSized, Tpm2bSymKey, TpmaNv,
     TpmaObject, TpmaSession, TpmiAlgHash, TpmsAuthCommand, TpmsDerive, TpmsEccParms, TpmsEccPoint,
@@ -161,7 +161,23 @@ impl<'a, const CAP: usize> Unmarshal<'a> for OwnedTpm2b<CAP> {
 pub type OwnedDigest = OwnedTpm2b<{ Tpm2bDigest::CAP }>;
 pub type OwnedAuth = OwnedTpm2b<{ Tpm2bAuth::CAP }>;
 pub type OwnedNonce = OwnedTpm2b<{ Tpm2bNonce::CAP }>;
-pub type OwnedName = OwnedTpm2b<{ Tpm2bName::CAP }>;
+pub type OwnedName = OwnedTpm2b<{ Name::MAX_BYTES }>;
+
+impl OwnedName {
+    pub fn as_name(&self) -> Name<'_> {
+        let mut bytes = self.get_buffer();
+        match bytes.len() {
+            0 => Name::Empty,
+            Handle::MAX_SIZE => Name::Handle(Handle::unmarshal(&mut bytes).unwrap()),
+            _ => Name::Digest(tpm2::TpmtHa::unmarshal(&mut bytes).unwrap()),
+        }
+    }
+
+    pub fn from_name(name: Name<'_>) -> Self {
+        let mut buf = [0u8; Name::MAX_BYTES];
+        Self::new(name.to_bytes(&mut buf)).unwrap()
+    }
+}
 pub type OwnedData = OwnedTpm2b<{ Tpm2bData::CAP }>;
 pub type OwnedLabel = OwnedTpm2b<{ Tpm2bLabel::CAP }>;
 pub type OwnedPublicKeyRsa = OwnedTpm2b<{ Tpm2bPublicKeyRsa::CAP }>;

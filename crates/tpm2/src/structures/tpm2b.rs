@@ -390,18 +390,6 @@ pub type Tpm2bIv<'a> = Tpm2bSized<'a, limits::Iv>;
 impl_marshal!(Tpm2bIv<'_>);
 
 // ---------------------------------------------------------------------------
-// Tpm2bName
-// ---------------------------------------------------------------------------
-/// `TPM2B_NAME` structure defined in TPM 2.0 Part 2: Structures, Section 10.5.3 (Table 86).
-///
-/// A buffer holding a TPM entity Name (`sizeof(TPMU_NAME)`).
-/// For handles (like PCRs or sessions), this is a 4-byte handle value. For objects and NV indices,
-/// this is a 2-byte hash algorithm ID followed by the hash digest of the public area.
-#[doc(alias = "TPM2B_NAME")]
-pub type Tpm2bName<'a> = Tpm2bSized<'a, limits::Name>;
-impl_marshal!(Tpm2bName<'_>);
-
-// ---------------------------------------------------------------------------
 // Tpm2bAttest
 // ---------------------------------------------------------------------------
 /// `TPM2B_ATTEST` structure defined in TPM 2.0 Part 2: Structures, Section 10.4.23 (Table 143).

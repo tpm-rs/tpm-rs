@@ -80,8 +80,8 @@ fn ecc_salted_session_policy_secret_nv_and_or() {
     // Start auth session command
     let nonce_caller = Tpm2bNonce::from_bytes(&[5u8; 32]).unwrap();
     let start_sess_cmd = tpm2::commands::StartAuthSession {
-        tpm_key: ek_handle,
-        bind: Handle::RH_NULL,
+        tpm_key: crate::_common::opt_obj_handle(ek_handle),
+        bind: crate::_common::entity_handle(Handle::RH_NULL),
         nonce_caller,
         encrypted_salt,
         session_type: TpmSe::Policy,
@@ -97,7 +97,7 @@ fn ecc_salted_session_policy_secret_nv_and_or() {
     // Step 4: Execute PolicySecret with NV Index handle as auth_handle
     // -------------------------------------------------------------
     let policy_secret_cmd = PolicySecret {
-        auth_handle: Handle(nv_index_val),
+        auth_handle: crate::_common::entity_handle(Handle(nv_index_val)),
         policy_session: policy_session_handle,
         nonce_tpm: start_sess_resp.nonce_tpm,
         cp_hash_a: Tpm2bDigest::default(),
@@ -115,7 +115,7 @@ fn ecc_salted_session_policy_secret_nv_and_or() {
     // Calculate expected digest after PolicySecret
     let nv_name = nv_name(&nv_pub);
     let mut pol = PolicyCalculator::new(TpmiAlgHash::Sha256);
-    pol.policy_secret(nv_name.get_buffer(), &[]);
+    pol.policy_secret(crate::_common::name_bytes(nv_name).as_slice(), &[]);
 
     assert_eq!(
         get_digest_rsp.policy_digest.get_buffer(),

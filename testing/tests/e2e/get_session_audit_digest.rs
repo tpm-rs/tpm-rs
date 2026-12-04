@@ -35,7 +35,7 @@ fn get_session_audit_digest_rejects_invalid_privacy_admin() {
     let get_audit_cmd = GetSessionAuditDigest {
         // Use invalid privacy admin handle (e.g. transient 0x80000000)
         privacy_admin_handle: Handle(0x80000000),
-        sign_handle: ak_handle,
+        sign_handle: crate::_common::opt_obj_handle(ak_handle),
         session_handle: sess.session_handle,
         qualifying_data: Tpm2bData::default(),
         in_scheme: None,
@@ -67,7 +67,7 @@ fn get_session_audit_digest_rejects_missing_authorization() {
 
     let get_audit_cmd = GetSessionAuditDigest {
         privacy_admin_handle: Handle::RH_ENDORSEMENT,
-        sign_handle: ak_handle,
+        sign_handle: crate::_common::opt_obj_handle(ak_handle),
         session_handle: sess.session_handle,
         qualifying_data: Tpm2bData::default(),
         in_scheme: None,
@@ -101,7 +101,7 @@ fn get_session_audit_digest_rejects_non_signing_key() {
 
     let get_audit_cmd = GetSessionAuditDigest {
         privacy_admin_handle: Handle::RH_ENDORSEMENT,
-        sign_handle: non_sign_handle,
+        sign_handle: crate::_common::opt_obj_handle(non_sign_handle),
         session_handle: sess.session_handle,
         qualifying_data: Tpm2bData::default(),
         in_scheme: None,
@@ -199,7 +199,7 @@ fn get_session_audit_digest_rejects_policy_session() {
 
     let cmd = GetSessionAuditDigest {
         privacy_admin_handle: Handle::RH_ENDORSEMENT,
-        sign_handle: Handle::RH_NULL,
+        sign_handle: crate::_common::opt_obj_handle(Handle::RH_NULL),
         session_handle: Handle(s.handle),
         qualifying_data: Tpm2bData::default(),
         in_scheme: None,
@@ -243,7 +243,7 @@ fn get_session_audit_digest_rejects_rsassa_scheme_for_ecc_key() {
     // Signer key is ECC (ECDSA), but we request RSASSA signature scheme!
     let get_audit_cmd = GetSessionAuditDigest {
         privacy_admin_handle: Handle::RH_ENDORSEMENT,
-        sign_handle: ak_handle,
+        sign_handle: crate::_common::opt_obj_handle(ak_handle),
         session_handle: sess.session_handle,
         qualifying_data: Tpm2bData::default(),
         in_scheme: Some(TpmtSigScheme::Rsassa(TpmiAlgHash::Sha256)),
@@ -267,7 +267,7 @@ fn get_session_audit_digest_rejects_unloaded_session() {
 
     let get_audit_cmd = GetSessionAuditDigest {
         privacy_admin_handle: Handle::RH_ENDORSEMENT,
-        sign_handle: ak_handle,
+        sign_handle: crate::_common::opt_obj_handle(ak_handle),
         // Use non-existent session handle 0x0200000e
         session_handle: Handle(0x0200000e),
         qualifying_data: Tpm2bData::default(),
@@ -301,7 +301,7 @@ fn get_session_audit_digest_rejects_unloaded_sign_key() {
     let get_audit_cmd = GetSessionAuditDigest {
         privacy_admin_handle: Handle::RH_ENDORSEMENT,
         // Use non-existent sign key handle TRANSIENT_LAST
-        sign_handle: Handle::TRANSIENT_LAST,
+        sign_handle: crate::_common::opt_obj_handle(Handle::TRANSIENT_LAST),
         session_handle: sess.session_handle,
         qualifying_data: Tpm2bData::default(),
         in_scheme: None,

@@ -20,7 +20,7 @@ fn explicit_scheme_on_null_scheme_key() {
 
     let get_time_cmd = GetTime {
         privacy_admin_handle: Handle::RH_ENDORSEMENT,
-        sign_handle: key_handle,
+        sign_handle: crate::_common::opt_obj_handle(key_handle),
         qualifying_data,
         in_scheme: Some(TpmtSigScheme::Rsassa(TpmiAlgHash::Sha256)),
     };
@@ -42,7 +42,7 @@ fn missing_sessions_rejected() {
 
     let get_time_cmd = GetTime {
         privacy_admin_handle: Handle::RH_ENDORSEMENT,
-        sign_handle: key_handle,
+        sign_handle: crate::_common::opt_obj_handle(key_handle),
         qualifying_data: Tpm2bData::from_bytes(b"data").unwrap(),
         in_scheme: None,
     };
@@ -61,7 +61,7 @@ fn null_sign_handle_unsigned() {
 
     let get_time_cmd = GetTime {
         privacy_admin_handle: Handle::RH_ENDORSEMENT,
-        sign_handle: Handle::RH_NULL,
+        sign_handle: crate::_common::opt_obj_handle(Handle::RH_NULL),
         qualifying_data: Tpm2bData::from_bytes(b"data").unwrap(),
         in_scheme: None,
     };
@@ -88,7 +88,7 @@ fn persistent_signing_key() {
     let persistent = Handle(0x8100_0A77);
     let evict = EvictControl {
         auth: Handle::RH_OWNER,
-        object_handle: key,
+        object_handle: crate::_common::obj_handle(key),
         persistent_handle: persistent,
     };
     execute_with_password_sessions_status(&mut sim, &evict, 1, &[]).expect("EvictControl failed");
@@ -107,7 +107,7 @@ fn succeeds_after_scheme_error() {
 
     let get_time_cmd_fail = GetTime {
         privacy_admin_handle: Handle::RH_ENDORSEMENT,
-        sign_handle: key_handle,
+        sign_handle: crate::_common::opt_obj_handle(key_handle),
         qualifying_data: Tpm2bData::from_bytes(b"fail").unwrap(),
         in_scheme: Some(TpmtSigScheme::Rsassa(TpmiAlgHash::Sha384)),
     };
@@ -120,7 +120,7 @@ fn succeeds_after_scheme_error() {
 
     let get_time_cmd_ok = GetTime {
         privacy_admin_handle: Handle::RH_ENDORSEMENT,
-        sign_handle: key_handle,
+        sign_handle: crate::_common::opt_obj_handle(key_handle),
         qualifying_data: Tpm2bData::from_bytes(b"recovery").unwrap(),
         in_scheme: None,
     };
@@ -150,7 +150,7 @@ fn wrong_key_auth_rejected() {
 
     let get_time_cmd = GetTime {
         privacy_admin_handle: Handle::RH_ENDORSEMENT,
-        sign_handle: key_handle,
+        sign_handle: crate::_common::opt_obj_handle(key_handle),
         qualifying_data: Tpm2bData::from_bytes(b"data").unwrap(),
         in_scheme: None,
     };

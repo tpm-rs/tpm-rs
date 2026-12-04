@@ -49,7 +49,7 @@ fn parent_without_user_with_auth_rejects_password() {
     };
 
     let create_parent = CreateLoaded {
-        parent_handle: Handle(tpm2::Handle::RH_OWNER.0),
+        parent_handle: crate::_common::entity_handle(Handle(tpm2::Handle::RH_OWNER.0)),
         in_sensitive: parent_in_sensitive,
         in_public: make_template(&parent_pub_area),
     };
@@ -85,7 +85,7 @@ fn parent_without_user_with_auth_rejects_password() {
     };
 
     let create_child = CreateLoaded {
-        parent_handle,
+        parent_handle: crate::_common::entity_handle(parent_handle),
         in_sensitive: child_in_sensitive,
         in_public: make_template(&child_pub_area),
     };
@@ -139,7 +139,7 @@ fn wrong_parent_password_rejected() {
 
     // 2. Try to CreateLoaded under this parent WITH WRONG PASSWORD
     let cl_cmd = CreateLoaded {
-        parent_handle: cp_resp_handles.object_handle,
+        parent_handle: crate::_common::entity_handle(cp_resp_handles.object_handle),
         in_sensitive: tpm2::Tpm2b(TpmsSensitiveCreate {
             user_auth: Tpm2bAuth::default(),
             data: Tpm2bSensitiveData::default(),
@@ -194,7 +194,7 @@ fn zero_sessions_rejected() {
     };
 
     let create_parent = CreateLoaded {
-        parent_handle: Handle(tpm2::Handle::RH_OWNER.0),
+        parent_handle: crate::_common::entity_handle(Handle(tpm2::Handle::RH_OWNER.0)),
         in_sensitive: parent_in_sensitive,
         in_public: make_template(&parent_pub_area),
     };
@@ -230,7 +230,7 @@ fn zero_sessions_rejected() {
     };
 
     let create_child = CreateLoaded {
-        parent_handle,
+        parent_handle: crate::_common::entity_handle(parent_handle),
         in_sensitive: child_in_sensitive,
         in_public: make_template(&child_pub_area),
     };

@@ -16,7 +16,7 @@ use crate::_common::*;
 use testing::tpm::Tpm;
 use tpm2::commands::{GetCapability, PolicyRestart, PolicyTransportSPDM};
 use tpm2::errors::{Position, TpmRc};
-use tpm2::{Handle, Tpm2bName, TpmCap, TpmCc, TpmSe, TpmiAlgHash, TpmsCapabilityData};
+use tpm2::{Handle, TpmCap, TpmCc, TpmSe, TpmiAlgHash, TpmsCapabilityData};
 
 /// `TPM_CC_PolicyTransportSPDM`.
 const CC_POLICY_TRANSPORT_SPDM: u32 = 0x1A1;
@@ -49,8 +49,8 @@ fn policy_transport_spdm(
 ) -> Result<(), u32> {
     sim.execute(PolicyTransportSPDM {
         policy_session: session,
-        req_key_name: Tpm2bName::from_bytes(req_key_name).unwrap(),
-        tpm_key_name: Tpm2bName::from_bytes(tpm_key_name).unwrap(),
+        req_key_name: name_from_bytes(req_key_name),
+        tpm_key_name: name_from_bytes(tpm_key_name),
     })
     .map_err(rc_of_error)
 }
@@ -89,8 +89,8 @@ fn spdm_session_names(sim: &mut Tpm) -> (Vec<u8>, Vec<u8>) {
         panic!("expected one SPDM session");
     };
     (
-        info.req_key_name.get_buffer().to_vec(),
-        info.tpm_key_name.get_buffer().to_vec(),
+        crate::_common::name_bytes(info.req_key_name).as_slice().to_vec(),
+        crate::_common::name_bytes(info.tpm_key_name).as_slice().to_vec(),
     )
 }
 

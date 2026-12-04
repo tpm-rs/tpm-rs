@@ -110,7 +110,7 @@ fn password_required_for_sealed_object() {
     let create_resp = execute_with_password_sessions(
         &mut sim,
         &Create {
-            parent_handle,
+            parent_handle: crate::_common::obj_handle(parent_handle),
             in_sensitive: Tpm2b(TpmsSensitiveCreate {
                 user_auth: Tpm2bAuth::from_bytes(user_auth).unwrap(),
                 data: Tpm2bSensitiveData::from_bytes(secret_data).unwrap(),
@@ -128,7 +128,7 @@ fn password_required_for_sealed_object() {
     let load_resp = execute_with_password_sessions(
         &mut sim,
         &Load {
-            parent_handle,
+            parent_handle: crate::_common::obj_handle(parent_handle),
             in_private: create_resp.out_private,
             in_public: create_resp.out_public,
         },

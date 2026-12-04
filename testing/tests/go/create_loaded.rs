@@ -64,7 +64,7 @@ fn get_deriver(sim: &mut Tpm) -> Handle {
         ),
     };
     let deriver_cmd = CreateLoaded {
-        parent_handle: Handle::RH_OWNER,
+        parent_handle: crate::_common::entity_handle(Handle::RH_OWNER),
         in_sensitive: tpm2::Tpm2b(TpmsSensitiveCreate {
             user_auth: Tpm2bAuth::default(),
             data: Tpm2bSensitiveData::default(),
@@ -93,7 +93,7 @@ fn test_create_loaded_primary_key() {
     let _deriver = get_deriver(&mut sim);
 
     let cmd = CreateLoaded {
-        parent_handle: Handle::RH_ENDORSEMENT,
+        parent_handle: crate::_common::entity_handle(Handle::RH_ENDORSEMENT),
         in_sensitive: tpm2::Tpm2b(TpmsSensitiveCreate {
             user_auth: Tpm2bAuth::default(),
             data: Tpm2bSensitiveData::default(),
@@ -112,7 +112,7 @@ fn test_create_loaded_no_parent_primary_key() {
 
     // go-tpm marshals an omitted (nil) parent handle as TPM_RH_NULL.
     let cmd = CreateLoaded {
-        parent_handle: Handle::RH_NULL,
+        parent_handle: crate::_common::entity_handle(Handle::RH_NULL),
         in_sensitive: tpm2::Tpm2b(TpmsSensitiveCreate {
             user_auth: Tpm2bAuth::default(),
             data: Tpm2bSensitiveData::default(),
@@ -149,7 +149,7 @@ fn test_create_loaded_ordinary_key() {
         ),
     };
     let cmd = CreateLoaded {
-        parent_handle: Handle::RH_OWNER,
+        parent_handle: crate::_common::entity_handle(Handle::RH_OWNER),
         in_sensitive: tpm2::Tpm2b(TpmsSensitiveCreate {
             user_auth: Tpm2bAuth::from_bytes(b"p@ssw0rd").unwrap(),
             data: Tpm2bSensitiveData::default(),
@@ -173,7 +173,7 @@ fn test_create_loaded_data_blob() {
         parms_and_id: PublicParmsAndId::KeyedHash(None, Tpm2bDigest::default()),
     };
     let cmd = CreateLoaded {
-        parent_handle: Handle::RH_OWNER,
+        parent_handle: crate::_common::entity_handle(Handle::RH_OWNER),
         in_sensitive: tpm2::Tpm2b(TpmsSensitiveCreate {
             user_auth: Tpm2bAuth::from_bytes(b"p@ssw0rd").unwrap(),
             data: Tpm2bSensitiveData::from_bytes(b"secrets").unwrap(),
@@ -219,7 +219,7 @@ fn test_create_loaded_derived() {
         ),
     };
     let cmd = CreateLoaded {
-        parent_handle: deriver,
+        parent_handle: crate::_common::entity_handle(deriver),
         in_sensitive: tpm2::Tpm2b(TpmsSensitiveCreate {
             user_auth: Tpm2bAuth::from_bytes(b"p@ssw0rd").unwrap(),
             data: Tpm2bSensitiveData::from_bytes(&derive_buf[..derive_len]).unwrap(),

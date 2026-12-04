@@ -14,7 +14,7 @@
 //! `load`).
 
 use sha2::{Digest, Sha256};
-use tpm2::crypto::Random;
+use tpm2::crypto::backend::Random;
 use tpm2::crypto::backend::{Mldsa, MldsaKey, Mlkem, MlkemKey};
 use tpm2::{TpmiMldsaParms, TpmiMlkemParms};
 use tpm2_crypto_tests::TestProvider;

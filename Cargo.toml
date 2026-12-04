@@ -3,33 +3,42 @@ resolver = "3"
 
 members = [
     "crates/tpm2",
+    "crates/tpm2-boringssl",
     "crates/tpm2-client",
     "crates/tpm2-engine",
+    "crates/tpm2-openssl",
     "crates/tpm2-platforms/linux",
+    "crates/tpm2-rustcrypto",
     "crates/tpm2-simulator",
+    "crates/tpm2-tcp",
     "crates/tpm2-crypto/rust",
     "crates/tpm2-crypto/crux",
     "crates/tpm2-crypto/bssl",
     "crates/tpm2-crypto/tests",
     "crates/tpm2-crypto/weierstrass",
+    "crates/xtask",
     "testing",
+    "testing/crypto",
 ]
-# Every member except `tpm2`, whose default features are every algorithm: a
-# build that selects `tpm2` itself (e.g. `cargo check` with all members) enables
-# them, and Cargo unifies them into the `tpm2` of `tpm2-engine`, widening the TPM
-# beyond the algorithms it implements (see the `tpm2` dependency below). `tpm2`
-# is built, linted and tested on its own (`cargo test -p tpm2`, `make
-# test-tpm2`); `--workspace` selects it as well and is therefore not supported.
+# Every member except `tpm2` (whose default features are every algorithm) and
+# upstream's standalone crypto backend crates (`tpm2-boringssl`, `tpm2-openssl`,
+# `tpm2-rustcrypto`, `testing/crypto`). A build that selects `tpm2` itself
+# enables all its default features, and Cargo unifies them into the `tpm2` of
+# `tpm2-engine`, widening the TPM beyond the algorithms it implements (see the
+# `tpm2` dependency below). `tpm2` is built, linted and tested on its own
+# (`cargo test -p tpm2`, `make test-tpm2`).
 default-members = [
     "crates/tpm2-client",
     "crates/tpm2-engine",
     "crates/tpm2-platforms/linux",
     "crates/tpm2-simulator",
+    "crates/tpm2-tcp",
     "crates/tpm2-crypto/rust",
     "crates/tpm2-crypto/crux",
     "crates/tpm2-crypto/bssl",
     "crates/tpm2-crypto/tests",
     "crates/tpm2-crypto/weierstrass",
+    "crates/xtask",
     "testing",
 ]
 exclude = [
@@ -37,6 +46,7 @@ exclude = [
     # The differential fuzzer: its own workspace, built with `cargo fuzz`
     # (nightly, sanitizers), so the workspace builds stay unaffected.
     "testing/fuzz",
+    "testing/size-harness",
 ]
 
 # Package keys that should be used by all packages.
@@ -61,7 +71,6 @@ bitflags = "2.13"
 hex-literal = { version = "0.4.1" }
 
 # Workspace crates used by other workspace crates.
-#
 # The algorithms of the TPM (`tpm2-engine`, `TPM_CAP_ALGS` and
 # `TPM_CAP_ECC_CURVES`) are the features enabled here: the default features of
 # `tpm2` are every algorithm (see crates/tpm2/Cargo.toml), so this dependency
@@ -70,7 +79,7 @@ hex-literal = { version = "0.4.1" }
 # is enabled by the default `sha512` feature of every crate that uses `tpm2`
 # (which forwards it to `tpm2/sha512`), so that a build without it (every
 # dependency with `default-features = false`) is a TPM without SHA-512.
-tpm2 = { path = "crates/tpm2", default-features = false, features = [
+tpm2 = { path = "crates/tpm2", version = "0.2.0", default-features = false, features = [
     "sha1", "sha256", "sha384",
     "aes128", "aes256",
     "ctr", "ofb", "cbc", "ecb",
@@ -79,6 +88,7 @@ tpm2 = { path = "crates/tpm2", default-features = false, features = [
     "rsassa", "rsapss", "rsaes",
     "ecdsa", "ecdaa",
 ] }
+tpm2-tcp = { path = "crates/tpm2-tcp", version = "0.2.0" }
 # Without their default features (`sha512`), which each dependent forwards from its own `sha512`.
 tpm2-engine = { path = "crates/tpm2-engine", default-features = false }
 tpm2-crypto-rust = { path = "crates/tpm2-crypto/rust", default-features = false }

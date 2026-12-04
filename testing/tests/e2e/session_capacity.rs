@@ -17,8 +17,8 @@ fn double_flush_is_harmless() {
 
     // 1. Start a trial session.
     let start_auth = StartAuthSession {
-        tpm_key: Handle::RH_NULL,
-        bind: Handle::RH_NULL,
+        tpm_key: crate::_common::opt_obj_handle(Handle::RH_NULL),
+        bind: crate::_common::entity_handle(Handle::RH_NULL),
         nonce_caller: Tpm2bNonce::from_bytes(&[0; 16]).unwrap(),
         encrypted_salt: Tpm2bEncryptedSecret::default(),
         session_type: TpmSe::Trial,
@@ -39,8 +39,8 @@ fn double_flush_is_harmless() {
     let mut active_handles = Vec::new();
     for _ in 0..max_loaded_sessions(&mut sim) {
         let start_auth = StartAuthSession {
-            tpm_key: Handle::RH_NULL,
-            bind: Handle::RH_NULL,
+            tpm_key: crate::_common::opt_obj_handle(Handle::RH_NULL),
+            bind: crate::_common::entity_handle(Handle::RH_NULL),
             nonce_caller: Tpm2bNonce::from_bytes(&[0; 16]).unwrap(),
             encrypted_salt: Tpm2bEncryptedSecret::default(),
             session_type: TpmSe::Trial,
@@ -66,8 +66,8 @@ fn failed_policy_command_keeps_slot_flushable() {
 
     // 1. Start a trial session.
     let start_auth = StartAuthSession {
-        tpm_key: Handle::RH_NULL,
-        bind: Handle::RH_NULL,
+        tpm_key: crate::_common::opt_obj_handle(Handle::RH_NULL),
+        bind: crate::_common::entity_handle(Handle::RH_NULL),
         nonce_caller: Tpm2bNonce::from_bytes(&[0; 16]).unwrap(),
         encrypted_salt: Tpm2bEncryptedSecret::default(),
         session_type: TpmSe::Trial,
@@ -100,8 +100,8 @@ fn failed_policy_command_keeps_slot_flushable() {
     let mut active_handles = Vec::new();
     for _ in 0..max_loaded_sessions(&mut sim) {
         let start_auth = StartAuthSession {
-            tpm_key: Handle::RH_NULL,
-            bind: Handle::RH_NULL,
+            tpm_key: crate::_common::opt_obj_handle(Handle::RH_NULL),
+            bind: crate::_common::entity_handle(Handle::RH_NULL),
             nonce_caller: Tpm2bNonce::from_bytes(&[0; 16]).unwrap(),
             encrypted_salt: Tpm2bEncryptedSecret::default(),
             session_type: TpmSe::Trial,
@@ -128,8 +128,8 @@ fn failed_start_auth_session_takes_no_slot() {
     // 1. Attempt to start a session with a non-existent key handle (e.g. 0x80000000).
     // This should fail to create the session.
     let start_auth = StartAuthSession {
-        tpm_key: Handle(0x80000000), // Non-existent key handle
-        bind: Handle::RH_NULL,
+        tpm_key: crate::_common::opt_obj_handle(Handle(0x80000000)), // Non-existent key handle
+        bind: crate::_common::entity_handle(Handle::RH_NULL),
         nonce_caller: Tpm2bNonce::from_bytes(&[0; 16]).unwrap(),
         encrypted_salt: Tpm2bEncryptedSecret::default(),
         session_type: TpmSe::Trial,
@@ -146,8 +146,8 @@ fn failed_start_auth_session_takes_no_slot() {
     let mut active_handles = Vec::new();
     for _ in 0..max_loaded_sessions(&mut sim) {
         let start_auth = StartAuthSession {
-            tpm_key: Handle::RH_NULL,
-            bind: Handle::RH_NULL,
+            tpm_key: crate::_common::opt_obj_handle(Handle::RH_NULL),
+            bind: crate::_common::entity_handle(Handle::RH_NULL),
             nonce_caller: Tpm2bNonce::from_bytes(&[0; 16]).unwrap(),
             encrypted_salt: Tpm2bEncryptedSecret::default(),
             session_type: TpmSe::Trial,
@@ -369,8 +369,8 @@ fn trial_sessions_do_not_leak_slots() {
     // we would fail by iteration 5.
     for _ in 0..20 {
         let start_auth = StartAuthSession {
-            tpm_key: Handle::RH_NULL,
-            bind: Handle::RH_NULL,
+            tpm_key: crate::_common::opt_obj_handle(Handle::RH_NULL),
+            bind: crate::_common::entity_handle(Handle::RH_NULL),
             nonce_caller: Tpm2bNonce::from_bytes(&[0; 16]).unwrap(),
             encrypted_salt: Tpm2bEncryptedSecret::default(),
             session_type: TpmSe::Trial,
@@ -395,8 +395,8 @@ fn trial_sessions_do_not_leak_slots() {
     let mut active_handles = Vec::new();
     for _ in 0..max_loaded_sessions(&mut sim) {
         let start_auth = StartAuthSession {
-            tpm_key: Handle::RH_NULL,
-            bind: Handle::RH_NULL,
+            tpm_key: crate::_common::opt_obj_handle(Handle::RH_NULL),
+            bind: crate::_common::entity_handle(Handle::RH_NULL),
             nonce_caller: Tpm2bNonce::from_bytes(&[0; 16]).unwrap(),
             encrypted_salt: Tpm2bEncryptedSecret::default(),
             session_type: TpmSe::Trial,
@@ -409,8 +409,8 @@ fn trial_sessions_do_not_leak_slots() {
 
     // The next StartAuthSession beyond capacity should fail with SessionMemory
     let start_auth = StartAuthSession {
-        tpm_key: Handle::RH_NULL,
-        bind: Handle::RH_NULL,
+        tpm_key: crate::_common::opt_obj_handle(Handle::RH_NULL),
+        bind: crate::_common::entity_handle(Handle::RH_NULL),
         nonce_caller: Tpm2bNonce::from_bytes(&[0; 16]).unwrap(),
         encrypted_salt: Tpm2bEncryptedSecret::default(),
         session_type: TpmSe::Trial,

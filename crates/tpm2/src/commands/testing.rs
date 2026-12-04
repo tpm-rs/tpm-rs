@@ -5,7 +5,7 @@
 //!
 //! These commands trigger and query the results of the TPM's internal cryptographic
 //! self-tests.
-use super::{Command, Message, UnmarshalMessage};
+use super::{Command, Response, UnmarshalCommand, UnmarshalResponse};
 use crate::{errors::UnmarshalError, marshal::marshal_helper, *};
 
 /// [TPM2.0 1.83] 10.2 TPM2_SelfTest (Command)
@@ -18,10 +18,8 @@ pub struct SelfTest {
 
 impl Command for SelfTest {
     const CMD_CODE: TpmCc = TpmCc::SelfTest;
+    type Handles = [EntityHandle<'static>; 0];
     type Response<'a> = ();
-}
-impl Message for SelfTest {
-    type Handles = [Handle; 0];
     fn handles(&self) -> Self::Handles {
         []
     }
@@ -33,11 +31,14 @@ impl Marshal for SelfTest {
         self.full_test.marshal(dst)
     }
 }
-impl<'a> UnmarshalMessage<'a> for SelfTest {
-    fn unmarshal_with_handles(
-        []: Self::Handles,
+impl<'a> UnmarshalCommand<'a> for SelfTest {
+    fn unmarshal_command(
+        handles: &[EntityHandle<'a>],
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
+        let &[] = handles else {
+            return Err(UnmarshalError::INSUFFICIENT);
+        };
         Ok(Self {
             full_test: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(1))?,
         })
@@ -60,10 +61,8 @@ pub struct IncrementalSelfTestRsp {
 
 impl Command for IncrementalSelfTest {
     const CMD_CODE: TpmCc = TpmCc::IncrementalSelfTest;
+    type Handles = [EntityHandle<'static>; 0];
     type Response<'a> = IncrementalSelfTestRsp;
-}
-impl Message for IncrementalSelfTest {
-    type Handles = [Handle; 0];
     fn handles(&self) -> Self::Handles {
         []
     }
@@ -75,22 +74,23 @@ impl Marshal for IncrementalSelfTest {
         self.to_test.marshal(dst)
     }
 }
-impl<'a> UnmarshalMessage<'a> for IncrementalSelfTest {
-    fn unmarshal_with_handles(
-        []: Self::Handles,
+impl<'a> UnmarshalCommand<'a> for IncrementalSelfTest {
+    fn unmarshal_command(
+        handles: &[EntityHandle<'a>],
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
+        let &[] = handles else {
+            return Err(UnmarshalError::INSUFFICIENT);
+        };
         Ok(Self {
             to_test: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(1))?,
         })
     }
 }
 
-impl Message for IncrementalSelfTestRsp {
-    type Handles = [Handle; 0];
-    fn handles(&self) -> Self::Handles {
-        []
-    }
+impl Response for IncrementalSelfTestRsp {
+    type Handle = ();
+    fn handle(&self) {}
 }
 impl Marshal for IncrementalSelfTestRsp {
     const MAX_SIZE: usize = TpmlAlg::MAX_SIZE;
@@ -99,11 +99,8 @@ impl Marshal for IncrementalSelfTestRsp {
         self.to_do_list.marshal(dst)
     }
 }
-impl<'a> UnmarshalMessage<'a> for IncrementalSelfTestRsp {
-    fn unmarshal_with_handles(
-        []: Self::Handles,
-        src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
+impl<'a> UnmarshalResponse<'a> for IncrementalSelfTestRsp {
+    fn unmarshal_response((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(Self {
             to_do_list: Unmarshal::unmarshal(src)?,
         })
@@ -135,10 +132,8 @@ impl Default for GetTestResultRsp<'_> {
 
 impl Command for GetTestResult {
     const CMD_CODE: TpmCc = TpmCc::GetTestResult;
+    type Handles = [EntityHandle<'static>; 0];
     type Response<'a> = GetTestResultRsp<'a>;
-}
-impl Message for GetTestResult {
-    type Handles = [Handle; 0];
     fn handles(&self) -> Self::Handles {
         []
     }
@@ -150,17 +145,21 @@ impl Marshal for GetTestResult {
         0
     }
 }
-impl<'a> UnmarshalMessage<'a> for GetTestResult {
-    fn unmarshal_with_handles([]: Self::Handles, _: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+impl<'a> UnmarshalCommand<'a> for GetTestResult {
+    fn unmarshal_command(
+        handles: &[EntityHandle<'a>],
+        _: &mut &'a [u8],
+    ) -> Result<Self, UnmarshalError> {
+        let &[] = handles else {
+            return Err(UnmarshalError::INSUFFICIENT);
+        };
         Ok(Self)
     }
 }
 
-impl Message for GetTestResultRsp<'_> {
-    type Handles = [Handle; 0];
-    fn handles(&self) -> Self::Handles {
-        []
-    }
+impl Response for GetTestResultRsp<'_> {
+    type Handle = ();
+    fn handle(&self) {}
 }
 impl Marshal for GetTestResultRsp<'_> {
     const MAX_SIZE: usize = Tpm2bMaxBuffer::MAX_SIZE + <Result<(), errors::TpmRc>>::MAX_SIZE;
@@ -170,11 +169,8 @@ impl Marshal for GetTestResultRsp<'_> {
         marshal_helper(&self.test_result, dst, count)
     }
 }
-impl<'a> UnmarshalMessage<'a> for GetTestResultRsp<'a> {
-    fn unmarshal_with_handles(
-        []: Self::Handles,
-        src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
+impl<'a> UnmarshalResponse<'a> for GetTestResultRsp<'a> {
+    fn unmarshal_response((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(Self {
             out_data: Unmarshal::unmarshal(src)?,
             test_result: Unmarshal::unmarshal(src)?,

@@ -1,6 +1,5 @@
 use crate::ClientError;
 use crate::sessions::AuthorizationArea;
-use core::mem::size_of;
 use tpm2::errors::UnmarshalError;
 use tpm2::*;
 
@@ -31,10 +30,8 @@ pub const RESP_BUFFER_SIZE: usize = 4096;
 ///
 /// # impl Command for TooBig {
 /// #     const CMD_CODE: TpmCc = TpmCc::new(0);
+/// #     type Handles = [EntityHandle<'static>; 0];
 /// #     type Response<'a> = ();
-/// # }
-/// # impl Message for TooBig {
-/// #     type Handles = [Handle; 0];
 /// #     fn handles(&self) -> Self::Handles {
 /// #         []
 /// #     }
@@ -59,9 +56,8 @@ pub fn marshal_command<C: Command<MaxBuffer = [u8; N]>, const N: usize>(
     dst: &mut [u8; CMD_BUFFER_SIZE],
 ) -> usize {
     const {
-        // Note: size_of::<Handle>() == Handle::MAX_SIZE (4 bytes).
         let max_size = CommandHeader::MAX_SIZE
-            + size_of::<C::Handles>()
+            + C::Handles::NUM_HANDLES * Handle::MAX_SIZE
             + (u32::MAX_SIZE + 3 * TpmsAuthCommand::MAX_SIZE)
             + C::MAX_SIZE;
         assert!(max_size <= CMD_BUFFER_SIZE, "command is too big for buffer");
@@ -75,10 +71,10 @@ pub fn marshal_command<C: Command<MaxBuffer = [u8; N]>, const N: usize>(
     let mut bytes_written = CommandHeader::MAX_SIZE;
 
     // Marshal Handles
-    for handle in cmd.handles().as_ref() {
+    for handle in cmd.handles().as_slice() {
         let handle_buf: &mut [u8; Handle::MAX_SIZE];
         (handle_buf, remaining_buf) = remaining_buf.split_first_chunk_mut().unwrap();
-        bytes_written += handle.marshal(handle_buf);
+        bytes_written += handle.handle().marshal(handle_buf);
     }
 
     // Marshal Sessions
@@ -120,7 +116,7 @@ pub fn marshal_command<C: Command<MaxBuffer = [u8; N]>, const N: usize>(
 /// - the response [`Handle`]s
 /// - the `parameterSize` and response parameters
 /// - the [`AuthorizationArea`] responses (if present)
-pub fn unmarshal_response<'a, R: UnmarshalMessage<'a>, E>(
+pub fn unmarshal_response<'a, R: UnmarshalResponse<'a>, E>(
     cmd_sessions: &impl AuthorizationArea,
     src: &'a [u8],
 ) -> Result<R, ClientError<E>> {
@@ -136,11 +132,8 @@ pub fn unmarshal_response<'a, R: UnmarshalMessage<'a>, E>(
         return Err(ClientError::UnexpectedTag);
     }
 
-    // Unmarshal Handles
-    let mut rsp_handles = R::Handles::default();
-    for handle in rsp_handles.as_mut() {
-        *handle = Handle::unmarshal(&mut remaining)?;
-    }
+    // Unmarshal Handle
+    let rsp_handle = R::Handle::unmarshal(&mut remaining)?;
 
     // If sessions are present, split `remaining` into parameters and sessions.
     // A `parameterSize` larger than the rest of the response means the
@@ -156,7 +149,7 @@ pub fn unmarshal_response<'a, R: UnmarshalMessage<'a>, E>(
     }
 
     // Unmarshal Parameters
-    let resp = R::unmarshal_with_handles(rsp_handles, &mut remaining)?;
+    let resp = R::unmarshal_response(rsp_handle, &mut remaining)?;
     if !remaining.is_empty() {
         return Err(ClientError::TrailingBytes);
     }

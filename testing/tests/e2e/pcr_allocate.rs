@@ -184,8 +184,11 @@ fn platform_allocate_reports_sizes() {
     );
 
     let mut resp_slice = &rsp[14..]; // skip the response parameterSize
-    let rsp = responses::PCRAllocate::unmarshal_with_handles([], &mut resp_slice)
-        .expect("unmarshal PCRAllocateRsp");
+    let rsp = <responses::PCRAllocate as tpm2::commands::UnmarshalResponse>::unmarshal_response(
+        (),
+        &mut resp_slice,
+    )
+    .expect("unmarshal PCRAllocateRsp");
     assert!(rsp.allocation_success);
     assert_eq!(rsp.max_pcr, 24);
     // C PCRAllocate sums the digest sizes of every PCR in the resulting allocation

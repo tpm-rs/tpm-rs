@@ -9,7 +9,7 @@ use crate::_common::{
 };
 use testing::tpm::Tpm;
 #[allow(deprecated)]
-use tpm2::commands::{Command, Commit, CreateLoaded, CreatePrimary, EvictControl, Message};
+use tpm2::commands::{Command, Commit, CreateLoaded, CreatePrimary, EvictControl};
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{
     Handle, Marshal, PublicParmsAndId, Tpm2bAuth, Tpm2bData, Tpm2bDigest, Tpm2bEccParameter,
@@ -83,7 +83,7 @@ fn commit_key_and_scheme_requirements() {
         &mut sim,
         &EvictControl {
             auth: Handle::RH_OWNER,
-            object_handle: key,
+            object_handle: crate::_common::obj_handle(key),
             persistent_handle: persistent,
         },
         1,
@@ -128,7 +128,7 @@ fn commit_key_and_scheme_requirements() {
     )
     .unwrap();
     let cmd = Commit {
-        sign_handle: policy_key,
+        sign_handle: crate::_common::obj_handle(policy_key),
         p1: Tpm2bEccPoint::default(),
         s2: Tpm2bSensitiveData::default(),
         y2: Tpm2bEccParameter::default(),
@@ -179,7 +179,7 @@ fn commit_rejects_ecc_storage_key() {
     let in_public = make_template(&pub_area);
 
     let create = CreateLoaded {
-        parent_handle: Handle(0x40000001), // TPMRH_OWNER
+        parent_handle: crate::_common::entity_handle(Handle(0x40000001)), // TPMRH_OWNER
         in_sensitive,
         in_public,
     };
@@ -187,7 +187,7 @@ fn commit_rejects_ecc_storage_key() {
     let rsp_handles = execute_with_password_sessions(&mut sim, &create, 1, &[]).unwrap();
 
     let commit = Commit {
-        sign_handle: rsp_handles.object_handle,
+        sign_handle: crate::_common::obj_handle(rsp_handles.object_handle),
         p1: Tpm2bEccPoint::default(),
         s2: Tpm2bSensitiveData::default(),
         y2: Tpm2bEccParameter::default(),
@@ -240,7 +240,7 @@ fn commit_rejects_y2_without_p1() {
     };
 
     let create = CreateLoaded {
-        parent_handle: tpm2::Handle(0x40000001),
+        parent_handle: crate::_common::entity_handle(tpm2::Handle(0x40000001)),
         in_sensitive,
         in_public: make_template(&pub_area),
     };
@@ -252,7 +252,7 @@ fn commit_rejects_y2_without_p1() {
     let y2_bytes = [0xCC; 32];
     let y2 = Tpm2bEccParameter::from_bytes(&y2_bytes).unwrap();
     let commit = Commit {
-        sign_handle: key_handle,
+        sign_handle: crate::_common::obj_handle(key_handle),
         p1: Tpm2bEccPoint::default(), // Empty!
         s2: Tpm2bSensitiveData::default(),
         y2,
@@ -316,7 +316,7 @@ fn commit_without_session_rejected() {
     let in_public = make_template(&pub_area);
 
     let create = CreateLoaded {
-        parent_handle: Handle(0x40000001), // TPMRH_OWNER
+        parent_handle: crate::_common::entity_handle(Handle(0x40000001)), // TPMRH_OWNER
         in_sensitive,
         in_public,
     };
@@ -324,7 +324,7 @@ fn commit_without_session_rejected() {
     let rsp_handles = execute_with_password_sessions(&mut sim, &create, 1, &[]).unwrap();
 
     let commit = Commit {
-        sign_handle: rsp_handles.object_handle,
+        sign_handle: crate::_common::obj_handle(rsp_handles.object_handle),
         p1: Tpm2bEccPoint::default(),
         s2: Tpm2bSensitiveData::default(),
         y2: Tpm2bEccParameter::default(),
@@ -371,14 +371,14 @@ fn decrypt_key_rejected() {
     };
     let in_public = make_template(&pub_area);
     let create = CreateLoaded {
-        parent_handle: Handle(0x40000001),
+        parent_handle: crate::_common::entity_handle(Handle(0x40000001)),
         in_sensitive,
         in_public,
     };
     let rsp_handles = execute_with_password_sessions(&mut sim, &create, 1, &[]).unwrap();
 
     let commit = Commit {
-        sign_handle: rsp_handles.object_handle,
+        sign_handle: crate::_common::obj_handle(rsp_handles.object_handle),
         p1: Tpm2bEccPoint::default(),
         s2: Tpm2bSensitiveData::default(),
         y2: Tpm2bEccParameter::default(),
@@ -440,7 +440,7 @@ fn ecdaa_counter_increments_and_wrong_password_rejected() {
     let in_public = make_template(&pub_area);
 
     let create = CreateLoaded {
-        parent_handle: Handle(0x40000001), // TPMRH_OWNER
+        parent_handle: crate::_common::entity_handle(Handle(0x40000001)), // TPMRH_OWNER
         in_sensitive,
         in_public,
     };
@@ -448,7 +448,7 @@ fn ecdaa_counter_increments_and_wrong_password_rejected() {
     let rsp_handles = execute_with_password_sessions(&mut sim, &create, 1, &[]).unwrap();
 
     let commit = Commit {
-        sign_handle: rsp_handles.object_handle,
+        sign_handle: crate::_common::obj_handle(rsp_handles.object_handle),
         p1: Tpm2bEccPoint::default(),
         s2: Tpm2bSensitiveData::default(),
         y2: Tpm2bEccParameter::default(),
@@ -517,7 +517,7 @@ fn empty_s2_with_y2_rejected() {
     let _in_sens_len = marshal_to_slice(&in_sens, &mut in_sens_buf);
 
     let create_cmd = CreateLoaded {
-        parent_handle: Handle::RH_OWNER,
+        parent_handle: crate::_common::entity_handle(Handle::RH_OWNER),
         in_sensitive: tpm2::Tpm2b(in_sens),
         in_public: Tpm2bTemplate::from_bytes(&pub_buf[..pub_len]).unwrap(),
     };
@@ -527,7 +527,12 @@ fn empty_s2_with_y2_rejected() {
 
     let key_handle = resp_handles.object_handle;
 
-    let mut commit_cmd = Commit::default();
+    let mut commit_cmd = Commit {
+        sign_handle: crate::_common::obj_handle(Handle::default()),
+        p1: Default::default(),
+        s2: Default::default(),
+        y2: Default::default(),
+    };
 
     let mut p1_buf = [0u8; 1024];
     let p1_len = marshal_to_slice(
@@ -541,7 +546,7 @@ fn empty_s2_with_y2_rejected() {
 
     commit_cmd.s2 = tpm2::Tpm2bSensitiveData::default(); // Empty
     commit_cmd.y2 = Tpm2bEccParameter::from_bytes(&[3u8; 32]).unwrap(); // Not empty
-    commit_cmd.sign_handle = key_handle;
+    commit_cmd.sign_handle = crate::_common::obj_handle(key_handle);
 
     let res = execute_with_password_sessions(&mut sim, &commit_cmd, 1, &[]);
 
@@ -587,7 +592,7 @@ fn key_without_sign_encrypt_rejected() {
     };
     let in_public = make_template(&pub_area);
     let create = CreateLoaded {
-        parent_handle: Handle(0x40000001),
+        parent_handle: crate::_common::entity_handle(Handle(0x40000001)),
         in_sensitive,
         in_public,
     };
@@ -599,7 +604,7 @@ fn key_without_sign_encrypt_rejected() {
     let rsp_handles = create_res.unwrap();
 
     let commit = Commit {
-        sign_handle: rsp_handles.object_handle,
+        sign_handle: crate::_common::obj_handle(rsp_handles.object_handle),
         p1: Tpm2bEccPoint::default(),
         s2: Tpm2bSensitiveData::default(),
         y2: Tpm2bEccParameter::default(),
@@ -651,7 +656,7 @@ fn oversized_s2_rejected() {
     };
 
     let create = CreateLoaded {
-        parent_handle: tpm2::Handle(0x40000001),
+        parent_handle: crate::_common::entity_handle(tpm2::Handle(0x40000001)),
         in_sensitive,
         in_public: make_template(&pub_area),
     };
@@ -663,7 +668,7 @@ fn oversized_s2_rejected() {
     let s2_bytes = [0xBB; 40];
     let s2 = Tpm2bSensitiveData::from_bytes(&s2_bytes).unwrap();
     let commit = Commit {
-        sign_handle: key_handle,
+        sign_handle: crate::_common::obj_handle(key_handle),
         p1: Tpm2bEccPoint::default(),
         s2,
         y2: Tpm2bEccParameter::default(),
@@ -720,14 +725,14 @@ fn p1_with_trailing_bytes_rejected() {
     };
     let in_public = make_template(&pub_area);
     let create = CreateLoaded {
-        parent_handle: Handle(0x40000001),
+        parent_handle: crate::_common::entity_handle(Handle(0x40000001)),
         in_sensitive,
         in_public,
     };
     let rsp_handles = execute_with_password_sessions(&mut sim, &create, 1, &[]).unwrap();
 
     let commit1 = Commit {
-        sign_handle: rsp_handles.object_handle,
+        sign_handle: crate::_common::obj_handle(rsp_handles.object_handle),
         p1: Tpm2bEccPoint::default(),
         s2: Tpm2bSensitiveData::default(),
         y2: Tpm2bEccParameter::default(),
@@ -766,15 +771,13 @@ fn p1_with_trailing_bytes_rejected() {
             off
         }
     }
-    impl Message for BadCommit<'_> {
-        type Handles = [Handle; 1];
-        fn handles(&self) -> Self::Handles {
-            [self.sign_handle]
-        }
-    }
     impl Command for BadCommit<'_> {
         const CMD_CODE: TpmCc = TpmCc::Commit;
+        type Handles = [tpm2::EntityHandle<'static>; 1];
         type Response<'a> = ();
+        fn handles(&self) -> Self::Handles {
+            [crate::_common::entity_handle(self.sign_handle)]
+        }
     }
 
     let commit2 = BadCommit {
@@ -832,7 +835,7 @@ fn password_rejected_without_user_with_auth() {
     let in_public = make_template(&pub_area);
 
     let create = CreateLoaded {
-        parent_handle: Handle(tpm2::Handle::RH_OWNER.0),
+        parent_handle: crate::_common::entity_handle(Handle(tpm2::Handle::RH_OWNER.0)),
         in_sensitive,
         in_public,
     };
@@ -840,7 +843,7 @@ fn password_rejected_without_user_with_auth() {
     let rsp_handles = execute_with_password_sessions(&mut sim, &create, 1, &[]).unwrap();
 
     let commit = Commit {
-        sign_handle: rsp_handles.object_handle,
+        sign_handle: crate::_common::obj_handle(rsp_handles.object_handle),
         p1: Tpm2bEccPoint::default(),
         s2: Tpm2bSensitiveData::default(),
         y2: Tpm2bEccParameter::default(),
@@ -891,7 +894,7 @@ fn rsa_key_rejected() {
     let in_public = make_template(&pub_area);
 
     let create = CreateLoaded {
-        parent_handle: Handle(0x40000001), // TPMRH_OWNER
+        parent_handle: crate::_common::entity_handle(Handle(0x40000001)), // TPMRH_OWNER
         in_sensitive,
         in_public,
     };
@@ -899,7 +902,7 @@ fn rsa_key_rejected() {
     let rsp_handles = execute_with_password_sessions(&mut sim, &create, 1, &[]).unwrap();
 
     let commit = Commit {
-        sign_handle: rsp_handles.object_handle,
+        sign_handle: crate::_common::obj_handle(rsp_handles.object_handle),
         p1: Tpm2bEccPoint::default(),
         s2: Tpm2bSensitiveData::default(),
         y2: Tpm2bEccParameter::default(),
@@ -956,7 +959,7 @@ fn sign_decrypt_key_rejected_by_scheme() {
     let sign_handle = resp_handles1.object_handle;
 
     let cmd2 = Commit {
-        sign_handle,
+        sign_handle: crate::_common::obj_handle(sign_handle),
         p1: tpm2::Tpm2bEccPoint::default(),
         s2: tpm2::Tpm2bSensitiveData::default(),
         y2: tpm2::Tpm2bEccParameter::default(),
@@ -1015,7 +1018,7 @@ fn trailing_bytes_in_p1_rejected() {
     let in_public = make_template(&pub_area);
 
     let create = CreateLoaded {
-        parent_handle: Handle(0x40000001), // TPMRH_OWNER
+        parent_handle: crate::_common::entity_handle(Handle(0x40000001)), // TPMRH_OWNER
         in_sensitive,
         in_public,
     };
@@ -1061,15 +1064,13 @@ fn trailing_bytes_in_p1_rejected() {
             off
         }
     }
-    impl Message for BadCommit<'_> {
-        type Handles = [Handle; 1];
-        fn handles(&self) -> Self::Handles {
-            [self.sign_handle]
-        }
-    }
     impl Command for BadCommit<'_> {
         const CMD_CODE: TpmCc = TpmCc::Commit;
+        type Handles = [tpm2::EntityHandle<'static>; 1];
         type Response<'a> = ();
+        fn handles(&self) -> Self::Handles {
+            [crate::_common::entity_handle(self.sign_handle)]
+        }
     }
 
     let commit = BadCommit {
@@ -1127,7 +1128,7 @@ fn trailing_zero_auth_value_matches_empty() {
     let in_public = make_template(&pub_area);
 
     let create = CreateLoaded {
-        parent_handle: Handle(tpm2::Handle::RH_OWNER.0),
+        parent_handle: crate::_common::entity_handle(Handle(tpm2::Handle::RH_OWNER.0)),
         in_sensitive,
         in_public,
     };
@@ -1135,7 +1136,7 @@ fn trailing_zero_auth_value_matches_empty() {
     let rsp_handles = execute_with_password_sessions(&mut sim, &create, 1, &[]).unwrap();
 
     let commit = Commit {
-        sign_handle: rsp_handles.object_handle,
+        sign_handle: crate::_common::obj_handle(rsp_handles.object_handle),
         p1: Tpm2bEccPoint::default(),
         s2: Tpm2bSensitiveData::default(),
         y2: Tpm2bEccParameter::default(),
@@ -1190,7 +1191,7 @@ fn trailing_zero_key_auth_ignored() {
     let in_public = make_template(&pub_area);
 
     let create = CreateLoaded {
-        parent_handle: Handle(0x40000001), // TPMRH_OWNER
+        parent_handle: crate::_common::entity_handle(Handle(0x40000001)), // TPMRH_OWNER
         in_sensitive,
         in_public,
     };
@@ -1198,7 +1199,7 @@ fn trailing_zero_key_auth_ignored() {
     let rsp_handles = execute_with_password_sessions(&mut sim, &create, 1, &[]).unwrap();
 
     let commit = Commit {
-        sign_handle: rsp_handles.object_handle,
+        sign_handle: crate::_common::obj_handle(rsp_handles.object_handle),
         p1: Tpm2bEccPoint::default(),
         s2: Tpm2bSensitiveData::default(),
         y2: Tpm2bEccParameter::default(),
@@ -1216,7 +1217,7 @@ fn trailing_zero_key_auth_ignored() {
 fn unloaded_sign_handle_rejected() {
     let mut sim = Tpm::new();
     let commit = Commit {
-        sign_handle: Handle::TRANSIENT_LAST,
+        sign_handle: crate::_common::obj_handle(Handle::TRANSIENT_LAST),
         p1: Tpm2bEccPoint::default(),
         s2: Tpm2bSensitiveData::default(),
         y2: Tpm2bEccParameter::default(),
@@ -1281,14 +1282,14 @@ fn wrong_password_rejected() {
     };
     let in_public = make_template(&pub_area);
     let create = CreateLoaded {
-        parent_handle: Handle(0x40000001),
+        parent_handle: crate::_common::entity_handle(Handle(0x40000001)),
         in_sensitive,
         in_public,
     };
     let rsp_handles = execute_with_password_sessions(&mut sim, &create, 1, &[]).unwrap();
 
     let commit = Commit {
-        sign_handle: rsp_handles.object_handle,
+        sign_handle: crate::_common::obj_handle(rsp_handles.object_handle),
         p1: Tpm2bEccPoint::default(),
         s2: Tpm2bSensitiveData::default(),
         y2: Tpm2bEccParameter::default(),

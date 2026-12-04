@@ -117,7 +117,7 @@ fn null_object_handle_error_omits_response_hmac() {
     )
     .unwrap();
     let read_cmd = ReadPublic {
-        object_handle: Handle::RH_NULL,
+        object_handle: crate::_common::obj_handle(Handle::RH_NULL),
     }; // invalid handle
     let err = match execute_with_hmac_sessions(
         &mut sim,

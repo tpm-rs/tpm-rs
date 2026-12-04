@@ -141,7 +141,7 @@ fn create_rsa_key(tpm: &mut Tpm) -> Handle {
 /// The HMAC of `data` with the keyed-hash object `key`.
 fn tpm_hmac(tpm: &mut Tpm, key: Handle, data: &[u8]) -> Vec<u8> {
     let cmd = HMAC {
-        handle: key,
+        handle: crate::_common::obj_handle(key),
         buffer: Tpm2bMaxBuffer::from_bytes(data).unwrap(),
         hash_alg: Some(TpmiAlgHash::Sha256),
     };
@@ -154,7 +154,7 @@ fn tpm_hmac(tpm: &mut Tpm, key: Handle, data: &[u8]) -> Vec<u8> {
 /// The response to the RSASSA signing of `digest` with the RSA key `key` (deterministic).
 fn tpm_sign(tpm: &mut Tpm, key: Handle, digest: &[u8]) -> Vec<u8> {
     let cmd = Sign {
-        key_handle: key,
+        key_handle: crate::_common::obj_handle(key),
         digest: Tpm2bDigest::from_bytes(digest).unwrap(),
         in_scheme: None,
         validation: TpmtTkHashcheck::Hashcheck(Handle::RH_NULL, Tpm2bDigest::default()),
@@ -166,16 +166,15 @@ fn tpm_sign(tpm: &mut Tpm, key: Handle, digest: &[u8]) -> Vec<u8> {
 
 /// The Name of the loaded object `handle`.
 fn read_name(tpm: &mut Tpm, handle: Handle) -> Vec<u8> {
-    run(
+    let name = run(
         tpm,
         &ReadPublic {
-            object_handle: handle,
+            object_handle: crate::_common::obj_handle(handle),
         },
         &[],
     )
-    .name
-    .get_buffer()
-    .to_vec()
+    .name;
+    crate::_common::name_bytes(name)
 }
 
 /// An object is handed over (`TPM2_ContextSave`, `TPM2_FlushContext`, `TPM2_ContextLoad` of the
@@ -252,7 +251,7 @@ fn feed_with_handovers(tpm: &mut Tpm, mut handle: Handle) -> Handle {
     let mut at = 0;
     for len in CHUNKS {
         let update = SequenceUpdate {
-            sequence_handle: handle,
+            sequence_handle: tpm2::SequenceHandle(handle),
             buffer: Tpm2bMaxBuffer::from_bytes(&message[at..at + len]).unwrap(),
         };
         run(tpm, &update, &[password_auth(b"seq")]);
@@ -290,9 +289,9 @@ fn sequence_contexts_continue_across_c_and_tpm_rs() {
             &[],
         )
         .sequence_handle;
-        let handle = feed_with_handovers(&mut tpm, handle);
+        let handle = feed_with_handovers(&mut tpm, handle.0);
         let complete = SequenceComplete {
-            sequence_handle: handle,
+            sequence_handle: tpm2::SequenceHandle(handle),
             buffer: Tpm2bMaxBuffer::default(),
             hierarchy: Handle::RH_NULL,
         };
@@ -307,14 +306,14 @@ fn sequence_contexts_continue_across_c_and_tpm_rs() {
     // An HMAC sequence (the key is needed only to start it).
     let key = create_hmac_key(&mut tpm);
     let start = HMACStart {
-        handle: key,
+        handle: crate::_common::obj_handle(key),
         auth,
         hash_alg: Some(TpmiAlgHash::Sha256),
     };
     let handle = run(&mut tpm, &start, &[password_auth(b"")]).sequence_handle;
-    let handle = feed_with_handovers(&mut tpm, handle);
+    let handle = feed_with_handovers(&mut tpm, handle.0);
     let complete = SequenceComplete {
-        sequence_handle: handle,
+        sequence_handle: tpm2::SequenceHandle(handle),
         buffer: Tpm2bMaxBuffer::default(),
         hierarchy: Handle::RH_NULL,
     };
@@ -331,10 +330,10 @@ fn sequence_contexts_continue_across_c_and_tpm_rs() {
         &[],
     )
     .sequence_handle;
-    let handle = feed_with_handovers(&mut tpm, handle);
+    let handle = feed_with_handovers(&mut tpm, handle.0);
     let complete = EventSequenceComplete {
         pcr_handle: Handle::RH_NULL,
-        sequence_handle: handle,
+        sequence_handle: tpm2::SequenceHandle(handle),
         buffer: Tpm2bMaxBuffer::default(),
     };
     let results = run(
@@ -370,8 +369,8 @@ fn extend_policy(digest: &[u8], cc: u32, extra: &[u8]) -> Vec<u8> {
 fn policy_session_continues_across_c_and_tpm_rs() {
     let mut tpm = Tpm::new();
     let start = StartAuthSession {
-        tpm_key: Handle::RH_NULL,
-        bind: Handle::RH_NULL,
+        tpm_key: crate::_common::opt_obj_handle(Handle::RH_NULL),
+        bind: crate::_common::entity_handle(Handle::RH_NULL),
         nonce_caller: Tpm2bNonce::from_bytes(&[0x11; 32]).unwrap(),
         encrypted_salt: Default::default(),
         session_type: TpmSe::Policy,
@@ -639,7 +638,7 @@ fn unlock_disk(rm: &mut ResourceManager, sealed: Obj) -> Vec<u8> {
     rm.command(&[sealed], |rm, h| {
         let rsp = crate::_common::execute_with_hmac_sessions(
             &mut rm.tpm,
-            &tpm2::commands::Unseal { item_handle: h[0] },
+            &tpm2::commands::Unseal { item_handle: crate::_common::obj_handle(h[0]) },
             &[&name],
             core::slice::from_mut(&mut session),
             &[b""],
@@ -715,13 +714,13 @@ fn vtpm_guest_trace_with_contexts_handed_over_before_every_command() {
             creation_pcr: Default::default(),
         };
         let rsp = run(&mut rm.tpm, &create, &[password_auth(b"")]);
-        rm.adopt_object(rsp.object_handle, rsp.name.get_buffer())
+        rm.adopt_object(rsp.object_handle, crate::_common::name_bytes(rsp.name).as_slice())
     });
     // The policy digest of PCR 7, with a trial session (`tpm2_createpolicy`).
     let trial = rm.command(&[], |rm, _| {
         let start = StartAuthSession {
-            tpm_key: Handle::RH_NULL,
-            bind: Handle::RH_NULL,
+            tpm_key: crate::_common::opt_obj_handle(Handle::RH_NULL),
+            bind: crate::_common::entity_handle(Handle::RH_NULL),
             nonce_caller: Tpm2bNonce::from_bytes(&[0x5E; 16]).unwrap(),
             encrypted_salt: Default::default(),
             session_type: TpmSe::Trial,
@@ -793,7 +792,7 @@ fn vtpm_guest_trace_with_contexts_handed_over_before_every_command() {
     let srk_name = rm.name(srk);
     let sealed_blob = rm.command(&[srk], |rm, h| {
         let cmd = tpm2::commands::Create {
-            parent_handle: h[0],
+            parent_handle: crate::_common::obj_handle(h[0]),
             in_sensitive: tpm2::Tpm2b(TpmsSensitiveCreate {
                 user_auth: Tpm2bAuth::default(),
                 data: Tpm2bSensitiveData::from_bytes(&disk_key).unwrap(),
@@ -817,12 +816,12 @@ fn vtpm_guest_trace_with_contexts_handed_over_before_every_command() {
     });
     let sealed = rm.command(&[srk], |rm, h| {
         let cmd = tpm2::commands::Load {
-            parent_handle: h[0],
+            parent_handle: crate::_common::obj_handle(h[0]),
             in_private: sealed_blob.0,
             in_public: sealed_blob.1,
         };
         let rsp = run(&mut rm.tpm, &cmd, &[password_auth(b"")]);
-        rm.adopt_object(rsp.object_handle, rsp.name.get_buffer())
+        rm.adopt_object(rsp.object_handle, crate::_common::name_bytes(rsp.name).as_slice())
     });
     assert_eq!(unlock_disk(&mut rm, sealed), disk_key, "unsealed disk key");
 
@@ -836,7 +835,7 @@ fn vtpm_guest_trace_with_contexts_handed_over_before_every_command() {
             creation_pcr: Default::default(),
         };
         let rsp = run(&mut rm.tpm, &create, &[password_auth(b"")]);
-        rm.adopt_object(rsp.object_handle, rsp.name.get_buffer())
+        rm.adopt_object(rsp.object_handle, crate::_common::name_bytes(rsp.name).as_slice())
     });
     let ek_name = rm.name(ek);
     rm.command(&[ek], |rm, h| {
@@ -844,7 +843,7 @@ fn vtpm_guest_trace_with_contexts_handed_over_before_every_command() {
     });
     let ak_blob = rm.command(&[srk], |rm, h| {
         let cmd = tpm2::commands::Create {
-            parent_handle: h[0],
+            parent_handle: crate::_common::obj_handle(h[0]),
             in_sensitive: tpm2::Tpm2b(TpmsSensitiveCreate::default()),
             in_public: tpm2::Tpm2b(crate::_common::get_ecc_sign_restricted_template()),
             outside_info: Default::default(),
@@ -855,21 +854,21 @@ fn vtpm_guest_trace_with_contexts_handed_over_before_every_command() {
     });
     let ak = rm.command(&[srk], |rm, h| {
         let cmd = tpm2::commands::Load {
-            parent_handle: h[0],
+            parent_handle: crate::_common::obj_handle(h[0]),
             in_private: ak_blob.0,
             in_public: ak_blob.1,
         };
         let rsp = run(&mut rm.tpm, &cmd, &[password_auth(b"")]);
-        rm.adopt_object(rsp.object_handle, rsp.name.get_buffer())
+        rm.adopt_object(rsp.object_handle, crate::_common::name_bytes(rsp.name).as_slice())
     });
     let ak_name = rm.name(ak);
     // The attestation server's challenge for the AK, encrypted to the EK.
     let credential = b"attestation server credential";
     let challenge = rm.command(&[ek], |rm, h| {
         let cmd = tpm2::commands::MakeCredential {
-            handle: h[0],
+            handle: crate::_common::obj_handle(h[0]),
             credential: Tpm2bDigest::from_bytes(credential).unwrap(),
-            object_name: tpm2::Tpm2bName::from_bytes(&ak_name).unwrap(),
+            object_name: crate::_common::name_from_bytes(&ak_name),
         };
         let rsp = run(&mut rm.tpm, &cmd, &[]);
         (rsp.credential_blob, rsp.secret)
@@ -890,7 +889,7 @@ fn vtpm_guest_trace_with_contexts_handed_over_before_every_command() {
     });
     rm.command(&[], |rm, _| {
         let cmd = tpm2::commands::PolicySecret {
-            auth_handle: Handle::RH_ENDORSEMENT,
+            auth_handle: crate::_common::entity_handle(Handle::RH_ENDORSEMENT),
             policy_session: ek_session.session_handle,
             nonce_tpm: ek_session.nonce_tpm,
             cp_hash_a: Tpm2bDigest::default(),
@@ -901,8 +900,8 @@ fn vtpm_guest_trace_with_contexts_handed_over_before_every_command() {
     });
     let activated = rm.command(&[ak, ek], |rm, h| {
         let cmd = tpm2::commands::ActivateCredential {
-            activate_handle: h[0],
-            key_handle: h[1],
+            activate_handle: crate::_common::obj_handle(h[0]),
+            key_handle: crate::_common::obj_handle(h[1]),
             credential_blob: challenge.0,
             secret: challenge.1,
         };
@@ -941,7 +940,7 @@ fn vtpm_guest_trace_with_contexts_handed_over_before_every_command() {
         let expected_digest = pcrs.digest(&QUOTE_PCRS);
         rm.command(&[ak], |rm, h| {
             let cmd = tpm2::commands::Quote {
-                sign_handle: h[0],
+                sign_handle: crate::_common::opt_obj_handle(h[0]),
                 qualifying_data: tpm2::Tpm2bData::from_bytes(&nonce).unwrap(),
                 in_scheme: None,
                 pcr_select: sha256_selection(&QUOTE_PCRS),
@@ -968,7 +967,7 @@ fn vtpm_guest_trace_with_contexts_handed_over_before_every_command() {
     let pin = b"123456";
     let app_key_blob = rm.command(&[srk], |rm, h| {
         let cmd = tpm2::commands::Create {
-            parent_handle: h[0],
+            parent_handle: crate::_common::obj_handle(h[0]),
             in_sensitive: tpm2::Tpm2b(TpmsSensitiveCreate {
                 user_auth: Tpm2bAuth::from_bytes(pin).unwrap(),
                 data: Tpm2bSensitiveData::default(),
@@ -989,12 +988,12 @@ fn vtpm_guest_trace_with_contexts_handed_over_before_every_command() {
     });
     let app_key = rm.command(&[srk], |rm, h| {
         let cmd = tpm2::commands::Load {
-            parent_handle: h[0],
+            parent_handle: crate::_common::obj_handle(h[0]),
             in_private: app_key_blob.0,
             in_public: app_key_blob.1,
         };
         let rsp = run(&mut rm.tpm, &cmd, &[password_auth(b"")]);
-        rm.adopt_object(rsp.object_handle, rsp.name.get_buffer())
+        rm.adopt_object(rsp.object_handle, crate::_common::name_bytes(rsp.name).as_slice())
     });
     let app_key_name = rm.name(app_key);
     // Signs `digest` (with the hash check ticket `validation`) with the PIN through the HMAC
@@ -1008,7 +1007,7 @@ fn vtpm_guest_trace_with_contexts_handed_over_before_every_command() {
         hmac_session.attributes = tpm2::TpmaSession::CONTINUE_SESSION | tpm2::TpmaSession::DECRYPT;
         let signature = rm.command(&[app_key], |rm, h| {
             let cmd = Sign {
-                key_handle: h[0],
+                key_handle: crate::_common::obj_handle(h[0]),
                 digest: Tpm2bDigest::from_bytes(&digest).unwrap(),
                 in_scheme: None,
                 validation,
@@ -1028,7 +1027,7 @@ fn vtpm_guest_trace_with_contexts_handed_over_before_every_command() {
             | tpm2::TpmaSession::ENCRYPT;
         rm.command(&[app_key], |rm, h| {
             let cmd = tpm2::commands::VerifySignature {
-                key_handle: h[0],
+                key_handle: crate::_common::obj_handle(h[0]),
                 digest: Tpm2bDigest::from_bytes(&digest).unwrap(),
                 signature,
             };
@@ -1061,13 +1060,13 @@ fn vtpm_guest_trace_with_contexts_handed_over_before_every_command() {
             hash_alg: Some(TpmiAlgHash::Sha256),
         };
         let handle = run(&mut rm.tpm, &start, &[]).sequence_handle;
-        rm.adopt_object(handle, &handle.0.to_be_bytes())
+        rm.adopt_object(handle.0, &handle.0.0.to_be_bytes())
     });
     let (chunks, last) = document.split_at(document.len() - 123);
     for chunk in chunks.chunks(1024) {
         rm.command(&[sequence], |rm, h| {
             let cmd = SequenceUpdate {
-                sequence_handle: h[0],
+                sequence_handle: tpm2::SequenceHandle(h[0]),
                 buffer: Tpm2bMaxBuffer::from_bytes(chunk).unwrap(),
             };
             run(&mut rm.tpm, &cmd, &[password_auth(b"")]);
@@ -1075,7 +1074,7 @@ fn vtpm_guest_trace_with_contexts_handed_over_before_every_command() {
     }
     let (digest, validation) = rm.command(&[sequence], |rm, h| {
         let cmd = SequenceComplete {
-            sequence_handle: h[0],
+            sequence_handle: tpm2::SequenceHandle(h[0]),
             buffer: Tpm2bMaxBuffer::from_bytes(last).unwrap(),
             hierarchy: Handle::RH_OWNER,
         };

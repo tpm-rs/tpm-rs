@@ -66,8 +66,8 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
 
         let rsp = responses::ReadPublic {
             out_public,
-            name: obj.name.as_tpm2b(),
-            qualified_name: obj.qualified_name.as_tpm2b(),
+            name: obj.name.as_name(),
+            qualified_name: obj.qualified_name.as_name(),
         };
 
         let response = request.into_response();

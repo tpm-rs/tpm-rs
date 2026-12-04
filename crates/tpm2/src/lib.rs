@@ -166,15 +166,23 @@ mod macros;
 pub mod commands;
 mod constants;
 pub mod crypto;
+mod digest;
 pub mod errors;
+mod handle;
 pub mod limits;
 mod marshal;
+mod name;
 pub mod platform;
 mod structures;
 
-pub use commands::{Command, Message, UnmarshalMessage};
+pub use commands::{
+    Command, CommandHandles, Response, ResponseHandle, UnmarshalCommand, UnmarshalResponse,
+};
 pub use constants::*;
+pub use digest::*;
+pub use handle::*;
 pub use marshal::{Marshal, Unmarshal};
+pub use name::*;
 pub use structures::*;
 
 /// Common trait for communicating with a TPM.

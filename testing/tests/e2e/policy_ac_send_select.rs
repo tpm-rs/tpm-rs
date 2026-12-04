@@ -11,11 +11,15 @@ use tpm2::commands::{
 };
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{
-    Handle, Tpm2bAuth, Tpm2bDigest, Tpm2bName, Tpm2bNonce, TpmCc, TpmClockAdjust, TpmSe,
-    TpmaSession, TpmiAlgHash, TpmsAuthCommand,
+    Handle, Tpm2bAuth, Tpm2bDigest, Tpm2bNonce, TpmCc, TpmClockAdjust, TpmSe, TpmaSession,
+    TpmiAlgHash, TpmsAuthCommand,
 };
 
-const OBJECT_NAME: [u8; 34] = [0x0B; 34];
+const OBJECT_NAME: [u8; 34] = {
+    let mut b = [0x0B; 34];
+    b[0] = 0x00;
+    b
+};
 const AUTH_HANDLE_NAME: [u8; 4] = [0x40, 0x00, 0x00, 0x01];
 const AC_NAME: [u8; 4] = [0x90, 0x00, 0x00, 0x01];
 
@@ -25,9 +29,9 @@ fn ac_send_select(tpm: &mut Tpm, session: Handle, include_object: bool) -> Resul
         tpm,
         &PolicyACSendSelect {
             policy_session: session,
-            object_name: Tpm2bName::from_bytes(&OBJECT_NAME).unwrap(),
-            auth_object_name: Tpm2bName::from_bytes(&AUTH_HANDLE_NAME).unwrap(),
-            ac_name: Tpm2bName::from_bytes(&AC_NAME).unwrap(),
+            object_name: name_from_bytes(&OBJECT_NAME),
+            auth_object_name: name_from_bytes(&AUTH_HANDLE_NAME),
+            ac_name: name_from_bytes(&AC_NAME),
             include_object,
         },
         0,

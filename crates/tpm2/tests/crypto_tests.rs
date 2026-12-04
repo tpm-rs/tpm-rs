@@ -222,14 +222,8 @@ fn test_kdfa_and_kdfe_high_order_bit_masking() {
 
 /// A complete backend without any algorithm, only implementing `ct_eq`.
 struct CtEqOnly;
-impl Random for CtEqOnly {
+impl tpm2::crypto::backend::Random for CtEqOnly {
     type Rng = FakeRng;
-    fn from_entropy() -> Result<FakeRng, CryptoError> {
-        Ok(FakeRng)
-    }
-    fn from_seed(_: &[u8]) -> Result<FakeRng, CryptoError> {
-        Ok(FakeRng)
-    }
 }
 impl Hash for CtEqOnly {
     type Sha1 = !;
@@ -460,8 +454,12 @@ impl EccCurve<32, 64, FakeRng> for FakeP256 {
     }
 }
 
+#[derive(Default)]
 struct FakeRng;
 impl Rng for FakeRng {
+    fn from_seed(_: &[u8]) -> Result<Self, CryptoError> {
+        Ok(FakeRng)
+    }
     fn fill_bytes(&mut self, out: &mut [u8]) -> Result<(), CryptoError> {
         out.fill(0x42);
         Ok(())
@@ -472,14 +470,8 @@ impl Rng for FakeRng {
 }
 
 struct DummyEcc;
-impl Random for DummyEcc {
+impl tpm2::crypto::backend::Random for DummyEcc {
     type Rng = FakeRng;
-    fn from_entropy() -> Result<FakeRng, CryptoError> {
-        Ok(FakeRng)
-    }
-    fn from_seed(_: &[u8]) -> Result<FakeRng, CryptoError> {
-        Ok(FakeRng)
-    }
 }
 impl Ecc for DummyEcc {
     type NistP192 = !;

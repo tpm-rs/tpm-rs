@@ -60,7 +60,7 @@ fn test_sign() {
     let digest = Sha256::digest(data_to_sign);
 
     let sign_cmd = Sign {
-        key_handle: object_handle,
+        key_handle: crate::_common::obj_handle(object_handle),
         digest: Tpm2bDigest::from_bytes(&digest).unwrap(),
         in_scheme: Some(TpmtSigScheme::Rsassa(TpmiAlgHash::Sha256)),
         validation: TpmtTkHashcheck::new(Handle::RH_NULL, Tpm2bDigest::default()),

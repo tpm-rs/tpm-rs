@@ -101,7 +101,7 @@ fn hmac_sign_and_verify() {
     let sign_rsp = execute_with_password_sessions(
         &mut sim,
         &Sign {
-            key_handle,
+            key_handle: crate::_common::obj_handle(key_handle),
             digest,
             in_scheme: Some(tpm2::TpmtSigScheme::Hmac(TpmiAlgHash::Sha256)),
             validation: tpm2::TpmtTkHashcheck::Hashcheck(Handle::RH_NULL, Tpm2bDigest::default()),
@@ -115,7 +115,7 @@ fn hmac_sign_and_verify() {
     let res = execute_with_password_sessions(
         &mut sim,
         &VerifySignature {
-            key_handle,
+            key_handle: crate::_common::obj_handle(key_handle),
             digest,
             signature: sign_rsp.signature,
         },
@@ -484,7 +484,7 @@ fn sign_and_verify_signature_round_trip_and_tampering() {
 
     // 1. Test signing with mismatched/invalid scheme hash algorithm
     let sign_cmd_mismatched = Sign {
-        key_handle: object_handle,
+        key_handle: crate::_common::obj_handle(object_handle),
         digest: Tpm2bDigest::from_bytes(&digest).unwrap(),
         in_scheme: Some(TpmtSigScheme::Rsassa(TpmiAlgHash::Sha1)), // Mismatched hash algorithm
         validation: TpmtTkHashcheck::new(Handle::RH_NULL, Tpm2bDigest::default()),
@@ -499,7 +499,7 @@ fn sign_and_verify_signature_round_trip_and_tampering() {
 
     // 2. Test successful sign
     let sign_cmd = Sign {
-        key_handle: object_handle,
+        key_handle: crate::_common::obj_handle(object_handle),
         digest: Tpm2bDigest::from_bytes(&digest).unwrap(),
         in_scheme: Some(TpmtSigScheme::Rsassa(TpmiAlgHash::Sha256)),
         validation: TpmtTkHashcheck::new(Handle::RH_NULL, Tpm2bDigest::default()),
@@ -510,7 +510,7 @@ fn sign_and_verify_signature_round_trip_and_tampering() {
 
     // 3. Test VerifySignature command (Success)
     let verify_cmd = VerifySignature {
-        key_handle: object_handle,
+        key_handle: crate::_common::obj_handle(object_handle),
         digest: Tpm2bDigest::from_bytes(&digest).unwrap(),
         signature: sign_resp.signature,
     };
@@ -523,7 +523,7 @@ fn sign_and_verify_signature_round_trip_and_tampering() {
     let mut modified_digest = digest;
     modified_digest[0] ^= 1;
     let verify_cmd_mod_digest = VerifySignature {
-        key_handle: object_handle,
+        key_handle: crate::_common::obj_handle(object_handle),
         digest: Tpm2bDigest::from_bytes(&modified_digest).unwrap(),
         signature: sign_resp.signature,
     };
@@ -544,7 +544,7 @@ fn sign_and_verify_signature_round_trip_and_tampering() {
         _ => panic!("Expected RSASSA signature"),
     }
     let verify_cmd_mod_sig = VerifySignature {
-        key_handle: object_handle,
+        key_handle: crate::_common::obj_handle(object_handle),
         digest: Tpm2bDigest::from_bytes(&digest).unwrap(),
         signature: modified_sig,
     };
@@ -609,7 +609,7 @@ fn sign_rejects_decrypt_only_key() {
     let digest = Sha256::digest(data_to_sign);
 
     let sign_cmd = Sign {
-        key_handle: object_handle,
+        key_handle: crate::_common::obj_handle(object_handle),
         digest: Tpm2bDigest::from_bytes(&digest).unwrap(),
         in_scheme: Some(TpmtSigScheme::Rsassa(TpmiAlgHash::Sha256)),
         validation: TpmtTkHashcheck::new(Handle::RH_NULL, Tpm2bDigest::default()),
@@ -656,7 +656,7 @@ fn sign_rejects_key_without_sign() {
     let object_handle = load_rsa_with_private(&mut sim, TpmaObject::DECRYPT, None);
 
     let sign_cmd = Sign {
-        key_handle: object_handle,
+        key_handle: crate::_common::obj_handle(object_handle),
         digest: Tpm2bDigest::from_bytes(&[0x01; 32]).unwrap(),
         in_scheme: None,
         validation: TpmtTkHashcheck::new(Handle::RH_NULL, Tpm2bDigest::default()),
@@ -676,7 +676,7 @@ fn sign_rejects_key_without_sign() {
 fn sign_rejects_unloaded_key_handle() {
     let mut sim = Tpm::new();
     let sign_cmd = Sign {
-        key_handle: Handle::TRANSIENT_LAST,
+        key_handle: crate::_common::obj_handle(Handle::TRANSIENT_LAST),
         digest: Tpm2bDigest::default(),
         in_scheme: None,
         validation: TpmtTkHashcheck::new(Handle::RH_NULL, Tpm2bDigest::default()),
@@ -709,7 +709,7 @@ fn sign_rejects_unimplemented_scheme() {
     let load_rsp = sim.execute(load_cmd).unwrap();
 
     let sign_cmd = Sign {
-        key_handle: load_rsp.object_handle,
+        key_handle: crate::_common::obj_handle(load_rsp.object_handle),
         digest: Tpm2bDigest::from_bytes(&[0x01; 32]).unwrap(),
         in_scheme: Some(TpmtSigScheme::Ecdsa(TpmiAlgHash::Sha256)),
         validation: TpmtTkHashcheck::new(Handle::RH_NULL, Tpm2bDigest::default()),

@@ -222,7 +222,7 @@ fn ecc_key_creation_tests_ecdsa() {
     // Signing draws after the test.
     let digest = [0x5a; 32];
     let sign = Sign {
-        key_handle: key,
+        key_handle: crate::_common::obj_handle(key),
         digest: Tpm2bDigest::from_bytes(&digest).unwrap(),
         in_scheme: None,
         validation: TpmtTkHashcheck::Hashcheck(Handle::RH_NULL, Tpm2bDigest::default()),
@@ -240,7 +240,7 @@ fn rsa_encryption_tests_its_scheme() {
     let before = to_do_list(&mut sim);
     let encrypt = |sim: &mut Tpm, in_scheme| {
         let cmd = RSAEncrypt {
-            key_handle: key,
+            key_handle: crate::_common::obj_handle(key),
             message: Tpm2bPublicKeyRsa::from_bytes(&[0x11; 16]).unwrap(),
             in_scheme,
             label: Tpm2bData::default(),
@@ -265,7 +265,7 @@ fn failed_rsa_decryption_still_tests_the_scheme() {
     let mut sim = Tpm::new();
     let key = create_primary_with_auth(&mut sim, rsa_decrypt_public(2048), b"");
     let cmd = RSADecrypt {
-        key_handle: key,
+        key_handle: crate::_common::obj_handle(key),
         cipher_text: Tpm2bPublicKeyRsa::from_bytes(&[0x01; 256]).unwrap(),
         in_scheme: Some(TpmtRsaDecrypt::Rsaes),
         label: Tpm2bData::default(),
@@ -387,7 +387,7 @@ fn check_after(sim: &mut Tpm, removed: &[Alg]) {
 #[allow(deprecated)] // TPM2_VerifySignature is deprecated upstream, but the TPM implements it.
 fn verify_bad_signature(sim: &mut Tpm, key: Handle, signature: TpmtSignature<'static>) {
     let cmd = VerifySignature {
-        key_handle: key,
+        key_handle: crate::_common::obj_handle(key),
         digest: Tpm2bDigest::from_bytes(&[0x42; 32]).unwrap(),
         signature,
     };
@@ -443,7 +443,7 @@ fn first_oaep_encryption_tests_oaep_and_its_hash() {
     let mut sim = Tpm::new();
     let key = load_external_rsa(&mut sim);
     let cmd = RSAEncrypt {
-        key_handle: key,
+        key_handle: crate::_common::obj_handle(key),
         message: Tpm2bPublicKeyRsa::from_bytes(&[0x11; 16]).unwrap(),
         in_scheme: Some(TpmtRsaDecrypt::Oaep(TpmiAlgHash::Sha384)),
         label: Tpm2bData::default(),
@@ -460,7 +460,7 @@ fn first_oaep_encryption_tests_oaep_and_its_hash() {
 fn ecdh_key_generation_tests_ecdh() {
     let mut sim = Tpm::new();
     let key = load_external_ecc(&mut sim);
-    sim.execute(ECDHKeyGen { key_handle: key })
+    sim.execute(ECDHKeyGen { key_handle: crate::_common::obj_handle(key) })
         .expect("TPM2_ECDH_KeyGen");
     check_after(&mut sim, &[Alg::SHA256, Alg::ECDH]);
 }
@@ -481,7 +481,7 @@ fn first_rsassa_signature_tests_rsassa() {
         assert!(before.contains(&alg), "{alg:?} tested in {before:?}");
     }
     let sign = Sign {
-        key_handle: key,
+        key_handle: crate::_common::obj_handle(key),
         digest: Tpm2bDigest::from_bytes(&[0x5a; 32]).unwrap(),
         in_scheme: None,
         validation: TpmtTkHashcheck::Hashcheck(Handle::RH_NULL, Tpm2bDigest::default()),
@@ -549,7 +549,7 @@ fn first_rsapss_signature_tests_rsapss_and_its_hash() {
     let before = to_do_list(&mut sim);
     assert!(before.contains(&Alg::SHA1), "SHA1 tested in {before:?}");
     let sign = Sign {
-        key_handle: key,
+        key_handle: crate::_common::obj_handle(key),
         digest: Tpm2bDigest::from_bytes(&[0x5a; 20]).unwrap(),
         in_scheme: None,
         validation: TpmtTkHashcheck::Hashcheck(Handle::RH_NULL, Tpm2bDigest::default()),
@@ -569,7 +569,7 @@ fn failed_oaep_decryption_still_tests_its_hash() {
     let key = create_primary_with_auth(&mut sim, rsa_decrypt_public(2048), b"");
     let encrypted = sim
         .execute(RSAEncrypt {
-            key_handle: key,
+            key_handle: crate::_common::obj_handle(key),
             message: Tpm2bPublicKeyRsa::from_bytes(&[0x11; 16]).unwrap(),
             in_scheme: Some(TpmtRsaDecrypt::Oaep(TpmiAlgHash::Sha256)),
             label: Tpm2bData::default(),
@@ -578,7 +578,7 @@ fn failed_oaep_decryption_still_tests_its_hash() {
     let cipher_text = encrypted.out_data.get_buffer().to_vec();
     assert!(to_do_list(&mut sim).contains(&Alg::SHA1));
     let cmd = RSADecrypt {
-        key_handle: key,
+        key_handle: crate::_common::obj_handle(key),
         cipher_text: Tpm2bPublicKeyRsa::from_bytes(&cipher_text).unwrap(),
         in_scheme: Some(TpmtRsaDecrypt::Oaep(TpmiAlgHash::Sha1)),
         label: Tpm2bData::default(),

@@ -106,15 +106,15 @@ fn persist_bind_policy_session_and_evict() {
     let persistent_handle = Handle(0x81000005);
     let evict_cmd = EvictControl {
         auth: Handle::RH_OWNER,
-        object_handle: transient_handle,
+        object_handle: crate::_common::obj_handle(transient_handle),
         persistent_handle,
     };
     execute_with_password_sessions(&mut sim, &evict_cmd, 1, &[]).unwrap();
 
     // 3. StartAuthSession bound to the persistent object
     let start_cmd = StartAuthSession {
-        tpm_key: Handle::RH_NULL,
-        bind: persistent_handle,
+        tpm_key: crate::_common::opt_obj_handle(Handle::RH_NULL),
+        bind: crate::_common::entity_handle(persistent_handle),
         nonce_caller: Tpm2bNonce::from_bytes(&[1u8; 32]).unwrap(),
         encrypted_salt: Tpm2bEncryptedSecret::default(),
         session_type: TpmSe::Policy,
@@ -129,7 +129,7 @@ fn persist_bind_policy_session_and_evict() {
 
     // 4. PolicySecret authorization loop against the session
     let policy_cmd = PolicySecret {
-        auth_handle: Handle::RH_OWNER,
+        auth_handle: crate::_common::entity_handle(Handle::RH_OWNER),
         policy_session: session_handle,
         nonce_tpm: Tpm2bNonce::default(),
         cp_hash_a: Tpm2bDigest::default(),
@@ -141,7 +141,7 @@ fn persist_bind_policy_session_and_evict() {
     // 5. Evict the persistent object back to transient/unloaded state
     let evict_cmd2 = EvictControl {
         auth: Handle::RH_OWNER,
-        object_handle: persistent_handle,
+        object_handle: crate::_common::obj_handle(persistent_handle),
         persistent_handle,
     };
     execute_with_password_sessions(&mut sim, &evict_cmd2, 1, &[]).unwrap();

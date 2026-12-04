@@ -1,7 +1,7 @@
 use hex_literal::hex;
 use tpm2::crypto::backend::{Cmac, CmacState, Symmetric, SymmetricState};
 use tpm2::crypto::{
-    CipherInput, CryptoError, Direction, EccPrivateKey, EccPublicKey, Random, RsaEncryptScheme,
+    CipherInput, CryptoError, Direction, EccPrivateKey, EccPublicKey, backend::Random, RsaEncryptScheme,
     RsaPrivateKey, RsaPublicKey, SymmetricKey, ecc_mul_generator,
 };
 use tpm2::errors::UnmarshalError;
@@ -225,7 +225,7 @@ fn test_cmac_various_data_sizes() {
 
 /// Generates an RSA key of `bits` bits (with the default exponent) from the provider's RNG.
 fn generate_rsa(bits: TpmiRsaKeyBits) -> RsaPrivateKey<TestProvider> {
-    let mut rng = TestProvider::from_entropy().unwrap();
+    let mut rng = <TestProvider as tpm2::crypto::backend::Random>::Rng::default();
     RsaPrivateKey::<TestProvider>::generate(&mut rng, bits, 0).unwrap()
 }
 
@@ -267,7 +267,7 @@ fn test_rsa_keygen_unsupported_scheme() {
     // There is no key-generation scheme argument anymore (exp: `Alg::NULL` was
     // `CryptoError::Unsupported`); the remaining unsupported key-generation parameters are
     // invalid public exponents (even, or below 3).
-    let mut rng = TestProvider::from_entropy().unwrap();
+    let mut rng = <TestProvider as tpm2::crypto::backend::Random>::Rng::default();
     for exponent in [1, 2, 4, 65536] {
         let res =
             RsaPrivateKey::<TestProvider>::generate(&mut rng, TpmiRsaKeyBits::Rsa2048, exponent);
@@ -280,7 +280,7 @@ fn test_ecc_keygen_buffer_too_small() {
     // Key generation no longer writes into caller buffers (exp: a 63-byte public or 31-byte
     // private key buffer was `CryptoError::Internal`); the generated key is written out by
     // `point` and `scalar`, which return `CryptoError::Internal` for a too-small buffer.
-    let mut rng = TestProvider::from_entropy().unwrap();
+    let mut rng = <TestProvider as tpm2::crypto::backend::Random>::Rng::default();
     let key =
         EccPrivateKey::<TestProvider>::generate(&mut rng, TpmEccCurve::NistP256, None).unwrap();
 
@@ -382,7 +382,7 @@ fn test_rsa_import_private_key_validation() {
 fn test_rsa_decrypt_null_raw_padding_and_bounds() {
     // Generate a valid RSA 1024 key
     let key = generate_rsa(TpmiRsaKeyBits::Rsa1024);
-    let mut rng = TestProvider::from_entropy().unwrap();
+    let mut rng = <TestProvider as tpm2::crypto::backend::Random>::Rng::default();
     let mut n_buf = [0u8; 128];
     let n_bytes = key.modulus(&mut n_buf).unwrap().as_slice().to_vec();
     let n = rsa::BigUint::from_bytes_be(&n_bytes);

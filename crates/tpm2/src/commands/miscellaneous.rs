@@ -8,7 +8,7 @@
 //!
 //! Each command includes its corresponding request parameters, handle list,
 //! response parameters, and [`Command`] trait implementation.
-use super::{Command, Message, UnmarshalMessage};
+use super::{Command, UnmarshalCommand};
 use crate::{errors::UnmarshalError, marshal::marshal_helper, *};
 
 /// [TPM2.0 1.83] 26.2 TPM2_PP_Commands (Command)
@@ -23,12 +23,10 @@ pub struct PPCommands {
 
 impl Command for PPCommands {
     const CMD_CODE: TpmCc = TpmCc::PPCommands;
+    type Handles = [EntityHandle<'static>; 1];
     type Response<'a> = ();
-}
-impl Message for PPCommands {
-    type Handles = [Handle; 1];
     fn handles(&self) -> Self::Handles {
-        [self.auth]
+        [EntityHandle::Handle(self.auth)]
     }
 }
 impl Marshal for PPCommands {
@@ -39,13 +37,16 @@ impl Marshal for PPCommands {
         marshal_helper(&self.clear_list, dst, count)
     }
 }
-impl<'a> UnmarshalMessage<'a> for PPCommands {
-    fn unmarshal_with_handles(
-        [auth]: Self::Handles,
+impl<'a> UnmarshalCommand<'a> for PPCommands {
+    fn unmarshal_command(
+        handles: &[EntityHandle<'a>],
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
+        let &[auth] = handles else {
+            return Err(UnmarshalError::INSUFFICIENT);
+        };
         Ok(Self {
-            auth,
+            auth: auth.try_into()?,
             set_list: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(1))?,
             clear_list: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(2))?,
         })
@@ -63,12 +64,10 @@ pub struct SetAlgorithmSet {
 
 impl Command for SetAlgorithmSet {
     const CMD_CODE: TpmCc = TpmCc::SetAlgorithmSet;
+    type Handles = [EntityHandle<'static>; 1];
     type Response<'a> = ();
-}
-impl Message for SetAlgorithmSet {
-    type Handles = [Handle; 1];
     fn handles(&self) -> Self::Handles {
-        [self.auth_handle]
+        [EntityHandle::Handle(self.auth_handle)]
     }
 }
 impl Marshal for SetAlgorithmSet {
@@ -78,13 +77,16 @@ impl Marshal for SetAlgorithmSet {
         self.algorithm_set.marshal(dst)
     }
 }
-impl<'a> UnmarshalMessage<'a> for SetAlgorithmSet {
-    fn unmarshal_with_handles(
-        [auth_handle]: Self::Handles,
+impl<'a> UnmarshalCommand<'a> for SetAlgorithmSet {
+    fn unmarshal_command(
+        handles: &[EntityHandle<'a>],
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
+        let &[auth_handle] = handles else {
+            return Err(UnmarshalError::INSUFFICIENT);
+        };
         Ok(Self {
-            auth_handle,
+            auth_handle: auth_handle.try_into()?,
             algorithm_set: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(1))?,
         })
     }

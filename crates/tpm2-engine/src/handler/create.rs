@@ -10,7 +10,7 @@ use tpm2::TpmaObject;
 use tpm2::commands::Create;
 use tpm2::commands::responses;
 use tpm2::errors::{Position, TpmRc};
-use tpm2::{Alg, Tpm2bDigest, Tpm2bName, TpmaLocality, TpmsCreationData, TpmtTkCreation};
+use tpm2::{Tpm2bDigest, TpmaLocality, TpmsCreationData, TpmtTkCreation};
 
 impl<'b, P: Platform> CommandHandler<'b, P> {
     /// Handles the [TpmCc::Create] (`0x18F`) command.
@@ -160,8 +160,9 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
                 .map(|obj| obj.name)
                 .map_err(|_| TpmRc::REFERENCE_H0)?
         };
-        let parent_qualified_name = Tpm2bName::from_bytes(&parent_qn_buf[..parent_info.qn_len])
-            .map_err(|_| TpmRc::FAILURE)?;
+        let parent_qualified_name =
+            crate::owned::OwnedName::from_bytes(&parent_qn_buf[..parent_info.qn_len])
+                .map_err(|_| TpmRc::FAILURE)?;
 
         let pcr_digest = self.compute_pcr_digest(
             &cmd.creation_pcr,
@@ -177,9 +178,9 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
             } else {
                 self.context.state.locality
             }),
-            parent_name_alg: Alg::from(parent_info.name_alg),
-            parent_name: parent_name.as_tpm2b(),
-            parent_qualified_name,
+            parent_name_alg: Some(parent_info.name_alg),
+            parent_name: parent_name.as_name(),
+            parent_qualified_name: parent_qualified_name.as_name(),
             outside_info: cmd.outside_info,
         };
 

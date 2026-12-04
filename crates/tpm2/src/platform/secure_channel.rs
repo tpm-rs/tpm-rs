@@ -21,7 +21,7 @@
 //! [`SimulatedSecureChannel`] is the *insecure* dummy of the TCG reference implementation
 //! (`SecChannel.c`), for simulators and tests.
 
-use crate::{Tpm2bName, TpmtPublic, Unmarshal};
+use crate::{Name, TpmtHa, TpmtPublic, Unmarshal};
 
 /// The SPDM session that protects the command being executed (TPM 2.0 Part 2,
 /// `TPMS_SPDM_SESSION_INFO`: the requester and TPM keys "associated with the current SPDM
@@ -30,7 +30,7 @@ use crate::{Tpm2bName, TpmtPublic, Unmarshal};
 pub struct SpdmSession<'a> {
     /// The Name of the requester's secure channel key. Part 2: "An Empty Buffer is allowed and
     /// indicates that the SPDM session was established with Responder-only authentication".
-    pub req_key_name: Tpm2bName<'a>,
+    pub req_key_name: Name<'a>,
     /// The TPM SPDM authentication key the session was established with: the key
     /// `TPM_PUB_KEY_TPM_SPDM_00 + tpm_key` of [`SecureChannel::tpm_spdm_public_key`], whose Name
     /// the TPM computes.
@@ -112,8 +112,10 @@ impl SecureChannel for SimulatedSecureChannel {
     }
 
     fn spdm_session(&self) -> Option<SpdmSession<'_>> {
-        Some(SpdmSession {
-            req_key_name: Tpm2bName::from_bytes(&Self::REQ_KEY_NAME).ok()?,
+        let mut bytes: &'static [u8] = &Self::REQ_KEY_NAME;
+        let ha = TpmtHa::unmarshal(&mut bytes).ok()?;
+        bytes.is_empty().then_some(SpdmSession {
+            req_key_name: Name::Digest(ha),
             tpm_key: 0,
         })
     }
@@ -137,11 +139,13 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "sha384")]
     fn every_command_is_in_the_dummy_session() {
         let session = SimulatedSecureChannel.spdm_session().expect("session");
         assert_eq!(session.tpm_key, 0);
+        let mut buf = [0u8; Name::MAX_BYTES];
         assert_eq!(
-            session.req_key_name.get_buffer(),
+            session.req_key_name.to_bytes(&mut buf),
             &SimulatedSecureChannel::REQ_KEY_NAME[..]
         );
     }

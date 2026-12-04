@@ -3,7 +3,7 @@
 
 use core::marker::PhantomData;
 
-use tpm2::crypto::{Crypto, CryptoError, Random, Rng};
+use tpm2::crypto::{Crypto, CryptoError, Rng, backend::Random};
 use tpm2_crypto_rust::RngAdapter;
 
 /// BoringSSL-based implementation of the `tpm2::crypto` backend interfaces
@@ -48,7 +48,7 @@ impl<R> Default for BsslCryptoProvider<R> {
     }
 }
 
-impl<R: Rng + Random<Rng = R>> Crypto for BsslCryptoProvider<R> {
+impl<R: Rng> Crypto for BsslCryptoProvider<R> {
     /// Compares `a` and `b` with BoringSSL's `CRYPTO_memcmp`, in time independent
     /// of their contents (slices of different lengths are unequal).
     fn ct_eq(a: &[u8], b: &[u8]) -> bool {
@@ -56,54 +56,8 @@ impl<R: Rng + Random<Rng = R>> Crypto for BsslCryptoProvider<R> {
     }
 }
 
-/// The RNG `R` constructs itself (for [`BsslRng`]: BoringSSL's `RAND_bytes`, or a ChaCha20 RNG
-/// seeded with SHA-256 of the seed).
-impl<R: Rng + Random<Rng = R>> Random for BsslCryptoProvider<R> {
+impl<R: Rng> Random for BsslCryptoProvider<R> {
     type Rng = R;
-
-    fn from_entropy() -> Result<R, CryptoError> {
-        R::from_entropy()
-    }
-
-    fn from_seed(seed: &[u8]) -> Result<R, CryptoError> {
-        R::from_seed(seed)
-    }
-
-    fn rand_bytes(out: &mut [u8]) -> Result<(), CryptoError> {
-        R::rand_bytes(out)
-    }
-
-    fn instantiate_seeded(
-        seed: &[u8],
-        purpose: &[u8],
-        name: &[u8],
-        additional: &[u8],
-    ) -> Result<R, CryptoError> {
-        R::instantiate_seeded(seed, purpose, name, additional)
-    }
-}
-
-/// [`BsslRng`] constructs itself: [`Random::from_entropy`] is BoringSSL's `RAND_bytes`, and the
-/// deterministic RNG of [`Random::from_seed`] is a ChaCha20 RNG seeded with SHA-256 of the seed.
-impl Random for BsslRng {
-    type Rng = BsslRng;
-
-    fn from_entropy() -> Result<BsslRng, CryptoError> {
-        Ok(BsslRng(RngSource::System))
-    }
-
-    fn from_seed(seed: &[u8]) -> Result<BsslRng, CryptoError> {
-        let seed_32 = bssl_crypto::digest::Sha256::hash(seed);
-        use rand_chacha::rand_core::SeedableRng as _;
-        Ok(BsslRng(RngSource::Seeded(
-            rand_chacha::ChaCha20Rng::from_seed(seed_32),
-        )))
-    }
-
-    fn rand_bytes(out: &mut [u8]) -> Result<(), CryptoError> {
-        bssl_crypto::rand_bytes(out);
-        Ok(())
-    }
 }
 
 pub mod bssl;
@@ -165,7 +119,21 @@ impl BsslRng {
     }
 }
 
+impl Default for BsslRng {
+    fn default() -> Self {
+        Self(RngSource::System)
+    }
+}
+
 impl Rng for BsslRng {
+    fn from_seed(seed: &[u8]) -> Result<Self, CryptoError> {
+        let seed_32 = bssl_crypto::digest::Sha256::hash(seed);
+        use rand_chacha::rand_core::SeedableRng as _;
+        Ok(Self(RngSource::Seeded(
+            rand_chacha::ChaCha20Rng::from_seed(seed_32),
+        )))
+    }
+
     fn fill_bytes(&mut self, out: &mut [u8]) -> Result<(), CryptoError> {
         rand_core::RngCore::fill_bytes(self, out);
         Ok(())

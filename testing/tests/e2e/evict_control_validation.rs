@@ -81,7 +81,7 @@ fn auth_object_and_persistent_handle_matrix() {
             for &pers in &persistent_handles {
                 let cmd = EvictControl {
                     auth,
-                    object_handle: obj,
+                    object_handle: crate::_common::obj_handle(obj),
                     persistent_handle: pers,
                 };
 
@@ -145,7 +145,7 @@ fn auth_object_and_persistent_handle_matrix() {
                             &mut sim,
                             &EvictControl {
                                 auth,
-                                object_handle: pers,
+                                object_handle: crate::_common::obj_handle(pers),
                                 ..cmd
                             },
                             1,
@@ -222,7 +222,7 @@ fn child_of_stclear_parent_rejected() {
     let in_public_child = crate::_common::make_template(&child_public);
 
     let create_loaded_cmd = CreateLoaded {
-        parent_handle: primary_handle,
+        parent_handle: crate::_common::entity_handle(primary_handle),
         in_sensitive,
         in_public: in_public_child,
     };
@@ -236,7 +236,7 @@ fn child_of_stclear_parent_rejected() {
     // The TPM 2.0 spec says this MUST return TPM_RC_ATTRIBUTES.
     let evict_cmd = EvictControl {
         auth: Handle::RH_OWNER,
-        object_handle: child_handle,
+        object_handle: crate::_common::obj_handle(child_handle),
         persistent_handle: Handle(0x81000001),
     };
 
@@ -354,7 +354,7 @@ fn evict_control_error_precedence_across_handles() {
             for &pers in &persistent_handles {
                 let cmd = EvictControl {
                     auth,
-                    object_handle: obj,
+                    object_handle: crate::_common::obj_handle(obj),
                     persistent_handle: pers,
                 };
 
@@ -413,7 +413,7 @@ fn evict_control_error_precedence_across_handles() {
                         &mut sim,
                         &EvictControl {
                             auth,
-                            object_handle: pers,
+                            object_handle: crate::_common::obj_handle(pers),
                             ..cmd
                         },
                         1,
@@ -473,7 +473,7 @@ fn evict_control_occupied_and_mismatched_persistent_handle() {
     // 2. EvictControl
     let evict_cmd = EvictControl {
         auth: Handle::RH_OWNER,
-        object_handle: rsp_handles.object_handle,
+        object_handle: crate::_common::obj_handle(rsp_handles.object_handle),
         persistent_handle: Handle(0x81000000),
     };
 
@@ -495,7 +495,7 @@ fn evict_control_occupied_and_mismatched_persistent_handle() {
     // Edge case 2: Evict the persistent object with mismatching persistent_handle
     let evict_cmd_mismatch = EvictControl {
         auth: Handle::RH_OWNER,
-        object_handle: Handle(0x81000000),
+        object_handle: crate::_common::obj_handle(Handle(0x81000000)),
         persistent_handle: Handle(0x81000001),
     };
     let err2 = execute_with_password_sessions(&mut sim, &evict_cmd_mismatch, 1, &[]).unwrap_err();
@@ -506,7 +506,7 @@ fn evict_control_occupied_and_mismatched_persistent_handle() {
     // Edge case 3: Correctly evict the persistent object
     let evict_cmd_correct = EvictControl {
         auth: Handle::RH_OWNER,
-        object_handle: Handle(0x81000000),
+        object_handle: crate::_common::obj_handle(Handle(0x81000000)),
         persistent_handle: Handle(0x81000000),
     };
     execute_with_password_sessions(&mut sim, &evict_cmd_correct, 1, &[])
@@ -607,7 +607,7 @@ fn non_persistent_handle_type_rejected() {
     // 2. Make it persistent with a WRONG handle type (e.g. NV index 0x01xxxxxx)
     let evict_cmd = EvictControl {
         auth: Handle::RH_OWNER,
-        object_handle: rsp_handles.object_handle,
+        object_handle: crate::_common::obj_handle(rsp_handles.object_handle),
         persistent_handle: Handle(0x01000000), // NV index!
     };
     let res = execute_with_password_sessions(&mut sim, &evict_cmd, 1, &[]);
@@ -647,7 +647,7 @@ fn null_hierarchy_object_rejected() {
     // Try to make persistent
     let evict_cmd = EvictControl {
         auth: Handle::RH_PLATFORM,
-        object_handle: rsp_handles.object_handle,
+        object_handle: crate::_common::obj_handle(rsp_handles.object_handle),
         persistent_handle: Handle(0x81800000),
     };
     let res = execute_with_password_sessions(&mut sim, &evict_cmd, 1, &[]);
@@ -712,7 +712,7 @@ fn persistent_handle_mismatch_rejected() {
     // Make persistent
     let evict_cmd = EvictControl {
         auth: Handle::RH_PLATFORM,
-        object_handle: rsp_handles.object_handle,
+        object_handle: crate::_common::obj_handle(rsp_handles.object_handle),
         persistent_handle: Handle(0x81800000),
     };
     execute_with_password_sessions(&mut sim, &evict_cmd, 1, &[]).unwrap();
@@ -720,7 +720,7 @@ fn persistent_handle_mismatch_rejected() {
     // Try to evict it with DIFFERENT persistent handle
     let evict_cmd2 = EvictControl {
         auth: Handle::RH_PLATFORM,
-        object_handle: Handle(0x81800000), // Existing persistent handle
+        object_handle: crate::_common::obj_handle(Handle(0x81800000)), // Existing persistent handle
         persistent_handle: Handle(0x81800001), // Mismatched persistent handle
     };
     let res2 = execute_with_password_sessions(&mut sim, &evict_cmd2, 1, &[]);
@@ -780,7 +780,7 @@ fn too_many_sessions_rejected() {
 
     let evict_cmd = EvictControl {
         auth: Handle::RH_OWNER,
-        object_handle,
+        object_handle: crate::_common::obj_handle(object_handle),
         persistent_handle: Handle(0x81000000),
     };
 
@@ -807,7 +807,7 @@ fn unloaded_transient_reference_error() {
     // range / existence cleanly
     let ec_cmd = EvictControl {
         auth: Handle::RH_OWNER,
-        object_handle: Handle(0x80000001),
+        object_handle: crate::_common::obj_handle(Handle(0x80000001)),
         persistent_handle: Handle(0x81000000),
     };
 

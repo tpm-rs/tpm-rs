@@ -1,0 +1,7 @@
+[alias]
+xtask = "run --package xtask --"
+
+[patch.crates-io]
+# Share the workspace's `bssl-sys` crate between `tpm2-boringssl` and `tpm2-crypto-bssl`
+# so only one `links = "bssl"` package exists in the workspace dependency graph.
+bssl-sys = { path = "crates/tpm2-crypto/bssl/bssl-sys" }

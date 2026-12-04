@@ -60,24 +60,24 @@ fn test_nv_auth_write() {
 
     // Write with the index's own auth value through a password session.
     let prewrite = NVWrite {
-        auth_handle: NV_INDEX,
-        nv_index: NV_INDEX,
+        auth_handle: crate::_common::entity_handle(NV_INDEX),
+        nv_index: crate::_common::nv_handle(NV_INDEX),
         data: tpm2::Tpm2bMaxNvBuffer::from_bytes(&[0x01, 0x02, 0x03, 0x04]).unwrap(),
         offset: 0,
     };
     execute_with_password_sessions(&mut sim, &prewrite, 1, b"p@ssw0rd")
         .expect("Calling TPM2_NV_Write");
 
-    let read_pub = NVReadPublic { nv_index: NV_INDEX };
+    let read_pub = NVReadPublic { nv_index: crate::_common::nv_handle(NV_INDEX) };
     let read_pub_rsp = execute_with_password_sessions(&mut sim, &read_pub, 0, &[])
         .expect("Calling TPM2_NV_ReadPublic");
-    println!("Name: {:x?}", read_pub_rsp.nv_name.get_buffer());
+    println!("Name: {:x?}", crate::_common::name_bytes(read_pub_rsp.nv_name).as_slice());
 
     // Write with owner authorization through a one-shot HMAC session, using
     // the (now NV_WRITTEN) name returned by the TPM.
     let write = NVWrite {
-        auth_handle: Handle::RH_OWNER,
-        nv_index: NV_INDEX,
+        auth_handle: crate::_common::entity_handle(Handle::RH_OWNER),
+        nv_index: crate::_common::nv_handle(NV_INDEX),
         data: tpm2::Tpm2bMaxNvBuffer::from_bytes(&[0x01, 0x02, 0x03, 0x04]).unwrap(),
         offset: 0,
     };
@@ -87,7 +87,7 @@ fn test_nv_auth_write() {
         &write,
         &[
             &Handle::RH_OWNER.0.to_be_bytes(),
-            read_pub_rsp.nv_name.get_buffer(),
+            crate::_common::name_bytes(read_pub_rsp.nv_name).as_slice(),
         ],
         &mut sessions,
         &[&[]],
@@ -131,28 +131,29 @@ fn test_nv_auth_increment() {
     let owner_name = Handle::RH_OWNER.0.to_be_bytes();
 
     let incr = NVIncrement {
-        auth_handle: Handle::RH_OWNER,
-        nv_index: NV_INDEX,
+        auth_handle: crate::_common::entity_handle(Handle::RH_OWNER),
+        nv_index: crate::_common::nv_handle(NV_INDEX),
     };
     let mut sessions = [one_shot_hmac_session(&mut sim)];
     execute_with_hmac_sessions(
         &mut sim,
         &incr,
-        &[&owner_name, initial_nv_name.get_buffer()],
+        &[&owner_name, crate::_common::name_bytes(initial_nv_name).as_slice()],
         &mut sessions,
         &[&[]],
     )
     .expect("Calling TPM2_NV_Increment");
 
     // The NV index's Name has changed. Ask the TPM for it.
-    let read_pub = NVReadPublic { nv_index: NV_INDEX };
+    let read_pub = NVReadPublic { nv_index: crate::_common::nv_handle(NV_INDEX) };
     let read_pub_rsp = execute_with_password_sessions(&mut sim, &read_pub, 0, &[])
         .expect("Calling TPM2_NV_ReadPublic");
-    let written_nv_name = read_pub_rsp.nv_name.get_buffer();
+    let written_nv_name_bytes = crate::_common::name_bytes(read_pub_rsp.nv_name);
+    let written_nv_name = written_nv_name_bytes.as_slice();
 
     let read = NVRead {
-        auth_handle: Handle::RH_OWNER,
-        nv_index: NV_INDEX,
+        auth_handle: crate::_common::entity_handle(Handle::RH_OWNER),
+        nv_index: crate::_common::nv_handle(NV_INDEX),
         size: 8,
         offset: 0,
     };
@@ -233,8 +234,8 @@ fn test_nv_write_lock() {
 
     // Write data to the NV space
     let write = NVWrite {
-        auth_handle: Handle::RH_OWNER,
-        nv_index: NV_INDEX,
+        auth_handle: crate::_common::entity_handle(Handle::RH_OWNER),
+        nv_index: crate::_common::nv_handle(NV_INDEX),
         data: tpm2::Tpm2bMaxNvBuffer::from_bytes(&[0x01, 0x02, 0x03, 0x04]).unwrap(),
         offset: 0,
     };
@@ -242,15 +243,15 @@ fn test_nv_write_lock() {
 
     // Lock the NV space against further writes
     let lock = NVWriteLock {
-        auth_handle: Handle::RH_OWNER,
-        nv_index: NV_INDEX,
+        auth_handle: crate::_common::entity_handle(Handle::RH_OWNER),
+        nv_index: crate::_common::nv_handle(NV_INDEX),
     };
     execute_with_password_sessions(&mut sim, &lock, 1, &[]).expect("Calling TPM2_NV_WriteLock");
 
     // Try to write to the NV space again, which should fail because it's locked
     let write2 = NVWrite {
-        auth_handle: Handle::RH_OWNER,
-        nv_index: NV_INDEX,
+        auth_handle: crate::_common::entity_handle(Handle::RH_OWNER),
+        nv_index: crate::_common::nv_handle(NV_INDEX),
         data: tpm2::Tpm2bMaxNvBuffer::from_bytes(&[0x05, 0x06, 0x07, 0x08]).unwrap(),
         offset: 0,
     };
@@ -263,8 +264,8 @@ fn test_nv_write_lock() {
 
     // Verify we can still read the data
     let read = NVRead {
-        auth_handle: Handle::RH_OWNER,
-        nv_index: NV_INDEX,
+        auth_handle: crate::_common::entity_handle(Handle::RH_OWNER),
+        nv_index: crate::_common::nv_handle(NV_INDEX),
         size: 4,
         offset: 0,
     };
@@ -303,8 +304,8 @@ fn test_nv_read_lock() {
 
     // Write data to the NV space
     let write = NVWrite {
-        auth_handle: Handle::RH_OWNER,
-        nv_index: NV_INDEX,
+        auth_handle: crate::_common::entity_handle(Handle::RH_OWNER),
+        nv_index: crate::_common::nv_handle(NV_INDEX),
         data: tpm2::Tpm2bMaxNvBuffer::from_bytes(&[0x01, 0x02, 0x03, 0x04]).unwrap(),
         offset: 0,
     };
@@ -312,8 +313,8 @@ fn test_nv_read_lock() {
 
     // Read the data to verify it's accessible
     let read = NVRead {
-        auth_handle: Handle::RH_OWNER,
-        nv_index: NV_INDEX,
+        auth_handle: crate::_common::entity_handle(Handle::RH_OWNER),
+        nv_index: crate::_common::nv_handle(NV_INDEX),
         size: 4,
         offset: 0,
     };
@@ -325,8 +326,8 @@ fn test_nv_read_lock() {
 
     // Lock the NV space against further reads
     let lock = NVReadLock {
-        auth_handle: Handle::RH_OWNER,
-        nv_index: NV_INDEX,
+        auth_handle: crate::_common::entity_handle(Handle::RH_OWNER),
+        nv_index: crate::_common::nv_handle(NV_INDEX),
     };
     execute_with_password_sessions(&mut sim, &lock, 1, &[]).expect("Calling TPM2_NV_ReadLock");
 

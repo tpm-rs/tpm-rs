@@ -7,9 +7,10 @@ use crate::timer::TpmTimer;
 use alloc::vec::Vec;
 use tpm2::TpmSe;
 use tpm2::crypto::backend::{
-    Cmac, Ecc, Hash, Hmac, HmacState, Mldsa, Mlkem, Rsa, Symmetric, SymmetricState, default_crypt,
+    Cmac, Ecc, Hash, Hmac, HmacState, Mldsa, Mlkem, Random, Rsa, Symmetric, SymmetricState,
+    default_crypt,
 };
-use tpm2::crypto::{Block, CipherInput, Crypto, CryptoError, Direction, Random, Rng};
+use tpm2::crypto::{Block, CipherInput, Crypto, CryptoError, Direction, Rng};
 use tpm2::{Tpm2bNonce, TpmiAlgHash, TpmtSymDef};
 
 #[allow(clippy::too_many_arguments)]
@@ -31,7 +32,7 @@ pub fn make_test_session_state(
         session_key,
         session_key_len: session_key_slice.len(),
         symmetric,
-        bound_entity: tpm2::Tpm2bName::default().into(),
+        bound_entity: Default::default(),
         audit_digest: None,
         audit_digest_len: 0,
         policy_hash: [0u8; 64],
@@ -78,6 +79,12 @@ impl FakeRng {
 }
 
 impl Rng for FakeRng {
+    /// Deterministic: the counter starts at the wrapping sum of the seed octets plus 1.
+    fn from_seed(seed: &[u8]) -> Result<Self, CryptoError> {
+        let start = seed.iter().fold(1u8, |acc, &b| acc.wrapping_add(b));
+        Ok(Self { counter: start })
+    }
+
     fn fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), CryptoError> {
         for b in dest {
             *b = self.counter;
@@ -242,16 +249,6 @@ impl Mlkem for FakeCrypto {
 
 impl Random for FakeCrypto {
     type Rng = FakeRng;
-
-    fn from_entropy() -> Result<FakeRng, CryptoError> {
-        Ok(FakeRng::new())
-    }
-
-    /// Deterministic: the counter starts at the wrapping sum of the seed octets plus 1.
-    fn from_seed(seed: &[u8]) -> Result<FakeRng, CryptoError> {
-        let start = seed.iter().fold(1u8, |acc, &b| acc.wrapping_add(b));
-        Ok(FakeRng { counter: start })
-    }
 }
 
 impl Crypto for FakeCrypto {

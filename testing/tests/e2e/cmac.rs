@@ -142,7 +142,7 @@ fn mac(
     exec_pw(
         sim,
         MAC {
-            handle,
+            handle: crate::_common::obj_handle(handle),
             buffer: Tpm2bMaxBuffer::from_bytes(leak_bytes(data)).unwrap(),
             in_scheme,
         },
@@ -160,12 +160,12 @@ fn mac_start(
     exec_pw(
         sim,
         MACStart {
-            handle,
+            handle: crate::_common::obj_handle(handle),
             auth: Tpm2bAuth::default(),
             in_scheme,
         },
     )
-    .map(|rsp| rsp.sequence_handle)
+    .map(|rsp| rsp.sequence_handle.0)
     .map_err(|rc| rc.0)
 }
 
@@ -174,7 +174,7 @@ fn sequence_update(sim: &mut Tpm, sequence: Handle, data: &[u8]) {
     exec_pw(
         sim,
         SequenceUpdate {
-            sequence_handle: sequence,
+            sequence_handle: tpm2::SequenceHandle(sequence),
             buffer: Tpm2bMaxBuffer::from_bytes(leak_bytes(data)).unwrap(),
         },
     )
@@ -187,7 +187,7 @@ fn sequence_complete(sim: &mut Tpm, sequence: Handle, data: &[u8]) -> Vec<u8> {
     let rsp = exec_pw(
         sim,
         SequenceComplete {
-            sequence_handle: sequence,
+            sequence_handle: tpm2::SequenceHandle(sequence),
             buffer: Tpm2bMaxBuffer::from_bytes(leak_bytes(data)).unwrap(),
             hierarchy: Handle::RH_NULL,
         },
@@ -208,7 +208,7 @@ fn hmac_rejects_cmac_as_hash() {
     let mut sim = Tpm::new();
     let key = load_keyed_hash_key(&mut sim, b"hmac key");
     let cmd = tpm2::commands::HMAC {
-        handle: key,
+        handle: crate::_common::obj_handle(key),
         buffer: Tpm2bMaxBuffer::from_bytes(b"data").unwrap(),
         hash_alg: Some(TpmiAlgHash::Sha256),
     };

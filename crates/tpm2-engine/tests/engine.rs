@@ -78,12 +78,12 @@ fn test_find_empty_transient_slot_primary_vs_child_and_fallback_reuse() {
             seed_len: 32,
             external: false,
             public_only: false,
-            name: (tpm2::Tpm2bName::default()).into(),
+            name: Default::default(),
             auth: (tpm2::Tpm2bAuth::default()).into(),
             public: (tpm2::TpmtPublic::unmarshal(&mut (&tpmt_public_buf[..])).unwrap()).into(),
             private: [0u8; tpm2_engine::handler::MAX_PRIVATE_KEY_SIZE],
             private_len: 0,
-            qualified_name: (tpm2::Tpm2bName::default()).into(),
+            qualified_name: Default::default(),
             hierarchy: 0x40000001,
             st_clear: false,
         });
@@ -115,6 +115,10 @@ struct StatefulRng {
 }
 
 impl tpm2::crypto::Rng for StatefulRng {
+    fn from_seed(_seed: &[u8]) -> Result<Self, tpm2::crypto::CryptoError> {
+        Ok(Self::default())
+    }
+
     fn fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), tpm2::crypto::CryptoError> {
         for b in dest {
             *b = self.counter as u8;

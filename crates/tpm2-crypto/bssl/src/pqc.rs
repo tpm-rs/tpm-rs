@@ -10,7 +10,7 @@
 //!     external-`mu` operations.
 use tpm2::TpmtHa;
 use tpm2::crypto::backend::{Mldsa, MldsaKey, Mlkem, MlkemKey, PrivateKey};
-use tpm2::crypto::{CryptoError, Random, Rng};
+use tpm2::crypto::{CryptoError, Rng, backend::Random};
 use tpm2_crypto_rust::RustCryptoProvider;
 
 use crate::bssl::{cleanse, mldsa44, mldsa65, mldsa87, mlkem768, mlkem1024};
@@ -230,7 +230,7 @@ impl<R: Rng> MlkemKey<800, 768, R> for BsslMlkem512<R> {
 }
 
 /// ML-KEM-768/1024 with BoringSSL; ML-KEM-512 with RustCrypto `ml-kem`.
-impl<R: Rng + Random<Rng = R>> Mlkem for BsslCryptoProvider<R> {
+impl<R: Rng> Mlkem for BsslCryptoProvider<R> {
     type Mlkem512 = BsslMlkem512<R>;
     type Mlkem768 = BsslMlkem768<R>;
     type Mlkem1024 = BsslMlkem1024<R>;
@@ -360,7 +360,7 @@ macro_rules! bssl_mldsa {
                 out_sig: &mut [u8; $sig_size],
             ) -> Result<(), CryptoError> {
                 let mut seed = random_array::<32, R>(rng)?;
-                let rust_rng = RustCryptoProvider::from_seed(&seed);
+                let rust_rng = RustRng::from_seed(&seed);
                 cleanse(&mut seed);
                 <<RustCryptoProvider as Mldsa>::$rust as MldsaKey<$pub_size, $sig_size, RustRng>>::sign_prehash(
                     &self.rust_key()?,
@@ -447,7 +447,7 @@ bssl_mldsa!(
 
 /// ML-DSA-44/65/87: key generation, `mu` and verification with BoringSSL, signing and
 /// HashML-DSA with RustCrypto `ml-dsa` (with the TPM's `rnd`).
-impl<R: Rng + Random<Rng = R>> Mldsa for BsslCryptoProvider<R> {
+impl<R: Rng> Mldsa for BsslCryptoProvider<R> {
     type Mldsa44 = BsslMldsa44<R>;
     type Mldsa65 = BsslMldsa65<R>;
     type Mldsa87 = BsslMldsa87<R>;

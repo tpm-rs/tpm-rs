@@ -51,7 +51,7 @@ mod tests;
 #[cfg(test)]
 mod vectors;
 
-use tpm2::crypto::{CryptoError, Random, Rng};
+use tpm2::crypto::{CryptoError, Rng};
 use tpm2::errors::TpmRc;
 use tpm2_engine::DrbgState;
 
@@ -244,17 +244,17 @@ fn crypto_error(rc: TpmRc) -> CryptoError {
     }
 }
 
-impl Random for ReferenceRng {
-    type Rng = Self;
-
-    /// The TPM's DRBG on the OS entropy source, instantiated (`DRBG_Instantiate()`, which runs
-    /// the DRBG self test first).
-    fn from_entropy() -> Result<Self, CryptoError> {
+impl Default for ReferenceRng {
+    /// The TPM's DRBG on the OS entropy source, instantiated (`DRBG_Instantiate()`).
+    fn default() -> Self {
         let mut rng = Self::with_os_entropy();
-        rng.with_drbg(|rng, _| drbg::instantiate(rng))
-            .map_err(crypto_error)?;
-        Ok(rng)
+        let _ = rng.with_drbg(|rng, _| drbg::instantiate(rng));
+        rng
     }
+}
+
+impl Rng for ReferenceRng {
+    const STATE_SIZE: usize = STATE_SIZE;
 
     /// `DRBG_InstantiateSeeded(seed, "", "", "")`.
     fn from_seed(seed: &[u8]) -> Result<Self, CryptoError> {
@@ -273,10 +273,6 @@ impl Random for ReferenceRng {
             .map(Self::seeded)
             .map_err(crypto_error)
     }
-}
-
-impl Rng for ReferenceRng {
-    const STATE_SIZE: usize = STATE_SIZE;
 
     /// `DRBG_Generate()`, failing unless all of `out` (at most `u16::MAX` bytes, the reference's
     /// request size) was filled.

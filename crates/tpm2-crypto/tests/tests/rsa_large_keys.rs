@@ -11,7 +11,7 @@
 use rsa::BigUint;
 use rsa::traits::{PrivateKeyParts as _, PublicKeyParts as _};
 use tpm2::crypto::backend::{PrivateKey, Rsa, RsaKey};
-use tpm2::crypto::{CryptoError, Random};
+use tpm2::crypto::{CryptoError, backend::Random};
 use tpm2::{TpmiAlgHash, TpmtHa};
 use tpm2_crypto_tests::TestProvider;
 
@@ -40,8 +40,8 @@ struct Key<K> {
 /// Generates a key with `seed` (or the backend's RNG).
 fn generate<K: RsaKey<M, P, R>, const M: usize, const P: usize>(seed: Option<&[u8]>) -> Key<K> {
     let mut rng = match seed {
-        Some(seed) => TestProvider::from_seed(seed).unwrap(),
-        None => TestProvider::from_entropy().unwrap(),
+        Some(seed) => <<TestProvider as tpm2::crypto::backend::Random>::Rng as tpm2::crypto::Rng>::from_seed(seed).unwrap(),
+        None => <TestProvider as tpm2::crypto::backend::Random>::Rng::default(),
     };
     let key = K::generate(&mut rng, 65537).unwrap();
     let mut modulus = [0u8; M];
@@ -114,7 +114,7 @@ fn seeded_generation_is_deterministic() {
 fn check_signatures<K: RsaKey<M, P, R>, const M: usize, const P: usize>(bits: usize) {
     let key = generate::<K, M, P>(None);
     let public = rsa::RsaPublicKey::from(&parse(&key));
-    let mut rng = TestProvider::from_entropy().unwrap();
+    let mut rng = <TestProvider as tpm2::crypto::backend::Random>::Rng::default();
     let digest = [0x5au8; 32];
     for pss in [false, true] {
         let mut signature = [0u8; M];
@@ -163,7 +163,7 @@ fn signatures_verify() {
 fn check_encryption<K: RsaKey<M, P, R>, const M: usize, const P: usize>(bits: usize) {
     let key = generate::<K, M, P>(None);
     let public = key.key.as_public();
-    let mut rng = TestProvider::from_entropy().unwrap();
+    let mut rng = <TestProvider as tpm2::crypto::backend::Random>::Rng::default();
     let message = b"a secret for a large key";
 
     // RSAES
@@ -266,7 +266,7 @@ fn check_prime_import<K: RsaKey<M, P, R>, const M: usize, const P: usize>(bits: 
             .unwrap()
             .unwrap()
     };
-    let mut rng = TestProvider::from_entropy().unwrap();
+    let mut rng = <TestProvider as tpm2::crypto::backend::Random>::Rng::default();
     let message = b"rebuilt from the prime";
     let mut ciphertext = [0u8; M];
     K::oaep_encrypt(

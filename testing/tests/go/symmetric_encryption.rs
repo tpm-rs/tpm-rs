@@ -32,7 +32,7 @@ fn encrypt_decrypt_symmetric(
         rest = next_rest;
 
         let cmd = EncryptDecrypt2 {
-            key_handle,
+            key_handle: crate::_common::obj_handle(key_handle),
             in_data: Tpm2bMaxBuffer::from_bytes(block).unwrap(),
             decrypt,
             mode: Some(mode),
@@ -91,7 +91,7 @@ fn test_aes_encryption() {
 
     // test encryption
     let encrypt_cmd = EncryptDecrypt2 {
-        key_handle: primary_handle,
+        key_handle: crate::_common::obj_handle(primary_handle),
         in_data: Tpm2bMaxBuffer::from_bytes(message).unwrap(),
         decrypt: false,
         mode: Some(TpmiAlgCipherMode::Cfb),
@@ -102,7 +102,7 @@ fn test_aes_encryption() {
 
     // test decryption
     let decrypt_cmd = EncryptDecrypt2 {
-        key_handle: primary_handle,
+        key_handle: crate::_common::obj_handle(primary_handle),
         in_data: encrypt_resp.out_data,
         decrypt: true,
         mode: Some(TpmiAlgCipherMode::Cfb),

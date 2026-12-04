@@ -381,7 +381,7 @@ fn capability_and_sign_omit_ecschnorr_without_the_feature() {
         b"",
     );
     let cmd = tpm2::commands::Sign {
-        key_handle: key,
+        key_handle: crate::_common::obj_handle(key),
         digest: Tpm2bDigest::from_bytes(&[0x11; 32]).unwrap(),
         in_scheme: Some(tpm2::TpmtSigScheme::Ecdsa(TpmiAlgHash::Sha256)),
         validation: tpm2::TpmtTkHashcheck::new(Handle::RH_NULL, Tpm2bDigest::default()),

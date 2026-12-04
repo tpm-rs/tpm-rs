@@ -12,7 +12,7 @@ use tpm2::commands::{
 };
 use tpm2::{AlgSym, Handle, TpmCc, TpmSe};
 use tpm2::{
-    PublicParmsAndId, Tpm2bAuth, Tpm2bDigest, Tpm2bEncryptedSecret, Tpm2bName, Tpm2bNonce,
+    Name, PublicParmsAndId, Tpm2bAuth, Tpm2bDigest, Tpm2bEncryptedSecret, Tpm2bNonce,
     Tpm2bOperand, Tpm2bPublicKeyRsa, Tpm2bSensitiveData, TpmaNv, TpmaObject, TpmaSession,
     TpmiAlgCipherMode, TpmiAlgHash, TpmiRsaKeyBits, TpmlDigest, TpmlPcrSelection, TpmsEccParms,
     TpmsNvPublic, TpmsPcrSelection, TpmsRsaParms, TpmsSensitiveCreate, TpmsSignatureEcc,
@@ -61,7 +61,7 @@ fn policy_get_digest(sim: &mut Tpm, session: Handle) -> Tpm2bDigest<'static> {
 /// Equivalent of the Go `signingKey` helper: creates an ECDSA-P256-SHA256
 /// signing primary key under the owner hierarchy. Clean up with
 /// [`flush_context`].
-fn signing_key(sim: &mut Tpm) -> (Handle, Tpm2bName<'static>) {
+fn signing_key(sim: &mut Tpm) -> (Handle, Name<'static>) {
     let public_area = TpmtPublic {
         name_alg: Some(TpmiAlgHash::Sha256),
         object_attributes: TpmaObject::FIXED_TPM
@@ -98,7 +98,7 @@ const NV_INDEX: Handle = Handle(0x01800001);
 /// Equivalent of the Go `nvIndex` helper: defines an ordinary NV index
 /// (OwnerWrite | AuthRead, no data) and reads back its Name. Clean up with
 /// [`nv_index_cleanup`].
-fn nv_index(sim: &mut Tpm) -> (Handle, Tpm2bName<'static>) {
+fn nv_index(sim: &mut Tpm) -> (Handle, Name<'static>) {
     let def_space = NVDefineSpace {
         auth_handle: Handle::RH_OWNER,
         auth: Tpm2bAuth::default(),
@@ -112,7 +112,7 @@ fn nv_index(sim: &mut Tpm) -> (Handle, Tpm2bName<'static>) {
     };
     execute_with_password_sessions(sim, &def_space, 1, &[]).expect("could not create NV index");
 
-    let read_pub = NVReadPublic { nv_index: NV_INDEX };
+    let read_pub = NVReadPublic { nv_index: crate::_common::nv_handle(NV_INDEX) };
     let read_rsp = execute_with_password_sessions(sim, &read_pub, 0, &[])
         .expect("could not read NV index public info");
 
@@ -123,7 +123,7 @@ fn nv_index(sim: &mut Tpm) -> (Handle, Tpm2bName<'static>) {
 fn nv_index_cleanup(sim: &mut Tpm, nv: Handle) {
     let undefine = NVUndefineSpace {
         auth_handle: Handle::RH_OWNER,
-        nv_index: nv,
+        nv_index: crate::_common::nv_handle(nv),
     };
     execute_with_password_sessions(sim, &undefine, 1, &[]).expect("could not undefine NV index");
 }
@@ -178,7 +178,7 @@ fn create_primary(
     sim: &mut Tpm,
     hierarchy: Handle,
     template: TpmtPublic<'static>,
-) -> (Handle, Tpm2bName<'static>) {
+) -> (Handle, Name<'static>) {
     let create_primary = CreatePrimary {
         primary_handle: hierarchy,
         in_public: tpm2::Tpm2b(template),
@@ -192,12 +192,12 @@ fn create_primary(
 }
 
 /// Equivalent of the Go `primaryRSASRK` helper.
-fn primary_rsa_srk(sim: &mut Tpm) -> (Handle, Tpm2bName<'static>) {
+fn primary_rsa_srk(sim: &mut Tpm) -> (Handle, Name<'static>) {
     create_primary(sim, Handle::RH_OWNER, rsa_srk_template())
 }
 
 /// Equivalent of the Go `primaryRSAEK` helper.
-fn primary_rsa_ek(sim: &mut Tpm) -> (Handle, Tpm2bName<'static>) {
+fn primary_rsa_ek(sim: &mut Tpm) -> (Handle, Name<'static>) {
     create_primary(sim, Handle::RH_ENDORSEMENT, rsa_ek_template_go())
 }
 
@@ -206,8 +206,8 @@ fn create_policy_session(session_type: TpmSe) {
     let mut sim = Tpm::new();
 
     let sas = StartAuthSession {
-        tpm_key: Handle::RH_NULL,
-        bind: Handle::RH_NULL,
+        tpm_key: crate::_common::opt_obj_handle(Handle::RH_NULL),
+        bind: crate::_common::entity_handle(Handle::RH_NULL),
         nonce_caller: Tpm2bNonce::from_bytes(&[0; 16]).unwrap(),
         encrypted_salt: Tpm2bEncryptedSecret::default(),
         session_type,
@@ -250,7 +250,7 @@ fn test_policy_signed_update() {
 
     let policy_ref = [5, 6, 7, 8];
     let policy_signed = PolicySigned {
-        auth_object: sk,
+        auth_object: crate::_common::obj_handle(sk),
         policy_session: sess.session_handle,
         nonce_tpm: Tpm2bNonce::default(),
         cp_hash_a: Tpm2bDigest::default(),
@@ -269,7 +269,7 @@ fn test_policy_signed_update() {
 
     // Use the policy helper to calculate the same policy
     let mut pol = PolicyCalculator::new(TpmiAlgHash::Sha256);
-    pol.policy_signed(sk_name.get_buffer(), &policy_ref);
+    pol.policy_signed(crate::_common::name_bytes(sk_name).as_slice(), &policy_ref);
 
     assert_eq!(pol.policy_digest, want.get_buffer(), "policySigned.Hash()");
 
@@ -288,7 +288,7 @@ fn test_policy_secret_update() {
 
     let policy_ref = [5, 6, 7, 8];
     let policy_secret = PolicySecret {
-        auth_handle: sk,
+        auth_handle: crate::_common::entity_handle(sk),
         policy_session: sess.session_handle,
         nonce_tpm: Tpm2bNonce::default(),
         cp_hash_a: Tpm2bDigest::default(),
@@ -302,7 +302,7 @@ fn test_policy_secret_update() {
 
     // Use the policy helper to calculate the same policy
     let mut pol = PolicyCalculator::new(TpmiAlgHash::Sha256);
-    pol.policy_secret(sk_name.get_buffer(), &policy_ref);
+    pol.policy_secret(crate::_common::name_bytes(sk_name).as_slice(), &policy_ref);
 
     assert_eq!(pol.policy_digest, want.get_buffer(), "policySecret.Hash()");
 
@@ -503,7 +503,7 @@ fn test_policy_authorize_update() {
 
     // Use the policy helper to calculate the same policy
     let mut pol = PolicyCalculator::new(TpmiAlgHash::Sha256);
-    pol.policy_authorize(sk_name.get_buffer(), &policy_ref);
+    pol.policy_authorize(crate::_common::name_bytes(sk_name).as_slice(), &policy_ref);
 
     assert_eq!(
         pol.policy_digest,
@@ -556,8 +556,8 @@ fn test_policy_nv_update() {
 
     let operand_b = b"operandB";
     let policy_nv = PolicyNV {
-        auth_handle: nv,
-        nv_index: nv,
+        auth_handle: crate::_common::entity_handle(nv),
+        nv_index: crate::_common::nv_handle(nv),
         policy_session: sess.session_handle,
         operand_b: Tpm2bOperand::from_bytes(operand_b).unwrap(),
         offset: 2,
@@ -592,8 +592,8 @@ fn test_policy_authorize_nv_update() {
     let sess = policy_session(&mut sim, true);
 
     let policy_authorize_nv = PolicyAuthorizeNV {
-        auth_handle: nv,
-        nv_index: nv,
+        auth_handle: crate::_common::entity_handle(nv),
+        nv_index: crate::_common::nv_handle(nv),
         policy_session: sess.session_handle,
     };
     execute_with_password_sessions(&mut sim, &policy_authorize_nv, 1, &[])
@@ -706,7 +706,7 @@ fn policy_auth_value(
     };
 
     let create_loaded = CreateLoaded {
-        parent_handle: pk,
+        parent_handle: crate::_common::entity_handle(pk),
         in_sensitive: tpm2::Tpm2b(TpmsSensitiveCreate {
             user_auth: Tpm2bAuth::from_bytes(password).unwrap(),
             data: Tpm2bSensitiveData::default(),
@@ -730,7 +730,7 @@ fn policy_auth_value(
     // sign some data with the key using the session
     let digest = hash_sha256(b"somedata");
     let sign = Sign {
-        key_handle: k,
+        key_handle: crate::_common::obj_handle(k),
         digest: Tpm2bDigest::from_bytes(&digest).unwrap(),
         in_scheme: Some(TpmtSigScheme::Rsassa(TpmiAlgHash::Sha256)),
         // go-tpm marshals the zero (nullable) hierarchy as TPM_RH_NULL.
@@ -806,10 +806,10 @@ fn test_policy_auth_value_auth_option_empty() {
 /// Objects created by the shared setup of `TestPolicyDuplicationSelectUpdate`.
 struct DuplicationSelectSetup {
     ek: Handle,
-    ek_name: Tpm2bName<'static>,
+    ek_name: Name<'static>,
     pk: Handle,
     k: Handle,
-    k_name: Tpm2bName<'static>,
+    k_name: Name<'static>,
 }
 
 /// Shared setup of `TestPolicyDuplicationSelectUpdate`: creates the RSA EK,
@@ -836,7 +836,7 @@ fn duplication_select_setup(sim: &mut Tpm) -> DuplicationSelectSetup {
         ),
     };
     let create_loaded = CreateLoaded {
-        parent_handle: pk,
+        parent_handle: crate::_common::entity_handle(pk),
         in_sensitive: tpm2::Tpm2b(TpmsSensitiveCreate::default()),
         in_public: make_template(&template),
     };
@@ -863,7 +863,7 @@ fn policy_duplication_select_update(include_object: bool) {
     let object_name = if include_object {
         setup.k_name
     } else {
-        Tpm2bName::default()
+        Name::Empty
     };
 
     // create a trial policy with PolicyDuplicationSelect
@@ -883,8 +883,8 @@ fn policy_duplication_select_update(include_object: bool) {
     // Use the policy helper to calculate the same policy
     let mut pol = PolicyCalculator::new(TpmiAlgHash::Sha256);
     pol.policy_duplication_select(
-        object_name.get_buffer(),
-        setup.ek_name.get_buffer(),
+        crate::_common::name_bytes(object_name).as_slice(),
+        crate::_common::name_bytes(setup.ek_name).as_slice(),
         include_object,
     );
 

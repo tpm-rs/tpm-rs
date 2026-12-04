@@ -232,7 +232,7 @@ fn define_then_read_public_and_name() {
 
     // Read public area back
     let read_cmd = NVReadPublic {
-        nv_index: Handle(nv_index_val),
+        nv_index: crate::_common::nv_handle(Handle(nv_index_val)),
     };
 
     let read_rsp = sim
@@ -255,7 +255,7 @@ fn define_then_read_public_and_name() {
     name_bytes[0..2].copy_from_slice(&Alg::from(TpmiAlgHash::Sha256).id().to_be_bytes());
     name_bytes[2..34].copy_from_slice(digest);
     let expected_name =
-        tpm2::Tpm2bName::from_bytes(crate::test_utils::leak_bytes(&name_bytes)).unwrap();
+        name_from_bytes(crate::test_utils::leak_bytes(&name_bytes));
 
     assert_eq!(read_rsp.nv_name, expected_name);
 

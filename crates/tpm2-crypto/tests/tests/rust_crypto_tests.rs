@@ -2,7 +2,7 @@ use hex_literal::hex;
 use tpm2::crypto::backend::{Cmac, CmacState};
 use tpm2::crypto::{
     CipherInput, Crypto, CryptoError, Direction, EccPrivateKey, EccPublicKey, HashContext,
-    HmacContext, MAX_ECC_COORD_BYTES, MAX_SIGNATURE_BYTES, Random, Rng, RsaEncryptScheme,
+    HmacContext, MAX_ECC_COORD_BYTES, MAX_SIGNATURE_BYTES, backend::Random, Rng, RsaEncryptScheme,
     RsaPrivateKey, RsaPublicKey, SymmetricKey,
 };
 use tpm2::{
@@ -25,7 +25,7 @@ const PROFILE_HASHES: &[TpmiAlgHash] = &[
 
 /// Returns a fresh RNG of the backend, seeded from its entropy source.
 fn entropy_rng() -> <C as Random>::Rng {
-    C::from_entropy().unwrap()
+    <C as tpm2::crypto::backend::Random>::Rng::default()
 }
 
 /// Generates an RSA key of `bits` with the default exponent (65537).
@@ -1239,7 +1239,7 @@ fn test_rng_get_random() {
 
     // The stateless one-shot function draws fresh output too.
     let mut buf3 = [0u8; 16];
-    C::rand_bytes(&mut buf3).unwrap();
+    tpm2::crypto::Rng::fill_bytes(&mut <C as tpm2::crypto::backend::Random>::Rng::default(), &mut buf3).unwrap();
     assert_ne!(buf3, buf1);
     assert_ne!(buf3, buf2);
 }
@@ -1248,7 +1248,7 @@ fn test_rng_get_random() {
 fn test_rng_large_request() {
     let mut buf = [0u8; 1024];
     entropy_rng().fill_bytes(&mut buf).unwrap();
-    C::rand_bytes(&mut buf).unwrap();
+    tpm2::crypto::Rng::fill_bytes(&mut <C as tpm2::crypto::backend::Random>::Rng::default(), &mut buf).unwrap();
 }
 
 #[test]
@@ -1265,7 +1265,7 @@ fn test_rng_zero_bytes() {
     let mut buf = [];
     let res = entropy_rng().fill_bytes(&mut buf);
     assert!(res.is_ok());
-    assert!(C::rand_bytes(&mut buf).is_ok());
+    assert!(tpm2::crypto::Rng::fill_bytes(&mut <C as tpm2::crypto::backend::Random>::Rng::default(), &mut buf).is_ok());
 }
 
 #[test]

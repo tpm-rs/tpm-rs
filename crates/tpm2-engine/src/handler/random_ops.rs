@@ -14,7 +14,7 @@
 
 use crate::Platform;
 use tpm2::Marshal;
-use tpm2::crypto::{Crypto, CryptoError, EccPrivateKey, Random, Rng};
+use tpm2::crypto::{Crypto, CryptoError, EccPrivateKey, Rng, backend::Random};
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{Alg, TpmEccCurve, TpmaObject, TpmiAlgHash, TpmtKeyedHashScheme, TpmtPublic};
 
@@ -192,7 +192,7 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
                     return Err(TpmRc::SIZE.to_rc());
                 }
                 Some(
-                    <P::Crypto as Random>::instantiate_seeded(
+                    <<P::Crypto as Random>::Rng as Rng>::instantiate_seeded(
                         p.seed,
                         PRIMARY_OBJECT_CREATION,
                         template_name.get_buffer(),
@@ -463,10 +463,10 @@ mod tests {
         type Dev = tpm2_crypto_crux::CruxCryptoProvider;
         #[cfg(feature = "dev_crypto_rust")]
         type Dev = tpm2_crypto_rust::RustCryptoProvider;
-        let mut rng = <Dev as Random>::from_seed(b"ecc_sign_on").unwrap();
+        let mut rng = <Dev as Random>::Rng::from_seed(b"ecc_sign_on").unwrap();
         let key =
             crate::asymmetric::generate_ecc_key::<Dev>(&mut rng, TpmEccCurve::NistP256).unwrap();
-        let mut twin = <Dev as Random>::from_seed(b"ecc_sign_on").unwrap();
+        let mut twin = <Dev as Random>::Rng::from_seed(b"ecc_sign_on").unwrap();
         let mut scalar = [0u8; MAX_COORD];
         let len =
             crate::asymmetric::ecc_private_scalar(&mut twin, TpmEccCurve::NistP256, &mut scalar)

@@ -76,7 +76,7 @@ fn test_rsa_encryption() {
         ),
     };
     let create_cmd = Create {
-        parent_handle: srk_handle,
+        parent_handle: crate::_common::obj_handle(srk_handle),
         in_sensitive: tpm2::Tpm2b(TpmsSensitiveCreate {
             user_auth: Tpm2bAuth::default(),
             data: Tpm2bSensitiveData::default(),
@@ -90,7 +90,7 @@ fn test_rsa_encryption() {
 
     // 3. Load the Child Key
     let load_cmd = Load {
-        parent_handle: srk_handle,
+        parent_handle: crate::_common::obj_handle(srk_handle),
         in_private: create_resp.out_private,
         in_public: create_resp.out_public,
     };
@@ -102,7 +102,7 @@ fn test_rsa_encryption() {
     let message_bytes = b"secret";
     let message = Tpm2bPublicKeyRsa::from_bytes(message_bytes).unwrap();
     let encrypt_cmd = RSAEncrypt {
-        key_handle,
+        key_handle: crate::_common::obj_handle(key_handle),
         message,
         in_scheme: Some(TpmtRsaDecrypt::Oaep(TpmiAlgHash::Sha256)),
         label: Tpm2bData::default(),
@@ -112,7 +112,7 @@ fn test_rsa_encryption() {
 
     // 5. RSA Decrypt the ciphertext
     let decrypt_cmd = RSADecrypt {
-        key_handle,
+        key_handle: crate::_common::obj_handle(key_handle),
         cipher_text: encrypt_resp.out_data,
         in_scheme: Some(TpmtRsaDecrypt::Oaep(TpmiAlgHash::Sha256)),
         label: Tpm2bData::default(),

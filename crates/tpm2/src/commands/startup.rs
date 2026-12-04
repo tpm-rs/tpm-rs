@@ -9,7 +9,7 @@
 //! Each command includes its corresponding request parameters, handle list,
 //! response parameters, and [`Command`] trait implementation.
 
-use super::{Command, Message, UnmarshalMessage};
+use super::{Command, UnmarshalCommand};
 use crate::{errors::UnmarshalError, *};
 
 /// [TPM2.0 1.83] 9.2 _TPM_Init
@@ -27,10 +27,8 @@ pub struct Startup {
 }
 impl Command for Startup {
     const CMD_CODE: TpmCc = TpmCc::Startup;
+    type Handles = [EntityHandle<'static>; 0];
     type Response<'a> = ();
-}
-impl Message for Startup {
-    type Handles = [Handle; 0];
     fn handles(&self) -> Self::Handles {
         []
     }
@@ -42,11 +40,14 @@ impl Marshal for Startup {
         self.startup_type.marshal(dst)
     }
 }
-impl<'a> UnmarshalMessage<'a> for Startup {
-    fn unmarshal_with_handles(
-        []: Self::Handles,
+impl<'a> UnmarshalCommand<'a> for Startup {
+    fn unmarshal_command(
+        handles: &[EntityHandle<'a>],
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
+        let &[] = handles else {
+            return Err(UnmarshalError::INSUFFICIENT);
+        };
         Ok(Self {
             startup_type: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(1))?,
         })
@@ -63,10 +64,8 @@ pub struct Shutdown {
 
 impl Command for Shutdown {
     const CMD_CODE: TpmCc = TpmCc::Shutdown;
+    type Handles = [EntityHandle<'static>; 0];
     type Response<'a> = ();
-}
-impl Message for Shutdown {
-    type Handles = [Handle; 0];
     fn handles(&self) -> Self::Handles {
         []
     }
@@ -78,11 +77,14 @@ impl Marshal for Shutdown {
         self.shutdown_type.marshal(dst)
     }
 }
-impl<'a> UnmarshalMessage<'a> for Shutdown {
-    fn unmarshal_with_handles(
-        []: Self::Handles,
+impl<'a> UnmarshalCommand<'a> for Shutdown {
+    fn unmarshal_command(
+        handles: &[EntityHandle<'a>],
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
+        let &[] = handles else {
+            return Err(UnmarshalError::INSUFFICIENT);
+        };
         Ok(Self {
             shutdown_type: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(1))?,
         })

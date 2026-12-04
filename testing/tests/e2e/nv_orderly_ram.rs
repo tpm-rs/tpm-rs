@@ -33,8 +33,8 @@ fn define_orderly_counter(sim: &mut Tpm) {
 /// `TPM2_NV_Increment` of [`COUNTER`] with the owner authorization.
 fn increment(sim: &mut Tpm) {
     let cmd = NVIncrement {
-        auth_handle: Handle::RH_OWNER,
-        nv_index: Handle(COUNTER),
+        auth_handle: crate::_common::entity_handle(Handle::RH_OWNER),
+        nv_index: crate::_common::nv_handle(Handle(COUNTER)),
     };
     exec_with_empty_passwords(sim, &cmd, 1).expect("NV_Increment");
 }
@@ -149,8 +149,8 @@ fn define_and_lock_counter(sim: &mut Tpm) {
     .expect("NV_DefineSpace");
     increment_locked(sim).expect("NV_Increment");
     let lock = tpm2::commands::NVWriteLock {
-        auth_handle: Handle(LOCKED_COUNTER),
-        nv_index: Handle(LOCKED_COUNTER),
+        auth_handle: crate::_common::entity_handle(Handle(LOCKED_COUNTER)),
+        nv_index: crate::_common::nv_handle(Handle(LOCKED_COUNTER)),
     };
     execute_with_password_sessions(sim, &lock, 1, &[]).expect("NV_WriteLock");
     assert_eq!(
@@ -162,8 +162,8 @@ fn define_and_lock_counter(sim: &mut Tpm) {
 /// `TPM2_NV_Increment` of [`LOCKED_COUNTER`] with its own authorization.
 fn increment_locked(sim: &mut Tpm) -> Result<(), u32> {
     let cmd = NVIncrement {
-        auth_handle: Handle(LOCKED_COUNTER),
-        nv_index: Handle(LOCKED_COUNTER),
+        auth_handle: crate::_common::entity_handle(Handle(LOCKED_COUNTER)),
+        nv_index: crate::_common::nv_handle(Handle(LOCKED_COUNTER)),
     };
     execute_with_password_sessions(sim, &cmd, 1, &[]).map(|_| ())
 }
@@ -207,7 +207,7 @@ fn deleting_an_orderly_index_saves_the_orderly_ram() {
         } else {
             let undefine = tpm2::commands::NVUndefineSpace {
                 auth_handle: Handle::RH_OWNER,
-                nv_index: Handle(index),
+                nv_index: crate::_common::nv_handle(Handle(index)),
             };
             exec_with_empty_passwords(&mut sim, &undefine, 1).expect("NV_UndefineSpace");
         }

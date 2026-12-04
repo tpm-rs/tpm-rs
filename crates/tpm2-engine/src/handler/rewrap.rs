@@ -141,12 +141,14 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
                 .public
                 .name_alg
                 .ok_or(TpmRc::TYPE.with(Position::handle(1)))?;
+            let mut name_buf = [0u8; tpm2::Name::MAX_BYTES];
+            let name_bytes = cmd.name.to_bytes(&mut name_buf);
             let mut computed_mac = [0u8; tpm2::TpmiAlgHash::MAX_DIGEST_BYTES];
             let computed_mac_len = self.compute_outer_integrity(
                 old_name_alg,
                 &seed[..seed_len],
                 encrypted_blob,
-                cmd.name.get_buffer(),
+                name_bytes,
                 &mut computed_mac,
             )?;
             if mac_len != computed_mac_len
@@ -161,7 +163,7 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
                 old_name_alg,
                 outer_sym_alg(&old_parent_obj),
                 &seed[..seed_len],
-                cmd.name.get_buffer(),
+                name_bytes,
                 &mut private_blob[..private_blob_len],
                 false,
             )?;
@@ -206,11 +208,13 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
 
             let body = &mut final_duplicate[hash_size..hash_size + private_blob_len];
             body.copy_from_slice(&private_blob[..private_blob_len]);
+            let mut name_buf = [0u8; tpm2::Name::MAX_BYTES];
+            let name_bytes = cmd.name.to_bytes(&mut name_buf);
             self.outer_cfb(
                 new_name_alg,
                 outer_sym_alg(&new_parent_obj),
                 &seed[..seed_len],
-                cmd.name.get_buffer(),
+                name_bytes,
                 body,
                 true,
             )?;
@@ -220,7 +224,7 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
                 new_name_alg,
                 &seed[..seed_len],
                 &final_duplicate[hash_size..hash_size + private_blob_len],
-                cmd.name.get_buffer(),
+                name_bytes,
                 &mut outer_mac,
             )?;
             final_duplicate[..2].copy_from_slice(&(outer_mac_len as u16).to_be_bytes());

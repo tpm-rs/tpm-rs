@@ -54,7 +54,7 @@ fn test_evict_control() {
 
     let evict_cmd = EvictControl {
         auth: Handle::RH_OWNER,
-        object_handle: srk_create_rsp.object_handle,
+        object_handle: crate::_common::obj_handle(srk_create_rsp.object_handle),
         persistent_handle: Handle(0x81000000),
     };
     execute_with_password_sessions(&mut sim, &evict_cmd, 1, &[]).expect("could not persist");

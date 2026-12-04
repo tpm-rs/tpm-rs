@@ -8,7 +8,7 @@ use crate::{BsslCryptoProvider, BsslRng, output, verified, with_rand_core};
 use tpm2::TpmiAlgHash;
 use tpm2::TpmtHa;
 use tpm2::crypto::backend::{PrivateKey, Rsa, RsaKey};
-use tpm2::crypto::{CryptoError, Random, Rng};
+use tpm2::crypto::{CryptoError, Rng};
 
 /// A validated RSA public key with a `MOD`-byte modulus for `BsslCryptoProvider`.
 pub struct BsslRsaPublicKey<const MOD: usize>(RsaPublic);
@@ -230,7 +230,7 @@ pub type BsslRsa3072<R = BsslRng> = BsslRsa<384, 192, R>;
 /// RSA-4096 key for `BsslCryptoProvider`.
 pub type BsslRsa4096<R = BsslRng> = BsslRsa<512, 256, R>;
 
-impl<R: Rng + Random<Rng = R>> Rsa for BsslCryptoProvider<R> {
+impl<R: Rng> Rsa for BsslCryptoProvider<R> {
     type Rsa1024 = BsslRsa1024<R>;
     type Rsa2048 = BsslRsa2048<R>;
     type Rsa3072 = BsslRsa3072<R>;

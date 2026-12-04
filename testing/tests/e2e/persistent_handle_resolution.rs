@@ -59,7 +59,7 @@ fn persistent_object_uses_real_name() {
         &mut sim,
         &EvictControl {
             auth: Handle::RH_OWNER,
-            object_handle: key_handle,
+            object_handle: crate::_common::obj_handle(key_handle),
             persistent_handle,
         },
         1,
@@ -69,15 +69,14 @@ fn persistent_object_uses_real_name() {
 
     // 3. Flush the transient key so it's only accessible via persistent_handle
     flush_context(&mut sim, key_handle).unwrap();
-    let real_name = read_public_name(&mut sim, persistent_handle)
-        .get_buffer()
+    let real_name = crate::_common::name_bytes(read_public_name(&mut sim, persistent_handle)).as_slice()
         .to_vec();
 
     // 4. Authorize Certify of the persistent key with an HMAC session.
     let mut session = start_hmac_session(&mut sim);
     let params = marshal_to_vec(&Certify {
-        object_handle: persistent_handle,
-        sign_handle: Handle::RH_NULL,
+        object_handle: crate::_common::obj_handle(persistent_handle),
+        sign_handle: crate::_common::opt_obj_handle(Handle::RH_NULL),
         qualifying_data: Tpm2bData::default(),
         in_scheme: None,
     });
@@ -179,7 +178,7 @@ fn read_public_certify_and_hmac_start() {
     let read_resp = execute_tpm_command(
         &mut sim,
         &ReadPublic {
-            object_handle: persistent_key_handle,
+            object_handle: crate::_common::obj_handle(persistent_key_handle),
         },
         &[],
     )
@@ -190,8 +189,8 @@ fn read_public_certify_and_hmac_start() {
     let certified_handle = make_keyed_hash_key(&mut sim, b"cert_key_bytes");
 
     let certify_cmd = Certify {
-        object_handle: certified_handle,
-        sign_handle: persistent_key_handle,
+        object_handle: crate::_common::obj_handle(certified_handle),
+        sign_handle: crate::_common::opt_obj_handle(persistent_key_handle),
         qualifying_data: Tpm2bData::default(),
         in_scheme: None,
     };
@@ -216,7 +215,7 @@ fn read_public_certify_and_hmac_start() {
     evict_owner(&mut sim, transient_hmac_handle, persistent_hmac_handle);
 
     let hmac_start_cmd = HMACStart {
-        handle: persistent_hmac_handle,
+        handle: crate::_common::obj_handle(persistent_hmac_handle),
         auth: Tpm2bAuth::default(),
         hash_alg: Some(TpmiAlgHash::Sha256),
     };

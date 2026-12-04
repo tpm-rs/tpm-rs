@@ -10,7 +10,7 @@ use crate::bssl::{
 };
 use crate::{BsslCryptoProvider, BsslRng, output, verified, with_rand_core};
 use tpm2::crypto::backend::{Ecc, EccCurve, PrivateKey};
-use tpm2::crypto::{CryptoError, Random, Rng};
+use tpm2::crypto::{CryptoError, Rng};
 
 /// A curve of BoringSSL ([`EcGroup`]), selecting the curve of [`BsslEcc`] and
 /// [`BsslEccPublicKey`].
@@ -221,7 +221,7 @@ pub type BsslEccNistP521<R = BsslRng> = BsslEcc<NistP521Group, 66, 132, R>;
 /// BN P-256 keys for `BsslCryptoProvider`.
 pub type BsslEccBnP256<R = BsslRng> = BsslEcc<BnP256Group, 32, 64, R>;
 
-impl<R: Rng + Random<Rng = R>> Ecc for BsslCryptoProvider<R> {
+impl<R: Rng> Ecc for BsslCryptoProvider<R> {
     type NistP224 = BsslEccNistP224<R>;
     type NistP256 = BsslEccNistP256<R>;
     type NistP384 = BsslEccNistP384<R>;

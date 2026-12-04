@@ -142,15 +142,31 @@ use tpm2::{
     TpmlPcrSelection, TpmsAuthResponse, TpmsRsaParms, TpmtSymDef, TpmtSymDefObject,
 };
 
-/// The `qualifiedSigner` reported in attestation structures when `signHandle` is `TPM_RH_NULL`.
-const ATTEST_NULL_SIGNER_NAME: [u8; 4] = Handle::RH_NULL.0.to_be_bytes();
+/// Helper trait for writing a `tpm2::Response::Handle` (`()` or `Handle`) to a response buffer.
+pub trait WriteResponseHandle {
+    fn write_to(&self, response: &mut crate::req_resp::Response<'_, '_>) -> Result<(), TpmRc>;
+}
+
+impl WriteResponseHandle for () {
+    fn write_to(&self, _: &mut crate::req_resp::Response<'_, '_>) -> Result<(), TpmRc> {
+        Ok(())
+    }
+}
+
+impl WriteResponseHandle for Handle {
+    fn write_to(&self, response: &mut crate::req_resp::Response<'_, '_>) -> Result<(), TpmRc> {
+        let mut buf = [0u8; Handle::MAX_SIZE];
+        let len = self.marshal(&mut buf);
+        response.write(&buf[..len]).map_err(|_| TpmRc::FAILURE)
+    }
+}
 
 /// The common header fields of an attestation structure (`TPMS_ATTEST`), as filled in by
 /// `FillInAttestInfo()` in the reference implementation. Produced by
 /// [`CommandHandler::compute_attest_fields`].
 pub struct AttestHeader<'c> {
     /// `TPMS_ATTEST.qualifiedSigner`.
-    pub qualified_signer: tpm2::Tpm2bName<'c>,
+    pub qualified_signer: tpm2::Name<'c>,
     /// `TPMS_ATTEST.extraData`.
     pub extra_data: tpm2::Tpm2bData<'c>,
     /// `TPMS_ATTEST.clockInfo` (possibly obfuscated).
@@ -899,17 +915,16 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
     /// [`Self::write_response_rsp`], [`Self::write_response_none`]) called with the same handles
     /// and parameters: a response without parameters still gets a zero `parameterSize` when it
     /// carries sessions.
-    pub fn write_response_message<M: tpm2::Message<MaxBuffer = [u8; N]>, const N: usize>(
+    pub fn write_response_message<M: tpm2::Response<MaxBuffer = [u8; N]>, const N: usize>(
         &self,
         mut response: crate::req_resp::Response<'_, '_>,
         rsp: &M,
         session_responses: &[TpmsAuthResponse],
-    ) -> Result<(), TpmRc> {
-        for handle in rsp.handles().as_ref() {
-            let mut buf = [0u8; Handle::MAX_SIZE];
-            let len = handle.marshal(&mut buf);
-            response.write(&buf[..len]).map_err(|_| TpmRc::FAILURE)?;
-        }
+    ) -> Result<(), TpmRc>
+    where
+        M::Handle: WriteResponseHandle,
+    {
+        rsp.handle().write_to(&mut response)?;
         self.write_response::<(), M, 0, N>(response, None, Some(rsp), session_responses)
     }
 
@@ -1194,13 +1209,9 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
     ) -> Result<AttestHeader<'c>, TpmRc> {
         let is_anonymous = matches!(scheme, Some(tpm2::TpmtSigScheme::Ecdaa(_)));
         let qualified_signer = match signer_obj_opt {
-            None => {
-                tpm2::Tpm2bName::from_bytes(&ATTEST_NULL_SIGNER_NAME).map_err(|_| TpmRc::FAILURE)?
-            }
-            Some(_) if is_anonymous => {
-                tpm2::Tpm2bName::from_bytes(&[]).map_err(|_| TpmRc::FAILURE)?
-            }
-            Some(signer) => signer.qualified_name.as_tpm2b(),
+            None => tpm2::Name::Handle(Handle::RH_NULL),
+            Some(_) if is_anonymous => tpm2::Name::Empty,
+            Some(signer) => signer.qualified_name.as_name(),
         };
 
         let extra_data = if is_anonymous {
@@ -1226,6 +1237,7 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
             }
         };
         if needs_obfuscation {
+            let mut signer_name_buf = [0u8; tpm2::Name::MAX_BYTES];
             let mut obfuscation = [0u8; 16];
             kdfa_bits(
                 &self.crypto(),
@@ -1235,7 +1247,7 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
                     self.context.state.nv.persistent.sh_proof_size,
                 )?,
                 b"OBFUSCATE",
-                qualified_signer.get_buffer(),
+                qualified_signer.to_bytes(&mut signer_name_buf),
                 &[],
                 128,
                 &mut obfuscation,
@@ -1441,7 +1453,7 @@ mod tests {
     use crate::test_support::{FakeCrypto, FakeStorage, FakeTimer};
     use alloc::vec::Vec;
     use tpm2::commands::responses;
-    use tpm2::{AlgSym, Tpm2bName, TpmiAlgCipherMode};
+    use tpm2::{AlgSym, Name, SequenceHandle, TpmiAlgCipherMode};
 
     /// A self-test state in which every algorithm is tested, so that [`fake_crypto`] runs no
     /// self test.
@@ -1497,7 +1509,7 @@ mod tests {
     fn write_response_message_matches_write_response_all() {
         let rsp = responses::LoadExternal {
             object_handle: Handle(0x8000_0001),
-            name: Tpm2bName::from_bytes(&[0x00, 0x0B, 0xAA, 0xBB]).unwrap(),
+            name: Name::Handle(Handle(0x000B_AABB)),
         };
         let session = session_response();
         for shadow in [false, true] {
@@ -1540,7 +1552,7 @@ mod tests {
     #[test]
     fn write_response_message_with_only_handles_matches_write_response_handles() {
         let rsp = responses::HMACStart {
-            sequence_handle: Handle(0x8000_0002),
+            sequence_handle: SequenceHandle(Handle(0x8000_0002)),
         };
         let session = session_response();
         for sessions in [&[][..], &[session][..]] {
@@ -1548,7 +1560,7 @@ mod tests {
                 written(false, |h, r| h.write_response_message(r, &rsp, sessions)),
                 written(false, |h, r| h.write_response_handles(
                     r,
-                    &rsp.sequence_handle,
+                    &rsp.sequence_handle.0,
                     sessions
                 )),
             );

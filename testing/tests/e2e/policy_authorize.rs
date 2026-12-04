@@ -8,7 +8,7 @@ use testing::tpm::Tpm;
 use tpm2::commands::{PolicyAuthorize, PolicyGetDigest, Sign, StartAuthSession, VerifySignature};
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{
-    Alg, Handle, Tpm2bDigest, Tpm2bName, Tpm2bNonce, TpmSe, TpmiAlgHash, TpmtSigScheme,
+    Alg, Handle, Tpm2bDigest, Tpm2bNonce, TpmSe, TpmiAlgHash, TpmtSigScheme,
     TpmtTkHashcheck, TpmtTkVerified, *,
 };
 
@@ -110,8 +110,8 @@ fn forged_ticket_rejected() {
 
     // Start a Policy session
     let start_auth = StartAuthSession {
-        tpm_key: Handle::RH_NULL,
-        bind: Handle::RH_NULL,
+        tpm_key: crate::_common::opt_obj_handle(Handle::RH_NULL),
+        bind: crate::_common::entity_handle(Handle::RH_NULL),
         nonce_caller: Tpm2bNonce::from_bytes(&[0; 16]).unwrap(),
         encrypted_salt: Tpm2bEncryptedSecret::default(),
         session_type: TpmSe::Policy,
@@ -196,7 +196,7 @@ fn invalid_ticket_hierarchy_rejected() {
         policy_session: session,
         approved_policy: Tpm2bDigest::from_bytes(&[0; 32]).unwrap(),
         policy_ref: Tpm2bNonce::default(),
-        key_sign: Tpm2bName::from_bytes(leak_bytes(&key_sign_bytes)).unwrap(),
+        key_sign: name_from_bytes(leak_bytes(&key_sign_bytes)),
         check_ticket,
     };
 
@@ -220,7 +220,7 @@ fn null_hierarchy_ticket_rejected() {
     let mut key_sign_bytes = [0u8; 34];
     key_sign_bytes[0..2].copy_from_slice(&Alg::from(TpmiAlgHash::Sha256).id().to_be_bytes());
     key_sign_bytes[2..34].copy_from_slice(&[0x11; 32]);
-    let key_sign = Tpm2bName::from_bytes(&key_sign_bytes).unwrap();
+    let key_sign = name_from_bytes(&key_sign_bytes);
 
     // Normally we need a signature from key_sign. But we use a ticket with RH_NULL (0x40000007).
     // An attacker assumes the proof for RH_NULL is empty.
@@ -233,7 +233,7 @@ fn null_hierarchy_ticket_rejected() {
     let mut hmac_input = Vec::new();
     hmac_input.extend_from_slice(&0x8022u16.to_be_bytes());
     hmac_input.extend_from_slice(&a_hash);
-    hmac_input.extend_from_slice(key_sign.get_buffer());
+    hmac_input.extend_from_slice(&name_bytes(key_sign));
 
     // HMAC calculated using an empty key
     let mut hmac_buf = [0u8; tpm2::TpmtHa::MAX_DIGEST_SIZE];
@@ -329,7 +329,7 @@ fn policy_authorize_rejects_forged_null_hierarchy_ticket() {
         session,
         &approved_policy,
         &policy_ref,
-        Tpm2bName::from_bytes(leak_bytes(&key_name)).unwrap(),
+        name_from_bytes(leak_bytes(&key_name)),
         ticket,
     );
     let err = res.expect_err(
@@ -354,10 +354,9 @@ fn policy_authorize_rejects_invalid_ticket_hierarchy() {
     .unwrap();
 
     let approved_policy = Tpm2bDigest::from_bytes(&[0x00; 32]).unwrap();
-    let key_sign = Tpm2bName::from_bytes(leak_bytes(
+    let key_sign = name_from_bytes(leak_bytes(
         &[[0x00, 0x0b].as_slice(), [0x11; 32].as_slice()].concat(),
-    ))
-    .unwrap();
+    ));
 
     let cmd = PolicyAuthorize {
         policy_session: sess.session_handle,
@@ -377,6 +376,23 @@ fn policy_authorize_rejects_invalid_ticket_hierarchy() {
     );
 }
 
+fn policy_authorize_raw_key_sign(sim: &mut Tpm, session: Handle, key_sign: &[u8]) -> u32 {
+    let mut req = Vec::new();
+    req.extend_from_slice(&0x8001u16.to_be_bytes()); // TPM_ST_NO_SESSIONS
+    req.extend_from_slice(&[0u8; 4]); // size patched by send_raw_rc
+    req.extend_from_slice(&tpm2::TpmCc::PolicyAuthorize.code().to_be_bytes());
+    req.extend_from_slice(&session.0.to_be_bytes());
+    req.extend_from_slice(&0u16.to_be_bytes()); // approved_policy (empty)
+    req.extend_from_slice(&0u16.to_be_bytes()); // policy_ref (empty)
+    req.extend_from_slice(&(key_sign.len() as u16).to_be_bytes());
+    req.extend_from_slice(key_sign);
+    // TpmtTkVerified::Verified(Handle::RH_NULL, empty digest)
+    req.extend_from_slice(&0x8022u16.to_be_bytes()); // TPM_ST_VERIFIED
+    req.extend_from_slice(&Handle::RH_NULL.0.to_be_bytes());
+    req.extend_from_slice(&0u16.to_be_bytes());
+    send_raw_rc(sim, req)
+}
+
 /// TPM2_PolicyAuthorize with keySign naming an unknown hash alg (0xFFFF) fails with TPM_RC_HASH
 #[test]
 fn policy_authorize_rejects_key_sign_unknown_hash() {
@@ -388,18 +404,8 @@ fn policy_authorize_rejects_key_sign_unknown_hash() {
     // 2. Call PolicyAuthorize with invalid hash alg in key_sign (e.g. 0xFFFF)
     let mut key_sign_bad_hash = [0u8; 34];
     key_sign_bad_hash[0..2].copy_from_slice(&0xFFFFu16.to_be_bytes());
-    let res = policy_authorize(
-        &mut sim,
-        session,
-        &[],
-        &[],
-        Tpm2bName::from_bytes(leak_bytes(&key_sign_bad_hash)).unwrap(),
-        TpmtTkVerified::Verified(Handle::RH_NULL, Tpm2bDigest::default()),
-    );
-    assert_eq!(
-        res.err(),
-        Some(TpmRc::HASH.with(Position::parameter(3)).get())
-    );
+    let rc = policy_authorize_raw_key_sign(&mut sim, session, &key_sign_bad_hash);
+    assert_eq!(rc, TpmRc::HASH.with(Position::parameter(3)).get());
 }
 
 /// TPM2_PolicyAuthorize with a keySign shorter than 2 bytes or with a wrong digest length fails with TPM_RC_SIZE
@@ -411,35 +417,15 @@ fn policy_authorize_rejects_malformed_key_sign_size() {
     let (session, _) = start_policy(&mut sim, TpmSe::Trial);
 
     // 2. Call PolicyAuthorize with key_sign size < 2
-    let res = policy_authorize(
-        &mut sim,
-        session,
-        &[],
-        &[],
-        Tpm2bName::from_bytes(&[0]).unwrap(),
-        TpmtTkVerified::Verified(Handle::RH_NULL, Tpm2bDigest::default()),
-    );
-    assert_eq!(
-        res.err(),
-        Some(TpmRc::SIZE.with(Position::parameter(3)).get())
-    );
+    let rc = policy_authorize_raw_key_sign(&mut sim, session, &[0]);
+    assert_eq!(rc, TpmRc::SIZE.with(Position::parameter(3)).get());
 
     // 3. Call PolicyAuthorize with key_sign size not matching digest size of its hash algorithm
     // SHA256 requires 32 bytes digest, but key_sign total size is 10 (8 bytes digest)
     let mut key_sign_mismatched = [0u8; 10];
     key_sign_mismatched[0..2].copy_from_slice(&0x000Bu16.to_be_bytes());
-    let res2 = policy_authorize(
-        &mut sim,
-        session,
-        &[],
-        &[],
-        Tpm2bName::from_bytes(leak_bytes(&key_sign_mismatched)).unwrap(),
-        TpmtTkVerified::Verified(Handle::RH_NULL, Tpm2bDigest::default()),
-    );
-    assert_eq!(
-        res2.err(),
-        Some(TpmRc::SIZE.with(Position::parameter(3)).get())
-    );
+    let rc2 = policy_authorize_raw_key_sign(&mut sim, session, &key_sign_mismatched);
+    assert_eq!(rc2, TpmRc::SIZE.with(Position::parameter(3)).get());
 }
 
 /// TPM2_PolicyAuthorize with an approvedPolicy different from the session digest fails with TPM_RC_VALUE + P1
@@ -534,7 +520,7 @@ fn policy_authorize_succeeds_on_timed_out_session() {
         session,
         &current_policy_digest,
         &pa_policy_ref,
-        Tpm2bName::from_bytes(leak_bytes(&key_name)).unwrap(),
+        name_from_bytes(leak_bytes(&key_name)),
         ticket,
     );
     assert!(res2.is_ok(), "PolicyAuthorize failed: {:?}", res2.err());
@@ -569,7 +555,7 @@ fn policy_authorize_trial_session_updates_digest() {
     let digest1 = sha256(&[
         &[0u8; 32],
         &0x0000016Au32.to_be_bytes(),
-        key_sign.get_buffer(),
+        crate::_common::name_bytes(key_sign).as_slice(),
     ]);
     let expected_digest = sha256(&[&digest1, &policy_ref]);
     assert_eq!(policy_get_digest(&mut sim, session), expected_digest);
@@ -603,7 +589,7 @@ fn policy_authorize_with_verify_signature_ticket() {
         session,
         &approved_policy,
         &policy_ref,
-        Tpm2bName::from_bytes(leak_bytes(&key_name)).unwrap(),
+        name_from_bytes(leak_bytes(&key_name)),
         ticket,
     );
     assert!(res.is_ok(), "PolicyAuthorize failed with {:?}", res.err());
@@ -618,8 +604,8 @@ fn verify_signature_ticket_authorizes_policy() {
 
     // 1. Start Policy session to get the approved policy digest
     let start_auth = StartAuthSession {
-        tpm_key: Handle::RH_NULL,
-        bind: Handle::RH_NULL,
+        tpm_key: crate::_common::opt_obj_handle(Handle::RH_NULL),
+        bind: crate::_common::entity_handle(Handle::RH_NULL),
         nonce_caller: Tpm2bNonce::from_bytes(&[0; 16]).unwrap(),
         encrypted_salt: Tpm2bEncryptedSecret::default(),
         session_type: TpmSe::Policy,
@@ -645,7 +631,7 @@ fn verify_signature_ticket_authorizes_policy() {
 
     // 3. Sign the aHash using Sign command on the signing key
     let sign_cmd = Sign {
-        key_handle: sk,
+        key_handle: crate::_common::obj_handle(sk),
         digest: Tpm2bDigest::from_bytes(&a_hash).unwrap(),
         in_scheme: Some(TpmtSigScheme::Ecdsa(TpmiAlgHash::Sha256)),
         validation: TpmtTkHashcheck::new(Handle::RH_NULL, Tpm2bDigest::default()),
@@ -656,7 +642,7 @@ fn verify_signature_ticket_authorizes_policy() {
 
     // 4. Verify signature on the TPM to generate the validation ticket
     let verify_cmd = VerifySignature {
-        key_handle: sk,
+        key_handle: crate::_common::obj_handle(sk),
         digest: Tpm2bDigest::from_bytes(&a_hash).unwrap(),
         signature: sign_resp.signature,
     };
@@ -686,7 +672,7 @@ fn verify_signature_ticket_authorizes_policy() {
 
     let mut pol = PolicyCalculator::new(TpmiAlgHash::Sha256);
     pol.policy_authorize(
-        policy_auth_cmd.key_sign.get_buffer(),
+        crate::_common::name_bytes(policy_auth_cmd.key_sign).as_slice(),
         policy_auth_cmd.policy_ref.get_buffer(),
     );
     assert_eq!(
@@ -725,7 +711,7 @@ fn verify_signature_ticket_binding() {
 
     // 3. Call VerifySignature to get a verification ticket
     let vs_cmd = VerifySignature {
-        key_handle,
+        key_handle: crate::_common::obj_handle(key_handle),
         digest: Tpm2bDigest::from_bytes(&a_hash).unwrap(),
         signature,
     };

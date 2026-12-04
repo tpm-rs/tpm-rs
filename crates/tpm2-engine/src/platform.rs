@@ -18,7 +18,7 @@ use crate::state::Nv;
 use crate::state::State;
 use crate::storage::IndexState;
 use crate::timer::TpmTimer;
-use tpm2::crypto::{Crypto, CryptoError, Random};
+use tpm2::crypto::{Crypto, CryptoError, backend::Random};
 use tpm2::errors::TpmRc;
 use tpm2::platform::{FirmwareSecretUnavailable, SecureChannel};
 use tpm2::{TpmCc, TpmaCc};
@@ -151,7 +151,7 @@ pub trait Platform: Sized {
     /// [`Rng::save_state`]: tpm2::crypto::Rng::save_state
     /// [`Rng::load_state`]: tpm2::crypto::Rng::load_state
     fn crypto_rng(&mut self) -> Result<<Self::Crypto as Random>::Rng, CryptoError> {
-        <Self::Crypto as Random>::from_entropy()
+        Ok(<Self::Crypto as Random>::Rng::default())
     }
 
     /// Writes the Firmware Secret of the running firmware into `out` and returns its length (at

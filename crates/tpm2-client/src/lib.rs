@@ -4,42 +4,40 @@
 //! This code is unstable and there are no guarantees of stability at this time.
 //! </div>
 //!
-//! This client crate provides:
-//!   - A [`Connection`] trait for communicating with a TPM
-//!   - Various structs implementing [`Connection`] for specific transports.
-//!   - High-level abstractions for building and sending commands over the
-//!     interface.
+//! This client crate provides high-level abstractions for building TPM
+//! commands and sending them over a [`Connection`].
+//!
+//! Structs implementing [`Connection`] for specific transports live in their
+//! own crates, such as `tpm2-tcp` for the TCP-based TPM simulator.
 //!
 //! ## Example
 //!
 //! ```rust,no_run
-//! # // The TCP transport needs the (default) `connection-tcp` feature.
-//! # #[cfg(feature = "connection-tcp")]
-//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
-//! use tpm2_client::{run_command, connection::tcp::TcpConnection, protocol::RESP_BUFFER_SIZE};
+//! use tpm2_client::{run_command, protocol::RESP_BUFFER_SIZE};
 //! use tpm2::commands::GetRandom;
+//! use tpm2_tcp::{DEFAULT_PLATFORM_PORT, DEFAULT_TPM_PORT, TcpConnection};
 //!
-//! let mut tpm = TcpConnection::connect("127.0.0.1", None, None)?;
+//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
+//! let mut tpm = TcpConnection::connect(
+//!     ("127.0.0.1", DEFAULT_TPM_PORT),
+//!     ("127.0.0.1", DEFAULT_PLATFORM_PORT),
+//! )?;
 //! let cmd = GetRandom { bytes_requested: 16 };
 //! let mut resp_buffer = [0u8; RESP_BUFFER_SIZE];
 //! let resp = run_command(&cmd, &mut tpm, &mut resp_buffer)?;
 //! # Ok(())
 //! # }
-//! # #[cfg(not(feature = "connection-tcp"))]
-//! # fn main() {}
 //! ```
 #![no_std]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![forbid(unsafe_code)]
 
-use connection::Connection;
 use core::fmt;
 use protocol::*;
 use sessions::{AuthError, AuthorizationArea};
-use tpm2::Command;
 use tpm2::errors::{TpmRc, UnmarshalError};
+use tpm2::{Command, Connection};
 
-pub mod connection;
 pub mod protocol;
 pub mod sessions;
 

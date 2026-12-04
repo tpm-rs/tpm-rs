@@ -117,12 +117,14 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
         let mut integrity_key = [0u8; 64];
 
         let digest_bits = (digest_size * 8) as u32;
+        let mut obj_name_buf = [0u8; tpm2::Name::MAX_BYTES];
+        let obj_name_bytes = cmd.object_name.to_bytes(&mut obj_name_buf);
         kdfa_bits(
             &self.crypto(),
             name_alg,
             &seed[..digest_size],
             b"STORAGE",
-            cmd.object_name.get_buffer(),
+            obj_name_bytes,
             &[],
             sym_key_bits,
             &mut sym_key_iv,
@@ -165,7 +167,7 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
             .update(&credential_to_encrypt[..encrypt_len])
             .map_err(|_| TpmRc::FAILURE)?;
         hmac_ctx
-            .update(cmd.object_name.get_buffer())
+            .update(obj_name_bytes)
             .map_err(|_| TpmRc::FAILURE)?;
         let mut hmac_buf = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
         let hmac_digest = hmac_ctx

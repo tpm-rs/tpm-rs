@@ -20,7 +20,7 @@ fn create_loaded_primary_rejected() {
     let srk_pub = get_ecc_srk_template();
     let in_public_srk = crate::test_utils::make_template(&srk_pub);
     let create_srk_cmd = CreateLoaded {
-        parent_handle: Handle::RH_OWNER,
+        parent_handle: crate::_common::entity_handle(Handle::RH_OWNER),
         in_sensitive: tpm2::Tpm2b(TpmsSensitiveCreate {
             user_auth: Tpm2bAuth::default(),
             data: Tpm2bSensitiveData::default(),
@@ -33,8 +33,8 @@ fn create_loaded_primary_rejected() {
 
     // Try to call ObjectChangeAuth on the SRK itself with hierarchy parent
     let oca_cmd = ObjectChangeAuth {
-        object_handle: srk_handle,
-        parent_handle: Handle::RH_OWNER,
+        object_handle: crate::_common::obj_handle(srk_handle),
+        parent_handle: crate::_common::obj_handle(Handle::RH_OWNER),
         new_auth: Tpm2bAuth::from_bytes(b"newauth").unwrap(),
     };
 
@@ -58,7 +58,7 @@ fn fixed_object_auth_changes() {
     let srk_pub = get_ecc_srk_template();
     let in_public_srk = crate::test_utils::make_template(&srk_pub);
     let create_srk_cmd = CreateLoaded {
-        parent_handle: Handle::RH_OWNER,
+        parent_handle: crate::_common::entity_handle(Handle::RH_OWNER),
         in_sensitive: tpm2::Tpm2b(TpmsSensitiveCreate {
             user_auth: Tpm2bAuth::default(),
             data: Tpm2bSensitiveData::default(),
@@ -89,7 +89,7 @@ fn fixed_object_auth_changes() {
     };
     let in_public = tpm2::Tpm2b(sealed_public);
     let create_cmd = Create {
-        parent_handle: srk_handle,
+        parent_handle: crate::_common::obj_handle(srk_handle),
         in_sensitive,
         in_public,
         outside_info: Tpm2bData::default(),
@@ -100,7 +100,7 @@ fn fixed_object_auth_changes() {
 
     // 3. Load the sealed blob
     let load_cmd = Load {
-        parent_handle: srk_handle,
+        parent_handle: crate::_common::obj_handle(srk_handle),
         in_private: create_rsp.out_private,
         in_public: create_rsp.out_public,
     };
@@ -111,8 +111,8 @@ fn fixed_object_auth_changes() {
     // 4. Change authorization of the fixed object
     let newauth = b"newauth";
     let oca_cmd = ObjectChangeAuth {
-        object_handle: blob_handle,
-        parent_handle: srk_handle,
+        object_handle: crate::_common::obj_handle(blob_handle),
+        parent_handle: crate::_common::obj_handle(srk_handle),
         new_auth: Tpm2bAuth::from_bytes(newauth).unwrap(),
     };
     let oca_rsp = execute_with_password_sessions(&mut sim, &oca_cmd, 1, auth)
@@ -122,7 +122,7 @@ fn fixed_object_auth_changes() {
     flush_context(&mut sim, blob_handle).unwrap();
 
     let load_new_cmd = Load {
-        parent_handle: srk_handle,
+        parent_handle: crate::_common::obj_handle(srk_handle),
         in_private: oca_rsp.out_private,
         in_public: create_rsp.out_public,
     };
@@ -132,7 +132,7 @@ fn fixed_object_auth_changes() {
 
     // 6. Verify unsealing with "oldauth" fails with TPM_RC_BAD_AUTH
     let unseal_cmd = Unseal {
-        item_handle: new_blob_handle,
+        item_handle: crate::_common::obj_handle(new_blob_handle),
     };
     let unseal_err = execute_with_password_sessions(&mut sim, &unseal_cmd, 1, auth).unwrap_err();
     assert_eq!(
@@ -160,8 +160,8 @@ fn mismatched_parent_handle_rejected() {
     let wrong_parent_handle = create_storage_parent(&mut sim, Handle::RH_ENDORSEMENT);
 
     let cmd = ObjectChangeAuth {
-        object_handle,
-        parent_handle: wrong_parent_handle,
+        object_handle: crate::_common::obj_handle(object_handle),
+        parent_handle: crate::_common::obj_handle(wrong_parent_handle),
         new_auth: Tpm2bAuth::from_bytes(b"newauth").unwrap(),
     };
 
@@ -183,7 +183,7 @@ fn new_auth_longer_than_name_alg_digest_rejected() {
     let srk_pub = get_ecc_srk_template();
     let in_public_srk = crate::test_utils::make_template(&srk_pub);
     let create_srk_cmd = CreateLoaded {
-        parent_handle: Handle::RH_OWNER,
+        parent_handle: crate::_common::entity_handle(Handle::RH_OWNER),
         in_sensitive: tpm2::Tpm2b(TpmsSensitiveCreate {
             user_auth: Tpm2bAuth::default(),
             data: Tpm2bSensitiveData::default(),
@@ -211,7 +211,7 @@ fn new_auth_longer_than_name_alg_digest_rejected() {
     };
     let in_public = tpm2::Tpm2b(sealed_public);
     let create_cmd = Create {
-        parent_handle: srk_handle,
+        parent_handle: crate::_common::obj_handle(srk_handle),
         in_sensitive,
         in_public,
         outside_info: Tpm2bData::default(),
@@ -221,7 +221,7 @@ fn new_auth_longer_than_name_alg_digest_rejected() {
 
     // Load the sealed blob
     let load_cmd = Load {
-        parent_handle: srk_handle,
+        parent_handle: crate::_common::obj_handle(srk_handle),
         in_private: create_rsp.out_private,
         in_public: create_rsp.out_public,
     };
@@ -231,8 +231,8 @@ fn new_auth_longer_than_name_alg_digest_rejected() {
     // Try to set new auth to a 33-byte password (exceeding SHA-256 digest size of 32 bytes)
     let too_long_auth = vec![0xAA; 33];
     let oca_cmd = ObjectChangeAuth {
-        object_handle: blob_handle,
-        parent_handle: srk_handle,
+        object_handle: crate::_common::obj_handle(blob_handle),
+        parent_handle: crate::_common::obj_handle(srk_handle),
         new_auth: Tpm2bAuth::from_bytes(&too_long_auth).unwrap(),
     };
     let oca_err = execute_with_password_sessions(&mut sim, &oca_cmd, 1, auth).unwrap_err();
@@ -267,8 +267,8 @@ fn new_auth_size_checked_before_parent_type() {
         rc_of(
             sim,
             &ObjectChangeAuth {
-                object_handle: obj,
-                parent_handle: parent,
+                object_handle: crate::_common::obj_handle(obj),
+                parent_handle: crate::_common::obj_handle(parent),
                 new_auth: Tpm2bAuth::from_bytes(leak_bytes(auth)).unwrap(),
             },
             1,
@@ -293,8 +293,8 @@ fn new_private_keeps_name() {
     let (object_handle, obj_name) = load_child(&mut sim, parent_handle, private, public);
 
     let cmd = ObjectChangeAuth {
-        object_handle,
-        parent_handle,
+        object_handle: crate::_common::obj_handle(object_handle),
+        parent_handle: crate::_common::obj_handle(parent_handle),
         new_auth: Tpm2bAuth::from_bytes(b"newauth").unwrap(),
     };
     let rsp = execute_tpm_command(&mut sim, &cmd, &[password_auth(b"oldauth")]).unwrap();
@@ -311,8 +311,8 @@ fn new_private_keeps_name() {
     let target_handle = create_and_load_child(&mut sim, parent_handle, keyed_hash_template(), &[]);
 
     let certify_cmd = Certify {
-        object_handle: target_handle,
-        sign_handle: new_handle,
+        object_handle: crate::_common::obj_handle(target_handle),
+        sign_handle: crate::_common::opt_obj_handle(new_handle),
         qualifying_data: Tpm2bData::default(),
         in_scheme: None,
     };
@@ -357,8 +357,8 @@ fn non_storage_parent_and_sha512_seed_preserved() {
         run(
             sim,
             &ObjectChangeAuth {
-                object_handle: obj,
-                parent_handle: parent,
+                object_handle: crate::_common::obj_handle(obj),
+                parent_handle: crate::_common::obj_handle(parent),
                 new_auth: Tpm2bAuth::from_bytes(b"pw").unwrap(),
             },
             1,
@@ -372,7 +372,7 @@ fn non_storage_parent_and_sha512_seed_preserved() {
     let unsealed = execute_with_password_sessions(
         &mut sim,
         &Unseal {
-            item_handle: reloaded,
+            item_handle: crate::_common::obj_handle(reloaded),
         },
         1,
         b"pw",
@@ -390,8 +390,8 @@ fn nv_index_handle_rejected() {
     let object_handle = Handle(0x01400001); // NV Index
 
     let cmd = ObjectChangeAuth {
-        object_handle,
-        parent_handle,
+        object_handle: crate::_common::obj_handle(object_handle),
+        parent_handle: crate::_common::obj_handle(parent_handle),
         new_auth: Tpm2bAuth::from_bytes(b"newauth").unwrap(),
     };
 
@@ -411,8 +411,8 @@ fn oversized_new_auth_rejected() {
         create_and_load_child(&mut sim, parent_handle, keyed_hash_template(), b"oldauth");
 
     let cmd = ObjectChangeAuth {
-        object_handle,
-        parent_handle,
+        object_handle: crate::_common::obj_handle(object_handle),
+        parent_handle: crate::_common::obj_handle(parent_handle),
         new_auth: Tpm2bAuth::from_bytes(&[1u8; 33]).unwrap(),
     };
 
@@ -436,7 +436,7 @@ fn persistent_object_allowed() {
     let srk_pub = get_ecc_srk_template();
     let in_public_srk = crate::test_utils::make_template(&srk_pub);
     let create_srk_cmd = CreateLoaded {
-        parent_handle: Handle::RH_OWNER,
+        parent_handle: crate::_common::entity_handle(Handle::RH_OWNER),
         in_sensitive: tpm2::Tpm2b(TpmsSensitiveCreate {
             user_auth: Tpm2bAuth::default(),
             data: Tpm2bSensitiveData::default(),
@@ -464,7 +464,7 @@ fn persistent_object_allowed() {
     };
     let in_public = tpm2::Tpm2b(sealed_public);
     let create_cmd = Create {
-        parent_handle: srk_handle,
+        parent_handle: crate::_common::obj_handle(srk_handle),
         in_sensitive,
         in_public,
         outside_info: Tpm2bData::default(),
@@ -475,7 +475,7 @@ fn persistent_object_allowed() {
 
     // 3. Load the sealed blob
     let load_cmd = Load {
-        parent_handle: srk_handle,
+        parent_handle: crate::_common::obj_handle(srk_handle),
         in_private: create_rsp.out_private,
         in_public: create_rsp.out_public,
     };
@@ -486,15 +486,15 @@ fn persistent_object_allowed() {
     // 4. Make the object persistent
     let evict_cmd = EvictControl {
         auth: Handle::RH_OWNER,
-        object_handle: blob_handle,
+        object_handle: crate::_common::obj_handle(blob_handle),
         persistent_handle: Handle(0x81000000),
     };
     execute_with_password_sessions(&mut sim, &evict_cmd, 1, &[]).unwrap();
 
     // 5. Try to call ObjectChangeAuth on the persistent object
     let oca_cmd = ObjectChangeAuth {
-        object_handle: Handle(0x81000000),
-        parent_handle: srk_handle,
+        object_handle: crate::_common::obj_handle(Handle(0x81000000)),
+        parent_handle: crate::_common::obj_handle(srk_handle),
         new_auth: Tpm2bAuth::from_bytes(b"newauth").unwrap(),
     };
     // C ObjectChangeAuth.c has no persistent-object restriction: the evict copy
@@ -506,7 +506,7 @@ fn persistent_object_allowed() {
     // Clean up
     let evict_cmd2 = EvictControl {
         auth: Handle::RH_OWNER,
-        object_handle: Handle(0x81000000),
+        object_handle: crate::_common::obj_handle(Handle(0x81000000)),
         persistent_handle: Handle(0x81000000),
     };
     execute_with_password_sessions(&mut sim, &evict_cmd2, 1, &[]).unwrap();
@@ -533,8 +533,8 @@ fn persistent_object_with_admin_policy() {
     let rsp = execute_with_hmac_sessions(
         &mut sim,
         &ObjectChangeAuth {
-            object_handle: Handle(0x8100_0300),
-            parent_handle: srk,
+            object_handle: crate::_common::obj_handle(Handle(0x8100_0300)),
+            parent_handle: crate::_common::obj_handle(srk),
             new_auth: Tpm2bAuth::from_bytes(b"new").unwrap(),
         },
         &[],
@@ -546,7 +546,7 @@ fn persistent_object_with_admin_policy() {
     let unsealed = execute_with_password_sessions(
         &mut sim,
         &Unseal {
-            item_handle: new_obj,
+            item_handle: crate::_common::obj_handle(new_obj),
         },
         1,
         b"new",
@@ -570,7 +570,7 @@ fn primary_change_auth_and_load_under_hierarchy_rejected() {
         | TpmaObject::DECRYPT;
     let in_public_srk = crate::test_utils::make_template(&srk_pub);
     let create_srk_cmd = CreateLoaded {
-        parent_handle: Handle::RH_OWNER,
+        parent_handle: crate::_common::entity_handle(Handle::RH_OWNER),
         in_sensitive: tpm2::Tpm2b(TpmsSensitiveCreate {
             user_auth: Tpm2bAuth::default(),
             data: Tpm2bSensitiveData::default(),
@@ -582,8 +582,8 @@ fn primary_change_auth_and_load_under_hierarchy_rejected() {
 
     // Call ObjectChangeAuth with hierarchy parentHandle (must fail with TPM_RC_VALUE on handle 2)
     let oca_cmd = ObjectChangeAuth {
-        object_handle: srk_handle,
-        parent_handle: Handle::RH_OWNER,
+        object_handle: crate::_common::obj_handle(srk_handle),
+        parent_handle: crate::_common::obj_handle(Handle::RH_OWNER),
         new_auth: Tpm2bAuth::from_bytes(b"newauth").unwrap(),
     };
     let oca_res = execute_with_password_sessions(&mut sim, &oca_cmd, 1, &[]);
@@ -594,7 +594,7 @@ fn primary_change_auth_and_load_under_hierarchy_rejected() {
 
     // Try to load the primary private area using Load with hierarchy parentHandle (must fail with TPM_RC_VALUE on handle 1)
     let load_cmd = Load {
-        parent_handle: Handle::RH_OWNER,
+        parent_handle: crate::_common::obj_handle(Handle::RH_OWNER),
         in_private: create_srk_rsp.out_private,
         in_public: create_srk_rsp.out_public,
     };
@@ -634,8 +634,8 @@ fn primary_object_rejected() {
 
     // Try to call ObjectChangeAuth on the SRK itself with hierarchy parent (must fail with TPM_RC_VALUE on handle 2)
     let oca_cmd = ObjectChangeAuth {
-        object_handle: srk_handle,
-        parent_handle: Handle::RH_OWNER,
+        object_handle: crate::_common::obj_handle(srk_handle),
+        parent_handle: crate::_common::obj_handle(Handle::RH_OWNER),
         new_auth: Tpm2bAuth::from_bytes(b"newauth").unwrap(),
     };
     let res = execute_with_password_sessions(&mut sim, &oca_cmd, 1, &[]);
@@ -658,7 +658,7 @@ fn rotate_from_empty_auth() {
     let srk_pub = get_ecc_srk_template();
     let in_public_srk = crate::test_utils::make_template(&srk_pub);
     let create_srk_cmd = CreateLoaded {
-        parent_handle: Handle::RH_OWNER,
+        parent_handle: crate::_common::entity_handle(Handle::RH_OWNER),
         in_sensitive: tpm2::Tpm2b(TpmsSensitiveCreate {
             user_auth: Tpm2bAuth::default(),
             data: Tpm2bSensitiveData::default(),
@@ -686,7 +686,7 @@ fn rotate_from_empty_auth() {
     };
     let in_public = tpm2::Tpm2b(sealed_public);
     let create_cmd = Create {
-        parent_handle: srk_handle,
+        parent_handle: crate::_common::obj_handle(srk_handle),
         in_sensitive,
         in_public,
         outside_info: Tpm2bData::default(),
@@ -696,7 +696,7 @@ fn rotate_from_empty_auth() {
 
     // Load the sealed blob
     let load_cmd = Load {
-        parent_handle: srk_handle,
+        parent_handle: crate::_common::obj_handle(srk_handle),
         in_private: create_rsp.out_private,
         in_public: create_rsp.out_public,
     };
@@ -705,8 +705,8 @@ fn rotate_from_empty_auth() {
 
     // Rotate from empty to newauth
     let oca_cmd = ObjectChangeAuth {
-        object_handle: blob_handle,
-        parent_handle: srk_handle,
+        object_handle: crate::_common::obj_handle(blob_handle),
+        parent_handle: crate::_common::obj_handle(srk_handle),
         new_auth: Tpm2bAuth::from_bytes(newauth).unwrap(),
     };
     let oca_rsp = execute_with_password_sessions(&mut sim, &oca_cmd, 1, &[]).unwrap();
@@ -715,7 +715,7 @@ fn rotate_from_empty_auth() {
 
     // Load the new key
     let load_new_cmd = Load {
-        parent_handle: srk_handle,
+        parent_handle: crate::_common::obj_handle(srk_handle),
         in_private: oca_rsp.out_private,
         in_public: create_rsp.out_public,
     };
@@ -725,7 +725,7 @@ fn rotate_from_empty_auth() {
 
     // Verify unsealing with empty auth fails
     let unseal_cmd = Unseal {
-        item_handle: new_blob_handle,
+        item_handle: crate::_common::obj_handle(new_blob_handle),
     };
     let unseal_err = execute_with_password_sessions(&mut sim, &unseal_cmd, 1, &[]).unwrap_err();
     assert_eq!(
@@ -752,7 +752,7 @@ fn rotate_to_empty_auth() {
     let srk_pub = get_ecc_srk_template();
     let in_public_srk = crate::test_utils::make_template(&srk_pub);
     let create_srk_cmd = CreateLoaded {
-        parent_handle: Handle::RH_OWNER,
+        parent_handle: crate::_common::entity_handle(Handle::RH_OWNER),
         in_sensitive: tpm2::Tpm2b(TpmsSensitiveCreate {
             user_auth: Tpm2bAuth::default(),
             data: Tpm2bSensitiveData::default(),
@@ -780,7 +780,7 @@ fn rotate_to_empty_auth() {
     };
     let in_public = tpm2::Tpm2b(sealed_public);
     let create_cmd = Create {
-        parent_handle: srk_handle,
+        parent_handle: crate::_common::obj_handle(srk_handle),
         in_sensitive,
         in_public,
         outside_info: Tpm2bData::default(),
@@ -790,7 +790,7 @@ fn rotate_to_empty_auth() {
 
     // Load the sealed blob
     let load_cmd = Load {
-        parent_handle: srk_handle,
+        parent_handle: crate::_common::obj_handle(srk_handle),
         in_private: create_rsp.out_private,
         in_public: create_rsp.out_public,
     };
@@ -799,8 +799,8 @@ fn rotate_to_empty_auth() {
 
     // Rotate to empty auth
     let oca_cmd = ObjectChangeAuth {
-        object_handle: blob_handle,
-        parent_handle: srk_handle,
+        object_handle: crate::_common::obj_handle(blob_handle),
+        parent_handle: crate::_common::obj_handle(srk_handle),
         new_auth: Tpm2bAuth::default(),
     };
     let oca_rsp = execute_with_password_sessions(&mut sim, &oca_cmd, 1, auth).unwrap();
@@ -809,7 +809,7 @@ fn rotate_to_empty_auth() {
 
     // Load the new key
     let load_new_cmd = Load {
-        parent_handle: srk_handle,
+        parent_handle: crate::_common::obj_handle(srk_handle),
         in_private: oca_rsp.out_private,
         in_public: create_rsp.out_public,
     };
@@ -819,7 +819,7 @@ fn rotate_to_empty_auth() {
 
     // Verify unsealing with empty auth succeeds
     let unseal_cmd = Unseal {
-        item_handle: new_blob_handle,
+        item_handle: crate::_common::obj_handle(new_blob_handle),
     };
     let unseal_rsp = execute_with_password_sessions(&mut sim, &unseal_cmd, 1, &[]).unwrap();
     assert_eq!(unseal_rsp.out_data.get_buffer(), data);
@@ -842,8 +842,8 @@ fn sequence_object_rejected() {
     let object_handle = start_handles.sequence_handle;
 
     let cmd = ObjectChangeAuth {
-        object_handle,
-        parent_handle,
+        object_handle: crate::_common::obj_handle(object_handle.0),
+        parent_handle: crate::_common::obj_handle(parent_handle),
         new_auth: Tpm2bAuth::from_bytes(b"newauth").unwrap(),
     };
 
@@ -865,7 +865,7 @@ fn wrong_object_auth_rejected() {
     let srk_pub = get_ecc_srk_template();
     let in_public_srk = crate::test_utils::make_template(&srk_pub);
     let create_srk_cmd = CreateLoaded {
-        parent_handle: Handle::RH_OWNER,
+        parent_handle: crate::_common::entity_handle(Handle::RH_OWNER),
         in_sensitive: tpm2::Tpm2b(TpmsSensitiveCreate {
             user_auth: Tpm2bAuth::default(),
             data: Tpm2bSensitiveData::default(),
@@ -894,7 +894,7 @@ fn wrong_object_auth_rejected() {
     };
     let in_public = tpm2::Tpm2b(sealed_public);
     let create_cmd = Create {
-        parent_handle: srk_handle,
+        parent_handle: crate::_common::obj_handle(srk_handle),
         in_sensitive,
         in_public,
         outside_info: Tpm2bData::default(),
@@ -904,7 +904,7 @@ fn wrong_object_auth_rejected() {
 
     // Load the sealed blob
     let load_cmd = Load {
-        parent_handle: srk_handle,
+        parent_handle: crate::_common::obj_handle(srk_handle),
         in_private: create_rsp.out_private,
         in_public: create_rsp.out_public,
     };
@@ -913,8 +913,8 @@ fn wrong_object_auth_rejected() {
 
     // Call ObjectChangeAuth using the wrong password ("wrongauth")
     let oca_cmd = ObjectChangeAuth {
-        object_handle: blob_handle,
-        parent_handle: srk_handle,
+        object_handle: crate::_common::obj_handle(blob_handle),
+        parent_handle: crate::_common::obj_handle(srk_handle),
         new_auth: Tpm2bAuth::from_bytes(newauth).unwrap(),
     };
     let oca_err = execute_with_password_sessions(&mut sim, &oca_cmd, 1, b"wrongauth").unwrap_err();
@@ -938,7 +938,7 @@ fn wrong_parent_rejected() {
     let srk_pub = get_ecc_srk_template();
     let in_public_srk = crate::test_utils::make_template(&srk_pub);
     let create_srk_cmd = CreateLoaded {
-        parent_handle: Handle::RH_OWNER,
+        parent_handle: crate::_common::entity_handle(Handle::RH_OWNER),
         in_sensitive: tpm2::Tpm2b(TpmsSensitiveCreate {
             user_auth: Tpm2bAuth::default(),
             data: Tpm2bSensitiveData::default(),
@@ -961,7 +961,7 @@ fn wrong_parent_rejected() {
         );
     }
     let create_srk_cmd_b = CreateLoaded {
-        parent_handle: Handle(0x4000000B), // TPMRH_ENDORSEMENT,
+        parent_handle: crate::_common::entity_handle(Handle(0x4000000B)), // TPMRH_ENDORSEMENT,
         in_sensitive: tpm2::Tpm2b(TpmsSensitiveCreate {
             user_auth: Tpm2bAuth::default(),
             data: Tpm2bSensitiveData::default(),
@@ -989,7 +989,7 @@ fn wrong_parent_rejected() {
     };
     let in_public = tpm2::Tpm2b(sealed_public);
     let create_cmd = Create {
-        parent_handle: parent_a,
+        parent_handle: crate::_common::obj_handle(parent_a),
         in_sensitive,
         in_public,
         outside_info: Tpm2bData::default(),
@@ -999,7 +999,7 @@ fn wrong_parent_rejected() {
 
     // 4. Load the sealed blob under Parent A
     let load_cmd = Load {
-        parent_handle: parent_a,
+        parent_handle: crate::_common::obj_handle(parent_a),
         in_private: create_rsp.out_private,
         in_public: create_rsp.out_public,
     };
@@ -1008,8 +1008,8 @@ fn wrong_parent_rejected() {
 
     // 5. Call ObjectChangeAuth specifying Parent B as the parent
     let oca_cmd = ObjectChangeAuth {
-        object_handle: blob_handle,
-        parent_handle: parent_b,
+        object_handle: crate::_common::obj_handle(blob_handle),
+        parent_handle: crate::_common::obj_handle(parent_b),
         new_auth: Tpm2bAuth::from_bytes(b"newauth").unwrap(),
     };
     // This should fail because parent_b is not the actual parent of blob

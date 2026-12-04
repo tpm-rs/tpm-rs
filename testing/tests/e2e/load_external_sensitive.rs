@@ -8,7 +8,7 @@ use sha2::{Digest as _, Sha256};
 use testing::tpm::Tpm;
 use tpm2::commands::LoadExternal;
 use tpm2::{
-    Handle, PublicParmsAndId, Tpm2bAuth, Tpm2bDigest, Tpm2bName, Tpm2bPrivateKeyRsa,
+    Handle, Name, PublicParmsAndId, Tpm2bAuth, Tpm2bDigest, Tpm2bPrivateKeyRsa,
     Tpm2bSensitiveData, Tpm2bSymKey, TpmaObject, TpmiAlgHash, TpmtPublic, TpmtSensitive,
     TpmuSensitiveComposite,
 };
@@ -27,7 +27,7 @@ fn ecc_null_name_alg_public_only() {
         hierarchy: Handle::RH_NULL,
     };
     let resp = sim.execute(cmd).unwrap();
-    assert_eq!(resp.name, Tpm2bName::default());
+    assert_eq!(resp.name, Name::Empty);
     flush_context(&mut sim, resp.object_handle).unwrap();
 }
 

@@ -34,7 +34,7 @@ fn ecc_external_key_signs() {
     let resp_handles = sim.execute(load_cmd).unwrap();
 
     let sign_cmd = Sign {
-        key_handle: resp_handles.object_handle,
+        key_handle: crate::_common::obj_handle(resp_handles.object_handle),
         digest: Tpm2bDigest::from_bytes(&[0x02; 32]).unwrap(),
         in_scheme: None,
         validation: TpmtTkHashcheck::new(Handle::RH_NULL, Tpm2bDigest::default()),
@@ -64,7 +64,7 @@ fn ecc_public_key_verifies_tpm_signature() {
 
     let digest = Tpm2bDigest::from_bytes(&[0x02; 32]).unwrap();
     let sign_cmd = Sign {
-        key_handle: sign_handles.object_handle,
+        key_handle: crate::_common::obj_handle(sign_handles.object_handle),
         digest,
         in_scheme: Some(tpm2::TpmtSigScheme::Ecdsa(TpmiAlgHash::Sha256)),
         validation: TpmtTkHashcheck::new(Handle::RH_NULL, Tpm2bDigest::default()),
@@ -81,7 +81,7 @@ fn ecc_public_key_verifies_tpm_signature() {
     let resp_handles = sim.execute(load_cmd).unwrap();
 
     let verify_cmd = VerifySignature {
-        key_handle: resp_handles.object_handle,
+        key_handle: crate::_common::obj_handle(resp_handles.object_handle),
         digest,
         signature: sign_rsp.signature,
     };
@@ -181,7 +181,7 @@ fn rsa_public_key_verifies_tpm_signature() {
 
     let digest = Tpm2bDigest::from_bytes(&[0x02; 32]).unwrap();
     let sign_cmd = Sign {
-        key_handle: sign_handles.object_handle,
+        key_handle: crate::_common::obj_handle(sign_handles.object_handle),
         digest,
         in_scheme: Some(tpm2::TpmtSigScheme::Rsassa(TpmiAlgHash::Sha256)),
         validation: TpmtTkHashcheck::new(Handle::RH_NULL, Tpm2bDigest::default()),
@@ -198,7 +198,7 @@ fn rsa_public_key_verifies_tpm_signature() {
     let resp_handles = sim.execute(load_cmd).unwrap();
 
     let verify_cmd = VerifySignature {
-        key_handle: resp_handles.object_handle,
+        key_handle: crate::_common::obj_handle(resp_handles.object_handle),
         digest,
         signature: sign_rsp.signature,
     };

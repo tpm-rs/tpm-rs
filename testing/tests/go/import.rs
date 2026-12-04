@@ -144,7 +144,7 @@ fn make_sealed_blob(
     (public, buf)
 }
 
-fn compute_object_name(public: &TpmtPublic) -> Tpm2bName<'static> {
+fn compute_object_name(public: &TpmtPublic) -> tpm2::Name<'static> {
     let mut pub_buf = vec![0u8; 4096];
     let pub_len = marshal_to_slice(public, &mut pub_buf);
     pub_buf.truncate(pub_len);
@@ -166,7 +166,7 @@ fn compute_object_name(public: &TpmtPublic) -> Tpm2bName<'static> {
     let mut name_bytes = vec![0u8; 2 + digest_bytes.len()];
     name_bytes[0..2].copy_from_slice(&Alg::from(public.name_alg.unwrap()).id().to_be_bytes());
     name_bytes[2..].copy_from_slice(&digest_bytes);
-    Tpm2bName::from_bytes(crate::test_utils::leak_bytes(&name_bytes)).unwrap()
+    name_from_bytes(crate::test_utils::leak_bytes(&name_bytes))
 }
 
 // Software helper implementation for parent keys
@@ -440,7 +440,7 @@ fn test_cleartext_import() {
 
     // 5. Execute Import (parent authorized with an empty password).
     let import_cmd = Import {
-        parent_handle: srk_handle,
+        parent_handle: crate::_common::obj_handle(srk_handle),
         encryption_key: Tpm2bData::default(),
         object_public,
         duplicate,
@@ -473,11 +473,11 @@ fn run_sw_duplicate_import(sim: &mut Tpm, pub_template: TpmtPublic<'static>) {
     // 4. Create duplication blob in software
     let mut rng = crate::test_utils::client_rng();
     let (duplicate, enc_secret) =
-        create_duplicate(&mut rng, &key, sealed_name.get_buffer(), &sealed_priv);
+        create_duplicate(&mut rng, &key, crate::_common::name_bytes(sealed_name).as_slice(), &sealed_priv);
 
     // 5. Execute Import under primary parent key
     let import_cmd = Import {
-        parent_handle: primary_handle,
+        parent_handle: crate::_common::obj_handle(primary_handle),
         encryption_key: Tpm2bData::default(),
         object_public: tpm2::Tpm2b(sealed_pub),
         duplicate: Tpm2bPrivate::from_bytes(&duplicate).unwrap(),
@@ -488,7 +488,7 @@ fn run_sw_duplicate_import(sim: &mut Tpm, pub_template: TpmtPublic<'static>) {
 
     // 6. Load the imported private key
     let load_cmd = Load {
-        parent_handle: primary_handle,
+        parent_handle: crate::_common::obj_handle(primary_handle),
         in_private: impo.out_private,
         in_public: tpm2::Tpm2b(sealed_pub),
     };
@@ -497,7 +497,7 @@ fn run_sw_duplicate_import(sim: &mut Tpm, pub_template: TpmtPublic<'static>) {
 
     // 7. Unseal the plaintext contents
     let unseal_cmd = Unseal {
-        item_handle: loaded_handle,
+        item_handle: crate::_common::obj_handle(loaded_handle),
     };
     let unseal = execute_with_password_sessions(sim, &unseal_cmd, 1, &[]).expect("Unseal() failed");
 

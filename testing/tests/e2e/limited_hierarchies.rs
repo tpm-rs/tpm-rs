@@ -89,7 +89,7 @@ fn create_primary(
     template: TpmtPublic<'static>,
 ) -> Result<(Handle, Vec<u8>), u32> {
     try_create_primary_in(tpm, hierarchy, template, &[])
-        .map(|(handle, rsp)| (handle, rsp.name.get_buffer().to_vec()))
+        .map(|(handle, rsp)| (handle, crate::_common::name_bytes(rsp.name).as_slice().to_vec()))
 }
 
 /// `TPM2_CreateLoaded(parent, template)`; returns the handle and the Name.
@@ -102,11 +102,11 @@ fn create_loaded(
     let mut buf = [0u8; <TpmtPublic as Marshal>::MAX_SIZE];
     let len = template.marshal(&mut buf);
     let cmd = CreateLoaded {
-        parent_handle: parent,
+        parent_handle: crate::_common::entity_handle(parent),
         in_sensitive: crate::_common::sensitive_create(&[], &[]),
         in_public: Tpm2bTemplate::from_bytes(leak_bytes(&buf[..len])).unwrap(),
     };
-    run(tpm, &cmd, 1).map(|rsp| (rsp.object_handle, rsp.name.get_buffer().to_vec()))
+    run(tpm, &cmd, 1).map(|rsp| (rsp.object_handle, crate::_common::name_bytes(rsp.name).as_slice().to_vec()))
 }
 
 /// A Primary Object of a limited hierarchy is derived from a seed of its own: the same template
@@ -414,8 +414,8 @@ fn limited_hierarchy_uses_base_hierarchy_authorization() {
     execute_with_password_sessions(&mut tpm, &set_policy, 1, b"owner").unwrap();
     for hierarchy in [FW_OWNER, svn(Handle::RH_SVN_OWNER_BASE, 4)] {
         let start = StartAuthSession {
-            tpm_key: Handle::RH_NULL,
-            bind: Handle::RH_NULL,
+            tpm_key: crate::_common::opt_obj_handle(Handle::RH_NULL),
+            bind: crate::_common::entity_handle(Handle::RH_NULL),
             nonce_caller: Tpm2bNonce::from_bytes(&[7; 16]).unwrap(),
             encrypted_salt: Tpm2bEncryptedSecret::default(),
             session_type: TpmSe::Policy,
@@ -578,8 +578,8 @@ fn descendants_stay_in_the_limited_hierarchy() {
                 (key, child.creation_hash, child.creation_ticket),
             ] {
                 let cmd = CertifyCreation {
-                    sign_handle: Handle::RH_NULL,
-                    object_handle: object,
+                    sign_handle: crate::_common::opt_obj_handle(Handle::RH_NULL),
+                    object_handle: crate::_common::obj_handle(object),
                     qualifying_data: Tpm2bData::default(),
                     creation_hash,
                     in_scheme: None,
@@ -614,8 +614,8 @@ fn descendants_stay_in_the_limited_hierarchy() {
 fn auth_tickets_of_limited_hierarchies() {
     let mut tpm = Tpm::new();
     let start = StartAuthSession {
-        tpm_key: Handle::RH_NULL,
-        bind: Handle::RH_NULL,
+        tpm_key: crate::_common::opt_obj_handle(Handle::RH_NULL),
+        bind: crate::_common::entity_handle(Handle::RH_NULL),
         nonce_caller: Tpm2bNonce::from_bytes(&[3; 16]).unwrap(),
         encrypted_salt: Tpm2bEncryptedSecret::default(),
         session_type: TpmSe::Policy,
@@ -642,7 +642,7 @@ fn auth_tickets_of_limited_hierarchies() {
         // TPM2_PolicySecret with the key's authValue.
         let session = execute_with_password_sessions(&mut tpm, &start, 0, &[]).unwrap();
         let secret = PolicySecret {
-            auth_handle: key,
+            auth_handle: crate::_common::entity_handle(key),
             policy_session: session.session_handle,
             nonce_tpm: Tpm2bNonce::default(),
             cp_hash_a: Tpm2bDigest::default(),
@@ -657,7 +657,7 @@ fn auth_tickets_of_limited_hierarchies() {
         // aHash = SHA-256(nonceTPM || expiration).
         let a_hash = policy_signed_digest(session2.nonce_tpm.get_buffer(), -1);
         let sign = Sign {
-            key_handle: key,
+            key_handle: crate::_common::obj_handle(key),
             digest: Tpm2bDigest::from_bytes(leak_bytes(&a_hash)).unwrap(),
             in_scheme: Some(TpmtSigScheme::Ecdsa(TpmiAlgHash::Sha256)),
             validation: TpmtTkHashcheck::new(Handle::RH_NULL, Tpm2bDigest::default()),
@@ -778,7 +778,7 @@ fn verified_tickets_of_limited_hierarchies() {
         let (signer, signer_name) = create_ecc_signing_key(&mut tpm, hierarchy, false);
         let digest = Tpm2bDigest::from_bytes(leak_bytes(&a_hash)).unwrap();
         let sign = Sign {
-            key_handle: signer,
+            key_handle: crate::_common::obj_handle(signer),
             digest,
             in_scheme: None,
             validation: TpmtTkHashcheck::new(Handle::RH_NULL, Tpm2bDigest::default()),
@@ -788,7 +788,7 @@ fn verified_tickets_of_limited_hierarchies() {
             .unwrap()
             .signature;
         let verify = VerifySignature {
-            key_handle: signer,
+            key_handle: crate::_common::obj_handle(signer),
             digest,
             signature,
         };
@@ -803,8 +803,8 @@ fn verified_tickets_of_limited_hierarchies() {
         );
 
         let start = StartAuthSession {
-            tpm_key: Handle::RH_NULL,
-            bind: Handle::RH_NULL,
+            tpm_key: crate::_common::opt_obj_handle(Handle::RH_NULL),
+            bind: crate::_common::entity_handle(Handle::RH_NULL),
             nonce_caller: Tpm2bNonce::from_bytes(&[1; 16]).unwrap(),
             encrypted_salt: Tpm2bEncryptedSecret::default(),
             session_type: TpmSe::Policy,
@@ -849,7 +849,7 @@ fn hash_check_tickets_of_limited_hierarchies() {
 
         let (signer, _) = create_ecc_signing_key(&mut tpm, hierarchy, true);
         let sign = Sign {
-            key_handle: signer,
+            key_handle: crate::_common::obj_handle(signer),
             digest: rsp.out_hash,
             in_scheme: None,
             validation: rsp.validation,
@@ -887,7 +887,7 @@ fn load_external_in_limited_hierarchies() {
         .0;
     let digest = Tpm2bDigest::from_bytes(&[0x5A; 32]).unwrap();
     let sign = Sign {
-        key_handle: signer,
+        key_handle: crate::_common::obj_handle(signer),
         digest,
         in_scheme: None,
         validation: TpmtTkHashcheck::new(Handle::RH_NULL, Tpm2bDigest::default()),
@@ -903,7 +903,7 @@ fn load_external_in_limited_hierarchies() {
     for hierarchy in [FW_OWNER, FW_NULL, svn(Handle::RH_SVN_ENDORSEMENT_BASE, 2)] {
         let key = load_external(&mut tpm, external, None, hierarchy).unwrap();
         let verify = VerifySignature {
-            key_handle: key,
+            key_handle: crate::_common::obj_handle(key),
             digest,
             signature,
         };
@@ -1042,8 +1042,8 @@ fn attestation_obfuscation_follows_the_base_hierarchy() {
     ] {
         let (signer, _) = create_ecc_signing_key(&mut tpm, hierarchy, false);
         let cmd = Certify {
-            object_handle: signer,
-            sign_handle: signer,
+            object_handle: crate::_common::obj_handle(signer),
+            sign_handle: crate::_common::opt_obj_handle(signer),
             qualifying_data: Tpm2bData::default(),
             in_scheme: None,
         };

@@ -1,6 +1,6 @@
 use super::*;
 use hex_literal::hex;
-use tpm2::crypto::Random as _;
+use tpm2::crypto::backend::Random as _;
 use tpm2::crypto::ecc_params::{
     BN_P256, BN_P638, EccCurveParams, NIST_P192, NIST_P224, NIST_P256, NIST_P384, NIST_P521,
     SM2_P256,
@@ -11,7 +11,7 @@ type P384 = <CruxCryptoProvider as Ecc>::NistP384;
 type P521 = <CruxCryptoProvider as Ecc>::NistP521;
 
 fn rng(seed: &[u8]) -> CruxRng {
-    CruxCryptoProvider::from_seed(seed).unwrap()
+    <<CruxCryptoProvider as tpm2::crypto::backend::Random>::Rng as tpm2::crypto::Rng>::from_seed(seed).unwrap()
 }
 
 /// Left-pads the big-endian integer `bytes` to `N` bytes.
@@ -113,7 +113,7 @@ where
     assert_eq!((x, y), (x2, y2), "{name}");
 
     // ECDSA with digests shorter than, as long as, and longer than the order.
-    let mut entropy = CruxCryptoProvider::from_entropy().unwrap();
+    let mut entropy = <CruxCryptoProvider as tpm2::crypto::backend::Random>::Rng::default();
     for len in [20, 32, 48, 64] {
         let digest: Vec<u8> = (0..len).map(|i| (i * 7 + 1) as u8).collect();
         let (mut r, mut s) = ([0u8; C], [0u8; C]);
@@ -200,7 +200,7 @@ fn ecdsa_prehash_truncates_and_pads() {
 #[test]
 fn ecdsa_p256_truncates_long_digests() {
     let key = P256::generate(&mut rng(b"p256"), ()).unwrap();
-    let mut entropy = CruxCryptoProvider::from_entropy().unwrap();
+    let mut entropy = <CruxCryptoProvider as tpm2::crypto::backend::Random>::Rng::default();
     let d384: [u8; 48] = core::array::from_fn(|i| (i * 7) as u8);
     let (mut r, mut s) = ([0u8; 32], [0u8; 32]);
     key.sign(&mut entropy, &d384, &mut r, &mut s).unwrap();

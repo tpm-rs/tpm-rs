@@ -31,7 +31,7 @@ fn attribute_type_and_error_position_checks() {
         b"",
     );
     let enc = RSAEncrypt {
-        key_handle: srk,
+        key_handle: crate::_common::obj_handle(srk),
         message: Tpm2bPublicKeyRsa::from_bytes(b"secret").unwrap(),
         in_scheme: Some(TpmtRsaDecrypt::Oaep(TpmiAlgHash::Sha256)),
         label: Tpm2bData::default(),
@@ -41,7 +41,7 @@ fn attribute_type_and_error_position_checks() {
 
     // Unterminated label -> TPM_RC_VALUE + RC_P3.
     let enc_bad_label = RSAEncrypt {
-        key_handle: srk,
+        key_handle: crate::_common::obj_handle(srk),
         message: Tpm2bPublicKeyRsa::from_bytes(b"secret").unwrap(),
         in_scheme: Some(TpmtRsaDecrypt::Oaep(TpmiAlgHash::Sha256)),
         label: Tpm2bData::from_bytes(b"abc").unwrap(),
@@ -64,7 +64,7 @@ fn attribute_type_and_error_position_checks() {
     );
     // Scheme mismatch -> TPM_RC_SCHEME + RC_P2.
     let dec_bad_scheme = RSADecrypt {
-        key_handle: dec_key,
+        key_handle: crate::_common::obj_handle(dec_key),
         cipher_text: Tpm2bPublicKeyRsa::from_bytes(&[1u8; 256]).unwrap(),
         in_scheme: Some(TpmtRsaDecrypt::Rsaes),
         label: Tpm2bData::default(),
@@ -75,7 +75,7 @@ fn attribute_type_and_error_position_checks() {
     );
     // Ciphertext not the size of the modulus -> bare TPM_RC_SIZE.
     let dec_short = RSADecrypt {
-        key_handle: dec_key,
+        key_handle: crate::_common::obj_handle(dec_key),
         cipher_text: Tpm2bPublicKeyRsa::from_bytes(&[1u8; 16]).unwrap(),
         in_scheme: None,
         label: Tpm2bData::default(),
@@ -93,7 +93,7 @@ fn attribute_type_and_error_position_checks() {
         b"",
     );
     let dec = RSADecrypt {
-        key_handle: ecc_srk,
+        key_handle: crate::_common::obj_handle(ecc_srk),
         cipher_text: Tpm2bPublicKeyRsa::from_bytes(&[1u8; 256]).unwrap(),
         in_scheme: None,
         label: Tpm2bData::default(),
@@ -107,7 +107,7 @@ fn attribute_type_and_error_position_checks() {
         execute_with_password_sessions(
             &mut sim,
             &RSADecrypt {
-                key_handle: srk,
+                key_handle: crate::_common::obj_handle(srk),
                 ..dec
             },
             1,

@@ -53,7 +53,7 @@ fn test_get_time() {
 
     let get_time_cmd = GetTime {
         privacy_admin_handle: Handle::RH_ENDORSEMENT,
-        sign_handle: key_handle,
+        sign_handle: crate::_common::opt_obj_handle(key_handle),
         qualifying_data: Tpm2bData::from_bytes(qualifying_data).unwrap(),
         in_scheme: None,
     };

@@ -21,7 +21,7 @@ fn extends_pcr_with_all_bank_digests() {
     // 2. SequenceUpdate with partial data
     let partial_data = b"partial data ";
     let update_cmd = SequenceUpdate {
-        sequence_handle: seq_handle,
+        sequence_handle: tpm2::SequenceHandle(seq_handle),
         buffer: Tpm2bMaxBuffer::from_bytes(partial_data).unwrap(),
     };
     execute_tpm_command_via_send(&mut sim, &update_cmd, &[pw()]).unwrap();
@@ -30,7 +30,7 @@ fn extends_pcr_with_all_bank_digests() {
     let final_data = b"final data";
     let complete_cmd = EventSequenceComplete {
         pcr_handle: Handle(0),
-        sequence_handle: seq_handle,
+        sequence_handle: tpm2::SequenceHandle(seq_handle),
         buffer: Tpm2bMaxBuffer::from_bytes(final_data).unwrap(),
     };
     // Both pcrHandle and sequenceHandle need an authorization session in C.
@@ -71,7 +71,7 @@ fn extends_pcr_with_all_bank_digests() {
 
     // Verify the sequence handle is flushed (`ReferenceH0` on subsequent use as handle 0)
     let bad_update_cmd = SequenceUpdate {
-        sequence_handle: seq_handle,
+        sequence_handle: tpm2::SequenceHandle(seq_handle),
         buffer: Tpm2bMaxBuffer::from_bytes(b"more").unwrap(),
     };
     let err = execute_tpm_command_via_send(&mut sim, &bad_update_cmd, &[]);
@@ -80,7 +80,7 @@ fn extends_pcr_with_all_bank_digests() {
     // Also verify that subsequent use in EventSequenceComplete (handle 1) gives `ReferenceH1`
     let bad_complete_cmd = EventSequenceComplete {
         pcr_handle: Handle(0),
-        sequence_handle: seq_handle,
+        sequence_handle: tpm2::SequenceHandle(seq_handle),
         buffer: Tpm2bMaxBuffer::from_bytes(b"more").unwrap(),
     };
     let err2 = execute_tpm_command_via_send(&mut sim, &bad_complete_cmd, &[]);
@@ -98,7 +98,7 @@ fn hash_sequence_handle_returns_mode() {
     // 2. EventSequenceComplete must return TPM_RC_MODE when called on a Hash sequence
     let complete_cmd = EventSequenceComplete {
         pcr_handle: Handle(0),
-        sequence_handle: seq_handle,
+        sequence_handle: tpm2::SequenceHandle(seq_handle),
         buffer: Tpm2bMaxBuffer::from_bytes(b"final data").unwrap(),
     };
     let res = execute_tpm_command_via_send(&mut sim, &complete_cmd, &[pw(), pw()]);

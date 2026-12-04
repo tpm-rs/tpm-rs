@@ -471,7 +471,10 @@ fn test_eddsa_schemes_and_signatures() {
     let validation = TpmtTkHashcheck::new(Handle::RH_NULL, Tpm2bDigest::default());
     for scheme in [TpmtSigScheme::Eddsa, TpmtSigScheme::HashEddsa] {
         let sign_cmd = Sign {
-            key_handle: Handle(0x80000001),
+            key_handle: ObjectHandle {
+                handle: Handle(0x80000001),
+                digest: None,
+            },
             digest,
             in_scheme: Some(scheme),
             validation,
@@ -480,7 +483,7 @@ fn test_eddsa_schemes_and_signatures() {
         let len = sign_cmd.marshal(&mut dst);
         let mut src = &dst[..len];
         assert_eq!(
-            Sign::unmarshal_with_handles(sign_cmd.handles(), &mut src),
+            Sign::unmarshal_command(&sign_cmd.handles(), &mut src),
             Ok(sign_cmd)
         );
         assert!(src.is_empty());
@@ -491,7 +494,10 @@ fn test_eddsa_schemes_and_signatures() {
         TpmtSignature::HashEddsa(eddsa_buf),
     ] {
         let verify_cmd = VerifySignature {
-            key_handle: Handle(0x80000001),
+            key_handle: ObjectHandle {
+                handle: Handle(0x80000001),
+                digest: None,
+            },
             digest,
             signature: sig,
         };
@@ -499,13 +505,16 @@ fn test_eddsa_schemes_and_signatures() {
         let len = verify_cmd.marshal(&mut dst);
         let mut src = &dst[..len];
         assert_eq!(
-            VerifySignature::unmarshal_with_handles(verify_cmd.handles(), &mut src),
+            VerifySignature::unmarshal_command(&verify_cmd.handles(), &mut src),
             Ok(verify_cmd)
         );
         assert!(src.is_empty());
 
         let policy_signed_cmd = PolicySigned {
-            auth_object: Handle(0x80000001),
+            auth_object: ObjectHandle {
+                handle: Handle(0x80000001),
+                digest: None,
+            },
             policy_session: Handle(0x03000000),
             nonce_tpm: Tpm2bNonce::default(),
             cp_hash_a: Tpm2bDigest::default(),
@@ -517,7 +526,7 @@ fn test_eddsa_schemes_and_signatures() {
         let len = policy_signed_cmd.marshal(&mut dst);
         let mut src = &dst[..len];
         assert_eq!(
-            PolicySigned::unmarshal_with_handles(policy_signed_cmd.handles(), &mut src),
+            PolicySigned::unmarshal_command(&policy_signed_cmd.handles(), &mut src),
             Ok(policy_signed_cmd)
         );
         assert!(src.is_empty());

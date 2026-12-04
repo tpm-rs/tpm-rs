@@ -456,7 +456,7 @@ fn verify_signature_rejects_decrypt_only_key_and_mismatched_signature() {
     let data_to_sign = b"migrationpains";
     let digest = Sha256::digest(data_to_sign);
     let sign_cmd = Sign {
-        key_handle: sign_key_handle,
+        key_handle: crate::_common::obj_handle(sign_key_handle),
         digest: Tpm2bDigest::from_bytes(&digest).unwrap(),
         in_scheme: Some(TpmtSigScheme::Rsassa(TpmiAlgHash::Sha256)),
         validation: TpmtTkHashcheck::new(Handle::RH_NULL, Tpm2bDigest::default()),
@@ -467,7 +467,7 @@ fn verify_signature_rejects_decrypt_only_key_and_mismatched_signature() {
 
     // 4. Attempt to verify signature with the decryption-only key
     let verify_cmd = VerifySignature {
-        key_handle: decrypt_key_handle,
+        key_handle: crate::_common::obj_handle(decrypt_key_handle),
         digest: Tpm2bDigest::from_bytes(&digest).unwrap(),
         signature: sign_resp.signature,
     };
@@ -482,7 +482,7 @@ fn verify_signature_rejects_decrypt_only_key_and_mismatched_signature() {
 
     // 5. Attempt to verify with a mismatched signature scheme type (e.g. ECDSA signature)
     let verify_cmd_mismatched = VerifySignature {
-        key_handle: sign_key_handle,
+        key_handle: crate::_common::obj_handle(sign_key_handle),
         digest: Tpm2bDigest::from_bytes(&digest).unwrap(),
         signature: TpmtSignature::Ecdsa(TpmsSignatureEcc {
             hash: TpmiAlgHash::Sha256,
@@ -511,7 +511,7 @@ fn verify_signature_rejects_decrypt_only_key_and_mismatched_signature() {
         _ => panic!("Expected RSASSA signature"),
     }
     let verify_cmd_mismatched_hash = VerifySignature {
-        key_handle: sign_key_handle,
+        key_handle: crate::_common::obj_handle(sign_key_handle),
         digest: Tpm2bDigest::from_bytes(&digest).unwrap(),
         signature: signature_mismatched_hash,
     };
@@ -581,7 +581,7 @@ fn verify_signature_rejects_key_without_sign() {
     let load_rsp = sim.execute(load_cmd).unwrap();
 
     let verify_cmd = VerifySignature {
-        key_handle: load_rsp.object_handle,
+        key_handle: crate::_common::obj_handle(load_rsp.object_handle),
         digest: Tpm2bDigest::from_bytes(&[0x01; 32]).unwrap(),
         signature: TpmtSignature::Rsassa(tpm2::TpmsSignatureRsa {
             hash: TpmiAlgHash::Sha256,
@@ -615,7 +615,7 @@ fn verify_signature_rejects_public_only_hmac_key() {
     let load_rsp = sim.execute(load_cmd).unwrap();
 
     let verify_cmd = VerifySignature {
-        key_handle: load_rsp.object_handle,
+        key_handle: crate::_common::obj_handle(load_rsp.object_handle),
         digest: Tpm2bDigest::from_bytes(&[0x01; 32]).unwrap(),
         signature: TpmtSignature::Rsassa(tpm2::TpmsSignatureRsa {
             hash: TpmiAlgHash::Sha256,
@@ -681,7 +681,7 @@ fn verify_signature_rejects_unsupported_scheme() {
     let load_rsp = sim.execute(load_cmd).unwrap();
 
     let verify_cmd = VerifySignature {
-        key_handle: load_rsp.object_handle,
+        key_handle: crate::_common::obj_handle(load_rsp.object_handle),
         digest: Tpm2bDigest::from_bytes(&[0x01; 32]).unwrap(),
         signature: TpmtSignature::Ecdsa(tpm2::TpmsSignatureEcc {
             hash: TpmiAlgHash::Sha256,

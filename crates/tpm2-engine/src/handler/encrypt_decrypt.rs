@@ -69,7 +69,7 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
         let mut out_data_buf = [0u8; 1024];
         let mut iv_buf = [0u8; 16];
         let rsp = self.encrypt_decrypt_shared(
-            cmd.key_handle,
+            cmd.key_handle.handle,
             cmd.decrypt,
             cmd.mode,
             cmd.iv_in,
@@ -120,7 +120,7 @@ impl<'b, P: Platform> CommandHandler<'b, P> {
         let mut out_data_buf = [0u8; 1024];
         let mut iv_buf = [0u8; 16];
         let rsp_2 = self.encrypt_decrypt_shared(
-            cmd.key_handle,
+            cmd.key_handle.handle,
             cmd.decrypt,
             cmd.mode,
             cmd.iv_in,

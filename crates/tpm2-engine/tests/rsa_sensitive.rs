@@ -86,7 +86,10 @@ fn create_rsa_key(
     parent: Handle,
 ) -> (Tpm2bPrivate<'static>, Tpm2bPublic<'static>) {
     let cmd = Create {
-        parent_handle: parent,
+        parent_handle: tpm2::ObjectHandle {
+            handle: parent,
+            digest: None,
+        },
         in_sensitive: Tpm2b(TpmsSensitiveCreate {
             user_auth: Tpm2bAuth::default(),
             data: Tpm2bSensitiveData::default(),
@@ -238,7 +241,10 @@ fn load(
     execute_command(
         tpm,
         &Load {
-            parent_handle: parent,
+            parent_handle: tpm2::ObjectHandle {
+                handle: parent,
+                digest: None,
+            },
             in_private: private,
             in_public: public,
         },
@@ -250,7 +256,10 @@ fn load(
 #[allow(deprecated)] // `TPM2_Sign` is deprecated upstream.
 fn sign_and_flush(tpm: &mut RealCryptoEngine<'_>, key: Handle) {
     let cmd = Sign {
-        key_handle: key,
+        key_handle: tpm2::ObjectHandle {
+            handle: key,
+            digest: None,
+        },
         digest: Tpm2bDigest::from_bytes(&[0x33; 32]).unwrap(),
         in_scheme: None,
         validation: TpmtTkHashcheck::new(Handle::RH_NULL, Tpm2bDigest::default()),

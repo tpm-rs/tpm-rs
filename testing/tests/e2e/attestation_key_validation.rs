@@ -92,7 +92,7 @@ fn scheme_error_at_in_scheme_position() {
 
     let cmd = GetCommandAuditDigest {
         privacy_handle: Handle::RH_ENDORSEMENT,
-        sign_handle: key,
+        sign_handle: crate::_common::opt_obj_handle(key),
         qualifying_data: Tpm2bData::default(),
         in_scheme: wrong,
     };

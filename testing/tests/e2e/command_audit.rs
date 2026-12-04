@@ -94,7 +94,7 @@ fn get_command_audit_digest_unsigned() {
 
     let audit_cmd = GetCommandAuditDigest {
         privacy_handle: Handle::RH_ENDORSEMENT,
-        sign_handle: Handle::RH_NULL,
+        sign_handle: crate::_common::opt_obj_handle(Handle::RH_NULL),
         qualifying_data: Tpm2bData::default(),
         in_scheme: None,
     };
