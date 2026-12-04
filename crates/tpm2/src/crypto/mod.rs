@@ -42,6 +42,7 @@
 
 #[cfg(feature = "cmac")]
 mod cmac;
+mod ctr_drbg;
 #[cfg(feature = "ecc")]
 mod ecc;
 mod hash;
@@ -70,7 +71,7 @@ pub use mlkem::*;
 pub use rsa::*;
 #[cfg(any(feature = "rsa", feature = "ecc", feature = "mldsa"))]
 pub use signing::*;
-pub use {hash::*, hmac::*, rng::*, symmetric::*};
+pub use {ctr_drbg::*, hash::*, hmac::*, rng::*, symmetric::*};
 
 /// Common error type for all cryptographic operations.
 ///

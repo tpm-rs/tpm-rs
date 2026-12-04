@@ -1,19 +1,48 @@
-use openssl::hash::{Hasher, MessageDigest};
+//! Random number generation: OpenSSL's system RNG (`RAND_bytes`), or a
+//! deterministic NIST SP 800-90A AES-256 `CTR_DRBG` with `Block_Cipher_df`
+//! (matching `tcgtpm`).
+
 use openssl::symm::{Cipher, Crypter, Mode};
-use tpm2::crypto::{CryptoError, Rng, backend::Random};
+use tpm2::crypto::{CryptoError, CtrDrbg, CtrDrbgCipher, Rng, backend::Random};
 
 use crate::OpensslBackend;
+
+/// AES-256 single-block encryptor backed by OpenSSL's `AES-256-ECB`.
+struct OpensslAes256(Crypter);
+
+impl CtrDrbgCipher<32> for OpensslAes256 {
+    fn new(key: &[u8; 32]) -> Result<Self, CryptoError> {
+        let mut crypter = Crypter::new(Cipher::aes_256_ecb(), Mode::Encrypt, key, None)
+            .map_err(|_| CryptoError::Internal)?;
+        crypter.pad(false);
+        Ok(Self(crypter))
+    }
+
+    fn encrypt_block(&mut self, block: &mut [u8; 16]) -> Result<(), CryptoError> {
+        let mut out = [0u8; 32];
+        let n = self
+            .0
+            .update(block, &mut out)
+            .map_err(|_| CryptoError::Internal)?;
+        if n != 16 {
+            return Err(CryptoError::Internal);
+        }
+        block.copy_from_slice(&out[..16]);
+        Ok(())
+    }
+}
 
 /// OpenSSL random number generator.
 ///
 /// [`Default::default`] returns OpenSSL's system RNG (`RAND_bytes`), which
 /// ignores [`Rng::stir_bytes`]. [`Rng::from_seed`] returns a deterministic
-/// AES-256-CTR DRBG.
+/// SP 800-90A AES-256 `CTR_DRBG` with `Block_Cipher_df` (matching `tcgtpm`'s
+/// `CryptRand.c`).
 pub struct OpensslRng(Kind);
 
 enum Kind {
     RandBytes,
-    AesCtr { key: [u8; 32], iv: [u8; 16] },
+    Drbg(CtrDrbg<OpensslAes256>),
 }
 
 impl Default for OpensslRng {
@@ -28,51 +57,20 @@ impl Random for OpensslBackend {
 
 impl Rng for OpensslRng {
     fn from_seed(seed: &[u8]) -> Result<Self, CryptoError> {
-        let mut hasher = Hasher::new(MessageDigest::sha384()).map_err(|_| CryptoError::Internal)?;
-        hasher.update(seed).map_err(|_| CryptoError::Internal)?;
-        let digest = hasher.finish().map_err(|_| CryptoError::Internal)?;
-        let mut key = [0u8; 32];
-        let mut iv = [0u8; 16];
-        key.copy_from_slice(&digest[0..32]);
-        iv.copy_from_slice(&digest[32..48]);
-        Ok(Self(Kind::AesCtr { key, iv }))
+        Ok(Self(Kind::Drbg(CtrDrbg::from_seed(seed)?)))
     }
 
     fn fill_bytes(&mut self, out: &mut [u8]) -> Result<(), CryptoError> {
-        let Kind::AesCtr { key, iv } = &mut self.0 else {
+        let Kind::Drbg(drbg) = &mut self.0 else {
             return openssl::rand::rand_bytes(out).map_err(|_| CryptoError::Internal);
         };
-        let mut c = Crypter::new(Cipher::aes_256_ctr(), Mode::Encrypt, key, Some(iv))
-            .map_err(|_| CryptoError::Internal)?;
-        c.pad(false);
-        let zeroes = vec![0u8; out.len()];
-        let mut buf = vec![0u8; out.len() + 16];
-        let count = c
-            .update(&zeroes, &mut buf)
-            .map_err(|_| CryptoError::Internal)?;
-        let rest = c
-            .finalize(&mut buf[count..])
-            .map_err(|_| CryptoError::Internal)?;
-        out.copy_from_slice(&buf[..count + rest]);
-        // Update IV (just hash the current IV to get next IV)
-        let mut hasher = Hasher::new(MessageDigest::sha256()).map_err(|_| CryptoError::Internal)?;
-        hasher.update(iv).map_err(|_| CryptoError::Internal)?;
-        let digest = hasher.finish().map_err(|_| CryptoError::Internal)?;
-        iv.copy_from_slice(&digest[0..16]);
-        Ok(())
+        drbg.fill_bytes(out)
     }
 
     fn stir_bytes(&mut self, data: &[u8]) -> Result<(), CryptoError> {
-        let Kind::AesCtr { key, iv } = &mut self.0 else {
+        let Kind::Drbg(drbg) = &mut self.0 else {
             return Ok(());
         };
-        let mut hasher = Hasher::new(MessageDigest::sha384()).map_err(|_| CryptoError::Internal)?;
-        hasher.update(key).map_err(|_| CryptoError::Internal)?;
-        hasher.update(iv).map_err(|_| CryptoError::Internal)?;
-        hasher.update(data).map_err(|_| CryptoError::Internal)?;
-        let digest = hasher.finish().map_err(|_| CryptoError::Internal)?;
-        key.copy_from_slice(&digest[0..32]);
-        iv.copy_from_slice(&digest[32..48]);
-        Ok(())
+        drbg.stir_bytes(data)
     }
 }
