@@ -30,6 +30,7 @@ pub(crate) struct ScratchWorkspace {
 #[derive(Debug, Clone)]
 pub(crate) struct ResolvedTree {
     pub(crate) label: String,
+    pub(crate) sha: Option<String>,
     pub(crate) root: PathBuf,
     pub(crate) target_dir: PathBuf,
 }
@@ -74,6 +75,7 @@ impl ScratchWorkspace {
         if rev == "WORKDIR" {
             return Ok(ResolvedTree {
                 label: String::from("WORKDIR"),
+                sha: None,
                 target_dir: self.repo_root.join("target").join("size-harness"),
                 root: self.repo_root.clone(),
             });
@@ -87,6 +89,7 @@ impl ScratchWorkspace {
                 if rev == "HEAD" && is_clean_git_workdir(&self.repo_root) {
                     return Ok(ResolvedTree {
                         label,
+                        sha: Some(sha),
                         target_dir: self.repo_root.join("target").join("size-harness"),
                         root: self.repo_root.clone(),
                     });
@@ -96,6 +99,7 @@ impl ScratchWorkspace {
                 self.worktrees.push(wt_dir.clone());
                 Ok(ResolvedTree {
                     label,
+                    sha: Some(sha),
                     target_dir: self.scratch_dir.join(format!("target-{slot}")),
                     root: wt_dir,
                 })
@@ -103,11 +107,11 @@ impl ScratchWorkspace {
             VcsBackend::Jj { git_dir } => {
                 let jj_rev = map_git_rev_to_jj(rev);
                 if jj_rev == "@" {
-                    let short = resolve_jj_commit_id(&self.repo_root, "@")
-                        .map(|s| short_sha(&s).to_owned())
-                        .unwrap_or_else(|_| String::from("working-copy"));
+                    let sha = resolve_jj_commit_id(&self.repo_root, "@").ok();
+                    let short = sha.as_deref().map_or("working-copy", short_sha);
                     return Ok(ResolvedTree {
                         label: format!("{rev} ({short})"),
+                        sha,
                         target_dir: self.repo_root.join("target").join("size-harness"),
                         root: self.repo_root.clone(),
                     });
@@ -121,6 +125,7 @@ impl ScratchWorkspace {
                 self.worktrees.push(wt_dir.clone());
                 Ok(ResolvedTree {
                     label: format!("{rev} ({short})"),
+                    sha: Some(sha),
                     target_dir: self.scratch_dir.join(format!("target-{slot}")),
                     root: wt_dir,
                 })

@@ -1,5 +1,7 @@
 //! Command-line argument parser for `cargo xtask`.
 
+use std::path::PathBuf;
+
 pub(crate) const HELP_TEXT: &str = "\
 Usage:
   cargo xtask size [OPTIONS]
@@ -11,6 +13,7 @@ Options for `size`:
   --base <REV>          Base Git/Jujutsu revision to compare against [default: HEAD^1]
   --head <REV>          Head revision (or WORKDIR for live tree) [default: HEAD]
   --fail-on-bytes <N>   Exit 1 if any row's Flash or RAM grows by more than N bytes
+  --json-out <PATH>     Write raw-integer size report JSON (schema v1) to PATH
   -h, --help            Print help
 ";
 
@@ -25,6 +28,7 @@ pub(crate) struct SizeArgs {
     pub(crate) base: String,
     pub(crate) head: String,
     pub(crate) fail_on_bytes: Option<u64>,
+    pub(crate) json_out: Option<PathBuf>,
 }
 
 pub(crate) fn parse_args(args: &[String]) -> Result<Command, String> {
@@ -44,6 +48,7 @@ fn parse_size_args(args: &[String]) -> Result<Command, String> {
     let mut base = String::from("HEAD^1");
     let mut head = String::from("HEAD");
     let mut fail_on_bytes = None;
+    let mut json_out = None;
 
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
@@ -64,6 +69,9 @@ fn parse_size_args(args: &[String]) -> Result<Command, String> {
                 })?;
                 fail_on_bytes = Some(parsed);
             }
+            "--json-out" => {
+                json_out = Some(PathBuf::from(next_value(&mut iter, "--json-out")?));
+            }
             other if other.starts_with("--base=") => {
                 base = value_after_eq(other, "--base")?;
             }
@@ -79,6 +87,9 @@ fn parse_size_args(args: &[String]) -> Result<Command, String> {
                 })?;
                 fail_on_bytes = Some(parsed);
             }
+            other if other.starts_with("--json-out=") => {
+                json_out = Some(PathBuf::from(value_after_eq(other, "--json-out")?));
+            }
             other => {
                 return Err(format!(
                     "unknown argument `{other}` for `cargo xtask size` (pass `--help` for usage)"
@@ -91,6 +102,7 @@ fn parse_size_args(args: &[String]) -> Result<Command, String> {
         base,
         head,
         fail_on_bytes,
+        json_out,
     }))
 }
 
