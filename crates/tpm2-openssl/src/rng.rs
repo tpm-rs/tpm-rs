@@ -22,8 +22,8 @@ impl Default for OpensslRng {
     }
 }
 
-impl Random for OpensslBackend {
-    type Rng = OpensslRng;
+impl<R: Rng> Random for OpensslBackend<R> {
+    type Rng = R;
 }
 
 impl Rng for OpensslRng {
@@ -74,5 +74,9 @@ impl Rng for OpensslRng {
         key.copy_from_slice(&digest[0..32]);
         iv.copy_from_slice(&digest[32..48]);
         Ok(())
+    }
+
+    fn is_system_rng(&self) -> bool {
+        matches!(self.0, Kind::RandBytes)
     }
 }

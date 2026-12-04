@@ -65,7 +65,3 @@ members = ["."]
 [profile.release]
 # Symbols for readable crash stack traces.
 debug = 1
-
-# Like the root workspace: the BoringSSL backend builds the in-tree bssl-sys.
-[patch."https://boringssl.googlesource.com/boringssl"]
-bssl-sys = { path = "../../crates/tpm2-crypto/bssl/bssl-sys" }

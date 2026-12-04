@@ -11,8 +11,6 @@ use tpm2::crypto::{
     backend::{Ecc, EccCurve, PrivateKey},
 };
 
-use crate::rng::OpensslRng;
-
 use foreign_types::ForeignType;
 use std::ffi::CStr;
 
@@ -23,6 +21,66 @@ use openssl_sys::{
 
 use crate::sys::{EVP_PKEY_sign_init_ex2, EVP_PKEY_verify_init_ex2};
 use std::ptr;
+
+const NID_BN_P256: c_int = -1;
+const NID_BN_P638: c_int = -2;
+
+fn custom_prime_group(
+    params: &tpm2::crypto::ecc_params::EccCurveParams,
+) -> Result<EcGroup, CryptoError> {
+    let internal = |_: openssl::error::ErrorStack| CryptoError::Internal;
+    let mut ctx = BigNumContext::new().map_err(internal)?;
+    let p = BigNum::from_slice(params.p).map_err(internal)?;
+    let a = BigNum::from_slice(params.a).map_err(internal)?;
+    let b = BigNum::from_slice(params.b).map_err(internal)?;
+    let gx = BigNum::from_slice(params.gx).map_err(internal)?;
+    let gy = BigNum::from_slice(params.gy).map_err(internal)?;
+    let n = BigNum::from_slice(params.n).map_err(internal)?;
+    let h = BigNum::from_slice(params.h).map_err(internal)?;
+
+    let mut group = EcGroup::from_components(p, a, b, &mut ctx).map_err(internal)?;
+    let mut generator = EcPoint::new(&group).map_err(internal)?;
+    generator
+        .set_affine_coordinates_gfp(&group, &gx, &gy, &mut ctx)
+        .map_err(internal)?;
+    group.set_generator(generator, n, h).map_err(internal)?;
+    Ok(group)
+}
+
+fn curve_group(nid: c_int) -> Result<EcGroup, CryptoError> {
+    match nid {
+        NID_BN_P256 => custom_prime_group(&tpm2::crypto::ecc_params::BN_P256),
+        NID_BN_P638 => custom_prime_group(&tpm2::crypto::ecc_params::BN_P638),
+        _ => EcGroup::from_curve_name(Nid::from_raw(nid)).map_err(|_| CryptoError::Internal),
+    }
+}
+
+fn store_affine<const COORD_SIZE: usize>(
+    group: &openssl::ec::EcGroupRef,
+    point: &openssl::ec::EcPointRef,
+    ctx: &mut openssl::bn::BigNumContextRef,
+    out_x: &mut [u8; COORD_SIZE],
+    out_y: &mut [u8; COORD_SIZE],
+) -> Result<Option<()>, CryptoError> {
+    let mut x = BigNum::new().map_err(|_| CryptoError::Internal)?;
+    let mut y = BigNum::new().map_err(|_| CryptoError::Internal)?;
+    if point
+        .affine_coordinates_gfp(group, &mut x, &mut y, ctx)
+        .is_err()
+    {
+        return Ok(None);
+    }
+    let x_bytes = x.to_vec();
+    let y_bytes = y.to_vec();
+    if x_bytes.len() > COORD_SIZE || y_bytes.len() > COORD_SIZE {
+        return Err(CryptoError::Internal);
+    }
+    out_x.fill(0);
+    out_y.fill(0);
+    out_x[COORD_SIZE - x_bytes.len()..].copy_from_slice(&x_bytes);
+    out_y[COORD_SIZE - y_bytes.len()..].copy_from_slice(&y_bytes);
+    Ok(Some(()))
+}
 
 /// Writes the big-endian `(r, s)` of `sig` into `out_r` and `out_s`.
 fn store_sig<const COORD_SIZE: usize>(
@@ -51,13 +109,19 @@ fn load_sig(sig_r: &[u8], sig_s: &[u8]) -> Result<EcdsaSig, CryptoError> {
 
 /// Weierstrass curve private key, on the curve with NID `NID`. `POINT_SIZE` is
 /// `2 * COORD_SIZE`.
-pub struct OpensslEccKey<const NID: c_int, const COORD_SIZE: usize, const POINT_SIZE: usize> {
+pub struct OpensslEccKey<
+    const NID: c_int,
+    const COORD_SIZE: usize,
+    const POINT_SIZE: usize,
+    R: Rng = crate::rng::OpensslRng,
+> {
     pub priv_key: EcKey<Private>,
     pub pub_key: EcKey<Public>,
+    _rng: core::marker::PhantomData<R>,
 }
 
-impl<const NID: c_int, const COORD_SIZE: usize, const POINT_SIZE: usize>
-    PrivateKey<POINT_SIZE, COORD_SIZE, OpensslRng> for OpensslEccKey<NID, COORD_SIZE, POINT_SIZE>
+impl<const NID: c_int, const COORD_SIZE: usize, const POINT_SIZE: usize, R: Rng>
+    PrivateKey<POINT_SIZE, COORD_SIZE, R> for OpensslEccKey<NID, COORD_SIZE, POINT_SIZE, R>
 {
     type PublicKey = EcKey<Public>;
 
@@ -67,8 +131,7 @@ impl<const NID: c_int, const COORD_SIZE: usize, const POINT_SIZE: usize>
     ) -> Result<Option<Self::PublicKey>, CryptoError> {
         const { assert!(POINT_SIZE == 2 * COORD_SIZE) };
         let (x, y) = public.split_at(COORD_SIZE);
-        let group =
-            EcGroup::from_curve_name(Nid::from_raw(NID)).map_err(|_| CryptoError::Internal)?;
+        let group = curve_group(NID)?;
         let mut ctx = BigNumContext::new().map_err(|_| CryptoError::Internal)?;
         let bn_x = BigNum::from_slice(x).map_err(|_| CryptoError::Internal)?;
         let bn_y = BigNum::from_slice(y).map_err(|_| CryptoError::Internal)?;
@@ -122,8 +185,7 @@ impl<const NID: c_int, const COORD_SIZE: usize, const POINT_SIZE: usize>
         public: Self::PublicKey,
         scalar: &[u8; COORD_SIZE],
     ) -> Result<Option<Self>, CryptoError> {
-        let group =
-            EcGroup::from_curve_name(Nid::from_raw(NID)).map_err(|_| CryptoError::Internal)?;
+        let group = curve_group(NID)?;
         let mut ctx = BigNumContext::new().map_err(|_| CryptoError::Internal)?;
         let d = BigNum::from_slice(scalar).map_err(|_| CryptoError::Internal)?;
 
@@ -158,16 +220,17 @@ impl<const NID: c_int, const COORD_SIZE: usize, const POINT_SIZE: usize>
         Ok(Some(Self {
             priv_key,
             pub_key: public,
+            _rng: core::marker::PhantomData,
         }))
     }
 
     /// Draws `d` from `rng` by rejection sampling: `COORD_SIZE` random
     /// big-endian bytes, with the bits above `bitlen(n)` cleared, are
     /// accepted iff `1 <= d < n`.
-    fn generate(rng: &mut OpensslRng, _: ()) -> Result<Self, CryptoError> {
+    fn generate(rng: &mut R, _: ()) -> Result<Self, CryptoError> {
         const { assert!(POINT_SIZE == 2 * COORD_SIZE) };
         let internal = |_: openssl::error::ErrorStack| CryptoError::Internal;
-        let group = EcGroup::from_curve_name(Nid::from_raw(NID)).map_err(internal)?;
+        let group = curve_group(NID)?;
         let mut ctx = BigNumContext::new().map_err(internal)?;
         let mut order = BigNum::new().map_err(internal)?;
         group.order(&mut order, &mut ctx).map_err(internal)?;
@@ -190,7 +253,11 @@ impl<const NID: c_int, const COORD_SIZE: usize, const POINT_SIZE: usize>
             .map_err(internal)?;
         let priv_key = EcKey::from_private_components(&group, &d, &point).map_err(internal)?;
         let pub_key = EcKey::from_public_key(&group, &point).map_err(internal)?;
-        Ok(Self { priv_key, pub_key })
+        Ok(Self {
+            priv_key,
+            pub_key,
+            _rng: core::marker::PhantomData,
+        })
     }
 
     fn as_public(&self) -> &Self::PublicKey {
@@ -208,8 +275,8 @@ impl<const NID: c_int, const COORD_SIZE: usize, const POINT_SIZE: usize>
     }
 }
 
-impl<const NID: c_int, const COORD_SIZE: usize, const POINT_SIZE: usize>
-    EccCurve<COORD_SIZE, POINT_SIZE, OpensslRng> for OpensslEccKey<NID, COORD_SIZE, POINT_SIZE>
+impl<const NID: c_int, const COORD_SIZE: usize, const POINT_SIZE: usize, R: Rng>
+    EccCurve<COORD_SIZE, POINT_SIZE, R> for OpensslEccKey<NID, COORD_SIZE, POINT_SIZE, R>
 {
     fn ecdh(
         &self,
@@ -256,7 +323,7 @@ impl<const NID: c_int, const COORD_SIZE: usize, const POINT_SIZE: usize>
 
     fn sign(
         &self,
-        _rng: &mut OpensslRng,
+        _rng: &mut R,
         digest: &[u8],
         out_r: &mut [u8; COORD_SIZE],
         out_s: &mut [u8; COORD_SIZE],
@@ -278,7 +345,7 @@ impl<const NID: c_int, const COORD_SIZE: usize, const POINT_SIZE: usize>
     // OpenSSL only implements `SM2` signatures on the `SM2` curve.
     fn sm2_sign(
         &self,
-        _rng: &mut OpensslRng,
+        _rng: &mut R,
         e: &[u8],
         out_r: &mut [u8; COORD_SIZE],
         out_s: &mut [u8; COORD_SIZE],
@@ -312,24 +379,65 @@ impl<const NID: c_int, const COORD_SIZE: usize, const POINT_SIZE: usize>
         pctx.verify_init().map_err(|_| CryptoError::Internal)?;
         Ok(pctx.verify(e, &sig_der).unwrap_or(false))
     }
+
+    fn mul_generator(
+        k: &[u8; COORD_SIZE],
+        out_x: &mut [u8; COORD_SIZE],
+        out_y: &mut [u8; COORD_SIZE],
+    ) -> Result<Option<()>, CryptoError> {
+        let internal = |_: openssl::error::ErrorStack| CryptoError::Internal;
+        let group = curve_group(NID)?;
+        let mut ctx = BigNumContext::new().map_err(internal)?;
+        let scalar = BigNum::from_slice(k).map_err(internal)?;
+        let mut order = BigNum::new().map_err(internal)?;
+        group.order(&mut order, &mut ctx).map_err(internal)?;
+        if scalar.num_bits() == 0 || scalar >= order {
+            return Ok(None);
+        }
+        let mut res = EcPoint::new(&group).map_err(internal)?;
+        res.mul_generator2(&group, &scalar, &mut ctx)
+            .map_err(internal)?;
+        store_affine(&group, &res, &mut ctx, out_x, out_y)
+    }
+
+    fn mul_point(
+        point: &Self::PublicKey,
+        k: &[u8; COORD_SIZE],
+        out_x: &mut [u8; COORD_SIZE],
+        out_y: &mut [u8; COORD_SIZE],
+    ) -> Result<Option<()>, CryptoError> {
+        let internal = |_: openssl::error::ErrorStack| CryptoError::Internal;
+        let group = point.group();
+        let mut ctx = BigNumContext::new().map_err(internal)?;
+        let scalar = BigNum::from_slice(k).map_err(internal)?;
+        let mut order = BigNum::new().map_err(internal)?;
+        group.order(&mut order, &mut ctx).map_err(internal)?;
+        if scalar.num_bits() == 0 || scalar >= order {
+            return Ok(None);
+        }
+        let mut res = EcPoint::new(group).map_err(internal)?;
+        res.mul2(group, point.public_key(), &scalar, &mut ctx)
+            .map_err(internal)?;
+        store_affine(group, &res, &mut ctx, out_x, out_y)
+    }
 }
 
-impl Ecc for super::OpensslBackend {
-    type NistP192 = OpensslEccKey<{ ffi::NID_X9_62_prime192v1 }, 24, 48>;
-    type NistP224 = OpensslEccKey<{ ffi::NID_secp224r1 }, 28, 56>;
-    type NistP256 = OpensslEccKey<{ ffi::NID_X9_62_prime256v1 }, 32, 64>;
-    type NistP384 = OpensslEccKey<{ ffi::NID_secp384r1 }, 48, 96>;
-    type NistP521 = OpensslEccKey<{ ffi::NID_secp521r1 }, 66, 132>;
-    type SM2P256 = OpensslEccKey<{ ffi::NID_sm2 }, 32, 64>;
-    type BpP256R1 = OpensslEccKey<{ ffi::NID_brainpoolP256r1 }, 32, 64>;
-    type BpP384R1 = OpensslEccKey<{ ffi::NID_brainpoolP384r1 }, 48, 96>;
-    type BpP512R1 = OpensslEccKey<{ ffi::NID_brainpoolP512r1 }, 64, 128>;
-    type BNP256 = !;
-    type BNP638 = !;
-    type Ed25519 = OpensslEdwardsKey<{ ffi::EVP_PKEY_ED25519 }, 32>;
-    type Ed448 = OpensslEdwardsKey<{ ffi::EVP_PKEY_ED448 }, 57>;
-    type X25519 = OpensslMontgomeryKey<{ ffi::EVP_PKEY_X25519 }, 32>;
-    type X448 = OpensslMontgomeryKey<{ ffi::EVP_PKEY_X448 }, 56>;
+impl<R: Rng> Ecc for super::OpensslBackend<R> {
+    type NistP192 = OpensslEccKey<{ ffi::NID_X9_62_prime192v1 }, 24, 48, R>;
+    type NistP224 = OpensslEccKey<{ ffi::NID_secp224r1 }, 28, 56, R>;
+    type NistP256 = OpensslEccKey<{ ffi::NID_X9_62_prime256v1 }, 32, 64, R>;
+    type NistP384 = OpensslEccKey<{ ffi::NID_secp384r1 }, 48, 96, R>;
+    type NistP521 = OpensslEccKey<{ ffi::NID_secp521r1 }, 66, 132, R>;
+    type SM2P256 = OpensslEccKey<{ ffi::NID_sm2 }, 32, 64, R>;
+    type BpP256R1 = OpensslEccKey<{ ffi::NID_brainpoolP256r1 }, 32, 64, R>;
+    type BpP384R1 = OpensslEccKey<{ ffi::NID_brainpoolP384r1 }, 48, 96, R>;
+    type BpP512R1 = OpensslEccKey<{ ffi::NID_brainpoolP512r1 }, 64, 128, R>;
+    type BNP256 = OpensslEccKey<NID_BN_P256, 32, 64, R>;
+    type BNP638 = OpensslEccKey<NID_BN_P638, 80, 160, R>;
+    type Ed25519 = OpensslEdwardsKey<{ ffi::EVP_PKEY_ED25519 }, 32, R>;
+    type Ed448 = OpensslEdwardsKey<{ ffi::EVP_PKEY_ED448 }, 57, R>;
+    type X25519 = OpensslMontgomeryKey<{ ffi::EVP_PKEY_X25519 }, 32, R>;
+    type X448 = OpensslMontgomeryKey<{ ffi::EVP_PKEY_X448 }, 56, R>;
 }
 
 use openssl::pkey::Id;
@@ -441,12 +549,13 @@ impl EdwardsParams {
 }
 
 /// Edwards curve private key, for the `EVP_PKEY` type `ID`.
-pub struct OpensslEdwardsKey<const ID: c_int, const SIZE: usize> {
+pub struct OpensslEdwardsKey<const ID: c_int, const SIZE: usize, R: Rng = crate::rng::OpensslRng> {
     pub priv_key: PKey<Private>,
     pub pub_key: PKey<Public>,
+    _rng: core::marker::PhantomData<R>,
 }
 
-impl<const ID: c_int, const SIZE: usize> OpensslEdwardsKey<ID, SIZE> {
+impl<const ID: c_int, const SIZE: usize, R: Rng> OpensslEdwardsKey<ID, SIZE, R> {
     fn from_secret(secret: &[u8; SIZE]) -> Result<Option<Self>, CryptoError> {
         let priv_key = match PKey::private_key_from_raw_bytes(secret, Id::from_raw(ID)) {
             Ok(k) => k,
@@ -457,12 +566,16 @@ impl<const ID: c_int, const SIZE: usize> OpensslEdwardsKey<ID, SIZE> {
             .map_err(|_| CryptoError::Internal)?;
         let pub_key = PKey::public_key_from_raw_bytes(&pub_bytes, Id::from_raw(ID))
             .map_err(|_| CryptoError::Internal)?;
-        Ok(Some(Self { priv_key, pub_key }))
+        Ok(Some(Self {
+            priv_key,
+            pub_key,
+            _rng: core::marker::PhantomData,
+        }))
     }
 }
 
-impl<const ID: c_int, const SIZE: usize> PrivateKey<SIZE, SIZE, OpensslRng>
-    for OpensslEdwardsKey<ID, SIZE>
+impl<const ID: c_int, const SIZE: usize, R: Rng> PrivateKey<SIZE, SIZE, R>
+    for OpensslEdwardsKey<ID, SIZE, R>
 {
     type PublicKey = PKey<Public>;
 
@@ -496,7 +609,7 @@ impl<const ID: c_int, const SIZE: usize> PrivateKey<SIZE, SIZE, OpensslRng>
         Ok(Some(private))
     }
 
-    fn generate(rng: &mut OpensslRng, _: ()) -> Result<Self, CryptoError> {
+    fn generate(rng: &mut R, _: ()) -> Result<Self, CryptoError> {
         let mut secret = [0u8; SIZE];
         rng.fill_bytes(&mut secret)
             .map_err(|_| CryptoError::Internal)?;
@@ -520,8 +633,8 @@ impl<const ID: c_int, const SIZE: usize> PrivateKey<SIZE, SIZE, OpensslRng>
     }
 }
 
-impl<const ID: c_int, const SIZE: usize> EdwardsCurve<SIZE, OpensslRng>
-    for OpensslEdwardsKey<ID, SIZE>
+impl<const ID: c_int, const SIZE: usize, R: Rng> EdwardsCurve<SIZE, R>
+    for OpensslEdwardsKey<ID, SIZE, R>
 {
     fn sign_message(
         &self,
@@ -659,12 +772,14 @@ impl<const ID: c_int, const SIZE: usize> EdwardsCurve<SIZE, OpensslRng>
 }
 
 /// Montgomery curve private key, for the `EVP_PKEY` type `ID`.
-pub struct OpensslMontgomeryKey<const ID: c_int, const SIZE: usize> {
+pub struct OpensslMontgomeryKey<const ID: c_int, const SIZE: usize, R: Rng = crate::rng::OpensslRng>
+{
     pub priv_key: PKey<Private>,
     pub pub_key: PKey<Public>,
+    _rng: core::marker::PhantomData<R>,
 }
 
-impl<const ID: c_int, const SIZE: usize> OpensslMontgomeryKey<ID, SIZE> {
+impl<const ID: c_int, const SIZE: usize, R: Rng> OpensslMontgomeryKey<ID, SIZE, R> {
     fn from_scalar(scalar: &[u8; SIZE]) -> Result<Option<Self>, CryptoError> {
         let priv_key = match PKey::private_key_from_raw_bytes(scalar, Id::from_raw(ID)) {
             Ok(k) => k,
@@ -675,12 +790,16 @@ impl<const ID: c_int, const SIZE: usize> OpensslMontgomeryKey<ID, SIZE> {
             .map_err(|_| CryptoError::Internal)?;
         let pub_key = PKey::public_key_from_raw_bytes(&pub_bytes, Id::from_raw(ID))
             .map_err(|_| CryptoError::Internal)?;
-        Ok(Some(Self { priv_key, pub_key }))
+        Ok(Some(Self {
+            priv_key,
+            pub_key,
+            _rng: core::marker::PhantomData,
+        }))
     }
 }
 
-impl<const ID: c_int, const SIZE: usize> PrivateKey<SIZE, SIZE, OpensslRng>
-    for OpensslMontgomeryKey<ID, SIZE>
+impl<const ID: c_int, const SIZE: usize, R: Rng> PrivateKey<SIZE, SIZE, R>
+    for OpensslMontgomeryKey<ID, SIZE, R>
 {
     type PublicKey = PKey<Public>;
 
@@ -710,7 +829,7 @@ impl<const ID: c_int, const SIZE: usize> PrivateKey<SIZE, SIZE, OpensslRng>
         Ok(Some(private))
     }
 
-    fn generate(rng: &mut OpensslRng, _: ()) -> Result<Self, CryptoError> {
+    fn generate(rng: &mut R, _: ()) -> Result<Self, CryptoError> {
         let mut secret = [0u8; SIZE];
         rng.fill_bytes(&mut secret)
             .map_err(|_| CryptoError::Internal)?;
@@ -734,8 +853,8 @@ impl<const ID: c_int, const SIZE: usize> PrivateKey<SIZE, SIZE, OpensslRng>
     }
 }
 
-impl<const ID: c_int, const SIZE: usize> MontgomeryCurve<SIZE, OpensslRng>
-    for OpensslMontgomeryKey<ID, SIZE>
+impl<const ID: c_int, const SIZE: usize, R: Rng> MontgomeryCurve<SIZE, R>
+    for OpensslMontgomeryKey<ID, SIZE, R>
 {
     fn ecdh(
         &self,

@@ -630,8 +630,7 @@ mod tests {
         use tpm2::crypto::Rng;
         use tpm2::crypto::backend::Random;
         let mut rng =
-            <tpm2_crypto_rust::RustCryptoProvider as Random>::Rng::from_seed(b"miller-rabin")
-                .unwrap();
+            <tpm2_rustcrypto::RustCrypto as Random>::Rng::from_seed(b"miller-rabin").unwrap();
         // 2^127 - 1 and 2^61 - 1 are prime; (2^61 - 1)^2 and 561 * 1105 * ... are not.
         let n = |v: u128| {
             let mut bytes = [0u8; 16];

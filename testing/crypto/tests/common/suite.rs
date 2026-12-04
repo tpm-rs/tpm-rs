@@ -10,7 +10,7 @@ use aes::cipher::{BlockCipherDecrypt, BlockCipherEncrypt, BlockSizeUser, KeyInit
 use core::{ffi::CStr, slice};
 use testing_crypto::{supported, vectors};
 use tpm2::{
-    AlgSym, Tpm2b, Tpm2bEccParameter, Tpm2bKemCiphertext, Tpm2bPrivateKeyRsa, Tpm2bPublicKeyMlkem,
+    AlgSym, Tpm2bEccParameter, Tpm2bKemCiphertext, Tpm2bPrivateKeyRsa, Tpm2bPublicKeyMlkem,
     Tpm2bPublicKeyRsa, TpmEccCurve, TpmiAlgCipherMode, TpmiAlgHash, TpmiMldsaParms, TpmiMlkemParms,
     TpmiRsaKeyBits, TpmsEccPoint, TpmsSignatureEcc, TpmtEccScheme, TpmtHa, TpmtSigScheme,
     TpmtSignature,
@@ -1490,16 +1490,23 @@ fn mlkem_key_lifecycle() {
         let pk = key.public(&mut pk).unwrap();
         let load_public = || MlkemPublicKey::<C>::load(parms, pk).unwrap().unwrap();
 
-        let loaded = MlkemPrivateKey::load(load_public(), Tpm2b(&seed))
-            .unwrap()
-            .unwrap();
+        let loaded = MlkemPrivateKey::load(
+            load_public(),
+            tpm2::Tpm2bPrivateKeyMlkem::from_bytes(&seed).unwrap(),
+        )
+        .unwrap()
+        .unwrap();
         let mut pk2 = [0; TpmiMlkemParms::MAX_PUB_KEY_BYTES];
         assert_eq!(loaded.public(&mut pk2).unwrap(), pk, "{parms:?}");
 
         // A seed which doesn't derive the public key.
         let mut bad_seed = seed;
         bad_seed[0] ^= 1;
-        let bad = MlkemPrivateKey::load(load_public(), Tpm2b(&bad_seed)).unwrap();
+        let bad = MlkemPrivateKey::load(
+            load_public(),
+            tpm2::Tpm2bPrivateKeyMlkem::from_bytes(&bad_seed).unwrap(),
+        )
+        .unwrap();
         assert!(bad.is_none(), "{parms:?}");
 
         // A coefficient which isn't reduced mod q (0xfff >= 3329, FIPS 203).
@@ -1567,16 +1574,23 @@ fn mldsa_key_lifecycle() {
         let pk = key.public(&mut pk).unwrap();
         let load_public = || MldsaPublicKey::<C>::load(parms, pk).unwrap().unwrap();
 
-        let loaded = MldsaPrivateKey::load(load_public(), Tpm2b(&seed))
-            .unwrap()
-            .unwrap();
+        let loaded = MldsaPrivateKey::load(
+            load_public(),
+            tpm2::Tpm2bPrivateKeyMldsa::from_bytes(&seed).unwrap(),
+        )
+        .unwrap()
+        .unwrap();
         let mut pk2 = [0; TpmiMldsaParms::MAX_PUB_KEY_BYTES];
         assert_eq!(loaded.public(&mut pk2).unwrap(), pk, "{parms:?}");
 
         // A seed which doesn't derive the public key.
         let mut bad_seed = seed;
         bad_seed[0] ^= 1;
-        let bad = MldsaPrivateKey::load(load_public(), Tpm2b(&bad_seed)).unwrap();
+        let bad = MldsaPrivateKey::load(
+            load_public(),
+            tpm2::Tpm2bPrivateKeyMldsa::from_bytes(&bad_seed).unwrap(),
+        )
+        .unwrap();
         assert!(bad.is_none(), "{parms:?}");
     }
 }

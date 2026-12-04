@@ -13,9 +13,9 @@ categories.workspace = true
 [dependencies]
 tpm2 = { workspace = true }
 tpm2-engine = { workspace = true }
-tpm2-crypto-rust = { workspace = true, optional = true }
-tpm2-crypto-crux = { workspace = true, optional = true }
-tpm2-crypto-bssl = { workspace = true, optional = true }
+tpm2-rustcrypto = { workspace = true, features = ["rsa"], optional = true }
+tpm2-openssl = { workspace = true, optional = true }
+tpm2-boringssl = { workspace = true, optional = true }
 # `reference-rng`: thread-local storage (`pthread_*`) for the linked C code's state.
 libc = { version = "0.2", default-features = false, optional = true }
 
@@ -28,24 +28,24 @@ hex-literal = { workspace = true }
 num-bigint = "0.4"
 
 [features]
-default = ["bssl", "sha512"]
+default = ["openssl", "sha512"]
 # SHA-512 (the `sha512` feature of `tpm2`). A TPM without SHA-512 (like a C
 # reference built without `ALG_SHA512`) is built with every crate without it.
-sha512 = ["tpm2/sha512", "tpm2-engine/sha512", "tpm2-crypto-rust?/sha512", "tpm2-crypto-crux?/sha512", "tpm2-crypto-bssl?/sha512"]
-rust = ["dep:tpm2-crypto-rust"]
-crux = ["dep:tpm2-crypto-crux"]
-bssl = ["dep:tpm2-crypto-bssl"]
+sha512 = ["tpm2/sha512", "tpm2-engine/sha512"]
+rustcrypto = ["dep:tpm2-rustcrypto"]
+openssl = ["dep:tpm2-openssl"]
+boringssl = ["dep:tpm2-boringssl"]
 # Reproduce the random-number generation, entropy source and clock of the C
 # reference TPMs (`tcgtpm`, `ibmswtpm2`) exactly, for differential testing:
 # `ReferenceRng` (a `tpm2::crypto::Rng` that implements every algorithm hook of
 # `tpm2::crypto` with the references' own C code: their CTR-DRBG and every
 # algorithm that consumes its output, see `src/reference_rng/mod.rs`; the TPM's
 # RNG of `LinuxPlatform<ReferenceCryptoProvider, ...>`, i.e.
-# `BsslCryptoProvider<ReferenceRng>`), `ReferenceEntropy`, `LinuxTimer::new_virtual`
-# and `VirtualClock`. Implies the `bssl` backend. `build.rs` clones and compiles
+# `OpensslBackend<ReferenceRng>`), `ReferenceEntropy`, `LinuxTimer::new_virtual`
+# and `VirtualClock`. Implies the `openssl` backend. `build.rs` clones and compiles
 # `tcgtpm` and generates its bindings (needs git, a C compiler, binutils, libclang
 # and OpenSSL's `libcrypto.a`); the crate then uses `unsafe` (confined to
 # `reference_rng::ffi`) and libc. Not for production (the C big-number arithmetic
 # is not constant time).
-reference-rng = ["bssl", "dep:libc", "dep:bindgen"]
+reference-rng = ["openssl", "dep:libc", "dep:bindgen"]
 

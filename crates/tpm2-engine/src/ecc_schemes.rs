@@ -615,12 +615,10 @@ mod tests {
     use crate::self_test::SelfTestState;
     use tpm2::crypto::{EccPrivateKey, SignatureBuffer};
     use tpm2::{Alg, Tpm2bEccParameter, TpmsSignatureEcc, TpmtSigScheme, TpmtSignature};
-    #[cfg(feature = "dev_crypto_bssl")]
-    type Crypto = tpm2_crypto_bssl::BsslCryptoProvider;
-    #[cfg(feature = "dev_crypto_crux")]
-    use tpm2_crypto_crux::CruxCryptoProvider as Crypto;
-    #[cfg(feature = "dev_crypto_rust")]
-    use tpm2_crypto_rust::RustCryptoProvider as Crypto;
+    #[cfg(feature = "dev_crypto_openssl")]
+    type Crypto = tpm2_openssl::OpensslBackend;
+    #[cfg(feature = "dev_crypto_rustcrypto")]
+    use tpm2_rustcrypto::RustCrypto as Crypto;
 
     /// The NIST P-256 key pair (`d`, `x || y`) of [`REFERENCE_SIGNATURES`].
     const REFERENCE_KEY: ([u8; 32], [u8; 64]) = (

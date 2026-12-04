@@ -10,19 +10,19 @@
 #![cfg_attr(not(feature = "reference-rng"), forbid(unsafe_code))]
 #![cfg_attr(feature = "reference-rng", deny(unsafe_code))]
 
-#[cfg(not(any(feature = "rust", feature = "crux", feature = "bssl")))]
+#[cfg(not(any(feature = "rustcrypto", feature = "openssl", feature = "boringssl")))]
 compile_error!(
-    "At least one cryptographic backend feature must be enabled: 'rust', 'crux', or 'bssl'."
+    "At least one cryptographic backend feature must be enabled: 'rustcrypto', 'openssl', or 'boringssl'."
 );
 
-#[cfg(all(feature = "rust", feature = "crux"))]
-compile_error!("Features 'rust' and 'crux' are mutually exclusive.");
+#[cfg(all(feature = "rustcrypto", feature = "openssl"))]
+compile_error!("Features 'rustcrypto' and 'openssl' are mutually exclusive.");
 
-#[cfg(all(feature = "rust", feature = "bssl"))]
-compile_error!("Features 'rust' and 'bssl' are mutually exclusive.");
+#[cfg(all(feature = "rustcrypto", feature = "boringssl"))]
+compile_error!("Features 'rustcrypto' and 'boringssl' are mutually exclusive.");
 
-#[cfg(all(feature = "crux", feature = "bssl"))]
-compile_error!("Features 'crux' and 'bssl' are mutually exclusive.");
+#[cfg(all(feature = "openssl", feature = "boringssl"))]
+compile_error!("Features 'openssl' and 'boringssl' are mutually exclusive.");
 
 pub mod firmware;
 pub use firmware::{
@@ -41,25 +41,24 @@ use tpm2_engine::storage::IndexState;
 use tpm2_engine::timer::TpmTimer;
 use tpm2_engine::{Firmware, Nv, Platform, PlatformInfo};
 
-#[cfg(feature = "rust")]
-pub use tpm2_crypto_rust::RustCryptoProvider as PlatformCryptoProvider;
+#[cfg(feature = "rustcrypto")]
+pub use tpm2_rustcrypto::RustCrypto as PlatformCryptoProvider;
 
-#[cfg(feature = "crux")]
-pub use tpm2_crypto_crux::CruxCryptoProvider as PlatformCryptoProvider;
+#[cfg(feature = "boringssl")]
+pub use tpm2_boringssl::BoringSsl as PlatformCryptoProvider;
 
-/// The crypto backend of the platform: BoringSSL on its own RNG
-/// ([`tpm2_crypto_bssl::BsslRng`]). (A type alias, so that the default RNG type applies in
-/// expression paths such as `PlatformCryptoProvider::rand_bytes(..)`.)
-#[cfg(feature = "bssl")]
-pub type PlatformCryptoProvider = tpm2_crypto_bssl::BsslCryptoProvider;
+/// The crypto backend of the platform: OpenSSL on its own RNG
+/// ([`tpm2_openssl::rng::OpensslRng`]).
+#[cfg(feature = "openssl")]
+pub type PlatformCryptoProvider = tpm2_openssl::OpensslBackend;
 
 /// A [`PlatformCryptoProvider`] value.
 pub const fn platform_crypto_provider() -> PlatformCryptoProvider {
-    #[cfg(feature = "bssl")]
+    #[cfg(feature = "openssl")]
     {
         PlatformCryptoProvider::new()
     }
-    #[cfg(not(feature = "bssl"))]
+    #[cfg(not(feature = "openssl"))]
     {
         PlatformCryptoProvider {}
     }
@@ -75,11 +74,11 @@ mod reference_rng;
 pub use reference_rng::ReferenceRng;
 
 /// The crypto backend of a TPM that reproduces the C reference TPMs' random-number generation
-/// (the `reference-rng` feature): BoringSSL drawing from [`ReferenceRng`], the reference's C
+/// (the `reference-rng` feature): OpenSSL drawing from [`ReferenceRng`], the reference's C
 /// DRBG, whose bytes `tpm2-engine` and the `tpm2::crypto` dispatch functions consume with the
 /// reference's randomized algorithms.
 #[cfg(feature = "reference-rng")]
-pub type ReferenceCryptoProvider = tpm2_crypto_bssl::BsslCryptoProvider<ReferenceRng>;
+pub type ReferenceCryptoProvider = tpm2_openssl::OpensslBackend<ReferenceRng>;
 
 /// Linux-specific monotonic timer based on `std::time::Instant`.
 ///

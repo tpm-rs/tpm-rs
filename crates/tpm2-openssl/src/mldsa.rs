@@ -7,8 +7,6 @@ use tpm2::TpmtHa;
 use tpm2::crypto::backend::{MldsaKey, PrivateKey};
 use tpm2::crypto::{CryptoError, Rng};
 
-use crate::rng::OpensslRng;
-
 pub struct EvpPkey(*mut EVP_PKEY);
 impl Drop for EvpPkey {
     fn drop(&mut self) {
@@ -23,9 +21,13 @@ impl EvpPkey {
 
 /// ML-DSA private key with a `PUB_SIZE`-byte public key and `SIG_SIZE`-byte
 /// signatures.
-pub struct OpensslMldsaKey<const PUB_SIZE: usize, const SIG_SIZE: usize>(EvpPkey);
+pub struct OpensslMldsaKey<
+    const PUB_SIZE: usize,
+    const SIG_SIZE: usize,
+    R: Rng = crate::rng::OpensslRng,
+>(EvpPkey, core::marker::PhantomData<R>);
 
-impl<const PUB_SIZE: usize, const SIG_SIZE: usize> OpensslMldsaKey<PUB_SIZE, SIG_SIZE> {
+impl<const PUB_SIZE: usize, const SIG_SIZE: usize, R: Rng> OpensslMldsaKey<PUB_SIZE, SIG_SIZE, R> {
     /// The OpenSSL algorithm name, which also checks the sizes are valid.
     const ALG: &CStr = match PUB_SIZE {
         1312 => c"ML-DSA-44",
@@ -78,13 +80,13 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> OpensslMldsaKey<PUB_SIZE, SIG
             if res != 1 {
                 return Ok(None);
             }
-            Ok(Some(Self(EvpPkey(pkey_ptr))))
+            Ok(Some(Self(EvpPkey(pkey_ptr), core::marker::PhantomData)))
         }
     }
 }
 
-impl<const PUB_SIZE: usize, const SIG_SIZE: usize> PrivateKey<PUB_SIZE, 32, OpensslRng>
-    for OpensslMldsaKey<PUB_SIZE, SIG_SIZE>
+impl<const PUB_SIZE: usize, const SIG_SIZE: usize, R: Rng> PrivateKey<PUB_SIZE, 32, R>
+    for OpensslMldsaKey<PUB_SIZE, SIG_SIZE, R>
 {
     type PublicKey = EvpPkey;
 
@@ -174,15 +176,15 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> PrivateKey<PUB_SIZE, 32, Open
         // The seed must expand to `public`.
         let mut expected = [0u8; PUB_SIZE];
         let mut actual = [0u8; PUB_SIZE];
-        Self::store_public(&public, &mut expected)?;
-        Self::store_public(&private.0, &mut actual)?;
+        <Self as PrivateKey<PUB_SIZE, 32, R>>::store_public(&public, &mut expected)?;
+        <Self as PrivateKey<PUB_SIZE, 32, R>>::store_public(&private.0, &mut actual)?;
         if expected != actual {
             return Ok(None);
         }
         Ok(Some(private))
     }
 
-    fn generate(rng: &mut OpensslRng, _: ()) -> Result<Self, CryptoError> {
+    fn generate(rng: &mut R, _: ()) -> Result<Self, CryptoError> {
         let mut seed = [0u8; 32];
         rng.fill_bytes(&mut seed)
             .map_err(|_| CryptoError::Internal)?;
@@ -222,12 +224,12 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> PrivateKey<PUB_SIZE, 32, Open
     }
 }
 
-impl<const PUB_SIZE: usize, const SIG_SIZE: usize> MldsaKey<PUB_SIZE, SIG_SIZE, OpensslRng>
-    for OpensslMldsaKey<PUB_SIZE, SIG_SIZE>
+impl<const PUB_SIZE: usize, const SIG_SIZE: usize, R: Rng> MldsaKey<PUB_SIZE, SIG_SIZE, R>
+    for OpensslMldsaKey<PUB_SIZE, SIG_SIZE, R>
 {
     fn sign_message(
         &self,
-        _rng: &mut OpensslRng,
+        _rng: &mut R,
         context: &[u8],
         msg: &[&[u8]],
         out_sig: &mut [u8; SIG_SIZE],
@@ -375,7 +377,7 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> MldsaKey<PUB_SIZE, SIG_SIZE, 
 
     fn sign_mu(
         &self,
-        _rng: &mut OpensslRng,
+        _rng: &mut R,
         mu: &[u8; 64],
         out_sig: &mut [u8; SIG_SIZE],
     ) -> Result<(), CryptoError> {
@@ -503,7 +505,7 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> MldsaKey<PUB_SIZE, SIG_SIZE, 
 
     fn sign_prehash(
         &self,
-        _rng: &mut OpensslRng,
+        _rng: &mut R,
         context: &[u8],
         digest: TpmtHa<'_>,
         out_sig: &mut [u8; SIG_SIZE],
@@ -513,29 +515,25 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> MldsaKey<PUB_SIZE, SIG_SIZE, 
         }
         let ctx_len = context.len() as u8;
 
-        #[allow(unreachable_patterns)]
-        let der_oid: &[u8] = match digest.hash_alg() {
-            _ if false => unreachable!(),
-            tpm2::TpmiAlgHash::Sha1 => &[0x06, 0x05, 0x2b, 0x0e, 0x03, 0x02, 0x1a],
-            tpm2::TpmiAlgHash::Sha256 => &[
+        let der_oid: &[u8] = match tpm2::Alg::from(digest.hash_alg()) {
+            tpm2::Alg::SHA1 => &[0x06, 0x05, 0x2b, 0x0e, 0x03, 0x02, 0x1a],
+            tpm2::Alg::SHA256 => &[
                 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01,
             ],
-            tpm2::TpmiAlgHash::Sha384 => &[
+            tpm2::Alg::SHA384 => &[
                 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x02,
             ],
-            tpm2::TpmiAlgHash::Sha512 => &[
+            tpm2::Alg::SHA512 => &[
                 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x03,
             ],
-            tpm2::TpmiAlgHash::Sm3_256 => {
-                &[0x06, 0x08, 0x2a, 0x81, 0x1c, 0xcf, 0x55, 0x01, 0x83, 0x11]
-            }
-            tpm2::TpmiAlgHash::Sha3_256 => &[
+            tpm2::Alg::SM3_256 => &[0x06, 0x08, 0x2a, 0x81, 0x1c, 0xcf, 0x55, 0x01, 0x83, 0x11],
+            tpm2::Alg::SHA3_256 => &[
                 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x08,
             ],
-            tpm2::TpmiAlgHash::Sha3_384 => &[
+            tpm2::Alg::SHA3_384 => &[
                 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x09,
             ],
-            tpm2::TpmiAlgHash::Sha3_512 => &[
+            tpm2::Alg::SHA3_512 => &[
                 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x0a,
             ],
             _ => return Err(CryptoError::Unsupported),
@@ -624,29 +622,25 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> MldsaKey<PUB_SIZE, SIG_SIZE, 
         }
         let ctx_len = context.len() as u8;
 
-        #[allow(unreachable_patterns)]
-        let der_oid: &[u8] = match digest.hash_alg() {
-            _ if false => unreachable!(),
-            tpm2::TpmiAlgHash::Sha1 => &[0x06, 0x05, 0x2b, 0x0e, 0x03, 0x02, 0x1a],
-            tpm2::TpmiAlgHash::Sha256 => &[
+        let der_oid: &[u8] = match tpm2::Alg::from(digest.hash_alg()) {
+            tpm2::Alg::SHA1 => &[0x06, 0x05, 0x2b, 0x0e, 0x03, 0x02, 0x1a],
+            tpm2::Alg::SHA256 => &[
                 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01,
             ],
-            tpm2::TpmiAlgHash::Sha384 => &[
+            tpm2::Alg::SHA384 => &[
                 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x02,
             ],
-            tpm2::TpmiAlgHash::Sha512 => &[
+            tpm2::Alg::SHA512 => &[
                 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x03,
             ],
-            tpm2::TpmiAlgHash::Sm3_256 => {
-                &[0x06, 0x08, 0x2a, 0x81, 0x1c, 0xcf, 0x55, 0x01, 0x83, 0x11]
-            }
-            tpm2::TpmiAlgHash::Sha3_256 => &[
+            tpm2::Alg::SM3_256 => &[0x06, 0x08, 0x2a, 0x81, 0x1c, 0xcf, 0x55, 0x01, 0x83, 0x11],
+            tpm2::Alg::SHA3_256 => &[
                 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x08,
             ],
-            tpm2::TpmiAlgHash::Sha3_384 => &[
+            tpm2::Alg::SHA3_384 => &[
                 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x09,
             ],
-            tpm2::TpmiAlgHash::Sha3_512 => &[
+            tpm2::Alg::SHA3_512 => &[
                 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x0a,
             ],
             _ => return Err(CryptoError::Unsupported),
@@ -720,10 +714,85 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> MldsaKey<PUB_SIZE, SIG_SIZE, 
             }
         }
     }
+
+    fn expand(seed: &[u8; 32]) -> Result<Self, CryptoError> {
+        Self::from_seed(seed).and_then(|opt| opt.ok_or(CryptoError::Internal))
+    }
+
+    fn sign_mu_internal(
+        &self,
+        rnd: &[u8; 32],
+        mu: &[u8; 64],
+        out_sig: &mut [u8; SIG_SIZE],
+    ) -> Result<(), CryptoError> {
+        unsafe {
+            let mctx = EVP_MD_CTX_new();
+            if mctx.is_null() {
+                return Err(CryptoError::Internal);
+            }
+            let one: core::ffi::c_int = 1;
+            let mut params = [
+                OSSL_PARAM {
+                    key: c"mu".as_ptr(),
+                    data_type: OSSL_PARAM_INTEGER,
+                    data: &one as *const _ as *mut core::ffi::c_void,
+                    data_size: std::mem::size_of::<core::ffi::c_int>(),
+                    return_size: 0,
+                },
+                OSSL_PARAM {
+                    key: c"test-entropy".as_ptr(),
+                    data_type: OSSL_PARAM_OCTET_STRING,
+                    data: rnd.as_ptr() as *mut core::ffi::c_void,
+                    data_size: 32,
+                    return_size: 0,
+                },
+                OSSL_PARAM {
+                    key: ptr::null(),
+                    data_type: 0,
+                    data: ptr::null_mut(),
+                    data_size: 0,
+                    return_size: 0,
+                },
+            ];
+            if EVP_DigestSignInit(
+                mctx,
+                ptr::null_mut(),
+                ptr::null(),
+                ptr::null_mut(),
+                self.0.as_ptr(),
+            ) != 1
+            {
+                EVP_MD_CTX_free(mctx);
+                return Err(CryptoError::Internal);
+            }
+            let pctx = EVP_MD_CTX_get_pkey_ctx(mctx);
+            if pctx.is_null() || EVP_PKEY_CTX_set_params(pctx, params.as_mut_ptr()) != 1 {
+                EVP_MD_CTX_free(mctx);
+                return Err(CryptoError::Internal);
+            }
+            let mut sig_len = out_sig.len();
+            if EVP_DigestSign(
+                mctx,
+                out_sig.as_mut_ptr(),
+                &mut sig_len,
+                mu.as_ptr(),
+                mu.len(),
+            ) != 1
+            {
+                EVP_MD_CTX_free(mctx);
+                return Err(CryptoError::Internal);
+            }
+            EVP_MD_CTX_free(mctx);
+            if sig_len != SIG_SIZE {
+                return Err(CryptoError::Internal);
+            }
+            Ok(())
+        }
+    }
 }
 
-impl tpm2::crypto::backend::Mldsa for super::OpensslBackend {
-    type Mldsa44 = OpensslMldsaKey<1312, 2420>;
-    type Mldsa65 = OpensslMldsaKey<1952, 3309>;
-    type Mldsa87 = OpensslMldsaKey<2592, 4627>;
+impl<R: Rng> tpm2::crypto::backend::Mldsa for super::OpensslBackend<R> {
+    type Mldsa44 = OpensslMldsaKey<1312, 2420, R>;
+    type Mldsa65 = OpensslMldsaKey<1952, 3309, R>;
+    type Mldsa87 = OpensslMldsaKey<2592, 4627, R>;
 }

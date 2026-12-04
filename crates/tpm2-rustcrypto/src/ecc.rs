@@ -238,4 +238,34 @@ where
     ) -> Result<bool, CryptoError> {
         C::Impl::verify(public, digest, (*sig_r).into(), (*sig_s).into())
     }
+
+    fn mul_generator(
+        k: &[u8; SIZE],
+        out_x: &mut [u8; SIZE],
+        out_y: &mut [u8; SIZE],
+    ) -> Result<Option<()>, CryptoError> {
+        let Some(scalar) = Option::<NonZeroScalar<C>>::from(NonZeroScalar::from_repr((*k).into()))
+        else {
+            return Ok(None);
+        };
+        let point = PublicKey::<C>::from_secret_scalar(&scalar);
+        write_point(&point, out_x, out_y).map(Some)
+    }
+
+    fn mul_point(
+        point: &Self::PublicKey,
+        k: &[u8; SIZE],
+        out_x: &mut [u8; SIZE],
+        out_y: &mut [u8; SIZE],
+    ) -> Result<Option<()>, CryptoError> {
+        let Some(scalar) = Option::<NonZeroScalar<C>>::from(NonZeroScalar::from_repr((*k).into()))
+        else {
+            return Ok(None);
+        };
+        let prod = point.to_projective() * *scalar;
+        let Ok(out) = PublicKey::<C>::from_affine(prod.to_affine()) else {
+            return Ok(None);
+        };
+        write_point(&out, out_x, out_y).map(Some)
+    }
 }

@@ -178,7 +178,7 @@ impl<const CBC: c_int, const KEY_SIZE: usize> SymmetricState<KEY_SIZE>
     }
 }
 
-impl Symmetric for super::OpensslBackend {
+impl<R: tpm2::crypto::Rng> Symmetric for super::OpensslBackend<R> {
     type Aes128 = OpensslCipher<{ ffi::NID_aes_128_cbc }, 16>;
     type Aes192 = OpensslCipher<{ ffi::NID_aes_192_cbc }, 24>;
     type Aes256 = OpensslCipher<{ ffi::NID_aes_256_cbc }, 32>;

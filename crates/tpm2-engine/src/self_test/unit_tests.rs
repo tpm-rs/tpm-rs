@@ -5,12 +5,10 @@ extern crate std;
 use super::*;
 use std::vec;
 use std::vec::Vec;
-#[cfg(feature = "dev_crypto_bssl")]
-type Crypto = tpm2_crypto_bssl::BsslCryptoProvider;
-#[cfg(feature = "dev_crypto_crux")]
-use tpm2_crypto_crux::CruxCryptoProvider as Crypto;
-#[cfg(feature = "dev_crypto_rust")]
-use tpm2_crypto_rust::RustCryptoProvider as Crypto;
+#[cfg(feature = "dev_crypto_openssl")]
+type Crypto = tpm2_openssl::OpensslBackend;
+#[cfg(feature = "dev_crypto_rustcrypto")]
+use tpm2_rustcrypto::RustCrypto as Crypto;
 
 /// The IDs of `algs`.
 fn ids(algs: &[Alg]) -> Vec<u16> {

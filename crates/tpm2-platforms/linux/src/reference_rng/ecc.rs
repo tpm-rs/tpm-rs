@@ -141,7 +141,7 @@ mod tests {
     use super::super::drbg::{self, tests::FixedEntropy};
     use super::*;
     use tpm2::TpmiAlgHash;
-    use tpm2_crypto_bssl::BsslCryptoProvider as Crypto;
+    use tpm2_openssl::OpensslBackend as Crypto;
 
     /// The TPM's DRBG, instantiated from fixed entropy.
     fn tpm_drbg() -> DrbgState {

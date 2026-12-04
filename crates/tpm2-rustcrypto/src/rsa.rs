@@ -22,79 +22,81 @@ pub struct RsaKeyPair<const MOD_SIZE: usize, const PRIME_SIZE: usize>(RsaPrivate
 
 macro_rules! with_digest {
     ($alg:expr, |$d:ident| $body:expr) => {
-        match $alg {
-            TpmiAlgHash::Sha1 => {
+        match tpm2::Alg::from($alg) {
+            tpm2::Alg::SHA1 => {
                 type $d = sha1::Sha1;
                 $body
             }
-            TpmiAlgHash::Sha256 => {
+            tpm2::Alg::SHA256 => {
                 type $d = sha2::Sha256;
                 $body
             }
-            TpmiAlgHash::Sha384 => {
+            tpm2::Alg::SHA384 => {
                 type $d = sha2::Sha384;
                 $body
             }
-            TpmiAlgHash::Sha512 => {
+            tpm2::Alg::SHA512 => {
                 type $d = sha2::Sha512;
                 $body
             }
-            TpmiAlgHash::Sm3_256 => {
+            tpm2::Alg::SM3_256 => {
                 type $d = sm3::Sm3;
                 $body
             }
-            TpmiAlgHash::Sha3_256 => {
+            tpm2::Alg::SHA3_256 => {
                 type $d = sha3::Sha3_256;
                 $body
             }
-            TpmiAlgHash::Sha3_384 => {
+            tpm2::Alg::SHA3_384 => {
                 type $d = sha3::Sha3_384;
                 $body
             }
-            TpmiAlgHash::Sha3_512 => {
+            tpm2::Alg::SHA3_512 => {
                 type $d = sha3::Sha3_512;
                 $body
             }
+            _ => unreachable!("unsupported TpmiAlgHash"),
         }
     };
 }
 
 /// DER `DigestInfo` prefix for `RSASSA-PKCS1-v1_5`, matching `MakeDerTag` in
 /// the TPM 2.0 reference implementation.
-fn digest_info_prefix(alg: TpmiAlgHash) -> &'static [u8] {
+fn digest_info_prefix(alg: tpm2::Alg) -> &'static [u8] {
     match alg {
-        TpmiAlgHash::Sha1 => &[
+        tpm2::Alg::SHA1 => &[
             0x30, 0x21, 0x30, 0x09, 0x06, 0x05, 0x2b, 0x0e, 0x03, 0x02, 0x1a, 0x05, 0x00, 0x04,
             0x14,
         ],
-        TpmiAlgHash::Sha256 => &[
+        tpm2::Alg::SHA256 => &[
             0x30, 0x31, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02,
             0x01, 0x05, 0x00, 0x04, 0x20,
         ],
-        TpmiAlgHash::Sha384 => &[
+        tpm2::Alg::SHA384 => &[
             0x30, 0x41, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02,
             0x02, 0x05, 0x00, 0x04, 0x30,
         ],
-        TpmiAlgHash::Sha512 => &[
+        tpm2::Alg::SHA512 => &[
             0x30, 0x51, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02,
             0x03, 0x05, 0x00, 0x04, 0x40,
         ],
-        TpmiAlgHash::Sm3_256 => &[
+        tpm2::Alg::SM3_256 => &[
             0x30, 0x30, 0x30, 0x0c, 0x06, 0x08, 0x2a, 0x81, 0x1c, 0xcf, 0x55, 0x01, 0x83, 0x11,
             0x05, 0x00, 0x04, 0x20,
         ],
-        TpmiAlgHash::Sha3_256 => &[
+        tpm2::Alg::SHA3_256 => &[
             0x30, 0x31, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02,
             0x08, 0x05, 0x00, 0x04, 0x20,
         ],
-        TpmiAlgHash::Sha3_384 => &[
+        tpm2::Alg::SHA3_384 => &[
             0x30, 0x41, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02,
             0x09, 0x05, 0x00, 0x04, 0x30,
         ],
-        TpmiAlgHash::Sha3_512 => &[
+        tpm2::Alg::SHA3_512 => &[
             0x30, 0x51, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02,
             0x0a, 0x05, 0x00, 0x04, 0x40,
         ],
+        _ => unreachable!("unsupported TpmiAlgHash"),
     }
 }
 
@@ -166,7 +168,7 @@ fn write_sig<const N: usize>(
 fn pkcs1v15_sign(digest: TpmtHa<'_>) -> Pkcs1v15Sign {
     Pkcs1v15Sign {
         hash_len: Some(digest.digest().len()),
-        prefix: digest_info_prefix(digest.hash_alg()).into(),
+        prefix: digest_info_prefix(digest.hash_alg().into()).into(),
     }
 }
 

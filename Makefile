@@ -88,16 +88,14 @@ test-reference-rng:
 
 # A TPM without SHA-512 (as the tcgtpm target), also with the reference RNG.
 test-no-sha512:
-	$(CARGO) test --release -p tpm2-engine --no-default-features --features dev_crypto_bssl $(CARGO_TEST_ARGS)
-	$(CARGO) test --release -p tpm2-platform-linux --no-default-features --features bssl,reference-rng $(CARGO_TEST_ARGS)
+	$(CARGO) test --release -p tpm2-engine --no-default-features --features dev_crypto_openssl $(CARGO_TEST_ARGS)
+	$(CARGO) test --release -p tpm2-platform-linux --no-default-features --features openssl,reference-rng $(CARGO_TEST_ARGS)
 
 # The crates that support other crypto backends (AGENTS.md, "Testing Different
-# Cryptographic Backends"); `testing` supports only BoringSSL.
+# Cryptographic Backends"); `testing` supports only OpenSSL.
 test-backends:
-	$(CARGO) test --release -p tpm2-crypto-tests --no-default-features --features rust,sha512 $(CARGO_TEST_ARGS)
-	$(CARGO) test --release -p tpm2-crypto-tests --no-default-features --features crux,sha512 $(CARGO_TEST_ARGS)
-	$(CARGO) test --release -p tpm2-engine --no-default-features --features dev_crypto_rust,sha512 $(CARGO_TEST_ARGS)
-	$(CARGO) test --release -p tpm2-engine --no-default-features --features dev_crypto_crux,sha512 $(CARGO_TEST_ARGS)
+	$(CARGO) test --release -p testing-crypto $(CARGO_TEST_ARGS)
+	$(CARGO) test --release -p tpm2-engine --no-default-features --features dev_crypto_rustcrypto,sha512 $(CARGO_TEST_ARGS)
 
 # The targets run one after the other: each builds the tpm-rs stack with its
 # own features into the same target directory (and the `reference` binary that
@@ -124,7 +122,7 @@ test-features:
 test-vtpm:
 	$(CARGO) test --release -p tpm2-engine --features $(VTPM_FEATURES) $(CARGO_TEST_ARGS)
 	$(CARGO) test --release -p tpm2-engine --no-default-features \
-		--features dev_crypto_bssl,$(VTPM_FEATURES) $(CARGO_TEST_ARGS)
+		--features dev_crypto_openssl,$(VTPM_FEATURES) $(CARGO_TEST_ARGS)
 
 lint: fmt clippy doc
 
@@ -138,9 +136,9 @@ clippy: $(DIFFERENTIAL_CLIPPY) clippy-features
 	$(CARGO) clippy --all-targets -p tpm2-platform-linux --features reference-rng -- -D warnings
 	$(CARGO) clippy --all-targets -p tpm2-engine --features $(VTPM_FEATURES) -- -D warnings
 	# A TPM without SHA-512 (every crate without its default `sha512` feature).
-	$(CARGO) clippy --all-targets -p tpm2-engine -p tpm2-crypto-rust -p tpm2-crypto-crux \
-		-p tpm2-crypto-bssl -p tpm2-client -p tpm2-platform-linux --no-default-features \
-		--features tpm2-engine/dev_crypto_bssl,tpm2-platform-linux/reference-rng -- -D warnings
+	$(CARGO) clippy --all-targets -p tpm2-engine -p tpm2-rustcrypto -p tpm2-openssl \
+		-p tpm2-client -p tpm2-platform-linux --no-default-features \
+		--features tpm2-engine/dev_crypto_openssl,tpm2-platform-linux/reference-rng -- -D warnings
 	# `testing` without SHA-512 is `clippy-tcgtpm` (TARGET_ARGS_tcgtpm).
 
 # Each optional feature alone (on a TPM without the other optional features and without
@@ -149,7 +147,7 @@ clippy-features:
 	@set -e; for feature in $(OPTIONAL_FEATURES); do \
 		echo "clippy: tpm2-engine with $$feature"; \
 		$(CARGO) clippy --all-targets -p tpm2-engine --no-default-features \
-			--features dev_crypto_bssl,sha512,$$feature -- -D warnings; \
+			--features dev_crypto_openssl,sha512,$$feature -- -D warnings; \
 	done
 
 $(DIFFERENTIAL_CLIPPY): clippy-%:

@@ -1979,12 +1979,10 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "dev_crypto_bssl")]
-    type TestCrypto = tpm2_crypto_bssl::BsslCryptoProvider;
-    #[cfg(feature = "dev_crypto_crux")]
-    use tpm2_crypto_crux::CruxCryptoProvider as TestCrypto;
-    #[cfg(feature = "dev_crypto_rust")]
-    use tpm2_crypto_rust::RustCryptoProvider as TestCrypto;
+    #[cfg(feature = "dev_crypto_openssl")]
+    type TestCrypto = tpm2_openssl::OpensslBackend;
+    #[cfg(feature = "dev_crypto_rustcrypto")]
+    use tpm2_rustcrypto::RustCrypto as TestCrypto;
 
     /// `nameAlg || H(data...)` with SHA-256.
     fn sha256_name(data: &[&[u8]]) -> OwnedName {

@@ -456,12 +456,10 @@ mod tests {
     /// (`TpmEcc_GenPrivateScalar()`: the same scalar from the same draws).
     #[test]
     fn reference_ecdsa_signs_digests_of_any_length() {
-        #[cfg(feature = "dev_crypto_bssl")]
-        type Dev = tpm2_crypto_bssl::BsslCryptoProvider;
-        #[cfg(feature = "dev_crypto_crux")]
-        type Dev = tpm2_crypto_crux::CruxCryptoProvider;
-        #[cfg(feature = "dev_crypto_rust")]
-        type Dev = tpm2_crypto_rust::RustCryptoProvider;
+        #[cfg(feature = "dev_crypto_openssl")]
+        type Dev = tpm2_openssl::OpensslBackend;
+        #[cfg(feature = "dev_crypto_rustcrypto")]
+        type Dev = tpm2_rustcrypto::RustCrypto;
         let mut rng = <Dev as Random>::Rng::from_seed(b"ecc_sign_on").unwrap();
         let key =
             crate::asymmetric::generate_ecc_key::<Dev>(&mut rng, TpmEccCurve::NistP256).unwrap();

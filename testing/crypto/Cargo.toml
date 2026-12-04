@@ -13,7 +13,7 @@ keywords.workspace = true
 categories.workspace = true
 
 [dependencies]
-tpm2 = { workspace = true }
+tpm2 = { path = "../../crates/tpm2", version = "0.2.0" }
 hex-literal = "1"
 tpm2-boringssl = { path = "../../crates/tpm2-boringssl", optional = true }
 tpm2-openssl = { path = "../../crates/tpm2-openssl", optional = true }

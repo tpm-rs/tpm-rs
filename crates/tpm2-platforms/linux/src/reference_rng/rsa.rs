@@ -104,7 +104,7 @@ mod tests {
     use super::*;
     use num_bigint::BigUint;
     use tpm2::crypto::HashContext;
-    use tpm2_crypto_bssl::BsslCryptoProvider as Crypto;
+    use tpm2_openssl::OpensslBackend as Crypto;
 
     /// SHA-256 of the concatenation of `parts`.
     fn sha256(parts: &[&[u8]]) -> [u8; 32] {

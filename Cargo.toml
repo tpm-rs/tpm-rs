@@ -11,38 +11,28 @@ members = [
     "crates/tpm2-rustcrypto",
     "crates/tpm2-simulator",
     "crates/tpm2-tcp",
-    "crates/tpm2-crypto/rust",
-    "crates/tpm2-crypto/crux",
-    "crates/tpm2-crypto/bssl",
-    "crates/tpm2-crypto/tests",
-    "crates/tpm2-crypto/weierstrass",
     "crates/xtask",
     "testing",
     "testing/crypto",
 ]
 # Every member except `tpm2` (whose default features are every algorithm) and
-# upstream's standalone crypto backend crates (`tpm2-boringssl`, `tpm2-openssl`,
-# `tpm2-rustcrypto`, `testing/crypto`). A build that selects `tpm2` itself
-# enables all its default features, and Cargo unifies them into the `tpm2` of
-# `tpm2-engine`, widening the TPM beyond the algorithms it implements (see the
-# `tpm2` dependency below). `tpm2` is built, linted and tested on its own
-# (`cargo test -p tpm2`, `make test-tpm2`).
+# `tpm2-boringssl` (which requires BoringSSL to be built first; see its README).
+# A build that selects `tpm2` itself enables all its default features, and Cargo
+# unifies them into the `tpm2` of `tpm2-engine`, widening the TPM beyond the
+# algorithms it implements (see the `tpm2` dependency below). `tpm2` is built,
+# linted and tested on its own (`cargo test -p tpm2`, `make test-tpm2`).
 default-members = [
     "crates/tpm2-client",
     "crates/tpm2-engine",
+    "crates/tpm2-openssl",
     "crates/tpm2-platforms/linux",
+    "crates/tpm2-rustcrypto",
     "crates/tpm2-simulator",
     "crates/tpm2-tcp",
-    "crates/tpm2-crypto/rust",
-    "crates/tpm2-crypto/crux",
-    "crates/tpm2-crypto/bssl",
-    "crates/tpm2-crypto/tests",
-    "crates/tpm2-crypto/weierstrass",
     "crates/xtask",
     "testing",
 ]
 exclude = [
-    "crates/tpm2-crypto/bssl/bssl-sys",
     # The differential fuzzer: its own workspace, built with `cargo fuzz`
     # (nightly, sanitizers), so the workspace builds stay unaffected.
     "testing/fuzz",
@@ -91,15 +81,11 @@ tpm2 = { path = "crates/tpm2", version = "0.2.0", default-features = false, feat
 tpm2-tcp = { path = "crates/tpm2-tcp", version = "0.2.0" }
 # Without their default features (`sha512`), which each dependent forwards from its own `sha512`.
 tpm2-engine = { path = "crates/tpm2-engine", default-features = false }
-tpm2-crypto-rust = { path = "crates/tpm2-crypto/rust", default-features = false }
-tpm2-crypto-crux = { path = "crates/tpm2-crypto/crux", default-features = false }
-tpm2-crypto-bssl = { path = "crates/tpm2-crypto/bssl", default-features = false }
-tpm2-crypto-weierstrass = { path = "crates/tpm2-crypto/weierstrass", default-features = false }
+tpm2-openssl = { path = "crates/tpm2-openssl", version = "0.2.0" }
+tpm2-rustcrypto = { path = "crates/tpm2-rustcrypto", version = "0.2.0" }
+tpm2-boringssl = { path = "crates/tpm2-boringssl", version = "0.2.0" }
 
 [profile.release]
 lto = true        # default is lto = false
 codegen-units = 1 # default is codegen-units = 16
 strip = true      # default is strip = "none"
-
-[patch."https://boringssl.googlesource.com/boringssl"]
-bssl-sys = { path = "crates/tpm2-crypto/bssl/bssl-sys" }

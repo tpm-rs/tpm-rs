@@ -95,6 +95,10 @@ impl Rng for RustCryptoRng {
         *rng = ChaCha20Rng::from_seed(key.into());
         Ok(())
     }
+
+    fn is_system_rng(&self) -> bool {
+        !matches!(self.0, Kind::ChaCha(_))
+    }
 }
 
 impl TryRng for RustCryptoRng {

@@ -17,18 +17,16 @@ anyhow = { version = "1.0.102", optional = true }
 [dev-dependencies]
 hex-literal = { workspace = true }
 num-bigint = "0.4"
-tpm2-crypto-rust = { workspace = true }
-tpm2-crypto-crux = { workspace = true }
-tpm2-crypto-bssl = { workspace = true }
+tpm2-openssl = { workspace = true }
+tpm2-rustcrypto = { workspace = true, features = ["rsa"] }
 
 [features]
-default = ["dev_crypto_bssl", "sha512", "vendor-permanent-auth"]
+default = ["dev_crypto_openssl", "sha512", "vendor-permanent-auth"]
 # SHA-512 (the `sha512` feature of `tpm2`). A TPM without SHA-512 (like a C
 # reference built without `ALG_SHA512`) is built with every crate without it.
 sha512 = ["tpm2/sha512"]
-dev_crypto_rust = []
-dev_crypto_crux = []
-dev_crypto_bssl = []
+dev_crypto_rustcrypto = []
+dev_crypto_openssl = []
 # Enables `PlatformConnection`, which uses `std::io` and `anyhow`. The engine itself stays
 # `no_std` without it.
 std = ["dep:anyhow"]

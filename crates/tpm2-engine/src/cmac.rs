@@ -190,15 +190,15 @@ mod tests {
     use super::*;
     use hex_literal::hex;
 
-    #[cfg(feature = "dev_crypto_bssl")]
-    type Provider = tpm2_crypto_bssl::BsslCryptoProvider;
-    #[cfg(all(feature = "dev_crypto_crux", not(feature = "dev_crypto_bssl")))]
+    #[cfg(feature = "dev_crypto_openssl")]
+    type Provider = tpm2_openssl::OpensslBackend;
+    #[cfg(not(feature = "dev_crypto_openssl"))]
     use tpm2_crypto_crux::CruxCryptoProvider as Provider;
     #[cfg(all(
-        feature = "dev_crypto_rust",
-        not(any(feature = "dev_crypto_bssl", feature = "dev_crypto_crux"))
+        feature = "dev_crypto_rustcrypto",
+        not(any(feature = "dev_crypto_openssl"))
     ))]
-    use tpm2_crypto_rust::RustCryptoProvider as Provider;
+    use tpm2_rustcrypto::RustCrypto as Provider;
 
     use crate::self_test::SelfTestState;
 

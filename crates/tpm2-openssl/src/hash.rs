@@ -33,7 +33,7 @@ impl<const NID: c_int, const SIZE: usize> HashState<SIZE> for OpensslHash<NID, S
     }
 }
 
-impl Hash for super::OpensslBackend {
+impl<R: tpm2::crypto::Rng> Hash for super::OpensslBackend<R> {
     type Sha1 = OpensslHash<{ ffi::NID_sha1 }, 20>;
     type Sha256 = OpensslHash<{ ffi::NID_sha256 }, 32>;
     type Sha384 = OpensslHash<{ ffi::NID_sha384 }, 48>;

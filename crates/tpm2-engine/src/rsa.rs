@@ -189,12 +189,10 @@ mod tests {
     use tpm2::TpmiRsaKeyBits;
     use tpm2::crypto::Rng;
     use tpm2::crypto::backend::Random;
-    #[cfg(feature = "dev_crypto_bssl")]
-    type Dev = tpm2_crypto_bssl::BsslCryptoProvider;
-    #[cfg(feature = "dev_crypto_crux")]
-    use tpm2_crypto_crux::CruxCryptoProvider as Dev;
-    #[cfg(feature = "dev_crypto_rust")]
-    use tpm2_crypto_rust::RustCryptoProvider as Dev;
+    #[cfg(feature = "dev_crypto_openssl")]
+    type Dev = tpm2_openssl::OpensslBackend;
+    #[cfg(feature = "dev_crypto_rustcrypto")]
+    use tpm2_rustcrypto::RustCrypto as Dev;
 
     fn key() -> (RsaPrivateKey<Dev>, RsaPublicKey<Dev>) {
         let mut rng = <Dev as Random>::Rng::from_seed(b"engine OAEP test key").unwrap();

@@ -18,40 +18,27 @@ use tpm2_engine::storage::IndexState;
 use tpm2_engine::storage::{NvStorage, StorageError};
 use tpm2_engine::timer::TpmTimer;
 
-#[cfg(not(any(
-    feature = "dev_crypto_rust",
-    feature = "dev_crypto_crux",
-    feature = "dev_crypto_bssl"
-)))]
+#[cfg(not(any(feature = "dev_crypto_rustcrypto", feature = "dev_crypto_openssl")))]
 compile_error!(
-    "At least one dev crypto backend feature must be enabled: 'dev_crypto_rust', 'dev_crypto_crux', or 'dev_crypto_bssl'."
+    "At least one dev crypto backend feature must be enabled: 'dev_crypto_rustcrypto' or 'dev_crypto_openssl'."
 );
 
-#[cfg(all(feature = "dev_crypto_rust", feature = "dev_crypto_crux"))]
-compile_error!("Features 'dev_crypto_rust' and 'dev_crypto_crux' are mutually exclusive.");
+#[cfg(all(feature = "dev_crypto_rustcrypto", feature = "dev_crypto_openssl"))]
+compile_error!("Features 'dev_crypto_rustcrypto' and 'dev_crypto_openssl' are mutually exclusive.");
 
-#[cfg(all(feature = "dev_crypto_rust", feature = "dev_crypto_bssl"))]
-compile_error!("Features 'dev_crypto_rust' and 'dev_crypto_bssl' are mutually exclusive.");
+#[cfg(feature = "dev_crypto_rustcrypto")]
+pub use tpm2_rustcrypto::RustCrypto as TestCryptoProvider;
 
-#[cfg(all(feature = "dev_crypto_crux", feature = "dev_crypto_bssl"))]
-compile_error!("Features 'dev_crypto_crux' and 'dev_crypto_bssl' are mutually exclusive.");
-
-#[cfg(feature = "dev_crypto_rust")]
-pub use tpm2_crypto_rust::RustCryptoProvider as TestCryptoProvider;
-
-#[cfg(feature = "dev_crypto_crux")]
-pub use tpm2_crypto_crux::CruxCryptoProvider as TestCryptoProvider;
-
-#[cfg(feature = "dev_crypto_bssl")]
-pub type TestCryptoProvider = tpm2_crypto_bssl::BsslCryptoProvider;
+#[cfg(feature = "dev_crypto_openssl")]
+pub type TestCryptoProvider = tpm2_openssl::OpensslBackend;
 
 /// A value of the dev crypto backend [`TestCryptoProvider`] (which [`FakePlatform`] borrows).
 pub const fn test_crypto() -> TestCryptoProvider {
-    #[cfg(feature = "dev_crypto_bssl")]
+    #[cfg(feature = "dev_crypto_openssl")]
     {
         TestCryptoProvider::new()
     }
-    #[cfg(not(feature = "dev_crypto_bssl"))]
+    #[cfg(not(feature = "dev_crypto_openssl"))]
     {
         TestCryptoProvider {}
     }

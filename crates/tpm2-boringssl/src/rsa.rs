@@ -96,13 +96,13 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> BoringSslRsaPrivateKey<MOD_
     }
 }
 
-fn hash_alg_to_md(alg: TpmiAlgHash) -> Result<*const EVP_MD, CryptoError> {
+fn hash_alg_to_md(alg: tpm2::Alg) -> Result<*const EVP_MD, CryptoError> {
     unsafe {
         Ok(match alg {
-            TpmiAlgHash::Sha1 => bssl_sys::EVP_sha1(),
-            TpmiAlgHash::Sha256 => bssl_sys::EVP_sha256(),
-            TpmiAlgHash::Sha384 => bssl_sys::EVP_sha384(),
-            TpmiAlgHash::Sha512 => bssl_sys::EVP_sha512(),
+            tpm2::Alg::SHA1 => bssl_sys::EVP_sha1(),
+            tpm2::Alg::SHA256 => bssl_sys::EVP_sha256(),
+            tpm2::Alg::SHA384 => bssl_sys::EVP_sha384(),
+            tpm2::Alg::SHA512 => bssl_sys::EVP_sha512(),
             _ => return Err(CryptoError::Unsupported),
         })
     }
@@ -396,7 +396,7 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> RsaKey<MOD_SIZE, PRIME_SIZE
         m: &[u8],
         out: &mut [u8; MOD_SIZE],
     ) -> Result<Option<()>, CryptoError> {
-        let md = hash_alg_to_md(hash)?;
+        let md = hash_alg_to_md(hash.into())?;
         // `RSAES-OAEP` requires `mLen <= k - 2 * hLen - 2`.
         let h_len = unsafe { bssl_sys::EVP_MD_size(md) };
         if m.len() + 2 * h_len + 2 > MOD_SIZE {
@@ -433,7 +433,7 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> RsaKey<MOD_SIZE, PRIME_SIZE
         if c >= &self.public.modulus {
             return Ok(None);
         }
-        let md = hash_alg_to_md(hash)?;
+        let md = hash_alg_to_md(hash.into())?;
         let ctx = oaep_ctx(&self.rsa, md, label, false)?;
         let mut out_len: usize = MOD_SIZE;
         let ok = unsafe {
@@ -494,7 +494,7 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> RsaKey<MOD_SIZE, PRIME_SIZE
         out: &mut [u8; MOD_SIZE],
     ) -> Result<(), CryptoError> {
         let bytes = digest.digest();
-        let nid = unsafe { bssl_sys::EVP_MD_type(hash_alg_to_md(digest.hash_alg())?) };
+        let nid = unsafe { bssl_sys::EVP_MD_type(hash_alg_to_md(digest.hash_alg().into())?) };
         let mut out_len: c_uint = 0;
         check(unsafe {
             bssl_sys::RSA_sign(
@@ -519,7 +519,7 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> RsaKey<MOD_SIZE, PRIME_SIZE
         sig: &[u8; MOD_SIZE],
     ) -> Result<bool, CryptoError> {
         let bytes = digest.digest();
-        let nid = unsafe { bssl_sys::EVP_MD_type(hash_alg_to_md(digest.hash_alg())?) };
+        let nid = unsafe { bssl_sys::EVP_MD_type(hash_alg_to_md(digest.hash_alg().into())?) };
         let ok = unsafe {
             bssl_sys::RSA_verify(
                 nid,
@@ -541,7 +541,7 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> RsaKey<MOD_SIZE, PRIME_SIZE
         out: &mut [u8; MOD_SIZE],
     ) -> Result<(), CryptoError> {
         let bytes = digest.digest();
-        let md = hash_alg_to_md(digest.hash_alg())?;
+        let md = hash_alg_to_md(digest.hash_alg().into())?;
         // The salt comes from BoringSSL's system RNG.
         rng.check_system()?;
         // TPM 2.0 `PssEncode`: the largest salt length up to the digest
@@ -574,7 +574,7 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> RsaKey<MOD_SIZE, PRIME_SIZE
         sig: &[u8; MOD_SIZE],
     ) -> Result<bool, CryptoError> {
         let bytes = digest.digest();
-        let md = hash_alg_to_md(digest.hash_alg())?;
+        let md = hash_alg_to_md(digest.hash_alg().into())?;
         // TPM 2.0 `PssDecode`: accept any salt length.
         let ok = unsafe {
             bssl_sys::RSA_verify_pss_mgf1(
