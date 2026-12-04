@@ -90,7 +90,7 @@ fn create_and_load(
     public: TpmtPublic<'static>,
 ) -> (Handle, TpmtPublic<'static>, usize) {
     let cmd = Create {
-        parent_handle: parent,
+        parent_handle: crate::_common::obj_handle(parent),
         in_public: Tpm2b(public),
         in_sensitive: Default::default(),
         outside_info: Default::default(),
@@ -166,7 +166,7 @@ fn sign_and_verify(tpm: &mut Tpm, key: Handle, verifier: Handle, public: &TpmtPu
                 .unwrap();
         }
         let verify = VerifySignature {
-            key_handle: verifier,
+            key_handle: crate::_common::obj_handle(verifier),
             digest: Tpm2bDigest::from_bytes(digest).unwrap(),
             signature,
         };
@@ -180,7 +180,7 @@ fn sign_and_verify(tpm: &mut Tpm, key: Handle, verifier: Handle, public: &TpmtPu
             sig: Tpm2bPublicKeyRsa::from_bytes(leak_bytes(&corrupted)).unwrap(),
         };
         let verify = VerifySignature {
-            key_handle: verifier,
+            key_handle: crate::_common::obj_handle(verifier),
             digest: Tpm2bDigest::from_bytes(digest).unwrap(),
             signature: if rsassa {
                 TpmtSignature::Rsassa(corrupted)
@@ -232,7 +232,7 @@ fn decryption_round_trips(bits: u16) {
     let message: &'static [u8] = leak_bytes(format!("a secret for RSA-{bits}").as_bytes());
     let decrypt = |tpm: &mut Tpm, ciphertext: &[u8], scheme: TpmtRsaDecrypt| {
         let cmd = RSADecrypt {
-            key_handle: key,
+            key_handle: crate::_common::obj_handle(key),
             cipher_text: Tpm2bPublicKeyRsa::from_bytes(leak_bytes(ciphertext)).unwrap(),
             in_scheme: Some(scheme),
             label: Tpm2bData::default(),
@@ -246,7 +246,7 @@ fn decryption_round_trips(bits: u16) {
         TpmtRsaDecrypt::Rsaes,
     ] {
         let cmd = RSAEncrypt {
-            key_handle: key,
+            key_handle: crate::_common::obj_handle(key),
             message: Tpm2bPublicKeyRsa::from_bytes(message).unwrap(),
             in_scheme: Some(scheme),
             label: Tpm2bData::default(),
@@ -355,7 +355,7 @@ fn duplicate_and_import(bits: u16) {
     );
     duplicable.auth_policy = dup_policy_digest_for(TpmiAlgHash::Sha256);
     let cmd = Create {
-        parent_handle: old_parent,
+        parent_handle: crate::_common::obj_handle(old_parent),
         in_public: Tpm2b(duplicable),
         in_sensitive: Default::default(),
         outside_info: Default::default(),

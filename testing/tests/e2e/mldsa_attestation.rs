@@ -62,8 +62,8 @@ fn certify(
     execute_with_password_sessions(
         sim,
         &Certify {
-            object_handle,
-            sign_handle,
+            object_handle: obj_handle(object_handle),
+            sign_handle: Some(obj_handle(sign_handle)),
             qualifying_data: Tpm2bData::from_bytes(QUALIFYING_DATA).unwrap(),
             in_scheme,
         },
@@ -144,7 +144,7 @@ fn quote_signs_with_pure_mldsa_and_name_alg_pcr_digest() {
     let rsp = execute_with_password_sessions(
         &mut sim,
         &Quote {
-            sign_handle: key,
+            sign_handle: Some(obj_handle(key)),
             qualifying_data: Tpm2bData::from_bytes(QUALIFYING_DATA).unwrap(),
             in_scheme: None,
             pcr_select,
@@ -173,7 +173,7 @@ fn quote_rejects_other_schemes() {
     let rc = execute_with_password_sessions(
         &mut sim,
         &Quote {
-            sign_handle: key,
+            sign_handle: Some(obj_handle(key)),
             qualifying_data: Tpm2bData::default(),
             in_scheme: Some(TpmtSigScheme::Ecdsa(TpmiAlgHash::Sha256)),
             pcr_select: TpmlPcrSelection::default(),
@@ -194,7 +194,7 @@ fn get_time_signs_with_pure_mldsa() {
         &mut sim,
         &GetTime {
             privacy_admin_handle: Handle::RH_ENDORSEMENT,
-            sign_handle: key,
+            sign_handle: Some(obj_handle(key)),
             qualifying_data: Tpm2bData::from_bytes(QUALIFYING_DATA).unwrap(),
             in_scheme: Some(TpmtSigScheme::Mldsa),
         },
@@ -219,7 +219,7 @@ fn audit_digests_sign_with_pure_mldsa() {
         &mut sim,
         &GetSessionAuditDigest {
             privacy_admin_handle: Handle::RH_ENDORSEMENT,
-            sign_handle: key,
+            sign_handle: Some(obj_handle(key)),
             session_handle: session.session_handle,
             qualifying_data: Tpm2bData::from_bytes(QUALIFYING_DATA).unwrap(),
             in_scheme: None,
@@ -238,7 +238,7 @@ fn audit_digests_sign_with_pure_mldsa() {
         &mut sim,
         &GetCommandAuditDigest {
             privacy_handle: Handle::RH_ENDORSEMENT,
-            sign_handle: key,
+            sign_handle: Some(obj_handle(key)),
             qualifying_data: Tpm2bData::from_bytes(QUALIFYING_DATA).unwrap(),
             in_scheme: None,
         },
@@ -268,8 +268,8 @@ fn certify_creation_signs_with_pure_mldsa() {
     let rsp = execute_with_password_sessions(
         &mut sim,
         &CertifyCreation {
-            sign_handle: key,
-            object_handle: created.object_handle,
+            sign_handle: Some(obj_handle(key)),
+            object_handle: obj_handle(created.object_handle),
             qualifying_data: Tpm2bData::from_bytes(QUALIFYING_DATA).unwrap(),
             creation_hash: created.creation_hash,
             in_scheme: None,
@@ -306,9 +306,9 @@ fn nv_certify_signs_with_pure_mldsa_and_name_alg_digest() {
         execute_with_password_sessions(
             sim,
             &tpm2::commands::NVCertify {
-                sign_handle: key,
-                auth_handle: Handle(index),
-                nv_index: Handle(index),
+                sign_handle: Some(obj_handle(key)),
+                auth_handle: entity_handle(Handle(index)),
+                nv_index: nv_handle(Handle(index)),
                 qualifying_data: Tpm2bData::from_bytes(QUALIFYING_DATA).unwrap(),
                 in_scheme: None,
                 size,

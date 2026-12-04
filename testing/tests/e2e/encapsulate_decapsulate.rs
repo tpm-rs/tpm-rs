@@ -11,7 +11,13 @@ use tpm2::{Handle, Tpm2bKemCiphertext, TpmaObject, TpmiMlkemParms, TpmtPublic};
 
 /// Runs TPM2_Encapsulate on `key`; returns `(shared secret, ciphertext)` or the response code.
 fn encapsulate(sim: &mut Tpm, key: Handle) -> Result<(Vec<u8>, Vec<u8>), u32> {
-    run_command(sim, Encapsulate { key_handle: key }).map(|rsp| {
+    run_command(
+        sim,
+        Encapsulate {
+            key_handle: obj_handle(key),
+        },
+    )
+    .map(|rsp| {
         (
             rsp.shared_secret.get_buffer().to_vec(),
             rsp.ciphertext.get_buffer().to_vec(),
@@ -30,7 +36,7 @@ fn decapsulate_with_auth(
     execute_with_password_sessions(
         sim,
         &Decapsulate {
-            key_handle: key,
+            key_handle: obj_handle(key),
             ciphertext: Tpm2bKemCiphertext::from_bytes(leak_bytes(ciphertext)).unwrap(),
         },
         1,

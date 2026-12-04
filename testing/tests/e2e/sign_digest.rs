@@ -41,7 +41,7 @@ fn ecdsa_signature_verifies() {
     execute_with_password_sessions(
         &mut sim,
         &VerifySignature {
-            key_handle: key,
+            key_handle: crate::_common::obj_handle(key),
             digest: Tpm2bDigest::from_bytes(digest).unwrap(),
             signature,
         },
@@ -64,7 +64,7 @@ fn rsassa_signature_matches_sign() {
     let expected = execute_with_password_sessions(
         &mut sim,
         &Sign {
-            key_handle: key,
+            key_handle: crate::_common::obj_handle(key),
             digest: Tpm2bDigest::from_bytes(digest).unwrap(),
             in_scheme: None,
             validation: null_hashcheck(),
@@ -261,7 +261,7 @@ fn key_authorization_required() {
     let mut sim = Tpm::new();
     let (key, _) = create_signing_key(&mut sim);
     let cmd = tpm2::commands::SignDigest {
-        key_handle: key,
+        key_handle: crate::_common::obj_handle(key),
         context: tpm2::Tpm2bSignatureCtx::default(),
         digest: Tpm2bDigest::from_bytes(digest_of(b"x")).unwrap(),
         validation: null_hashcheck(),
@@ -295,7 +295,7 @@ fn signature_uses_key_scheme() {
     execute_with_password_sessions(
         &mut sim,
         &VerifySignature {
-            key_handle: key,
+            key_handle: crate::_common::obj_handle(key),
             digest: Tpm2bDigest::from_bytes(digest).unwrap(),
             signature,
         },

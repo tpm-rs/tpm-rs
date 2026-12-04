@@ -232,8 +232,8 @@ fn certify_signed_with_ecschnorr_verifies() {
         let rsp = run(
             &mut sim,
             &Certify {
-                object_handle: key,
-                sign_handle: key,
+                object_handle: crate::_common::obj_handle(key),
+                sign_handle: Some(crate::_common::obj_handle(key)),
                 qualifying_data: Tpm2bData::from_bytes(b"certify").unwrap(),
                 in_scheme: None,
             },
@@ -295,7 +295,7 @@ fn policy_signed_accepts_an_ecschnorr_authorization() {
         let update = sha256(&[
             &[0u8; 32],
             &TpmCc::PolicySigned.code().to_be_bytes(),
-            name.get_buffer(),
+            crate::_common::name_bytes(name).as_slice(),
         ]);
         assert_eq!(policy_get_digest(&mut sim, session), sha256(&[&update]));
         sim.execute(tpm2::commands::FlushContext {

@@ -32,7 +32,7 @@ fn sign_message(sim: &mut Tpm, key: Handle, message: &[u8]) -> TpmtSignature<'st
     execute_with_password_sessions(
         sim,
         &Sign {
-            key_handle: key,
+            key_handle: crate::_common::obj_handle(key),
             digest: Tpm2bDigest::from_bytes(leak_bytes(&sha256(&[message]))).unwrap(),
             in_scheme: None,
             validation: null_hashcheck(),
@@ -206,11 +206,17 @@ fn null_hierarchy_key_gives_null_ticket() {
     let mut sim = Tpm::new();
     let (key, _) = create_signing_key(&mut sim);
     let signature = sign_message(&mut sim, key, b"null hierarchy");
-    let public =
-        execute_with_password_sessions(&mut sim, &ReadPublic { object_handle: key }, 0, &[])
-            .unwrap()
-            .out_public
-            .0;
+    let public = execute_with_password_sessions(
+        &mut sim,
+        &ReadPublic {
+            object_handle: crate::_common::obj_handle(key),
+        },
+        0,
+        &[],
+    )
+    .unwrap()
+    .out_public
+    .0;
     let external = load_external_public(&mut sim, public);
     let seq = verify_sequence_with(&mut sim, external, &[b"null ", b"hierarchy"]);
     assert_eq!(
@@ -264,7 +270,7 @@ fn start_checks_key_hint_and_context() {
     let public = execute_with_password_sessions(
         &mut sim,
         &ReadPublic {
-            object_handle: hkey,
+            object_handle: crate::_common::obj_handle(hkey),
         },
         0,
         &[],
@@ -353,7 +359,9 @@ fn context_save_load_mid_sequence() {
 fn ecc_point(sim: &mut Tpm, key: Handle) -> (Vec<u8>, Vec<u8>) {
     let public = execute_with_password_sessions(
         sim,
-        &tpm2::commands::ReadPublic { object_handle: key },
+        &tpm2::commands::ReadPublic {
+            object_handle: crate::_common::obj_handle(key),
+        },
         0,
         &[],
     )
@@ -394,7 +402,7 @@ fn sm2_verifies_message_with_context_as_identity() {
     let signature = execute_with_password_sessions(
         &mut sim,
         &Sign {
-            key_handle: key,
+            key_handle: crate::_common::obj_handle(key),
             digest: Tpm2bDigest::from_bytes(leak_bytes(&e)).unwrap(),
             in_scheme: None,
             validation: null_hashcheck(),

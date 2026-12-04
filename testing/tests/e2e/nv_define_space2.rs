@@ -118,7 +118,7 @@ fn ordinary_index_matches_nv_define_space() {
 
     let rsp = sim
         .execute(NVReadPublic {
-            nv_index: public.nv_index,
+            nv_index: crate::_common::nv_handle(public.nv_index),
         })
         .unwrap();
     assert_eq!(rsp.nv_public, Tpm2b(public));
@@ -149,7 +149,7 @@ fn platform_index_is_defined_with_platform_authorization() {
     execute_with_password_sessions(&mut sim, &cmd, 1, &[]).unwrap();
     let rsp = sim
         .execute(NVReadPublic {
-            nv_index: public.nv_index,
+            nv_index: crate::_common::nv_handle(public.nv_index),
         })
         .unwrap();
     assert_eq!(rsp.nv_public, Tpm2b(public));

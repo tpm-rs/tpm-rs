@@ -14,7 +14,7 @@
 
 use crate::_common::*;
 use testing::tpm::Tpm;
-use tpm2::commands::{GetCapability, PolicyRestart, PolicyTransportSPDM};
+use tpm2::commands::{GetCapability, PolicyRestart};
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{Handle, TpmCap, TpmCc, TpmSe, TpmiAlgHash, TpmsCapabilityData};
 
@@ -47,12 +47,15 @@ fn policy_transport_spdm(
     req_key_name: &[u8],
     tpm_key_name: &[u8],
 ) -> Result<(), u32> {
-    sim.execute(PolicyTransportSPDM {
-        policy_session: session,
-        req_key_name: name_from_bytes(req_key_name),
-        tpm_key_name: name_from_bytes(tpm_key_name),
-    })
-    .map_err(rc_of_error)
+    match policy_cmd(
+        sim,
+        CC_POLICY_TRANSPORT_SPDM,
+        session.0,
+        &params(req_key_name, tpm_key_name),
+    ) {
+        0 => Ok(()),
+        rc => Err(rc),
+    }
 }
 
 /// The SHA-256 policy digest after TPM2_PolicyTransportSPDM from the initial (all-zero) digest:

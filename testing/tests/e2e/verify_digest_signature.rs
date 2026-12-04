@@ -29,7 +29,7 @@ fn sign(
     execute_with_password_sessions(
         sim,
         &Sign {
-            key_handle: key,
+            key_handle: crate::_common::obj_handle(key),
             digest: Tpm2bDigest::from_bytes(digest).unwrap(),
             in_scheme: scheme,
             validation: null_hashcheck(),
@@ -82,11 +82,17 @@ fn null_hierarchy_key_gives_null_ticket() {
     let digest = leak_bytes(&sha256(&[b"null hierarchy"]));
     let signature = sign(&mut sim, key, None, digest);
 
-    let public =
-        execute_with_password_sessions(&mut sim, &ReadPublic { object_handle: key }, 0, &[])
-            .unwrap()
-            .out_public
-            .0;
+    let public = execute_with_password_sessions(
+        &mut sim,
+        &ReadPublic {
+            object_handle: crate::_common::obj_handle(key),
+        },
+        0,
+        &[],
+    )
+    .unwrap()
+    .out_public
+    .0;
     let external = load_external_public(&mut sim, public);
     let ticket = verify_digest_signature(&mut sim, external, &[], digest, signature).unwrap();
     assert_eq!(

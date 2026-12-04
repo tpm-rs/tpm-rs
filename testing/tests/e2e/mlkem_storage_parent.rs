@@ -45,8 +45,8 @@ fn activate_credential(
     execute_with_password_sessions(
         sim,
         &ActivateCredential {
-            activate_handle: activate,
-            key_handle: key,
+            activate_handle: obj_handle(activate),
+            key_handle: obj_handle(key),
             credential_blob: Tpm2bIdObject::from_bytes(leak_bytes(credential_blob)).unwrap(),
             secret: Tpm2bEncryptedSecret::from_bytes(leak_bytes(secret)).unwrap(),
         },
@@ -127,7 +127,7 @@ fn make_and_activate_credential_round_trip() {
         let rsp = run_command(
             &mut sim,
             MakeCredential {
-                handle: protector,
+                handle: obj_handle(protector),
                 credential: Tpm2bDigest::from_bytes(CREDENTIAL).unwrap(),
                 object_name,
             },
@@ -159,7 +159,7 @@ fn activate_credential_accepts_client_credential() {
     let object_name = read_public_name(&mut sim, object);
     for parameter_set in MLKEM_PARAMETER_SETS {
         let (protector, public) = mlkem_parent(&mut sim, parameter_set);
-        let (blob, secret) = client_credential(&public, object_name.get_buffer());
+        let (blob, secret) = client_credential(&public, name_bytes(object_name).as_slice());
         assert_eq!(
             activate_credential(&mut sim, object, protector, &blob, &secret).unwrap(),
             CREDENTIAL,
@@ -178,7 +178,7 @@ fn activate_credential_rejects_bad_secrets() {
     let (object, _) = create_primary_returning_public(&mut sim, ecdsa_template(), &[]);
     let object_name = read_public_name(&mut sim, object);
     let (protector, public) = mlkem_parent(&mut sim, TpmiMlkemParms::Mlkem768);
-    let (blob, secret) = client_credential(&public, object_name.get_buffer());
+    let (blob, secret) = client_credential(&public, name_bytes(object_name).as_slice());
     let mut tampered = secret.clone();
     tampered[0] ^= 0x80;
     assert_eq!(
@@ -227,7 +227,7 @@ fn import_accepts_client_duplicate() {
         let rsp = execute_with_password_sessions(
             &mut sim,
             &Import {
-                parent_handle: parent,
+                parent_handle: obj_handle(parent),
                 encryption_key: Tpm2bData::default(),
                 object_public: Tpm2b(public),
                 duplicate: Tpm2bPrivate::from_bytes(leak_bytes(&duplicate)).unwrap(),
@@ -266,7 +266,7 @@ fn duplicate_to_mlkem_parent_and_import() {
     let imported = execute_with_password_sessions(
         &mut sim,
         &Import {
-            parent_handle: new_parent,
+            parent_handle: obj_handle(new_parent),
             encryption_key: Tpm2bData::default(),
             object_public: Tpm2b(object_public),
             duplicate: rsp.duplicate,
@@ -283,7 +283,7 @@ fn duplicate_to_mlkem_parent_and_import() {
         imported.out_private,
         Tpm2b(object_public),
     );
-    assert_eq!(name, object_name.get_buffer());
+    assert_eq!(name, name_bytes(object_name).as_slice());
 }
 
 /// An ECDSA signing key that can be duplicated with a PolicyCommandCode(TPM_CC_Duplicate)
@@ -329,7 +329,7 @@ fn salted_session_with_mlkem_key() {
 /// TPM2_Create of an ECDSA key under `parent` (empty authValue) authorized by `session`.
 fn create_with_session(sim: &mut Tpm, parent: Handle, session: ActiveSession) -> Result<(), u32> {
     let cmd = Create {
-        parent_handle: parent,
+        parent_handle: obj_handle(parent),
         in_sensitive: Tpm2b(TpmsSensitiveCreate {
             user_auth: Tpm2bAuth::default(),
             data: Tpm2bSensitiveData::default(),
@@ -342,7 +342,7 @@ fn create_with_session(sim: &mut Tpm, parent: Handle, session: ActiveSession) ->
     execute_with_hmac_sessions(
         sim,
         &cmd,
-        &[parent_name.get_buffer()],
+        &[name_bytes(parent_name).as_slice()],
         &mut [session],
         &[&[]],
     )

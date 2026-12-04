@@ -2,8 +2,8 @@
 //! counter it returns (shared with TPM2_Commit) and the validation of `curveID`.
 
 use crate::_common::{
-    client_ecc_public, create_primary_returning_public, ecc_point_bytes, ecc_public, rc_at,
-    sdo_user,
+    client_ecc_public, create_primary_returning_public, ecc_point_bytes, ecc_public, obj_handle,
+    rc_at, sdo_user,
 };
 use testing::tpm::Tpm;
 use tpm2::commands::{Commit, ECEphemeral};
@@ -79,7 +79,7 @@ fn shares_counter_with_commit() {
         .unwrap();
     let commit = sim
         .execute(Commit {
-            sign_handle: key,
+            sign_handle: obj_handle(key),
             p1: Tpm2b(TpmsEccPoint::default()),
             s2: Tpm2bSensitiveData::default(),
             y2: Default::default(),
@@ -148,7 +148,7 @@ fn ephemeral_point_is_usable_as_input_point() {
     let in_point: Tpm2bEccPoint<'_> = rsp.q;
     let z = sim
         .execute(tpm2::commands::ECDHZGen {
-            key_handle: key,
+            key_handle: obj_handle(key),
             in_point,
         })
         .expect("TPM2_ECDH_ZGen with an ephemeral point");

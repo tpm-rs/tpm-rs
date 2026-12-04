@@ -135,6 +135,15 @@ impl<const NID: c_int, const COORD_SIZE: usize, const POINT_SIZE: usize, R: Rng>
         let mut ctx = BigNumContext::new().map_err(|_| CryptoError::Internal)?;
         let bn_x = BigNum::from_slice(x).map_err(|_| CryptoError::Internal)?;
         let bn_y = BigNum::from_slice(y).map_err(|_| CryptoError::Internal)?;
+        let mut p = BigNum::new().map_err(|_| CryptoError::Internal)?;
+        let mut a = BigNum::new().map_err(|_| CryptoError::Internal)?;
+        let mut b = BigNum::new().map_err(|_| CryptoError::Internal)?;
+        group
+            .components_gfp(&mut p, &mut a, &mut b, &mut ctx)
+            .map_err(|_| CryptoError::Internal)?;
+        if bn_x >= p || bn_y >= p {
+            return Ok(None);
+        }
 
         let mut point = match EcPoint::new(&group) {
             Ok(p) => p,

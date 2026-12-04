@@ -67,12 +67,12 @@ fn ordinary_index_public_area_and_name_match_nv_read_public() {
         }
         let legacy = sim
             .execute(NVReadPublic {
-                nv_index: Handle(index),
+                nv_index: crate::_common::nv_handle(Handle(index)),
             })
             .unwrap();
         let rsp = sim
             .execute(NVReadPublic2 {
-                nv_index: Handle(index),
+                nv_index: crate::_common::nv_handle(Handle(index)),
             })
             .unwrap();
         assert_eq!(
@@ -126,7 +126,7 @@ fn platform_index_is_hidden_while_platform_nv_is_disabled() {
     define_platform(&mut sim, index, TpmaNv::PPWRITE | TpmaNv::PPREAD, 4, &[]);
     assert!(
         sim.execute(NVReadPublic2 {
-            nv_index: Handle(index)
+            nv_index: crate::_common::nv_handle(Handle(index)),
         })
         .is_ok()
     );

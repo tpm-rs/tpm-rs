@@ -55,7 +55,10 @@ pub(crate) fn policy_transport_spdm<P: Platform>(
 
     let (session_responses, num_sessions) = engine.parse_and_validate_sessions(&mut request)?;
 
-    let cmd = request.try_unmarshal_command::<PolicyTransportSPDM>(handles)?;
+    // Unmarshal raw TPM2B_NAME parameter bytes so `check_key_name` below can
+    // report TPM_RC_HASH / TPM_RC_SIZE for malformed Names (matching the C reference).
+    let req_key_name_2b = request.try_unmarshal_param::<tpm2::Tpm2bData>(1)?;
+    let tpm_key_name_2b = request.try_unmarshal_param::<tpm2::Tpm2bData>(2)?;
     if request.remaining_bytes() != 0 {
         return Err(TpmRc::SIZE.to_rc());
     }
@@ -85,10 +88,8 @@ pub(crate) fn policy_transport_spdm<P: Platform>(
         return Err(TpmRc::VALUE.to_rc());
     }
 
-    let mut req_buf = [0u8; tpm2::Name::MAX_BYTES];
-    let mut tpm_buf = [0u8; tpm2::Name::MAX_BYTES];
-    let req_key_name = cmd.req_key_name.to_bytes(&mut req_buf);
-    let tpm_key_name = cmd.tpm_key_name.to_bytes(&mut tpm_buf);
+    let req_key_name = req_key_name_2b.as_slice();
+    let tpm_key_name = tpm_key_name_2b.as_slice();
     check_key_name(req_key_name, Position::parameter(1))?;
     check_key_name(tpm_key_name, Position::parameter(2))?;
 

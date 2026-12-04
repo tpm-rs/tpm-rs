@@ -12,14 +12,14 @@
 ))]
 
 use crate::_common::{
-    create_signing_key, execute_with_password_sessions, leak_bytes, null_hashcheck, rc_at, sha256,
-    start_policy_session,
+    create_signing_key, execute_with_password_sessions, leak_bytes, null_hashcheck, obj_handle,
+    rc_at, sha256, start_policy_session,
 };
 use testing::tpm::Tpm;
 #[allow(deprecated)]
 use tpm2::commands::{PolicyAuthorize, PolicyGetDigest, Sign};
 use tpm2::errors::{Position, TpmRc};
-use tpm2::{Handle, Tpm2bDigest, Tpm2bName, Tpm2bNonce, TpmtSignature, TpmtTkVerified};
+use tpm2::{Handle, Name, Tpm2bDigest, Tpm2bNonce, TpmtSignature, TpmtTkVerified};
 
 /// The current policy digest of `session`.
 fn policy_digest(sim: &mut Tpm, session: Handle) -> Tpm2bDigest<'static> {
@@ -41,7 +41,7 @@ fn sign_message(sim: &mut Tpm, key: Handle, message: &[u8]) -> TpmtSignature<'st
     execute_with_password_sessions(
         sim,
         &Sign {
-            key_handle: key,
+            key_handle: obj_handle(key),
             digest: Tpm2bDigest::from_bytes(leak_bytes(&sha256(&[message]))).unwrap(),
             in_scheme: None,
             validation: null_hashcheck(),
@@ -59,7 +59,7 @@ fn policy_authorize(
     session: Handle,
     approved_policy: Tpm2bDigest<'static>,
     policy_ref: &'static [u8],
-    key_sign: Tpm2bName<'static>,
+    key_sign: Name<'static>,
     check_ticket: TpmtTkVerified<'static>,
 ) -> Result<(), u32> {
     execute_with_password_sessions(

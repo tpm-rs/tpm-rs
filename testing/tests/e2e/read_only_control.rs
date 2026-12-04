@@ -240,27 +240,27 @@ fn nv_updates_of_orderly_clear_stclear_indexes_are_permitted() {
     set_read_only(&mut sim, true);
 
     nv_write_index(&mut sim, 0x0100_0020, &[1; 8]).unwrap();
-    let owner = Handle::RH_OWNER;
+    let owner = crate::_common::entity_handle(Handle::RH_OWNER);
     let extend = NVExtend {
         auth_handle: owner,
-        nv_index: Handle(0x0100_0021),
+        nv_index: crate::_common::nv_handle(Handle(0x0100_0021)),
         data: Tpm2bMaxNvBuffer::from_bytes(b"measurement").unwrap(),
     };
     execute_with_password_sessions(&mut sim, &extend, 1, &[]).unwrap();
     let set_bits = NVSetBits {
         auth_handle: owner,
-        nv_index: Handle(0x0100_0022),
+        nv_index: crate::_common::nv_handle(Handle(0x0100_0022)),
         bits: 0x5,
     };
     execute_with_password_sessions(&mut sim, &set_bits, 1, &[]).unwrap();
     let write_lock = NVWriteLock {
         auth_handle: owner,
-        nv_index: Handle(0x0100_0020),
+        nv_index: crate::_common::nv_handle(Handle(0x0100_0020)),
     };
     execute_with_password_sessions(&mut sim, &write_lock, 1, &[]).unwrap();
     let read_lock = NVReadLock {
         auth_handle: owner,
-        nv_index: Handle(0x0100_0020),
+        nv_index: crate::_common::nv_handle(Handle(0x0100_0020)),
     };
     execute_with_password_sessions(&mut sim, &read_lock, 1, &[]).unwrap();
     assert_eq!(
@@ -302,8 +302,8 @@ fn nv_updates_of_other_indexes_fail_before_authorization() {
 
     for index in [0x0100_0030, 0x0100_0031, 0x0100_0032] {
         let write = NVWrite {
-            auth_handle: Handle(index),
-            nv_index: Handle(index),
+            auth_handle: crate::_common::entity_handle(Handle(index)),
+            nv_index: crate::_common::nv_handle(Handle(index)),
             data: Tpm2bMaxNvBuffer::from_bytes(&[3; 8]).unwrap(),
             offset: 0,
         };
@@ -315,8 +315,8 @@ fn nv_updates_of_other_indexes_fail_before_authorization() {
             );
         }
         let read_lock = NVReadLock {
-            auth_handle: Handle(index),
-            nv_index: Handle(index),
+            auth_handle: crate::_common::entity_handle(Handle(index)),
+            nv_index: crate::_common::nv_handle(Handle(index)),
         };
         assert_eq!(
             execute_with_password_sessions(&mut sim, &read_lock, 1, b"wrong").map(|_| ()),
@@ -324,8 +324,8 @@ fn nv_updates_of_other_indexes_fail_before_authorization() {
             "NV_ReadLock({index:#x})"
         );
         let write_lock = NVWriteLock {
-            auth_handle: Handle(index),
-            nv_index: Handle(index),
+            auth_handle: crate::_common::entity_handle(Handle(index)),
+            nv_index: crate::_common::nv_handle(Handle(index)),
         };
         assert_eq!(
             execute_with_password_sessions(&mut sim, &write_lock, 1, b"wrong").map(|_| ()),
@@ -334,8 +334,8 @@ fn nv_updates_of_other_indexes_fail_before_authorization() {
         );
     }
     let extend = NVExtend {
-        auth_handle: Handle(extend_index),
-        nv_index: Handle(extend_index),
+        auth_handle: crate::_common::entity_handle(Handle(extend_index)),
+        nv_index: crate::_common::nv_handle(Handle(extend_index)),
         data: Tpm2bMaxNvBuffer::from_bytes(b"x").unwrap(),
     };
     assert_eq!(
@@ -343,8 +343,8 @@ fn nv_updates_of_other_indexes_fail_before_authorization() {
         Err(TpmRc::READ_ONLY.get())
     );
     let set_bits = NVSetBits {
-        auth_handle: Handle(bits_index),
-        nv_index: Handle(bits_index),
+        auth_handle: crate::_common::entity_handle(Handle(bits_index)),
+        nv_index: crate::_common::nv_handle(Handle(bits_index)),
         bits: 1,
     };
     assert_eq!(
@@ -368,7 +368,7 @@ fn nv_updates_of_other_indexes_fail_before_authorization() {
     ] {
         let rsp = sim
             .execute(NVReadPublic {
-                nv_index: Handle(index),
+                nv_index: crate::_common::nv_handle(Handle(index)),
             })
             .unwrap();
         assert!(
@@ -408,7 +408,7 @@ fn policy_secret_with_pin_index_fails_before_authorization() {
     .unwrap();
     for auth_handle in [pin_pass, pin_fail] {
         let cmd = PolicySecret {
-            auth_handle: Handle(auth_handle),
+            auth_handle: crate::_common::entity_handle(Handle(auth_handle)),
             policy_session: session.session_handle,
             nonce_tpm: Tpm2bNonce::default(),
             cp_hash_a: Tpm2bDigest::default(),
@@ -424,7 +424,7 @@ fn policy_secret_with_pin_index_fails_before_authorization() {
         }
     }
     let cmd = PolicySecret {
-        auth_handle: Handle::RH_OWNER,
+        auth_handle: crate::_common::entity_handle(Handle::RH_OWNER),
         policy_session: session.session_handle,
         nonce_tpm: Tpm2bNonce::default(),
         cp_hash_a: Tpm2bDigest::default(),

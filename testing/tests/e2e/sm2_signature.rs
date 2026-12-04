@@ -276,7 +276,7 @@ fn policy_signed_accepts_an_sm2_authorization() {
         let update = sha256(&[
             &[0u8; 32],
             &TpmCc::PolicySigned.code().to_be_bytes(),
-            name.get_buffer(),
+            crate::_common::name_bytes(name).as_slice(),
         ]);
         assert_eq!(policy_get_digest(&mut sim, session), sha256(&[&update]));
         sim.execute(tpm2::commands::FlushContext {

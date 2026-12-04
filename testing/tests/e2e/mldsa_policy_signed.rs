@@ -58,7 +58,7 @@ fn policy_signed_ml(
     run_command(
         sim,
         PolicySigned {
-            auth_object,
+            auth_object: obj_handle(auth_object),
             policy_session: session.session_handle,
             nonce_tpm: session.nonce_tpm,
             cp_hash_a: Tpm2bDigest::default(),
@@ -101,7 +101,7 @@ fn pure_mldsa_signature_authorizes() {
         let auth_name = read_public_name(&mut sim, key.handle);
         assert_eq!(
             policy_digest(&mut sim, session.session_handle),
-            expected_policy_digest(auth_name.get_buffer()),
+            expected_policy_digest(name_bytes(auth_name).as_slice()),
             "{parameter_set:?}"
         );
         flush_context(&mut sim, session.session_handle).unwrap();
@@ -256,6 +256,6 @@ fn hash_mldsa_signature_authorizes() {
     let auth_name = read_public_name(&mut sim, key);
     assert_eq!(
         policy_digest(&mut sim, session.session_handle),
-        expected_policy_digest(auth_name.get_buffer())
+        expected_policy_digest(name_bytes(auth_name).as_slice())
     );
 }

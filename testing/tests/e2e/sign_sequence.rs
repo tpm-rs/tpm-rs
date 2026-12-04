@@ -33,7 +33,7 @@ fn verify(sim: &mut Tpm, key: Handle, message: &[u8], signature: TpmtSignature<'
     execute_with_password_sessions(
         sim,
         &VerifySignature {
-            key_handle: key,
+            key_handle: crate::_common::obj_handle(key),
             digest: Tpm2bDigest::from_bytes(leak_bytes(&sha256(&[message]))).unwrap(),
             signature,
         },
@@ -124,7 +124,7 @@ fn rsassa_signature_matches_sign_of_digest() {
     let expected = execute_with_password_sessions(
         &mut sim,
         &Sign {
-            key_handle: key,
+            key_handle: crate::_common::obj_handle(key),
             digest: Tpm2bDigest::from_bytes(leak_bytes(&sha256(&[b"rsassa sequence"]))).unwrap(),
             in_scheme: None,
             validation: null_hashcheck(),
@@ -309,7 +309,7 @@ fn other_sequence_kinds_rejected() {
         execute_with_password_sessions(
             &mut sim,
             &SequenceComplete {
-                sequence_handle: seq,
+                sequence_handle: tpm2::SequenceHandle(seq),
                 buffer: Tpm2bMaxBuffer::default(),
                 hierarchy: Handle::RH_NULL,
             },
@@ -398,7 +398,9 @@ fn ecdaa_key_takes_commit_counter_from_context() {
 fn ecc_point(sim: &mut Tpm, key: Handle) -> (Vec<u8>, Vec<u8>) {
     let public = execute_with_password_sessions(
         sim,
-        &tpm2::commands::ReadPublic { object_handle: key },
+        &tpm2::commands::ReadPublic {
+            object_handle: crate::_common::obj_handle(key),
+        },
         0,
         &[],
     )
@@ -445,7 +447,7 @@ fn sm2_signs_message_with_context_as_identity() {
         execute_with_password_sessions(
             &mut sim,
             &VerifySignature {
-                key_handle: key,
+                key_handle: crate::_common::obj_handle(key),
                 digest: Tpm2bDigest::from_bytes(leak_bytes(&e)).unwrap(),
                 signature,
             },

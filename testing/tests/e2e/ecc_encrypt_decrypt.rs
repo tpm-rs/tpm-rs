@@ -12,7 +12,7 @@ use crate::_common::{
     AES128_CFB, client_ecc_key, create_primary_returning_public, ecc_decrypt_reference,
     ecc_encrypt_reference, ecc_point_bytes, ecc_point_from_bytes, ecc_public,
     execute_with_password_sessions, flush_handle, load_external_ecc_key_on, load_public_only,
-    rc_at, rc_bare, rsa_public_with_symmetric, sdo_user,
+    obj_handle, rc_at, rc_bare, rsa_public_with_symmetric, sdo_user,
 };
 use testing::tpm::Tpm;
 use tpm2::commands::{ECCDecrypt, ECCEncrypt};
@@ -60,7 +60,7 @@ fn encrypt(
     let rsp = execute_with_password_sessions(
         sim,
         &ECCEncrypt {
-            key_handle: key,
+            key_handle: obj_handle(key),
             plain_text: Tpm2bMaxBuffer::from_bytes(plain_text).unwrap(),
             in_scheme: scheme,
         },
@@ -87,7 +87,7 @@ fn decrypt(
     let rsp = execute_with_password_sessions(
         sim,
         &ECCDecrypt {
-            key_handle: key,
+            key_handle: obj_handle(key),
             c1,
             c2: Tpm2bMaxBuffer::from_bytes(crate::_common::leak_bytes(c2)).unwrap(),
             c3: Tpm2bDigest::from_bytes(crate::_common::leak_bytes(c3)).unwrap(),

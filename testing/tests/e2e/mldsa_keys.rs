@@ -143,7 +143,7 @@ fn ordinary_keys_create_and_load() {
             assert_eq!(key.len(), parameter_set.pub_key_bytes());
             let (handle, name) = load_child(&mut sim, srk, private, public);
             let read = read_public(&mut sim, handle).unwrap();
-            assert_eq!(read.name.get_buffer(), name.as_slice());
+            assert_eq!(name_bytes(read.name).as_slice(), name.as_slice());
             assert_eq!(mldsa_public_key(&read.out_public.0).1, key);
             flush_context(&mut sim, handle).unwrap();
         }
@@ -363,7 +363,7 @@ fn context_save_and_load_round_trip() {
         .unwrap()
         .loaded_handle;
     assert_eq!(
-        read_public(&mut sim, loaded).unwrap().name.get_buffer(),
+        name_bytes(read_public(&mut sim, loaded).unwrap().name).as_slice(),
         name.as_slice()
     );
 }

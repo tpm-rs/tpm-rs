@@ -64,7 +64,7 @@ fn zgen(
     let rsp = execute_with_password_sessions(
         sim,
         &ZGen2Phase {
-            key_a,
+            key_a: crate::_common::obj_handle(key_a),
             in_qs_b: qs_b,
             in_qe_b: qe_b,
             in_scheme: scheme,
@@ -332,7 +332,7 @@ fn rejects_unimplemented_in_scheme() {
     }
     for scheme in schemes {
         let cmd = ZGen2Phase {
-            key_a: a,
+            key_a: crate::_common::obj_handle(a),
             in_qs_b: qs_a,
             in_qe_b: qe_b,
             in_scheme: TpmiEccKeyExchange::Ecdh,

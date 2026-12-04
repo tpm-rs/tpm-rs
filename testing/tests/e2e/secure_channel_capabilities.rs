@@ -172,8 +172,14 @@ fn spdm_session_info_reports_session_key_names() {
         let [info] = list.spdm_session_info() else {
             panic!("expected one SPDM session");
         };
-        assert_eq!(info.req_key_name.get_buffer(), &dummy_req_key_name()[..]);
-        assert_eq!(info.tpm_key_name.get_buffer(), &tpm_key_name[..]);
+        assert_eq!(
+            crate::_common::name_bytes(info.req_key_name).as_slice(),
+            &dummy_req_key_name()[..]
+        );
+        assert_eq!(
+            crate::_common::name_bytes(info.tpm_key_name).as_slice(),
+            &tpm_key_name[..]
+        );
     }
 }
 

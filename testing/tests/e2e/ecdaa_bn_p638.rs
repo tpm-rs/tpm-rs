@@ -5,7 +5,7 @@
 
 use crate::_common::{
     base_attrs, client_curve, compute_hash, create_primary_returning_public, ecc_curve_template,
-    ecc_signature_parts, ecdaa_scheme, leak_bytes, rc_bare, rc_p, run, sha256, sign,
+    ecc_signature_parts, ecdaa_scheme, leak_bytes, obj_handle, rc_bare, rc_p, run, sha256, sign,
 };
 use testing::tpm::Tpm;
 use tpm2::commands::Commit;
@@ -41,7 +41,7 @@ fn commit(
     run(
         sim,
         &Commit {
-            sign_handle: key,
+            sign_handle: obj_handle(key),
             p1: p1.map(Tpm2b).unwrap_or_default(),
             s2: Tpm2bSensitiveData::default(),
             y2: Tpm2bEccParameter::default(),
