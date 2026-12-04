@@ -12,7 +12,7 @@ use tpm2::{Handle, Tpm2bAuth, Tpm2bNonce, TpmaSession, TpmsAuthCommand, TpmsAuth
 /// assert_eq!(password1.secret(), b"hello world");
 /// assert_eq!(password2.secret(), &[1, 2, 3, 4, 5, 6]);
 /// ```
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
 pub struct PasswordSession<'a> {
     auth: Tpm2bAuth<'a>,
 }
@@ -27,7 +27,7 @@ impl<'a> PasswordSession<'a> {
     /// # use tpm2::Tpm2bAuth;
     /// # use tpm2_client::sessions::PasswordSession;
     /// let bad_password = [0u8; Tpm2bAuth::CAP + 1];
-    /// assert_eq!(PasswordSession::new(&bad_password), None);
+    /// assert!(PasswordSession::new(&bad_password).is_none());
     /// ```
     pub fn new(password: &'a (impl AsRef<[u8]> + ?Sized)) -> Option<Self> {
         Some(PasswordSession {
