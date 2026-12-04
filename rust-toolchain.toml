@@ -1,5 +1,4 @@
 [toolchain]
-# Update to Rust 1.100 when on Stable
-channel = "beta"
+channel = "stable"
 components = ["rustfmt", "clippy"]
 profile = "minimal"
