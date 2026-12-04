@@ -3,15 +3,18 @@
 //! All tests avoid spawning subprocesses or touching outside paths so they run
 //! cleanly under `cargo +nightly miri test`.
 
+use std::path::PathBuf;
+
 use crate::cli::{Command, SizeArgs, parse_args};
 use crate::elf::{
     EM_ARM, SectionKind, SectionSizes, SymbolDelta, canonical_section_name, classify_section,
     demangle_and_normalize_symbol, diff_elf_symbols, parse_elf_sections,
 };
 use crate::report::{
-    BaseMeasurement, RowReport, RowStatus, check_fail_on_bytes, format_u64, is_regression_warn,
-    render_markdown,
+    BaseMeasurement, RowReport, RowStatus, TARGETS, WORKLOADS, check_fail_on_bytes, format_u64,
+    is_regression_warn, render_json, render_markdown,
 };
+use crate::runner::normalize_hex_sha;
 use crate::vcs::map_git_rev_to_jj;
 
 fn args(items: &[&str]) -> Vec<String> {
@@ -30,6 +33,7 @@ fn cli_defaults() {
             base: String::from("HEAD^1"),
             head: String::from("HEAD"),
             fail_on_bytes: None,
+            json_out: None,
         })
     );
 }
@@ -42,6 +46,7 @@ fn cli_explicit_flags_and_equals_syntax() {
         "origin/main",
         "--head=WORKDIR",
         "--fail-on-bytes=4096",
+        "--json-out=/tmp/size-report.json",
     ]))
     .unwrap();
 
@@ -51,6 +56,18 @@ fn cli_explicit_flags_and_equals_syntax() {
             base: String::from("origin/main"),
             head: String::from("WORKDIR"),
             fail_on_bytes: Some(4096),
+            json_out: Some(PathBuf::from("/tmp/size-report.json")),
+        })
+    );
+
+    let parsed_space = parse_args(&args(&["size", "--json-out", "out.json"])).unwrap();
+    assert_eq!(
+        parsed_space,
+        Command::Size(SizeArgs {
+            base: String::from("HEAD^1"),
+            head: String::from("HEAD"),
+            fail_on_bytes: None,
+            json_out: Some(PathBuf::from("out.json")),
         })
     );
 }
@@ -63,6 +80,8 @@ fn cli_rejects_invalid_arguments() {
     assert!(parse_args(&args(&["size", "--head="])).is_err());
     assert!(parse_args(&args(&["size", "--fail-on-bytes", "-1"])).is_err());
     assert!(parse_args(&args(&["size", "--fail-on-bytes=abc"])).is_err());
+    assert!(parse_args(&args(&["size", "--json-out"])).is_err());
+    assert!(parse_args(&args(&["size", "--json-out="])).is_err());
 }
 
 #[test]
@@ -1003,4 +1022,125 @@ fn markdown_rendering_and_fail_on_bytes() {
     assert_eq!(format_u64(0), "0");
     assert_eq!(format_u64(999), "999");
     assert_eq!(format_u64(1_234_567), "1,234,567");
+}
+
+#[test]
+fn render_json_outputs_raw_schema_v1_and_validates_tokens() {
+    let rows = vec![
+        RowReport {
+            bin: "size-tpm2",
+            profile: "v184",
+            target: "riscv32imac-unknown-none-elf",
+            head: SectionSizes {
+                flash: 46_000,
+                ram: 16,
+            },
+            base: BaseMeasurement::Measured {
+                sizes: SectionSizes {
+                    flash: 40_000,
+                    ram: 8,
+                },
+                symbols: vec![SymbolDelta {
+                    section: String::from(".text"),
+                    symbol: String::from("omitted_from_json"),
+                    delta_bytes: 6000,
+                }],
+            },
+        },
+        RowReport {
+            bin: "size-server",
+            profile: "v185",
+            target: "x86_64-unknown-none",
+            head: SectionSizes {
+                flash: 1600,
+                ram: 0,
+            },
+            base: BaseMeasurement::Unavailable {
+                reason: String::from("missing in base"),
+            },
+        },
+    ];
+
+    let json = render_json(Some("ea4b28f0e523e7"), &rows).unwrap();
+    assert_eq!(
+        json,
+        concat!(
+            "{\n",
+            "  \"schema_version\": 1,\n",
+            "  \"base_sha\": \"ea4b28f0e523e7\",\n",
+            "  \"rows\": [\n",
+            "    {\"bin\": \"size-tpm2\", \"profile\": \"v184\", \"target\": \"riscv32imac-unknown-none-elf\", \"head_flash\": 46000, \"head_ram\": 16, \"base_flash\": 40000, \"base_ram\": 8},\n",
+            "    {\"bin\": \"size-server\", \"profile\": \"v185\", \"target\": \"x86_64-unknown-none\", \"head_flash\": 1600, \"head_ram\": 0, \"base_flash\": null, \"base_ram\": null}\n",
+            "  ]\n",
+            "}\n",
+        )
+    );
+    assert!(!json.contains("omitted_from_json"));
+    assert!(!json.contains("missing in base"));
+
+    let empty = render_json(None, &[]).unwrap();
+    assert_eq!(
+        empty,
+        "{\n  \"schema_version\": 1,\n  \"base_sha\": null,\n  \"rows\": []\n}\n"
+    );
+
+    // Every built-in workload/target matrix token must pass JSON token validation.
+    let matrix_rows: Vec<RowReport> = WORKLOADS
+        .iter()
+        .flat_map(|w| {
+            TARGETS.iter().map(move |target| RowReport {
+                bin: w.bin,
+                profile: w.profile_label,
+                target,
+                head: SectionSizes { flash: 1, ram: 0 },
+                base: BaseMeasurement::Unavailable {
+                    reason: String::new(),
+                },
+            })
+        })
+        .collect();
+    assert!(render_json(Some("0123456"), &matrix_rows).is_ok());
+
+    let long_sha = "a".repeat(41);
+    for bad_sha in [
+        "abc123",
+        long_sha.as_str(),
+        "ABCDEF0",
+        "abcdefg",
+        "dead\"beef",
+        "dead\nbeef",
+    ] {
+        assert!(
+            render_json(Some(bad_sha), &[]).is_err(),
+            "expected base_sha `{bad_sha}` to fail validation"
+        );
+    }
+
+    let make_row = |bin: &'static str, profile: &'static str, target: &'static str| RowReport {
+        bin,
+        profile,
+        target,
+        head: SectionSizes { flash: 1, ram: 0 },
+        base: BaseMeasurement::Unavailable {
+            reason: String::new(),
+        },
+    };
+    const TOO_LONG: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    assert_eq!(TOO_LONG.len(), 65);
+    for bad in ["", TOO_LONG, "Size", "evil.com", "a b", "a\"b", "a\nb"] {
+        assert!(render_json(None, &[make_row(bad, "v185", "x86_64")]).is_err());
+        assert!(render_json(None, &[make_row("size-tpm2", bad, "x86_64")]).is_err());
+        assert!(render_json(None, &[make_row("size-tpm2", "v185", bad)]).is_err());
+    }
+}
+
+#[test]
+fn normalize_hex_sha_validates_length_charset_and_lowercases() {
+    assert_eq!(normalize_hex_sha("AbCdEf0"), Some(String::from("abcdef0")));
+    let full = "EA4B28F0E523E732CF48EABAA71681B7F7670B6C";
+    assert_eq!(normalize_hex_sha(full), Some(full.to_ascii_lowercase()));
+    assert_eq!(normalize_hex_sha("abc123"), None); // < 7 chars
+    assert_eq!(normalize_hex_sha(&"a".repeat(41)), None); // > 40 chars
+    assert_eq!(normalize_hex_sha("abcdefg"), None); // non-hex
+    assert_eq!(normalize_hex_sha("HEAD^1 "), None); // punctuation/space
 }
