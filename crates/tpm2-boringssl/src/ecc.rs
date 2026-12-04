@@ -271,6 +271,56 @@ impl<const COORD_SIZE: usize, const POINT_SIZE: usize>
         };
         Ok(ok == 1)
     }
+
+    #[inline(never)]
+    fn mul_generator(
+        k: &[u8; COORD_SIZE],
+        out_x: &mut [u8; COORD_SIZE],
+        out_y: &mut [u8; COORD_SIZE],
+    ) -> Result<Option<()>, CryptoError> {
+        let Some(private) = Self::from_scalar(k)? else {
+            return Ok(None);
+        };
+        let mut xy = Secret([0u8; POINT_SIZE]);
+        encode_point(private.0.group(), private.0.point(), &mut xy.0)?;
+        out_x.copy_from_slice(&xy.0[..COORD_SIZE]);
+        out_y.copy_from_slice(&xy.0[COORD_SIZE..]);
+        Ok(Some(()))
+    }
+
+    #[inline(never)]
+    fn mul_point(
+        point: &Self::PublicKey,
+        k: &[u8; COORD_SIZE],
+        out_x: &mut [u8; COORD_SIZE],
+        out_y: &mut [u8; COORD_SIZE],
+    ) -> Result<Option<()>, CryptoError> {
+        let key = Self::new_key()?;
+        let ok = unsafe { bssl_sys::EC_KEY_oct2priv(key.as_ptr(), k.as_ptr(), COORD_SIZE) };
+        if ok != 1 {
+            return Ok(None);
+        }
+        let group = point.group();
+        let res = Owned::new(unsafe { bssl_sys::EC_POINT_new(group) })?;
+        let ok = unsafe {
+            bssl_sys::EC_POINT_mul(
+                group,
+                res.as_ptr(),
+                ptr::null(),
+                point.point(),
+                bssl_sys::EC_KEY_get0_private_key(key.as_ptr()),
+                ptr::null_mut(),
+            )
+        };
+        if ok != 1 || unsafe { bssl_sys::EC_POINT_is_at_infinity(group, res.as_ptr()) } != 0 {
+            return Ok(None);
+        }
+        let mut xy = Secret([0u8; POINT_SIZE]);
+        encode_point(group, res.as_ptr(), &mut xy.0)?;
+        out_x.copy_from_slice(&xy.0[..COORD_SIZE]);
+        out_y.copy_from_slice(&xy.0[COORD_SIZE..]);
+        Ok(Some(()))
+    }
 }
 
 impl Ecc for BoringSsl {

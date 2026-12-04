@@ -1091,7 +1091,15 @@ fn ecdsa_test_sign<C: Crypto>(
     out: &mut [u8; 64],
 ) -> Result<Option<usize>, CryptoError> {
     let digest = tpm2::TpmtHa::new(hash, digest).ok_or(CryptoError::Internal)?;
-    crate::asymmetric::sign_ecdsa::<C>(rng, TEST_CURVE, &EC_TEST_KEY_DS, digest, out)
+    crate::asymmetric::sign_ecdsa::<C>(
+        rng,
+        TEST_CURVE,
+        &EC_TEST_KEY_QS_X,
+        &EC_TEST_KEY_QS_Y,
+        &EC_TEST_KEY_DS,
+        digest,
+        out,
+    )
 }
 
 /// `MakeIv()`: the IV of the symmetric tests (none for ECB; for CTR the block size bytes ending

@@ -1179,6 +1179,53 @@ fn ecc_generate_is_deterministic() {
     }
 }
 
+#[test]
+fn ecc_mul_generator_and_mul_point() {
+    for curve in WEIERSTRASS_CURVES {
+        let (mut gx, mut gy) = ([0; MAX_ECC_COORD_BYTES], [0; MAX_ECC_COORD_BYTES]);
+        let Some(p2) = supported(tpm2::crypto::ecc_mul_generator::<C>(
+            curve,
+            &[2],
+            &mut gx,
+            &mut gy,
+        )) else {
+            continue;
+        };
+        let p2 = p2.expect("[2]G should succeed");
+
+        let (mut x3, mut y3) = ([0; MAX_ECC_COORD_BYTES], [0; MAX_ECC_COORD_BYTES]);
+        let p3 = tpm2::crypto::ecc_mul_generator::<C>(curve, &[3], &mut x3, &mut y3)
+            .unwrap()
+            .expect("[3]G should succeed");
+
+        // `[3]([2]G) == [2]([3]G) == [6]G`.
+        let pub2 = EccPublicKey::<C>::load(curve, None, p2).unwrap().unwrap();
+        let pub3 = EccPublicKey::<C>::load(curve, None, p3).unwrap().unwrap();
+        let (mut ax, mut ay) = ([0; MAX_ECC_COORD_BYTES], [0; MAX_ECC_COORD_BYTES]);
+        let (mut bx, mut by) = ([0; MAX_ECC_COORD_BYTES], [0; MAX_ECC_COORD_BYTES]);
+        let (mut cx, mut cy) = ([0; MAX_ECC_COORD_BYTES], [0; MAX_ECC_COORD_BYTES]);
+        let a = pub2.mul_point(&[3], &mut ax, &mut ay).unwrap().unwrap();
+        let b = pub3.mul_point(&[2], &mut bx, &mut by).unwrap().unwrap();
+        let c = tpm2::crypto::ecc_mul_generator::<C>(curve, &[6], &mut cx, &mut cy)
+            .unwrap()
+            .unwrap();
+        assert_eq!((a.x, a.y), (b.x, b.y), "{curve:?}");
+        assert_eq!((a.x, a.y), (c.x, c.y), "{curve:?}");
+
+        // Zero scalar is rejected.
+        assert!(
+            tpm2::crypto::ecc_mul_generator::<C>(curve, &[0], &mut ax, &mut ay)
+                .unwrap()
+                .is_none(),
+            "{curve:?}"
+        );
+        assert!(
+            pub2.mul_point(&[0], &mut ax, &mut ay).unwrap().is_none(),
+            "{curve:?}"
+        );
+    }
+}
+
 /// ECDH between generated keys agrees, on every Weierstrass and Montgomery
 /// (X25519, X448) curve.
 #[test]

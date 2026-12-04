@@ -1004,13 +1004,19 @@ impl<P: Platform> Engine<'_, P> {
         digest: tpm2::TpmtHa<'_>,
         out: &mut [u8],
     ) -> Result<Option<usize>, tpm2::crypto::CryptoError> {
-        if let OwnedPublicParmsAndId::Ecc(parms, _) = key {
+        if let OwnedPublicParmsAndId::Ecc(parms, point) = key {
             let curve = parms.curve_id;
             let rng = &mut self.state.rng;
             return match sign_alg {
-                Alg::ECDSA => {
-                    crate::asymmetric::sign_ecdsa::<P::Crypto>(rng, curve, private_key, digest, out)
-                }
+                Alg::ECDSA => crate::asymmetric::sign_ecdsa::<P::Crypto>(
+                    rng,
+                    curve,
+                    point.x.as_slice(),
+                    point.y.as_slice(),
+                    private_key,
+                    digest,
+                    out,
+                ),
                 Alg::SM2 => crate::ecc_schemes::sm2_sign::<P::Crypto>(
                     curve,
                     private_key,

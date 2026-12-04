@@ -18,8 +18,13 @@
 //! public so that a test/reference backend (such as `tpm2-platform-linux`'s
 //! `ReferenceCryptoProvider`) can delegate its `generate`/`sign` implementations to them.
 
-use tpm2::crypto::{Crypto, CryptoError, EccPrivateKey, MAX_SIGNATURE_BYTES, Rng, RsaPrivateKey};
-use tpm2::{TpmEccCurve, TpmiAlgHash, TpmiRsaKeyBits, TpmtHa, TpmtSigScheme, TpmtSignature};
+use tpm2::crypto::{
+    Crypto, CryptoError, EccPrivateKey, EccPublicKey, MAX_SIGNATURE_BYTES, Rng, RsaPrivateKey,
+};
+use tpm2::{
+    Tpm2bEccParameter, TpmEccCurve, TpmiAlgHash, TpmiRsaKeyBits, TpmsEccPoint, TpmtHa,
+    TpmtSigScheme, TpmtSignature,
+};
 
 use crate::ecc_curves::curve_params;
 use crate::self_test::{SelfTestState, Tested};
@@ -151,6 +156,8 @@ pub(crate) fn generate_ecc_key<C: Crypto>(
 pub(crate) fn sign_ecdsa<C: Crypto>(
     rng: &mut C::Rng,
     curve: TpmEccCurve,
+    qx: &[u8],
+    qy: &[u8],
     d: &[u8],
     digest: TpmtHa<'_>,
     out: &mut [u8],
@@ -158,8 +165,29 @@ pub(crate) fn sign_ecdsa<C: Crypto>(
     if !crate::handler::crypt_ops::provider_ecdsa_curve(curve) {
         return ecdsa_sign::<C>(rng, curve, d, digest.digest(), out);
     }
-    let Some(key) = EccPrivateKey::<C>::from_scalar(curve, d)? else {
-        return Ok(None);
+    let key = if qx.is_empty() && qy.is_empty() {
+        // Private-only ECC key loaded via `TPM2_LoadExternal` (no public point stored).
+        let Some(key) = EccPrivateKey::<C>::from_scalar(curve, d)? else {
+            return Ok(None);
+        };
+        key
+    } else {
+        let Some(x) = Tpm2bEccParameter::new(qx) else {
+            return Ok(None);
+        };
+        let Some(y) = Tpm2bEccParameter::new(qy) else {
+            return Ok(None);
+        };
+        let Some(public) = EccPublicKey::<C>::load(curve, None, TpmsEccPoint { x, y })? else {
+            return Ok(None);
+        };
+        let Some(scalar) = Tpm2bEccParameter::new(d) else {
+            return Ok(None);
+        };
+        let Some(key) = EccPrivateKey::<C>::load(public, scalar)? else {
+            return Ok(None);
+        };
+        key
     };
     let mut buf = [0u8; MAX_SIGNATURE_BYTES];
     let scheme = TpmtSigScheme::Ecdsa(digest.hash_alg());
