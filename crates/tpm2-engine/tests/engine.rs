@@ -197,7 +197,12 @@ fn test_drbg_state_persistence_and_reseed_across_shutdown_startup() {
         STATEFUL_RNG_CALLS.with_borrow_mut(std::mem::take),
         ["load_state", "startup", "save_state"]
     );
-    let manufactured = 1 + tpm2::TpmiAlgHash::MAX_DIGEST_BYTES as u64 + 384;
+    #[cfg(feature = "primary-seed-size-32")]
+    const SECRET_SIZE: usize = 32;
+    #[cfg(not(feature = "primary-seed-size-32"))]
+    const SECRET_SIZE: usize = 64;
+
+    let manufactured = 1 + tpm2::TpmiAlgHash::MAX_DIGEST_BYTES as u64 + (6 * SECRET_SIZE) as u64;
     type StatefulEngine<'a, 'b> =
         Engine<'a, FakePlatform<'b, StatefulRngCrypto, &'b mut FakeStorage, FakeTimer>>;
     let nv_state = |tpm: &StatefulEngine<'_, '_>| {
@@ -273,11 +278,24 @@ fn manufacture_draws_independent_seeds_and_proofs() {
     let mut tpm = Engine::attach(&mut platform, &mut state);
     tpm.init_storage();
 
+    #[cfg(feature = "primary-seed-size-32")]
+    const SECRET_SIZE: usize = 32;
+    #[cfg(not(feature = "primary-seed-size-32"))]
+    const SECRET_SIZE: usize = 64;
+
     // The TPM's DRBG (FakeCrypto's FakeRng) yields 1, 2, 3, ... (mod 256): after the commit
-    // nonce (the largest digest size), each value is the next 64 bytes of the stream.
+    // nonce (the largest digest size), each value is the next SECRET_SIZE bytes of the stream
+    // (zero-padded to 64 bytes in NV storage).
     let nonce = tpm2::TpmiAlgHash::MAX_DIGEST_BYTES;
-    let expected =
-        |k: usize| -> [u8; 64] { core::array::from_fn(|i| (1 + nonce + 64 * k + i) as u8) };
+    let expected = |k: usize| -> [u8; 64] {
+        core::array::from_fn(|i| {
+            if i < SECRET_SIZE {
+                (1 + nonce + SECRET_SIZE * k + i) as u8
+            } else {
+                0
+            }
+        })
+    };
     assert_eq!(tpm.state().nv.persistent.ep_seed, expected(0));
     assert_eq!(tpm.state().nv.persistent.sp_seed, expected(1));
     assert_eq!(tpm.state().nv.persistent.pp_seed, expected(2));
@@ -292,7 +310,7 @@ fn manufacture_draws_independent_seeds_and_proofs() {
         tpm.state().nv.persistent.sh_proof_size,
         tpm.state().nv.persistent.eh_proof_size,
     ] {
-        assert_eq!(size, 64);
+        assert_eq!(size, SECRET_SIZE as u16);
     }
 
     // `_TPM_Init` reloads them from NV unchanged.
@@ -323,4 +341,88 @@ fn manufacture_draws_independent_seeds_and_proofs() {
         ),
         (ph, sh, eh)
     );
+}
+
+/// Deriving an endorsement Primary Object's `sensitive.seedValue` always stirs `shProof`, and
+/// stirs `ehProof` iff `endorsement-primary-shproof-only` is disabled.
+#[test]
+fn endorsement_primary_seed_value_proof_stirring() {
+    use common::{RealCryptoEngine, execute_command, password_auth, setup_real_crypto_tpm};
+    use tpm2::commands::{CreatePrimary, FlushContext};
+    use tpm2::{
+        Handle, PublicParmsAndId, Tpm2b, Tpm2bDigest, TpmEccCurve, TpmaObject, TpmiAlgHash,
+        TpmsEccParms, TpmsEccPoint, TpmtPublic, TpmtSymDefObject,
+    };
+
+    let mut crypto = common::test_crypto();
+    let mut storage = FakeStorage::default();
+    let mut timer = FakeTimer;
+    let mut platform = FakePlatform::new(&mut crypto, &mut timer);
+    let mut state = State::new(&mut storage);
+    let mut tpm = setup_real_crypto_tpm(&mut platform, &mut state);
+
+    let create_and_get_seed = |tpm: &mut RealCryptoEngine<'_, '_>| -> Vec<u8> {
+        let cmd = CreatePrimary {
+            primary_handle: Handle::RH_ENDORSEMENT,
+            in_public: Tpm2b(TpmtPublic {
+                name_alg: Some(TpmiAlgHash::Sha256),
+                object_attributes: TpmaObject::FIXED_TPM
+                    | TpmaObject::FIXED_PARENT
+                    | TpmaObject::SENSITIVE_DATA_ORIGIN
+                    | TpmaObject::USER_WITH_AUTH
+                    | TpmaObject::RESTRICTED
+                    | TpmaObject::DECRYPT,
+                auth_policy: Tpm2bDigest::default(),
+                parms_and_id: PublicParmsAndId::Ecc(
+                    TpmsEccParms {
+                        symmetric: Some(TpmtSymDefObject::aes_cfb(128).unwrap()),
+                        scheme: None,
+                        curve_id: TpmEccCurve::NistP256,
+                        kdf: None,
+                    },
+                    TpmsEccPoint::default(),
+                ),
+            }),
+            in_sensitive: Default::default(),
+            outside_info: Default::default(),
+            creation_pcr: Default::default(),
+        };
+        let handle = execute_command(tpm, &cmd, &[password_auth(b"")])
+            .expect("CreatePrimary")
+            .object_handle;
+        let seed = tpm
+            .state()
+            .transient_objects
+            .iter()
+            .flatten()
+            .find(|o| o.handle == handle.0)
+            .expect("loaded object")
+            .seed_bytes()
+            .to_vec();
+        execute_command(
+            tpm,
+            &FlushContext {
+                flush_handle: handle,
+            },
+            &[],
+        )
+        .expect("FlushContext");
+        seed
+    };
+
+    let seed_initial = create_and_get_seed(&mut tpm);
+
+    // Changing ehProof affects sensitive.seedValue only when `endorsement-primary-shproof-only`
+    // is disabled.
+    tpm.state_mut().nv.persistent.eh_proof[0] ^= 0xFF;
+    let seed_after_eh = create_and_get_seed(&mut tpm);
+    #[cfg(feature = "endorsement-primary-shproof-only")]
+    assert_eq!(seed_after_eh, seed_initial);
+    #[cfg(not(feature = "endorsement-primary-shproof-only"))]
+    assert_ne!(seed_after_eh, seed_initial);
+
+    // Changing shProof always affects sensitive.seedValue.
+    tpm.state_mut().nv.persistent.sh_proof[0] ^= 0xFF;
+    let seed_after_sh = create_and_get_seed(&mut tpm);
+    assert_ne!(seed_after_sh, seed_after_eh);
 }

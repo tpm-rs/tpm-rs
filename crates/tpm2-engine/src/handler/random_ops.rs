@@ -318,8 +318,8 @@ impl<P: Platform> Engine<'_, P> {
                 sensitive_or_random::<P>(data, hash.digest_size(), rng, private_key)?
             }
         };
-        // `DRBG_AdditionalData()` of endorsement Primary Objects: shProof and ehProof are mixed
-        // into the Primary Object DRBG (only Primary Objects have one).
+        // `DRBG_AdditionalData()` of endorsement Primary Objects: shProof (and, by default,
+        // ehProof) are mixed into the Primary Object DRBG (only Primary Objects have one).
         if let (
             Some(PrimaryCreation {
                 endorsement: true, ..
@@ -329,11 +329,14 @@ impl<P: Platform> Engine<'_, P> {
         {
             let persistent = &self.state.nv.persistent;
             let sh_len = usize::from(persistent.sh_proof_size).min(64);
-            let eh_len = usize::from(persistent.eh_proof_size).min(64);
             rng.stir_bytes(&persistent.sh_proof[..sh_len])
                 .map_err(|_| TpmRc::FAILURE)?;
-            rng.stir_bytes(&persistent.eh_proof[..eh_len])
-                .map_err(|_| TpmRc::FAILURE)?;
+            #[cfg(not(feature = "endorsement-primary-shproof-only"))]
+            {
+                let eh_len = usize::from(persistent.eh_proof_size).min(64);
+                rng.stir_bytes(&persistent.eh_proof[..eh_len])
+                    .map_err(|_| TpmRc::FAILURE)?;
+            }
         }
         let seed_len = name_alg.digest_size();
         let rng = seeded.as_mut().unwrap_or(&mut self.state.rng);

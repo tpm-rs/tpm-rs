@@ -310,4 +310,7 @@ fn state_default_and_index_state_of_a_medium() {
 }
 
 /// `PRIMARY_SEED_SIZE` of the TPM profile (the size of the Primary Seeds).
+#[cfg(not(feature = "primary-seed-size-32"))]
 const PRIMARY_SEED_SIZE: u16 = 64;
+#[cfg(feature = "primary-seed-size-32")]
+const PRIMARY_SEED_SIZE: u16 = 32;

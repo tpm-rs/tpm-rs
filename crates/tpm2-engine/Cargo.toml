@@ -91,6 +91,14 @@ context-hash-sha256 = []
 # `TPM2_Load` still accepts both. The smaller private areas fit e.g. the fixed 1024-byte
 # key blob buffer of Windows' `PCPTool`, like those of Google's production `ibmswtpm2`.
 rsa-sensitive-prime-only = []
+# `PRIMARY_SEED_SIZE` and `PROOF_SIZE` (EPS/SPS/PPS/nullSeed and
+# phProof/shProof/ehProof/nullProof) are 32 bytes instead of 64 (default;
+# TCG reference profile).
+primary-seed-size-32 = []
+# When deriving an endorsement Primary Object's `sensitive.seedValue`, stir only `shProof`
+# into the Primary Object DRBG instead of both `shProof` and `ehProof` (default; TCG
+# reference `CryptCreateObject`), matching `ibmswtpm2` v974.
+endorsement-primary-shproof-only = []
 # `TPM2_ContextSave` returns every object context with exactly the reported maximum size
 # (`TPM_PT_MAX_OBJECT_CONTEXT`): the context of a sequence object is zero-padded to the size of
 # an `OBJECT`, which the TCG reference loads as well (default: the size of a `SEQUENCE_OBJECT`, as
