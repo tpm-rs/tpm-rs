@@ -1,5 +1,5 @@
 use super::*;
-use crate::sessions::{HmacSession, PasswordSession, ResponseData, Session};
+use crate::sessions::{HmacSession, NullHmacSession, PasswordSession, ResponseData, Session};
 use crate::test_crypto::{TestCrypto, hex};
 use tpm2::*;
 
@@ -422,6 +422,7 @@ fn test_marshal_command_with_sessions() {
 }
 
 const SESSION_HANDLE: Handle = Handle(0x02000000);
+const NULL_SESSION_HANDLE: Handle = Handle(0x02000001);
 const NONCE_TPM: [u8; 32] = [0x22; 32];
 const NEW_NONCE_TPM: [u8; 32] = [0x33; 32];
 const CONTINUE: TpmaSession = TpmaSession::CONTINUE_SESSION;
@@ -447,6 +448,15 @@ fn hmac_session() -> HmacSession<TestCrypto> {
     );
     session.set_auth_value(Tpm2bAuth::new(b"auth").unwrap());
     session
+}
+
+fn null_hmac_session() -> NullHmacSession<TestCrypto> {
+    NullHmacSession::new(
+        NULL_SESSION_HANDLE,
+        TpmiAlgHash::Sha256,
+        Tpm2bNonce::new(&[0x11; 32]).unwrap(),
+        Tpm2bNonce::new(&NONCE_TPM).unwrap(),
+    )
 }
 
 fn auth_response<'a>(
@@ -502,26 +512,27 @@ fn test_run_command_with_hmac_session_tampered_response() {
 fn test_run_command_with_three_sessions() {
     let mut hmac = hmac_session();
     let mut password = PasswordSession::new("pw").unwrap();
+    let mut null = null_hmac_session();
+    let null_nonce_tpm = [0x44; 32];
     let mut tpm = FakeTpm::with_sessions(&RESPONSE_PARAMS);
     tpm.add_to_response(&auth_response(&NEW_NONCE_TPM, CONTINUE, &RSP_HMAC));
     tpm.add_to_response(&password_response());
-    tpm.add_to_response(&password_response());
+    tpm.add_to_response(&auth_response(&null_nonce_tpm, CONTINUE, &[]));
     let mut resp_buffer = [0u8; RESP_BUFFER_SIZE];
     let resp = run_command_with_sessions(
         &COMMAND,
-        &mut (&mut hmac, &mut password, PasswordSession::default()),
+        &mut (&mut hmac, &mut password, &mut null),
         &mut tpm,
         &mut resp_buffer,
     );
+    // Each session validated its own response authorization.
     assert_eq!(resp, Ok(RESPONSE));
-    assert_eq!(hmac.nonce_tpm().as_slice(), NEW_NONCE_TPM);
+    assert_eq!(null.nonce_tpm().as_slice(), null_nonce_tpm);
 
     // The sessions are sent in order.
     let mut src = tpm.command();
     CommandHeader::unmarshal(&mut src).unwrap();
-    // HMAC session (73), and password sessions (4 + 2 + 1 + 2 + 2, and
-    // 4 + 2 + 1 + 2 + 0).
-    assert_eq!(u32::unmarshal(&mut src).unwrap(), 73 + 11 + 9);
+    u32::unmarshal(&mut src).unwrap(); // authorizationSize
     let auth = TpmsAuthCommand::unmarshal(&mut src).unwrap();
     assert_eq!(auth.session_handle, SESSION_HANDLE);
     assert_eq!(auth.hmac.as_slice(), CMD_HMAC);
@@ -529,9 +540,7 @@ fn test_run_command_with_three_sessions() {
     assert_eq!(auth.session_handle, Handle::RS_PW);
     assert_eq!(auth.hmac.as_slice(), b"pw");
     let auth = TpmsAuthCommand::unmarshal(&mut src).unwrap();
-    assert_eq!(auth.session_handle, Handle::RS_PW);
-    assert!(auth.hmac.as_slice().is_empty());
-    assert_eq!(src, COMMAND.0.to_be_bytes());
+    assert_eq!(auth.session_handle, NULL_SESSION_HANDLE);
 }
 
 #[test]

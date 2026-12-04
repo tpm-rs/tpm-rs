@@ -3,6 +3,7 @@
 //! `(S1, S2, S3)`) to a TPM command.
 mod authorization_area;
 mod hmac;
+mod null_hmac;
 mod password;
 mod policy;
 mod session;
@@ -11,6 +12,7 @@ mod tests;
 
 pub use authorization_area::*;
 pub use hmac::*;
+pub use null_hmac::*;
 pub use password::*;
 pub use policy::*;
 pub use session::*;
