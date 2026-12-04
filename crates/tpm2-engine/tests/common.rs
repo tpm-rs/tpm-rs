@@ -36,7 +36,7 @@ pub type TestCryptoProvider = tpm2_openssl::OpensslBackend;
 pub const fn test_crypto() -> TestCryptoProvider {
     #[cfg(feature = "dev_crypto_openssl")]
     {
-        TestCryptoProvider::new()
+        TestCryptoProvider {}
     }
     #[cfg(not(feature = "dev_crypto_openssl"))]
     {

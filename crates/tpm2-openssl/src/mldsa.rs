@@ -1,3 +1,4 @@
+use crate::rng::OpensslRng;
 use openssl_sys::*;
 
 use crate::sys::{EVP_MD_CTX_get_pkey_ctx, OSSL_PARAM_INTEGER, OSSL_PARAM_OCTET_STRING};
@@ -21,13 +22,9 @@ impl EvpPkey {
 
 /// ML-DSA private key with a `PUB_SIZE`-byte public key and `SIG_SIZE`-byte
 /// signatures.
-pub struct OpensslMldsaKey<
-    const PUB_SIZE: usize,
-    const SIG_SIZE: usize,
-    R: Rng = crate::rng::OpensslRng,
->(EvpPkey, core::marker::PhantomData<R>);
+pub struct OpensslMldsaKey<const PUB_SIZE: usize, const SIG_SIZE: usize>(EvpPkey);
 
-impl<const PUB_SIZE: usize, const SIG_SIZE: usize, R: Rng> OpensslMldsaKey<PUB_SIZE, SIG_SIZE, R> {
+impl<const PUB_SIZE: usize, const SIG_SIZE: usize> OpensslMldsaKey<PUB_SIZE, SIG_SIZE> {
     /// The OpenSSL algorithm name, which also checks the sizes are valid.
     const ALG: &CStr = match PUB_SIZE {
         1312 => c"ML-DSA-44",
@@ -80,13 +77,13 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize, R: Rng> OpensslMldsaKey<PUB_S
             if res != 1 {
                 return Ok(None);
             }
-            Ok(Some(Self(EvpPkey(pkey_ptr), core::marker::PhantomData)))
+            Ok(Some(Self(EvpPkey(pkey_ptr))))
         }
     }
 }
 
-impl<const PUB_SIZE: usize, const SIG_SIZE: usize, R: Rng> PrivateKey<PUB_SIZE, 32, R>
-    for OpensslMldsaKey<PUB_SIZE, SIG_SIZE, R>
+impl<const PUB_SIZE: usize, const SIG_SIZE: usize> PrivateKey<PUB_SIZE, 32, OpensslRng>
+    for OpensslMldsaKey<PUB_SIZE, SIG_SIZE>
 {
     type PublicKey = EvpPkey;
 
@@ -176,15 +173,15 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize, R: Rng> PrivateKey<PUB_SIZE, 
         // The seed must expand to `public`.
         let mut expected = [0u8; PUB_SIZE];
         let mut actual = [0u8; PUB_SIZE];
-        <Self as PrivateKey<PUB_SIZE, 32, R>>::store_public(&public, &mut expected)?;
-        <Self as PrivateKey<PUB_SIZE, 32, R>>::store_public(&private.0, &mut actual)?;
+        <Self as PrivateKey<PUB_SIZE, 32, OpensslRng>>::store_public(&public, &mut expected)?;
+        <Self as PrivateKey<PUB_SIZE, 32, OpensslRng>>::store_public(&private.0, &mut actual)?;
         if expected != actual {
             return Ok(None);
         }
         Ok(Some(private))
     }
 
-    fn generate(rng: &mut R, _: ()) -> Result<Self, CryptoError> {
+    fn generate(rng: &mut OpensslRng, _: ()) -> Result<Self, CryptoError> {
         let mut seed = [0u8; 32];
         rng.fill_bytes(&mut seed)
             .map_err(|_| CryptoError::Internal)?;
@@ -224,12 +221,12 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize, R: Rng> PrivateKey<PUB_SIZE, 
     }
 }
 
-impl<const PUB_SIZE: usize, const SIG_SIZE: usize, R: Rng> MldsaKey<PUB_SIZE, SIG_SIZE, R>
-    for OpensslMldsaKey<PUB_SIZE, SIG_SIZE, R>
+impl<const PUB_SIZE: usize, const SIG_SIZE: usize> MldsaKey<PUB_SIZE, SIG_SIZE, OpensslRng>
+    for OpensslMldsaKey<PUB_SIZE, SIG_SIZE>
 {
     fn sign_message(
         &self,
-        _rng: &mut R,
+        _rng: &mut OpensslRng,
         context: &[u8],
         msg: &[&[u8]],
         out_sig: &mut [u8; SIG_SIZE],
@@ -377,7 +374,7 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize, R: Rng> MldsaKey<PUB_SIZE, SI
 
     fn sign_mu(
         &self,
-        _rng: &mut R,
+        _rng: &mut OpensslRng,
         mu: &[u8; 64],
         out_sig: &mut [u8; SIG_SIZE],
     ) -> Result<(), CryptoError> {
@@ -505,7 +502,7 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize, R: Rng> MldsaKey<PUB_SIZE, SI
 
     fn sign_prehash(
         &self,
-        _rng: &mut R,
+        _rng: &mut OpensslRng,
         context: &[u8],
         digest: TpmtHa<'_>,
         out_sig: &mut [u8; SIG_SIZE],
@@ -791,8 +788,8 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize, R: Rng> MldsaKey<PUB_SIZE, SI
     }
 }
 
-impl<R: Rng> tpm2::crypto::backend::Mldsa for super::OpensslBackend<R> {
-    type Mldsa44 = OpensslMldsaKey<1312, 2420, R>;
-    type Mldsa65 = OpensslMldsaKey<1952, 3309, R>;
-    type Mldsa87 = OpensslMldsaKey<2592, 4627, R>;
+impl tpm2::crypto::backend::Mldsa for super::OpensslBackend {
+    type Mldsa44 = OpensslMldsaKey<1312, 2420>;
+    type Mldsa65 = OpensslMldsaKey<1952, 3309>;
+    type Mldsa87 = OpensslMldsaKey<2592, 4627>;
 }

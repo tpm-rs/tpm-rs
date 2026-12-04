@@ -2293,7 +2293,6 @@ fn default_instantiate_seeded_is_deterministic_and_separates_inputs() {
     assert_eq!(<TestRng as Rng>::STATE_SIZE, 0);
     assert_eq!(rng.save_state(&mut []), Err(CryptoError::Unsupported));
     assert_eq!(rng.load_state(&[]), Err(CryptoError::Unsupported));
-    assert!(!rng.is_system_rng());
 }
 
 /// An RNG that draws only zero octets (for the zero-replacement of RSAES-PKCS1-v1_5).

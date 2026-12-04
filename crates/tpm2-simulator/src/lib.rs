@@ -660,8 +660,8 @@ macro_rules! create_simulator {
     };
 }
 
-/// The crypto backend of the reference simulators: BoringSSL on the C reference TPM's DRBG
-/// (`tpm2_platform_linux::ReferenceRng`).
+/// The crypto backend of the reference simulators: OpenSSL with the C reference TPM's DRBG
+/// (`tpm2_platform_linux::reference_rng`).
 #[cfg(feature = "reference-rng")]
 pub use tpm2_platform_linux::ReferenceCryptoProvider;
 
@@ -671,12 +671,15 @@ pub use tpm2_platform_linux::ReferenceCryptoProvider;
 fn reference_components(
     pid: u32,
     realtime_ms: u64,
-) -> (LinuxTimer, tpm2_platform_linux::ReferenceRng) {
-    use tpm2_platform_linux::{ReferenceEntropy, ReferenceRng, VirtualClock};
+) -> (
+    LinuxTimer,
+    <ReferenceCryptoProvider as tpm2::crypto::backend::Random>::Rng,
+) {
+    use tpm2_platform_linux::{ReferenceEntropy, VirtualClock, reference_rng};
     let clock = VirtualClock::new(realtime_ms);
     (
         LinuxTimer::new_virtual(clock.clone()),
-        ReferenceRng::new(ReferenceEntropy::new(pid, clock)),
+        reference_rng(ReferenceEntropy::new(pid, clock)),
     )
 }
 
@@ -713,7 +716,7 @@ pub fn __new_reference_simulator(
     realtime_ms: u64,
 ) -> Simulator<'static, ReferenceCryptoProvider> {
     let (timer, crypto_rng) = reference_components(pid, realtime_ms);
-    new_started_simulator(ReferenceCryptoProvider::new(), timer, Some(crypto_rng))
+    new_started_simulator(ReferenceCryptoProvider {}, timer, Some(crypto_rng))
 }
 
 /// Like [`create_simulator!`], but the simulator (a `Simulator<'static,

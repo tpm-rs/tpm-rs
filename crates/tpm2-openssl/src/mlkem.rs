@@ -1,3 +1,4 @@
+use crate::rng::OpensslRng;
 use openssl_sys::*;
 use std::ffi::{CStr, CString};
 use std::ptr;
@@ -18,13 +19,9 @@ impl EvpPkey {
 
 /// ML-KEM private key with a `PUB_SIZE`-byte public key and `CT_SIZE`-byte
 /// ciphertexts.
-pub struct OpensslMlkemKey<
-    const PUB_SIZE: usize,
-    const CT_SIZE: usize,
-    R: Rng = crate::rng::OpensslRng,
->(EvpPkey, core::marker::PhantomData<R>);
+pub struct OpensslMlkemKey<const PUB_SIZE: usize, const CT_SIZE: usize>(EvpPkey);
 
-impl<const PUB_SIZE: usize, const CT_SIZE: usize, R: Rng> OpensslMlkemKey<PUB_SIZE, CT_SIZE, R> {
+impl<const PUB_SIZE: usize, const CT_SIZE: usize> OpensslMlkemKey<PUB_SIZE, CT_SIZE> {
     /// The OpenSSL algorithm name, which also checks the sizes are valid.
     const ALG: &CStr = match PUB_SIZE {
         800 => c"ML-KEM-512",
@@ -77,13 +74,13 @@ impl<const PUB_SIZE: usize, const CT_SIZE: usize, R: Rng> OpensslMlkemKey<PUB_SI
             if res != 1 {
                 return Ok(None);
             }
-            Ok(Some(Self(EvpPkey(pkey_ptr), core::marker::PhantomData)))
+            Ok(Some(Self(EvpPkey(pkey_ptr))))
         }
     }
 }
 
-impl<const PUB_SIZE: usize, const CT_SIZE: usize, R: Rng> PrivateKey<PUB_SIZE, 64, R>
-    for OpensslMlkemKey<PUB_SIZE, CT_SIZE, R>
+impl<const PUB_SIZE: usize, const CT_SIZE: usize> PrivateKey<PUB_SIZE, 64, OpensslRng>
+    for OpensslMlkemKey<PUB_SIZE, CT_SIZE>
 {
     type PublicKey = EvpPkey;
 
@@ -173,15 +170,15 @@ impl<const PUB_SIZE: usize, const CT_SIZE: usize, R: Rng> PrivateKey<PUB_SIZE, 6
         // The seed must expand to `public`.
         let mut expected = [0u8; PUB_SIZE];
         let mut actual = [0u8; PUB_SIZE];
-        <Self as PrivateKey<PUB_SIZE, 64, R>>::store_public(&public, &mut expected)?;
-        <Self as PrivateKey<PUB_SIZE, 64, R>>::store_public(&private.0, &mut actual)?;
+        <Self as PrivateKey<PUB_SIZE, 64, OpensslRng>>::store_public(&public, &mut expected)?;
+        <Self as PrivateKey<PUB_SIZE, 64, OpensslRng>>::store_public(&private.0, &mut actual)?;
         if expected != actual {
             return Ok(None);
         }
         Ok(Some(private))
     }
 
-    fn generate(rng: &mut R, _: ()) -> Result<Self, CryptoError> {
+    fn generate(rng: &mut OpensslRng, _: ()) -> Result<Self, CryptoError> {
         let mut seed = [0u8; 64];
         rng.fill_bytes(&mut seed)
             .map_err(|_| CryptoError::Internal)?;
@@ -221,12 +218,12 @@ impl<const PUB_SIZE: usize, const CT_SIZE: usize, R: Rng> PrivateKey<PUB_SIZE, 6
     }
 }
 
-impl<const PUB_SIZE: usize, const CT_SIZE: usize, R: Rng> MlkemKey<PUB_SIZE, CT_SIZE, R>
-    for OpensslMlkemKey<PUB_SIZE, CT_SIZE, R>
+impl<const PUB_SIZE: usize, const CT_SIZE: usize> MlkemKey<PUB_SIZE, CT_SIZE, OpensslRng>
+    for OpensslMlkemKey<PUB_SIZE, CT_SIZE>
 {
     fn encapsulate(
         public: &Self::PublicKey,
-        _rng: &mut R,
+        _rng: &mut OpensslRng,
         out_ct: &mut [u8; CT_SIZE],
         out_ss: &mut [u8; 32],
     ) -> Result<(), CryptoError> {
@@ -350,8 +347,8 @@ impl<const PUB_SIZE: usize, const CT_SIZE: usize, R: Rng> MlkemKey<PUB_SIZE, CT_
     }
 }
 
-impl<R: Rng> tpm2::crypto::backend::Mlkem for super::OpensslBackend<R> {
-    type Mlkem512 = OpensslMlkemKey<800, 768, R>;
-    type Mlkem768 = OpensslMlkemKey<1184, 1088, R>;
-    type Mlkem1024 = OpensslMlkemKey<1568, 1568, R>;
+impl tpm2::crypto::backend::Mlkem for super::OpensslBackend {
+    type Mlkem512 = OpensslMlkemKey<800, 768>;
+    type Mlkem768 = OpensslMlkemKey<1184, 1088>;
+    type Mlkem1024 = OpensslMlkemKey<1568, 1568>;
 }

@@ -194,6 +194,16 @@ impl ReferenceEntropy {
     }
 }
 
+impl tpm2_openssl::rng::ReferenceEntropySource for ReferenceEntropy {
+    fn init(&mut self) {
+        ReferenceEntropy::init(self);
+    }
+
+    fn fill(&mut self, out: &mut [u8]) -> Result<(), CryptoError> {
+        ReferenceEntropy::fill(self, out)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -213,12 +223,12 @@ mod tests {
     }
 
     /// `DRBG_Instantiate()` and `DRBG_Generate()` of the same C process on top
-    /// of this entropy source, through the linked C DRBG ([`crate::ReferenceRng`]).
+    /// of this entropy source, through [`crate::reference_rng`].
     #[test]
     fn reference_drbg_on_reference_entropy_matches_c() {
         use tpm2::crypto::Rng;
         let clock = VirtualClock::new(123_456_789);
-        let mut rng = crate::ReferenceRng::new(ReferenceEntropy::new(814_633, clock.clone()));
+        let mut rng = crate::reference_rng(ReferenceEntropy::new(814_633, clock.clone()));
         rng.init().unwrap();
         clock.advance(5);
         // `CryptRandStartup()` instantiates the new DRBG (`DRBG_Instantiate()`).

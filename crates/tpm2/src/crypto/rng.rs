@@ -131,38 +131,4 @@ pub trait Rng: Default {
         let _ = state;
         Err(CryptoError::Unsupported)
     }
-
-    /// Whether this RNG is the backend's own system RNG (e.g. BoringSSL's
-    /// `RAND_bytes`), so that the backend may use its own randomized
-    /// algorithms, which draw from that system RNG themselves, instead of
-    /// algorithms that draw every random value from this RNG.
-    ///
-    /// This is a tpm-rs extension. Returns `false` by default. It selects
-    /// between the two implementations of the TPM's random asymmetric
-    /// operations (`tpm2-engine`, and the backends' key generation):
-    ///
-    /// - `true`: the backend's own algorithms where it implements them: RSA
-    ///   key generation (e.g. BoringSSL's `RSA_generate_key_ex`), ECC key
-    ///   generation and ECDSA signatures (e.g. BoringSSL's hedged ECDSA) on the
-    ///   curves the backend's ECDSA covers;
-    /// - `false` (e.g. a seeded RNG, a test RNG, or a DRBG that reproduces
-    ///   another TPM implementation): the algorithms of the C reference TPMs,
-    ///   computed by `tpm2-engine` with every random value drawn by
-    ///   [`fill_bytes`](Self::fill_bytes) with the reference's sizes, order and
-    ///   retries (the prime search of `CryptRsaGenerateKey()`, the private
-    ///   scalars of `TpmEcc_GenPrivateScalar()`, the ECDSA nonces).
-    ///
-    /// Either way, the operations that the backend's algorithms do not cover
-    /// draw from this RNG with the reference's algorithms: SM2 and EC-Schnorr
-    /// signatures, ECDSA on the other curves, the ECC pairwise consistency
-    /// test, and the RSA encodings of this module ([`rsa_oaep_encode`],
-    /// [`rsa_pkcs1v15_encode`], [`rsa_pss_encode`]), which the dispatch
-    /// functions use for every RNG.
-    ///
-    /// [`rsa_oaep_encode`]: super::rsa_oaep_encode
-    /// [`rsa_pkcs1v15_encode`]: super::rsa_pkcs1v15_encode
-    /// [`rsa_pss_encode`]: super::rsa_pss_encode
-    fn is_system_rng(&self) -> bool {
-        false
-    }
 }

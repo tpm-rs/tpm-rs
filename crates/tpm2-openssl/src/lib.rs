@@ -75,22 +75,9 @@ pub mod rsa;
 pub mod symmetric;
 
 /// OpenSSL cryptography backend implementing [`tpm2::crypto::Crypto`].
-pub struct OpensslBackend<R: tpm2::crypto::Rng = rng::OpensslRng>(core::marker::PhantomData<R>);
+pub struct OpensslBackend;
 
-impl<R: tpm2::crypto::Rng> OpensslBackend<R> {
-    /// Creates a new backend marker value.
-    pub const fn new() -> Self {
-        Self(core::marker::PhantomData)
-    }
-}
-
-impl<R: tpm2::crypto::Rng> Default for OpensslBackend<R> {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl<R: tpm2::crypto::Rng> tpm2::crypto::Crypto for OpensslBackend<R> {
+impl tpm2::crypto::Crypto for OpensslBackend {
     fn ct_eq(a: &[u8], b: &[u8]) -> bool {
         // `memcmp::eq` panics if the lengths differ.
         a.len() == b.len() && openssl::memcmp::eq(a, b)

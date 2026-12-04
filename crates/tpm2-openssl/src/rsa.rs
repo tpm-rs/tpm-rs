@@ -1,3 +1,4 @@
+use crate::rng::OpensslRng;
 use openssl::bn::{BigNum, BigNumContext, BigNumContextRef, BigNumRef};
 use openssl::error::ErrorStack;
 use openssl::md::{Md, MdRef};
@@ -74,8 +75,8 @@ fn internal(_: ErrorStack) -> CryptoError {
 /// `rng`: random candidates with their top two bits (so `p * q` has its top bit
 /// set) and low bit set are drawn until one passes OpenSSL's primality test
 /// (trial division and the default number of Miller-Rabin rounds).
-fn generate_prime<const PRIME_SIZE: usize, R: Rng>(
-    rng: &mut R,
+fn generate_prime<const PRIME_SIZE: usize>(
+    rng: &mut OpensslRng,
     e: &BigNumRef,
     ctx: &mut BigNumContextRef,
 ) -> Result<BigNum, CryptoError> {
@@ -130,19 +131,12 @@ fn private_key_from_primes(
     Ok(Some(key))
 }
 /// RSA private key with a `MOD_SIZE`-byte modulus (and `PRIME_SIZE`-byte primes).
-pub struct OpensslRsaKey<
-    const MOD_SIZE: usize,
-    const PRIME_SIZE: usize,
-    R: Rng = crate::rng::OpensslRng,
-> {
+pub struct OpensslRsaKey<const MOD_SIZE: usize, const PRIME_SIZE: usize> {
     pub priv_key: OsRsa<Private>,
     pub pub_key: OsRsa<Public>,
-    _rng: core::marker::PhantomData<R>,
 }
 
-impl<const MOD_SIZE: usize, const PRIME_SIZE: usize, R: Rng>
-    OpensslRsaKey<MOD_SIZE, PRIME_SIZE, R>
-{
+impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> OpensslRsaKey<MOD_SIZE, PRIME_SIZE> {
     /// Signs `digest` with `RSASSA-PKCS1-v1_5` or (if `pss`) `RSASSA-PSS`.
     fn sign_digest(
         &self,
@@ -212,8 +206,8 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize, R: Rng>
     }
 }
 
-impl<const MOD_SIZE: usize, const PRIME_SIZE: usize, R: Rng>
-    PrivateKey<MOD_SIZE, PRIME_SIZE, R, u32> for OpensslRsaKey<MOD_SIZE, PRIME_SIZE, R>
+impl<const MOD_SIZE: usize, const PRIME_SIZE: usize>
+    PrivateKey<MOD_SIZE, PRIME_SIZE, OpensslRng, u32> for OpensslRsaKey<MOD_SIZE, PRIME_SIZE>
 {
     type PublicKey = OsRsa<Public>;
 
@@ -267,17 +261,16 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize, R: Rng>
         Ok(Some(Self {
             priv_key,
             pub_key: public,
-            _rng: core::marker::PhantomData,
         }))
     }
 
-    fn generate(rng: &mut R, exponent: u32) -> Result<Self, CryptoError> {
+    fn generate(rng: &mut OpensslRng, exponent: u32) -> Result<Self, CryptoError> {
         let mut ctx = BigNumContext::new().map_err(internal)?;
         let e = BigNum::from_u32(exponent).map_err(internal)?;
-        let p = generate_prime::<PRIME_SIZE, R>(rng, &e, &mut ctx)?;
+        let p = generate_prime::<PRIME_SIZE>(rng, &e, &mut ctx)?;
         // FIPS 186-5, Appendix A.1.3: `|p - q| > 2^(nlen/2 - 100)`.
         let q = loop {
-            let q = generate_prime::<PRIME_SIZE, R>(rng, &e, &mut ctx)?;
+            let q = generate_prime::<PRIME_SIZE>(rng, &e, &mut ctx)?;
             let mut diff = BigNum::new().map_err(internal)?;
             diff.checked_sub(&p, &q).map_err(internal)?;
             if diff.num_bits() > (PRIME_SIZE * 8 - 100) as i32 {
@@ -288,11 +281,7 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize, R: Rng>
         let n = priv_key.n().to_owned().map_err(internal)?;
         let e = priv_key.e().to_owned().map_err(internal)?;
         let pub_key = OsRsa::from_public_components(n, e).map_err(internal)?;
-        Ok(Self {
-            priv_key,
-            pub_key,
-            _rng: core::marker::PhantomData,
-        })
+        Ok(Self { priv_key, pub_key })
     }
 
     fn as_public(&self) -> &Self::PublicKey {
@@ -310,8 +299,8 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize, R: Rng>
     }
 }
 
-impl<const MOD_SIZE: usize, const PRIME_SIZE: usize, R: Rng> RsaKey<MOD_SIZE, PRIME_SIZE, R>
-    for OpensslRsaKey<MOD_SIZE, PRIME_SIZE, R>
+impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> RsaKey<MOD_SIZE, PRIME_SIZE, OpensslRng>
+    for OpensslRsaKey<MOD_SIZE, PRIME_SIZE>
 {
     fn exponent(public: &Self::PublicKey) -> u32 {
         let e_bytes = public.e().to_vec();
@@ -337,7 +326,7 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize, R: Rng> RsaKey<MOD_SIZE, PR
 
     fn raw_decrypt(
         &self,
-        _rng: &mut R,
+        _rng: &mut OpensslRng,
         c: &[u8; MOD_SIZE],
         out: &mut [u8; MOD_SIZE],
     ) -> Result<Option<()>, CryptoError> {
@@ -354,7 +343,7 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize, R: Rng> RsaKey<MOD_SIZE, PR
 
     fn oaep_encrypt(
         public: &Self::PublicKey,
-        _rng: &mut R,
+        _rng: &mut OpensslRng,
         hash: TpmiAlgHash,
         label: &[u8],
         m: &[u8],
@@ -378,7 +367,7 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize, R: Rng> RsaKey<MOD_SIZE, PR
 
     fn oaep_decrypt(
         &self,
-        _rng: &mut R,
+        _rng: &mut OpensslRng,
         hash: TpmiAlgHash,
         label: &[u8],
         c: &[u8; MOD_SIZE],
@@ -395,7 +384,7 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize, R: Rng> RsaKey<MOD_SIZE, PR
 
     fn rsaes_encrypt(
         public: &Self::PublicKey,
-        _rng: &mut R,
+        _rng: &mut OpensslRng,
         m: &[u8],
         out: &mut [u8; MOD_SIZE],
     ) -> Result<Option<()>, CryptoError> {
@@ -413,7 +402,7 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize, R: Rng> RsaKey<MOD_SIZE, PR
 
     fn rsaes_decrypt(
         &self,
-        _rng: &mut R,
+        _rng: &mut OpensslRng,
         c: &[u8; MOD_SIZE],
         out: &mut [u8; MOD_SIZE],
     ) -> Result<Option<usize>, CryptoError> {
@@ -428,7 +417,7 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize, R: Rng> RsaKey<MOD_SIZE, PR
 
     fn rsassa_sign(
         &self,
-        _rng: &mut R,
+        _rng: &mut OpensslRng,
         digest: TpmtHa<'_>,
         out: &mut [u8; MOD_SIZE],
     ) -> Result<(), CryptoError> {
@@ -445,7 +434,7 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize, R: Rng> RsaKey<MOD_SIZE, PR
 
     fn rsapss_sign(
         &self,
-        _rng: &mut R,
+        _rng: &mut OpensslRng,
         digest: TpmtHa<'_>,
         out: &mut [u8; MOD_SIZE],
     ) -> Result<(), CryptoError> {
@@ -495,9 +484,9 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize, R: Rng> RsaKey<MOD_SIZE, PR
     }
 }
 
-impl<R: Rng> Rsa for super::OpensslBackend<R> {
-    type Rsa1024 = OpensslRsaKey<128, 64, R>;
-    type Rsa2048 = OpensslRsaKey<256, 128, R>;
-    type Rsa3072 = OpensslRsaKey<384, 192, R>;
-    type Rsa4096 = OpensslRsaKey<512, 256, R>;
+impl Rsa for super::OpensslBackend {
+    type Rsa1024 = OpensslRsaKey<128, 64>;
+    type Rsa2048 = OpensslRsaKey<256, 128>;
+    type Rsa3072 = OpensslRsaKey<384, 192>;
+    type Rsa4096 = OpensslRsaKey<512, 256>;
 }

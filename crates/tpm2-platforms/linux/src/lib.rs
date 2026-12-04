@@ -5,10 +5,7 @@
 //! `reference-rng` feature, the C reference TPMs' entropy source, clock and random-number
 //! generation for differential testing (`ReferenceRng`, `ReferenceCryptoProvider`).
 
-// The opt-in `reference-rng` feature links the C reference TPM's random-number generation; its
-// FFI boundary (`reference_rng::ffi`) is the only module allowed to use `unsafe`.
-#![cfg_attr(not(feature = "reference-rng"), forbid(unsafe_code))]
-#![cfg_attr(feature = "reference-rng", deny(unsafe_code))]
+#![forbid(unsafe_code)]
 
 #[cfg(not(any(feature = "rustcrypto", feature = "openssl", feature = "boringssl")))]
 compile_error!(
@@ -54,31 +51,24 @@ pub type PlatformCryptoProvider = tpm2_openssl::OpensslBackend;
 
 /// A [`PlatformCryptoProvider`] value.
 pub const fn platform_crypto_provider() -> PlatformCryptoProvider {
-    #[cfg(feature = "openssl")]
-    {
-        PlatformCryptoProvider::new()
-    }
-    #[cfg(not(feature = "openssl"))]
-    {
-        PlatformCryptoProvider {}
-    }
+    PlatformCryptoProvider {}
 }
 
 #[cfg(feature = "reference-rng")]
 mod reference;
 #[cfg(feature = "reference-rng")]
+mod reference_crypto;
+#[cfg(feature = "reference-rng")]
 pub use reference::{GlibcRand, ReferenceEntropy, VirtualClock};
 #[cfg(feature = "reference-rng")]
-mod reference_rng;
-#[cfg(feature = "reference-rng")]
-pub use reference_rng::ReferenceRng;
+pub use reference_crypto::ReferenceCryptoProvider;
 
-/// The crypto backend of a TPM that reproduces the C reference TPMs' random-number generation
-/// (the `reference-rng` feature): OpenSSL drawing from [`ReferenceRng`], the reference's C
-/// DRBG, whose bytes `tpm2-engine` and the `tpm2::crypto` dispatch functions consume with the
-/// reference's randomized algorithms.
+/// Creates an [`OpensslRng`](tpm2_openssl::rng::OpensslRng) configured as the C reference TPMs'
+/// global DRBG (`CryptRand.c`'s `drbgDefault`) backed by `entropy`.
 #[cfg(feature = "reference-rng")]
-pub type ReferenceCryptoProvider = tpm2_openssl::OpensslBackend<ReferenceRng>;
+pub fn reference_rng(entropy: ReferenceEntropy) -> tpm2_openssl::rng::OpensslRng {
+    tpm2_openssl::rng::OpensslRng::new_reference(entropy)
+}
 
 /// Linux-specific monotonic timer based on `std::time::Instant`.
 ///

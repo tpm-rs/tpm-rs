@@ -33,7 +33,7 @@ impl<const NID: c_int, const SIZE: usize> HmacState<SIZE> for OpensslHmac<NID, S
     }
 }
 
-impl<R: tpm2::crypto::Rng> Hmac for super::OpensslBackend<R> {
+impl Hmac for super::OpensslBackend {
     type Sha1 = OpensslHmac<{ ffi::NID_sha1 }, 20>;
     type Sha256 = OpensslHmac<{ ffi::NID_sha256 }, 32>;
     type Sha384 = OpensslHmac<{ ffi::NID_sha384 }, 48>;

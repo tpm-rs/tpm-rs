@@ -223,7 +223,7 @@ fn build_key<C: Crypto>(
 /// The pairwise consistency test of a signing key (`CryptRsaGenerateKey()`): a value
 /// `1 <= m < n` drawn from `rng` (`TpmMath_GetRandomInRange()`) must decrypt to itself after
 /// encryption with the backend's raw RSA. Returns whether it does.
-fn pairwise_test<C: Crypto>(
+pub(crate) fn pairwise_test<C: Crypto>(
     rng: &mut C::Rng,
     key: &RsaPrivateKey<C>,
     modulus: &[u8],

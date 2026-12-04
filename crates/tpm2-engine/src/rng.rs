@@ -7,8 +7,7 @@
 //! the C reference TPMs: raw bytes through [`Engine::crypt_random_generate`]
 //! (`CryptRandomGenerate()`), and the algorithms that consume random numbers (the RSA encodings
 //! of the `tpm2::crypto` dispatch functions, the key generations and ECC signatures of
-//! [`crate::asymmetric`]) with the reference's draws on [`Rng::fill_bytes`]; for the backend's
-//! system RNG ([`Rng::is_system_rng`]) the backend's own key generation and ECDSA are kept.
+//! [`crate::asymmetric`]) calling the crypto backend's key generation and ECDSA directly.
 //!
 //! The generator's lifecycle follows the reference's `CryptRand.c`: [`Rng::init`] and
 //! [`Rng::self_test`] at manufacture and `_TPM_Init` (`CryptInit()`), [`Rng::startup`] at
