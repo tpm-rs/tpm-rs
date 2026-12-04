@@ -1,5 +1,6 @@
 #![cfg(feature = "sha256")]
 
+use tpm2::errors::UnmarshalError;
 use tpm2::{EntityHandle, Handle, Name, NvHandle, ObjectHandle, SequenceHandle, TpmHt, TpmtHa};
 
 const DIGEST: [u8; 32] = [7; 32];
@@ -55,10 +56,22 @@ fn entity_handle_conversions() {
 
     // Conversions back check the form of the Name.
     assert_eq!(Handle::try_from(EntityHandle::NULL), Ok(Handle::RH_NULL));
-    assert!(Handle::try_from(EntityHandle::from(NV)).is_err());
-    assert!(NvHandle::try_from(EntityHandle::from(obj_empty)).is_err());
-    assert!(ObjectHandle::try_from(EntityHandle::OWNER).is_err());
-    assert!(SequenceHandle::try_from(EntityHandle::from(NV)).is_err());
+    assert_eq!(
+        Handle::try_from(EntityHandle::from(NV)),
+        Err(UnmarshalError::Handle)
+    );
+    assert_eq!(
+        NvHandle::try_from(EntityHandle::from(obj_empty)),
+        Err(UnmarshalError::Handle)
+    );
+    assert_eq!(
+        ObjectHandle::try_from(EntityHandle::OWNER),
+        Err(UnmarshalError::Handle)
+    );
+    assert_eq!(
+        SequenceHandle::try_from(EntityHandle::from(NV)),
+        Err(UnmarshalError::Handle)
+    );
 
     // Option<ObjectHandle> maps None <-> EntityHandle::NULL and rejects other fixed handles.
     assert_eq!(
@@ -73,7 +86,10 @@ fn entity_handle_conversions() {
         Option::<ObjectHandle>::try_from(EntityHandle::from(Some(obj_digest))),
         Ok(Some(obj_digest))
     );
-    assert!(Option::<ObjectHandle>::try_from(EntityHandle::OWNER).is_err());
+    assert_eq!(
+        Option::<ObjectHandle>::try_from(EntityHandle::OWNER),
+        Err(UnmarshalError::Handle)
+    );
 }
 
 #[test]

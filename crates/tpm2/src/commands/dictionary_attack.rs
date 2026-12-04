@@ -34,7 +34,7 @@ impl<'a> UnmarshalCommand<'a> for DictionaryAttackLockReset {
         _: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[lock_handle] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             lock_handle: lock_handle.try_into()?,
@@ -76,7 +76,7 @@ impl<'a> UnmarshalCommand<'a> for DictionaryAttackParameters {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[lock_handle] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             lock_handle: lock_handle.try_into()?,

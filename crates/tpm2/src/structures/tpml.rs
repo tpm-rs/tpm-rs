@@ -96,12 +96,12 @@ macro_rules! impl_marshal {
     };
 }
 
-impl<'a, T: TpmlElement + Unmarshal<'a>, const CAP: usize> Unmarshal<'a> for Tpml<T, CAP> {
-    fn unmarshal(src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+impl<'a, T: TpmlElement + Unmarshal<'a>, const CAP: usize> Tpml<T, CAP> {
+    pub(crate) fn unmarshal_min(src: &mut &'a [u8], min: u32) -> Result<Self, UnmarshalError> {
         let count = u32::unmarshal(src)?;
         const { assert!(CAP <= 0xFFFF_FFFF) };
-        if count > (CAP as u32) {
-            return Err(UnmarshalError);
+        if count < min || count > (CAP as u32) {
+            return Err(UnmarshalError::Size);
         }
 
         let mut array = [T::DEFAULT; CAP];
@@ -109,6 +109,12 @@ impl<'a, T: TpmlElement + Unmarshal<'a>, const CAP: usize> Unmarshal<'a> for Tpm
             *elem = T::unmarshal(src)?;
         }
         Ok(Self { count, array })
+    }
+}
+
+impl<'a, T: TpmlElement + Unmarshal<'a>, const CAP: usize> Unmarshal<'a> for Tpml<T, CAP> {
+    fn unmarshal(src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+        Self::unmarshal_min(src, 0)
     }
 }
 

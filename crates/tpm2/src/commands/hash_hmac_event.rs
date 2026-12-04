@@ -43,7 +43,7 @@ impl<'a> UnmarshalCommand<'a> for HMACStart<'a> {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[handle] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             handle: handle.try_into()?,
@@ -114,7 +114,7 @@ impl<'a> UnmarshalCommand<'a> for HashSequenceStart<'a> {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             auth: Unmarshal::unmarshal(src)?,
@@ -185,7 +185,7 @@ impl<'a> UnmarshalCommand<'a> for SignSequenceStart<'a> {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[key_handle] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             key_handle: key_handle.try_into()?,
@@ -260,7 +260,7 @@ impl<'a> UnmarshalCommand<'a> for VerifySequenceStart<'a> {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[key_handle] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             key_handle: key_handle.try_into()?,
@@ -325,7 +325,7 @@ impl<'a> UnmarshalCommand<'a> for SequenceUpdate<'a> {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[sequence_handle] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             sequence_handle: sequence_handle.try_into()?,
@@ -373,7 +373,7 @@ impl<'a> UnmarshalCommand<'a> for SequenceComplete<'a> {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[sequence_handle] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             sequence_handle: sequence_handle.try_into()?,
@@ -444,7 +444,7 @@ impl<'a> UnmarshalCommand<'a> for EventSequenceComplete<'a> {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[pcr_handle, sequence_handle] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             pcr_handle: pcr_handle.try_into()?,

@@ -30,16 +30,24 @@ impl<const N: usize, T: Marshal<MaxBuffer = [u8; N]>> Tpm2b<T> {
     }
 }
 
-impl<'a, T: Unmarshal<'a>> Unmarshal<'a> for Tpm2b<T> {
+impl<'a, T: Marshal + Unmarshal<'a>> Unmarshal<'a> for Tpm2b<T> {
     fn unmarshal(src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         let len: usize = u16::unmarshal(src)?.into();
+        if len == 0 || len > T::MAX_SIZE {
+            return Err(UnmarshalError::Size);
+        }
         let mut buf: &'a [u8];
-        (buf, *src) = src.split_at_checked(len).ok_or(UnmarshalError)?;
+        (buf, *src) = src
+            .split_at_checked(len)
+            .ok_or(UnmarshalError::Insufficient)?;
 
-        let t = T::unmarshal(&mut buf)?;
+        let t = T::unmarshal(&mut buf).map_err(|e| match e {
+            UnmarshalError::Insufficient => UnmarshalError::Size,
+            other => other,
+        })?;
         match buf.len() {
             0 => Ok(Self(t)),
-            _ => Err(UnmarshalError),
+            _ => Err(UnmarshalError::Size),
         }
     }
 }
@@ -131,10 +139,18 @@ impl<'a, Tag: limits::Tag> Tpm2bSized<'a, Tag> {
 impl<'a, Tag: limits::Tag> Unmarshal<'a> for Tpm2bSized<'a, Tag> {
     fn unmarshal(src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         let len: usize = u16::unmarshal(src)?.into();
+        if len > Self::CAP {
+            return Err(UnmarshalError::Size);
+        }
         let buf: &'a [u8];
-        (buf, *src) = src.split_at_checked(len).ok_or(UnmarshalError)?;
+        (buf, *src) = src
+            .split_at_checked(len)
+            .ok_or(UnmarshalError::Insufficient)?;
 
-        Self::new(buf).ok_or(UnmarshalError)
+        Ok(Self {
+            buf,
+            tag: PhantomData,
+        })
     }
 }
 

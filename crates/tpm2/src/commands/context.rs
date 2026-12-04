@@ -46,7 +46,7 @@ impl<'a> UnmarshalCommand<'a> for ContextSave {
         _: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[save_handle] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             save_handle: save_handle.handle(),
@@ -108,7 +108,7 @@ impl<'a> UnmarshalCommand<'a> for ContextLoad<'a> {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             context: Unmarshal::unmarshal(src)?,
@@ -164,7 +164,7 @@ impl<'a> UnmarshalCommand<'a> for FlushContext {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             flush_handle: Unmarshal::unmarshal(src)?,
@@ -203,7 +203,7 @@ impl<'a> UnmarshalCommand<'a> for EvictControl<'a> {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[auth, object_handle] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             auth: auth.try_into()?,

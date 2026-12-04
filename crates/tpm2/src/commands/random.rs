@@ -46,7 +46,7 @@ impl<'a> UnmarshalCommand<'a> for GetRandom {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             bytes_requested: Unmarshal::unmarshal(src)?,
@@ -102,7 +102,7 @@ impl<'a> UnmarshalCommand<'a> for StirRandom<'a> {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             in_data: Unmarshal::unmarshal(src)?,

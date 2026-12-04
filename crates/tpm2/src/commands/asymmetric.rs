@@ -46,7 +46,7 @@ impl<'a> UnmarshalCommand<'a> for RSAEncrypt<'a> {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[key_handle] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             key_handle: key_handle.try_into()?,
@@ -117,7 +117,7 @@ impl<'a> UnmarshalCommand<'a> for RSADecrypt<'a> {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[key_handle] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             key_handle: key_handle.try_into()?,
@@ -183,7 +183,7 @@ impl<'a> UnmarshalCommand<'a> for ECDHKeyGen<'a> {
         _: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[key_handle] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             key_handle: key_handle.try_into()?,
@@ -248,7 +248,7 @@ impl<'a> UnmarshalCommand<'a> for ECDHZGen<'a> {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[key_handle] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             key_handle: key_handle.try_into()?,
@@ -311,7 +311,7 @@ impl<'a> UnmarshalCommand<'a> for ECCParameters {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             curve_id: Unmarshal::unmarshal(src)?,
@@ -384,7 +384,7 @@ impl<'a> UnmarshalCommand<'a> for ZGen2Phase<'a> {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[key_a] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             key_a: key_a.try_into()?,
@@ -457,7 +457,7 @@ impl<'a> UnmarshalCommand<'a> for ECCEncrypt<'a> {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[key_handle] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             key_handle: key_handle.try_into()?,
@@ -536,7 +536,7 @@ impl<'a> UnmarshalCommand<'a> for ECCDecrypt<'a> {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[key_handle] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             key_handle: key_handle.try_into()?,
@@ -603,7 +603,7 @@ impl<'a> UnmarshalCommand<'a> for Encapsulate<'a> {
         _: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[key_handle] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             key_handle: key_handle.try_into()?,
@@ -668,7 +668,7 @@ impl<'a> UnmarshalCommand<'a> for Decapsulate<'a> {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[key_handle] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             key_handle: key_handle.try_into()?,

@@ -37,7 +37,7 @@ impl<'a> UnmarshalCommand<'a> for PPCommands {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[auth] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             auth: auth.try_into()?,
@@ -77,7 +77,7 @@ impl<'a> UnmarshalCommand<'a> for SetAlgorithmSet {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[auth_handle] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             auth_handle: auth_handle.try_into()?,

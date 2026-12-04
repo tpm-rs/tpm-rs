@@ -40,7 +40,7 @@ impl<'a> UnmarshalCommand<'a> for Startup {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             startup_type: Unmarshal::unmarshal(src)?,
@@ -77,7 +77,7 @@ impl<'a> UnmarshalCommand<'a> for Shutdown {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             shutdown_type: Unmarshal::unmarshal(src)?,

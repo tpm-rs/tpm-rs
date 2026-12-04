@@ -45,7 +45,7 @@ impl<'a> UnmarshalCommand<'a> for VerifySignature<'a> {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[key_handle] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             key_handle: key_handle.try_into()?,
@@ -117,7 +117,7 @@ impl<'a> UnmarshalCommand<'a> for Sign<'a> {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[key_handle] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             key_handle: key_handle.try_into()?,
@@ -184,7 +184,7 @@ impl<'a> UnmarshalCommand<'a> for SignSequenceComplete<'a> {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[sequence_handle, key_handle] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             sequence_handle: sequence_handle.try_into()?,
@@ -250,7 +250,7 @@ impl<'a> UnmarshalCommand<'a> for VerifySequenceComplete<'a> {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[sequence_handle, key_handle] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             sequence_handle: sequence_handle.try_into()?,
@@ -320,7 +320,7 @@ impl<'a> UnmarshalCommand<'a> for SignDigest<'a> {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[key_handle] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             key_handle: key_handle.try_into()?,
@@ -391,7 +391,7 @@ impl<'a> UnmarshalCommand<'a> for VerifyDigestSignature<'a> {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[key_handle] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             key_handle: key_handle.try_into()?,

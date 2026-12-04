@@ -54,7 +54,7 @@ impl<'a> UnmarshalCommand<'a> for Create<'a> {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[parent_handle] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             parent_handle: parent_handle.try_into()?,
@@ -136,7 +136,7 @@ impl<'a> UnmarshalCommand<'a> for Load<'a> {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[parent_handle] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             parent_handle: parent_handle.try_into()?,
@@ -210,7 +210,7 @@ impl<'a> UnmarshalCommand<'a> for ReadPublic<'a> {
         _: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[object_handle] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             object_handle: object_handle.try_into()?,
@@ -280,7 +280,7 @@ impl<'a> UnmarshalCommand<'a> for ActivateCredential<'a> {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[activate_handle, key_handle] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             activate_handle: activate_handle.try_into()?,
@@ -349,7 +349,7 @@ impl<'a> UnmarshalCommand<'a> for MakeCredential<'a> {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[handle] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             handle: handle.try_into()?,
@@ -415,7 +415,7 @@ impl<'a> UnmarshalCommand<'a> for Unseal<'a> {
         _: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[item_handle] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             item_handle: item_handle.try_into()?,
@@ -479,7 +479,7 @@ impl<'a> UnmarshalCommand<'a> for ObjectChangeAuth<'a> {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[object_handle, parent_handle] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             object_handle: object_handle.try_into()?,
@@ -549,7 +549,7 @@ impl<'a> UnmarshalCommand<'a> for LoadExternal<'a> {
         src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
         let &[] = handles else {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Handle);
         };
         Ok(Self {
             in_private: Unmarshal::unmarshal(src)?,
