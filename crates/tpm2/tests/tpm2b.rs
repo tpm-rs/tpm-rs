@@ -1,3 +1,4 @@
+use tpm2::errors::UnmarshalError;
 use tpm2::*;
 
 macro_rules! impl_test_tpm2b_simple {
@@ -28,13 +29,13 @@ macro_rules! impl_test_tpm2b_simple {
 
         // too small should fail
         let mut slice = &too_small_size_buf[..];
-        let mut result: Result<$T, tpm2::errors::UnmarshalError> = <$T>::unmarshal(&mut slice);
-        assert!(result.is_err());
+        let mut result: Result<$T, UnmarshalError> = <$T>::unmarshal(&mut slice);
+        assert_eq!(result, Err(UnmarshalError::Insufficient));
 
-        // bigger size should consume only the prefix
+        // bigger size should fail with Size
         let mut slice = &bigger_size_buf[..];
         result = <$T>::unmarshal(&mut slice);
-        assert!(result.is_err());
+        assert_eq!(result, Err(UnmarshalError::Size));
 
         // small, should be good
         let mut slice = &smaller_size_buf[..];
@@ -220,15 +221,24 @@ macro_rules! impl_test_tpm2b_exact_size {
         assert_eq!(struct_val, unmarshaled);
         assert!(slice.is_empty());
 
-        // Any other size is rejected.
+        // Any other non-truncated size is rejected with Size.
         for size in [0, N - 1, N + 1] {
             let mut buf = vec![0xAB; 2 + size];
             u16::try_from(size)
                 .unwrap()
                 .marshal((&mut buf[..2]).try_into().unwrap());
             let mut slice = &buf[..];
-            assert!(<$T>::unmarshal(&mut slice).is_err());
+            assert_eq!(<$T>::unmarshal(&mut slice), Err(UnmarshalError::Size));
         }
+
+        // Truncated wrong-size input (0 < len < N with src.len() < len) fails in
+        // `Tpm2b<T>` with Insufficient before `<&[u8; N]>::unmarshal` runs (the
+        // reference `TPM2B_MarshalUnmarshalExpectedSize` returns Size instead).
+        let mut truncated: &[u8] = &[0, 10, 1, 2, 3];
+        assert_eq!(
+            <$T>::unmarshal(&mut truncated),
+            Err(UnmarshalError::Insufficient)
+        );
     };
 }
 
@@ -268,7 +278,7 @@ fn test_tpm2b_trailing_bytes_rejected() {
     let mut slice: &[u8] = &[0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0xFF];
     assert_eq!(
         Tpm2bEccPoint::unmarshal(&mut slice),
-        Err(tpm2::errors::UnmarshalError)
+        Err(UnmarshalError::Size)
     );
 }
 
@@ -300,7 +310,10 @@ fn test_option_tpm2b_sensitive() {
     assert_eq!(unmarshaled, some);
     assert!(slice.is_empty());
 
-    // Direct Tpm2bSensitive unmarshal rejects empty size
+    // Direct Tpm2bSensitive unmarshal rejects empty size with Size
     let mut empty_slice: &[u8] = &[0, 0];
-    assert!(Tpm2bSensitive::unmarshal(&mut empty_slice).is_err());
+    assert_eq!(
+        Tpm2bSensitive::unmarshal(&mut empty_slice),
+        Err(UnmarshalError::Size)
+    );
 }

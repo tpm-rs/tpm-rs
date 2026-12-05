@@ -28,6 +28,19 @@ fn eager_object_type_validation() {
 }
 
 #[test]
+fn tpm2b_size_error_mapping() {
+    let oversized_digest = ((Tpm2bDigest::CAP + 1) as u16).to_be_bytes();
+    assert_eq!(
+        Tpm2bDigest::unmarshal(&mut &oversized_digest[..]),
+        Err(UnmarshalError::Size)
+    );
+    assert_eq!(
+        Tpm2bSensitiveCreate::unmarshal(&mut &[0, 1, 0xAA][..]),
+        Err(UnmarshalError::Size)
+    );
+}
+
+#[test]
 fn unmarshal_error_to_rc_and_position() {
     assert_eq!(size_of::<UnmarshalError>(), 1);
     let p2 = Position::parameter(2);
