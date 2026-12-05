@@ -1,5 +1,6 @@
 use super::*;
-use crate::sessions::{PasswordSession, Session};
+use crate::sessions::{HmacSession, NullHmacSession, PasswordSession, ResponseData, Session};
+use crate::test_crypto::{TestCrypto, hex};
 use tpm2::*;
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
@@ -141,10 +142,14 @@ fn test_bad_response_size() {
     );
 }
 
+// FakeTpm records the command, and responds with `header` and the data added
+// with `add_to_response()`.
 pub struct FakeTpm {
     len: usize,
     response: [u8; RESP_BUFFER_SIZE],
     header: ResponseHeader,
+    command: [u8; CMD_BUFFER_SIZE],
+    command_len: usize,
 }
 impl Default for FakeTpm {
     fn default() -> Self {
@@ -156,12 +161,16 @@ impl Default for FakeTpm {
                 size: 0,
                 rc: Ok(()),
             },
+            command: [0; CMD_BUFFER_SIZE],
+            command_len: 0,
         }
     }
 }
 impl Connection for FakeTpm {
     type Error = !;
-    fn transact<'a>(&mut self, _: &[u8], response: &'a mut [u8]) -> Result<&'a mut [u8], !> {
+    fn transact<'a>(&mut self, command: &[u8], response: &'a mut [u8]) -> Result<&'a mut [u8], !> {
+        self.command[..command.len()].copy_from_slice(command);
+        self.command_len = command.len();
         let off = self.header.marshal(
             (&mut response[0..ResponseHeader::MAX_SIZE])
                 .try_into()
@@ -179,11 +188,25 @@ impl Connection for FakeTpm {
     }
 }
 impl FakeTpm {
+    /// A successful response with sessions, whose parameters are `params`.
+    /// Add the response authorizations with `add_to_response()`.
+    fn with_sessions(params: &[u8]) -> Self {
+        let mut tpm = FakeTpm::default();
+        tpm.header.tag = TpmiStCommandTag::Sessions;
+        tpm.add_to_response(&(params.len() as u32));
+        tpm.response[tpm.len..tpm.len + params.len()].copy_from_slice(params);
+        tpm.len += params.len();
+        tpm
+    }
     fn add_to_response<M: Marshal<MaxBuffer = [u8; N]>, const N: usize>(&mut self, val: &M) {
         let mut tmp = [0u8; N];
         let written = val.marshal(&mut tmp);
         self.response[self.len..self.len + written].copy_from_slice(&tmp[..written]);
         self.len += written;
+    }
+    /// The last command received.
+    fn command(&self) -> &[u8] {
+        &self.command[..self.command_len]
     }
 }
 
@@ -208,10 +231,10 @@ impl Command for TestSessionsCommand {
 fn test_response_missing_sessions() {
     let mut fake_tpm = FakeTpm::default();
     let cmd = TestSessionsCommand();
-    let session = PasswordSession::default();
+    let mut session = PasswordSession::default();
     let mut resp_buffer = [0u8; RESP_BUFFER_SIZE];
     assert_eq!(
-        run_command_with_sessions(&cmd, session, &mut fake_tpm, &mut resp_buffer),
+        run_command_with_sessions(&cmd, &mut session, &mut fake_tpm, &mut resp_buffer),
         Err(ClientError::UnexpectedTag)
     );
 }
@@ -225,15 +248,20 @@ fn test_response_session_fails_validation() {
         session_attributes: TpmaSession(0xf),
         ..Default::default()
     };
-    let validation_failure = PasswordSession::default().validate_auth_response(&invalid_auth);
+    let rsp_data = ResponseData {
+        code: TestSessionsCommand::CMD_CODE,
+        params: &[],
+    };
+    let validation_failure =
+        PasswordSession::default().validate_auth_response(&rsp_data, &invalid_auth);
     assert!(validation_failure.is_err());
     fake_tpm.add_to_response(&invalid_auth);
 
     let cmd = TestSessionsCommand();
-    let session = PasswordSession::default();
+    let mut session = PasswordSession::default();
     let mut resp_buffer = [0u8; RESP_BUFFER_SIZE];
     assert_eq!(
-        run_command_with_sessions(&cmd, session, &mut fake_tpm, &mut resp_buffer),
+        run_command_with_sessions(&cmd, &mut session, &mut fake_tpm, &mut resp_buffer),
         Err(ClientError::Auth(validation_failure.err().unwrap()))
     );
 }
@@ -253,7 +281,7 @@ fn test_command_handles() {
         object_handle: object,
     };
     let mut cmd_buf = [0u8; CMD_BUFFER_SIZE];
-    let written = marshal_command(&cmd, &(), &mut cmd_buf);
+    let written = marshal_command(&cmd, &mut (), &mut cmd_buf).unwrap();
     assert_eq!(written, CommandHeader::MAX_SIZE + Handle::MAX_SIZE);
 
     let mut slice = &cmd_buf[..written];
@@ -282,7 +310,8 @@ fn test_response_handles() {
     fake_tpm.add_to_response(&name);
     let mut resp_buf = [0u8; RESP_BUFFER_SIZE];
     let raw_resp = fake_tpm.transact(&[], &mut resp_buf).unwrap();
-    let load_rsp: responses::Load<'_> = unmarshal_response::<_, !>(&(), raw_resp).unwrap();
+    let load_rsp: responses::Load<'_> =
+        unmarshal_response::<_, !>(TpmCc::Load, &mut (), raw_resp).unwrap();
     assert_eq!(load_rsp.object_handle, object.handle);
     assert_eq!(load_rsp.name, name);
 
@@ -292,6 +321,200 @@ fn test_response_handles() {
     let mut seq_buf = [0u8; RESP_BUFFER_SIZE];
     let raw_seq_resp = fake_seq_tpm.transact(&[], &mut seq_buf).unwrap();
     let seq_rsp: responses::HashSequenceStart =
-        unmarshal_response::<_, !>(&(), raw_seq_resp).unwrap();
+        unmarshal_response::<_, !>(TpmCc::HashSequenceStart, &mut (), raw_seq_resp).unwrap();
     assert_eq!(seq_rsp.sequence_handle, SequenceHandle(seq_handle));
+}
+
+#[test]
+fn test_marshal_command_with_sessions() {
+    let cmd = TestCommand(0x11223344);
+    let mut session = PasswordSession::new("pw").unwrap();
+    let mut buf = [0u8; CMD_BUFFER_SIZE];
+    let written = marshal_command(&cmd, &mut session, &mut buf).unwrap();
+
+    // TPMS_AUTH_COMMAND: handle (4) + nonce (2 + 0) + attributes (1) + hmac (2 + 2)
+    let auth_size = 4 + 2 + 1 + 2 + 2;
+    assert_eq!(written, CommandHeader::MAX_SIZE + 4 + auth_size + 4);
+
+    let mut src = &buf[..written];
+    let header = CommandHeader::unmarshal(&mut src).unwrap();
+    assert_eq!(header.tag, TpmiStCommandTag::Sessions);
+    assert_eq!(header.size as usize, written);
+    assert_eq!(u32::unmarshal(&mut src).unwrap() as usize, auth_size);
+    let auth = TpmsAuthCommand::unmarshal(&mut src).unwrap();
+    assert_eq!(auth.session_handle, Handle::RS_PW);
+    assert_eq!(auth.hmac.as_slice(), b"pw");
+    // The parameters directly follow the authorization area.
+    assert_eq!(src, 0x11223344u32.to_be_bytes());
+}
+
+const SESSION_HANDLE: Handle = Handle(0x02000000);
+const NULL_SESSION_HANDLE: Handle = Handle(0x02000001);
+const NONCE_TPM: [u8; 32] = [0x22; 32];
+const NEW_NONCE_TPM: [u8; 32] = [0x33; 32];
+const CONTINUE: TpmaSession = TpmaSession::CONTINUE_SESSION;
+const COMMAND: TestCommand = TestCommand(0x11223344);
+const RESPONSE: TestCommand = TestCommand(0x55667788);
+const RESPONSE_PARAMS: [u8; 4] = RESPONSE.0.to_be_bytes();
+
+// Known-answer values (see `sessions/tests.rs`) for `COMMAND` and `RESPONSE`,
+// where `A1` is the first nonce from `TestCrypto`:
+
+/// `HMAC("auth", H(CC_NV_UndefineSpaceSpecial || 11223344) || A1 || 22 || 01)`
+const CMD_HMAC: [u8; 32] = hex("5bd557d9a6c00f11a706730e521f9460f38a2f9b231a8208a3c616461b06ea8f");
+/// `HMAC("auth", H(00000000 || CC_NV_UndefineSpaceSpecial || 55667788) || 33 || A1 || 01)`
+const RSP_HMAC: [u8; 32] = hex("33a3cfc5d5d3200e87ddd48786e3ac33097fb8783f64da4602ed99f098fdb9b4");
+
+/// An HMAC session with the authValue "auth".
+fn hmac_session() -> HmacSession<TestCrypto> {
+    let mut session = HmacSession::new(
+        SESSION_HANDLE,
+        TpmiAlgHash::Sha256,
+        Tpm2bNonce::new(&[0x11; 32]).unwrap(),
+        Tpm2bNonce::new(&NONCE_TPM).unwrap(),
+    );
+    session.set_auth_value(Tpm2bAuth::new(b"auth").unwrap());
+    session
+}
+
+fn null_hmac_session() -> NullHmacSession<TestCrypto> {
+    NullHmacSession::new(
+        NULL_SESSION_HANDLE,
+        TpmiAlgHash::Sha256,
+        Tpm2bNonce::new(&[0x11; 32]).unwrap(),
+        Tpm2bNonce::new(&NONCE_TPM).unwrap(),
+    )
+}
+
+fn auth_response<'a>(
+    nonce: &'a [u8],
+    session_attributes: TpmaSession,
+    hmac: &'a [u8],
+) -> TpmsAuthResponse<'a> {
+    TpmsAuthResponse {
+        nonce: Tpm2bNonce::new(nonce).unwrap(),
+        session_attributes,
+        hmac: Tpm2bData::new(hmac).unwrap(),
+    }
+}
+
+/// The response authorization of a password session.
+fn password_response() -> TpmsAuthResponse<'static> {
+    auth_response(&[], CONTINUE, &[])
+}
+
+#[test]
+fn test_run_command_with_hmac_session() {
+    let mut session = hmac_session();
+    let mut tpm = FakeTpm::with_sessions(&RESPONSE_PARAMS);
+    tpm.add_to_response(&auth_response(&NEW_NONCE_TPM, CONTINUE, &RSP_HMAC));
+    let mut resp_buffer = [0u8; RESP_BUFFER_SIZE];
+    let resp = run_command_with_sessions(&COMMAND, &mut session, &mut tpm, &mut resp_buffer);
+    assert_eq!(resp, Ok(RESPONSE));
+    assert_eq!(session.nonce_tpm().as_slice(), NEW_NONCE_TPM);
+
+    // The command HMAC covers the marshaled parameters.
+    let mut src = tpm.command();
+    let header = CommandHeader::unmarshal(&mut src).unwrap();
+    assert_eq!(header.tag, TpmiStCommandTag::Sessions);
+    assert_eq!(header.size as usize, tpm.command().len());
+    assert_eq!(header.code, TestCommand::CMD_CODE);
+    // TPMS_AUTH_COMMAND: handle (4) + nonce (2 + 32) + attributes (1) + hmac (2 + 32)
+    assert_eq!(u32::unmarshal(&mut src).unwrap(), 73);
+    let auth = TpmsAuthCommand::unmarshal(&mut src).unwrap();
+    assert_eq!(auth.session_handle, SESSION_HANDLE);
+    assert_eq!(auth.nonce.as_slice(), TestCrypto::nonce::<32>(1));
+    assert_eq!(auth.session_attributes, CONTINUE);
+    assert_eq!(auth.hmac.as_slice(), CMD_HMAC);
+    assert_eq!(src, COMMAND.0.to_be_bytes());
+}
+
+#[test]
+fn test_run_command_with_hmac_session_tampered_response() {
+    // The response HMAC covers the response parameters, so a response whose
+    // parameters were changed is rejected.
+    let mut session = hmac_session();
+    let mut tpm = FakeTpm::with_sessions(&0x55667789u32.to_be_bytes());
+    tpm.add_to_response(&auth_response(&NEW_NONCE_TPM, CONTINUE, &RSP_HMAC));
+    let mut resp_buffer = [0u8; RESP_BUFFER_SIZE];
+    assert_eq!(
+        run_command_with_sessions(&COMMAND, &mut session, &mut tpm, &mut resp_buffer),
+        Err(ClientError::Auth(AuthError::InvalidResponse))
+    );
+    assert_eq!(session.nonce_tpm().as_slice(), NONCE_TPM);
+}
+
+#[test]
+fn test_run_command_with_three_sessions() {
+    let mut hmac = hmac_session();
+    let mut password = PasswordSession::new("pw").unwrap();
+    let mut null = null_hmac_session();
+    let null_nonce_tpm = [0x44; 32];
+    let mut tpm = FakeTpm::with_sessions(&RESPONSE_PARAMS);
+    tpm.add_to_response(&auth_response(&NEW_NONCE_TPM, CONTINUE, &RSP_HMAC));
+    tpm.add_to_response(&password_response());
+    tpm.add_to_response(&auth_response(&null_nonce_tpm, CONTINUE, &[]));
+    let mut resp_buffer = [0u8; RESP_BUFFER_SIZE];
+    let resp = run_command_with_sessions(
+        &COMMAND,
+        &mut (&mut hmac, &mut password, &mut null),
+        &mut tpm,
+        &mut resp_buffer,
+    );
+    assert_eq!(resp, Ok(RESPONSE));
+    assert_eq!(hmac.nonce_tpm().as_slice(), NEW_NONCE_TPM);
+    assert_eq!(null.nonce_tpm().as_slice(), null_nonce_tpm);
+
+    // The sessions are sent in order, and each HMAC session generates its
+    // own nonce.
+    let mut src = tpm.command();
+    CommandHeader::unmarshal(&mut src).unwrap();
+    // HMAC session (73), password session (4 + 2 + 1 + 2 + 2), and null HMAC
+    // session (4 + 2 + 32 + 1 + 2).
+    assert_eq!(u32::unmarshal(&mut src).unwrap(), 73 + 11 + 41);
+    let auth = TpmsAuthCommand::unmarshal(&mut src).unwrap();
+    assert_eq!(auth.session_handle, SESSION_HANDLE);
+    assert_eq!(auth.hmac.as_slice(), CMD_HMAC);
+    let auth = TpmsAuthCommand::unmarshal(&mut src).unwrap();
+    assert_eq!(auth.session_handle, Handle::RS_PW);
+    assert_eq!(auth.hmac.as_slice(), b"pw");
+    let auth = TpmsAuthCommand::unmarshal(&mut src).unwrap();
+    assert_eq!(auth.session_handle, NULL_SESSION_HANDLE);
+    assert_eq!(auth.nonce.as_slice(), TestCrypto::nonce::<32>(2));
+    assert!(auth.hmac.as_slice().is_empty());
+    assert_eq!(src, COMMAND.0.to_be_bytes());
+}
+
+#[test]
+fn test_command_session_fails() {
+    // A session that fails to authorize the command fails the command,
+    // which isn't sent, whichever session it is.
+    TestCrypto::fail_rng(true);
+    let mut resp_buffer = [0u8; RESP_BUFFER_SIZE];
+    let failed = Err(ClientError::Auth(AuthError::Crypto(
+        tpm2::crypto::CryptoError::Internal,
+    )));
+
+    let mut tpm = FakeTpm::default();
+    let sessions = &mut hmac_session();
+    assert_eq!(
+        run_command_with_sessions(&COMMAND, sessions, &mut tpm, &mut resp_buffer),
+        failed
+    );
+    let sessions = &mut (PasswordSession::default(), hmac_session());
+    assert_eq!(
+        run_command_with_sessions(&COMMAND, sessions, &mut tpm, &mut resp_buffer),
+        failed
+    );
+    let sessions = &mut (
+        PasswordSession::default(),
+        PasswordSession::default(),
+        hmac_session(),
+    );
+    assert_eq!(
+        run_command_with_sessions(&COMMAND, sessions, &mut tpm, &mut resp_buffer),
+        failed
+    );
+    assert!(tpm.command().is_empty());
+    TestCrypto::fail_rng(false);
 }
