@@ -41,6 +41,14 @@ fn tpm2b_size_error_mapping() {
 }
 
 #[test]
+fn tpmt_nv_public_2_invalid_selector() {
+    assert_eq!(
+        TpmtNvPublic2::unmarshal(&mut &[0xFF][..]),
+        Err(UnmarshalError::Selector)
+    );
+}
+
+#[test]
 fn unmarshal_error_to_rc_and_position() {
     assert_eq!(size_of::<UnmarshalError>(), 1);
     let p2 = Position::parameter(2);

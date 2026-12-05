@@ -1524,16 +1524,17 @@ impl Marshal for TpmtNvPublic2<'_> {
 
 impl<'a> Unmarshal<'a> for TpmtNvPublic2<'a> {
     fn unmarshal(src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
-        let handle_type = TpmHt::unmarshal(src)?;
+        let handle_type =
+            TpmHt::try_from(u8::unmarshal(src)?).map_err(|_| UnmarshalError::Selector)?;
         let public = match handle_type {
             TpmHt::NVIndex => Self::NvIndex(Unmarshal::unmarshal(src)?),
             TpmHt::ExternalNV => Self::ExternalNv(Unmarshal::unmarshal(src)?),
             TpmHt::PermanentNV => Self::PermanentNv(Unmarshal::unmarshal(src)?),
-            _ => return Err(UnmarshalError),
+            _ => return Err(UnmarshalError::Selector),
         };
         // The selector must match the handle type of nvIndex.
         if public.nv_index().handle_type() != Some(handle_type) {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Value);
         }
         Ok(public)
     }
