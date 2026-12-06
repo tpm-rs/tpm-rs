@@ -28,8 +28,8 @@ pub trait Rng {
 ///
 /// Backends expose their [`Drbg`] implementation via
 /// [`backend::Random::Drbg`](super::backend::Random::Drbg). We recommend NIST
-/// SP 800-90A `CTR_DRBG` (see [`CtrDrbg`](super::CtrDrbg)), though backends may
-/// choose any deterministic construction.
+/// SP 800-90A `CTR_DRBG`, though backends may choose any deterministic
+/// construction.
 pub trait Drbg: Rng + Sized {
     /// Instantiates a deterministic RNG from `seed`.
     ///

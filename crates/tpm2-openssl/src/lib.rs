@@ -28,11 +28,22 @@
 /// OpenSSL 3 declarations missing from `openssl-sys`, which declares
 /// everything else this crate uses.
 mod sys {
-    use core::ffi::{c_int, c_uint};
-    use openssl_sys::{EVP_MD_CTX, EVP_PKEY_CTX, EVP_SIGNATURE, OSSL_PARAM};
+    use core::ffi::{c_char, c_int, c_uint};
+    use openssl_sys::{EVP_MD_CTX, EVP_PKEY_CTX, EVP_SIGNATURE, OSSL_LIB_CTX, OSSL_PARAM};
+
+    /// Opaque OpenSSL 3 `EVP_RAND` algorithm handle.
+    #[allow(non_camel_case_types)]
+    pub(crate) enum EVP_RAND {}
+    /// Opaque OpenSSL 3 `EVP_RAND_CTX` instance handle.
+    #[allow(non_camel_case_types)]
+    pub(crate) enum EVP_RAND_CTX {}
 
     /// `OSSL_PARAM` data type of a native signed integer (`core_names.h`).
     pub(crate) const OSSL_PARAM_INTEGER: c_uint = 1;
+    /// `OSSL_PARAM` data type of a native unsigned integer (`core_names.h`).
+    pub(crate) const OSSL_PARAM_UNSIGNED_INTEGER: c_uint = 2;
+    /// `OSSL_PARAM` data type of a UTF-8 string (`core_names.h`).
+    pub(crate) const OSSL_PARAM_UTF8_STRING: c_uint = 4;
     /// `OSSL_PARAM` data type of a byte string (`core_names.h`).
     pub(crate) const OSSL_PARAM_OCTET_STRING: c_uint = 5;
 
@@ -61,6 +72,47 @@ mod sys {
         /// Returns the `EVP_PKEY_CTX` of `ctx` (`EVP_MD_CTX_pkey_ctx` before
         /// OpenSSL 3).
         pub(crate) fn EVP_MD_CTX_get_pkey_ctx(ctx: *const EVP_MD_CTX) -> *mut EVP_PKEY_CTX;
+
+        pub(crate) fn EVP_RAND_fetch(
+            libctx: *mut OSSL_LIB_CTX,
+            algorithm: *const c_char,
+            properties: *const c_char,
+        ) -> *mut EVP_RAND;
+        pub(crate) fn EVP_RAND_free(rand: *mut EVP_RAND);
+        pub(crate) fn EVP_RAND_CTX_new(
+            rand: *mut EVP_RAND,
+            parent: *mut EVP_RAND_CTX,
+        ) -> *mut EVP_RAND_CTX;
+        pub(crate) fn EVP_RAND_CTX_free(ctx: *mut EVP_RAND_CTX);
+        pub(crate) fn EVP_RAND_CTX_set_params(
+            ctx: *mut EVP_RAND_CTX,
+            params: *const OSSL_PARAM,
+        ) -> c_int;
+        pub(crate) fn EVP_RAND_instantiate(
+            ctx: *mut EVP_RAND_CTX,
+            strength: c_uint,
+            prediction_resistance: c_int,
+            pstr: *const u8,
+            pstr_len: usize,
+            params: *const OSSL_PARAM,
+        ) -> c_int;
+        pub(crate) fn EVP_RAND_generate(
+            ctx: *mut EVP_RAND_CTX,
+            out: *mut u8,
+            outlen: usize,
+            strength: c_uint,
+            prediction_resistance: c_int,
+            addin: *const u8,
+            addin_len: usize,
+        ) -> c_int;
+        pub(crate) fn EVP_RAND_reseed(
+            ctx: *mut EVP_RAND_CTX,
+            prediction_resistance: c_int,
+            ent: *const u8,
+            ent_len: usize,
+            addin: *const u8,
+            addin_len: usize,
+        ) -> c_int;
     }
 }
 

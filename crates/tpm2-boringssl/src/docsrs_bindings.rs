@@ -139,6 +139,8 @@ where
         }
     }
 }
+pub const CTR_DRBG_ENTROPY_LEN: i32 = 48;
+pub const CTR_DRBG_MAX_GENERATE_LENGTH: i32 = 65536;
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct bignum_ctx {

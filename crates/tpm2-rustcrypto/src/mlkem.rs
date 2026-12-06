@@ -86,7 +86,7 @@ where
         out_ct: &mut [u8; CT_SIZE],
         out_ss: &mut [u8; 32],
     ) -> Result<(), CryptoError> {
-        let (ct, ss) = rng.with_drbg(|r| public.encapsulate_with_rng(r))?;
+        let (ct, ss) = rng.with_chacha(|r| public.encapsulate_with_rng(r))?;
         *out_ct = ct.into();
         *out_ss = ss.into();
         Ok(())
