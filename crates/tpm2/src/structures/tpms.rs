@@ -576,34 +576,6 @@ impl<'a> Unmarshal<'a> for TpmsEccPoint<'a> {
     }
 }
 
-/// `TPMS_SCHEME_XOR` structure defined in TPM 2.0 Part 2: Structures, Section 11.1.10 (Table 163).
-///
-/// Parameter structure for XOR obfuscation scheme specifying hash algorithm and KDF.
-#[doc(alias = "TPMS_SCHEME_XOR")]
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct TpmsSchemeXor {
-    pub hash_alg: TpmiAlgHash,
-    pub kdf: Option<TpmiAlgKdf>,
-}
-impl Marshal for TpmsSchemeXor {
-    const MAX_SIZE: usize = TpmiAlgHash::MAX_SIZE + <Option<TpmiAlgKdf>>::MAX_SIZE;
-    type MaxBuffer = [u8; Self::MAX_SIZE];
-
-    fn marshal(&self, dst: &mut Self::MaxBuffer) -> usize {
-        let count = marshal_helper(&self.hash_alg, dst, 0);
-        marshal_helper(&self.kdf, dst, count)
-    }
-}
-
-impl<'a> Unmarshal<'a> for TpmsSchemeXor {
-    fn unmarshal(src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
-        Ok(Self {
-            hash_alg: Unmarshal::unmarshal(src)?,
-            kdf: Unmarshal::unmarshal(src)?,
-        })
-    }
-}
-
 /// `TPMS_SIGNATURE_RSA` structure defined in TPM 2.0 Part 2: Structures, Section 11.2.3.1 (Table 198).
 ///
 /// Signature structure for RSA signatures, containing hash algorithm and signature buffer.
@@ -785,14 +757,14 @@ pub struct TpmsEccParms {
     pub symmetric: Option<TpmtSymDefObject>,
     pub scheme: Option<TpmtEccScheme>,
     pub curve_id: TpmEccCurve,
-    pub kdf: Option<TpmtKdfScheme>,
+    pub kdf: Option<Hkdf>,
 }
 #[cfg(feature = "ecc")]
 impl Marshal for TpmsEccParms {
     const MAX_SIZE: usize = <Option<TpmtSymDefObject>>::MAX_SIZE
         + <Option<TpmtEccScheme>>::MAX_SIZE
         + TpmEccCurve::MAX_SIZE
-        + <Option<TpmtKdfScheme>>::MAX_SIZE;
+        + <Option<Hkdf>>::MAX_SIZE;
     type MaxBuffer = [u8; Self::MAX_SIZE];
 
     fn marshal(&self, dst: &mut Self::MaxBuffer) -> usize {
@@ -809,7 +781,7 @@ impl<'a> Unmarshal<'a> for TpmsEccParms {
         let symmetric = Unmarshal::unmarshal(src)?;
         let scheme = <Option<TpmtEccScheme>>::unmarshal(src)?;
         let curve_id = Unmarshal::unmarshal(src)?;
-        let kdf = <Option<TpmtKdfScheme>>::unmarshal(src)?;
+        let kdf = <Option<Hkdf>>::unmarshal(src)?;
         Ok(Self {
             symmetric,
             scheme,
@@ -920,7 +892,7 @@ impl<'a> Unmarshal<'a> for TpmsMlkemParms {
 pub struct TpmsAlgorithmDetailEcc<'a> {
     pub curve_id: TpmEccCurve,
     pub key_size: u16,
-    pub kdf: Option<TpmtKdfScheme>,
+    pub kdf: Option<Kdf1Sp800_56a>,
     pub sign: Option<TpmtEccScheme>,
     pub curve_p: Tpm2bEccParameter<'a>,
     pub curve_a: Tpm2bEccParameter<'a>,
@@ -933,7 +905,7 @@ pub struct TpmsAlgorithmDetailEcc<'a> {
 impl Marshal for TpmsAlgorithmDetailEcc<'_> {
     const MAX_SIZE: usize = TpmEccCurve::MAX_SIZE
         + u16::MAX_SIZE
-        + <Option<TpmtKdfScheme>>::MAX_SIZE
+        + <Option<Kdf1Sp800_56a>>::MAX_SIZE
         + <Option<TpmtEccScheme>>::MAX_SIZE
         + Tpm2bEccParameter::MAX_SIZE
         + Tpm2bEccParameter::MAX_SIZE
@@ -963,7 +935,7 @@ impl<'a> Unmarshal<'a> for TpmsAlgorithmDetailEcc<'a> {
     fn unmarshal(src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         let curve_id = Unmarshal::unmarshal(src)?;
         let key_size = Unmarshal::unmarshal(src)?;
-        let kdf = <Option<TpmtKdfScheme>>::unmarshal(src)?;
+        let kdf = <Option<Kdf1Sp800_56a>>::unmarshal(src)?;
         let sign = <Option<TpmtEccScheme>>::unmarshal(src)?;
         let curve_p = Unmarshal::unmarshal(src)?;
         let curve_a = Unmarshal::unmarshal(src)?;

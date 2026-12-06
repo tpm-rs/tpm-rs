@@ -39,6 +39,160 @@ fn test_marshal_enum_override() {
 }
 
 #[test]
+#[cfg(feature = "sha256")]
+fn test_keyedhash_scheme_xor() {
+    let scheme = Some(TpmtKeyedHashScheme::Xor(TpmiAlgHash::Sha256));
+    let mut buf = [0u8; <Option<TpmtKeyedHashScheme>>::MAX_SIZE];
+    let n = scheme.marshal(&mut buf);
+    assert_eq!(n, 6);
+    assert_eq!(
+        &buf[..n],
+        [
+            Alg::XOR.id().to_be_bytes(),
+            Alg::SHA256.id().to_be_bytes(),
+            Alg::KDF1_SP800_108.id().to_be_bytes(),
+        ]
+        .concat()
+        .as_slice()
+    );
+    assert_eq!(
+        Option::<TpmtKeyedHashScheme>::unmarshal(&mut &buf[..n]),
+        Ok(scheme)
+    );
+
+    // Reject NULL or other KDFs with UnmarshalError::Kdf.
+    for bad_kdf in [Alg::NULL, Alg::KDF2] {
+        let wire = [
+            Alg::XOR.id().to_be_bytes(),
+            Alg::SHA256.id().to_be_bytes(),
+            bad_kdf.id().to_be_bytes(),
+        ]
+        .concat();
+        assert_eq!(
+            Option::<TpmtKeyedHashScheme>::unmarshal(&mut wire.as_slice()),
+            Err(UnmarshalError::Kdf)
+        );
+    }
+
+    // Reject NULL hash with UnmarshalError::Hash.
+    let bad_hash = [
+        Alg::XOR.id().to_be_bytes(),
+        Alg::NULL.id().to_be_bytes(),
+        Alg::KDF1_SP800_108.id().to_be_bytes(),
+    ]
+    .concat();
+    assert_eq!(
+        Option::<TpmtKeyedHashScheme>::unmarshal(&mut bad_hash.as_slice()),
+        Err(UnmarshalError::Hash)
+    );
+}
+
+#[test]
+#[cfg(feature = "sha256")]
+fn test_kdf_schemes() {
+    fn check<T>(val: T, expected_alg: Alg, bad_algs: &[Alg])
+    where
+        T: Copy + Eq + core::fmt::Debug,
+        Option<T>: Marshal<MaxBuffer = [u8; 4]> + for<'a> Unmarshal<'a>,
+    {
+        // None <-> Alg::NULL
+        let mut buf = [0u8; 4];
+        let none: Option<T> = None;
+        let n = none.marshal(&mut buf);
+        assert_eq!(n, 2);
+        assert_eq!(&buf[..n], &Alg::NULL.id().to_be_bytes());
+        assert_eq!(Option::<T>::unmarshal(&mut &buf[..n]), Ok(None));
+
+        // Some(val) <-> [expected_alg, SHA256]
+        let some = Some(val);
+        let n = some.marshal(&mut buf);
+        assert_eq!(n, 4);
+        assert_eq!(
+            &buf[..n],
+            [
+                expected_alg.id().to_be_bytes(),
+                Alg::SHA256.id().to_be_bytes(),
+            ]
+            .concat()
+            .as_slice()
+        );
+        assert_eq!(Option::<T>::unmarshal(&mut &buf[..n]), Ok(Some(val)));
+
+        // Reject other KDF / non-KDF algs with UnmarshalError::Kdf.
+        for &bad_alg in bad_algs {
+            let wire = [bad_alg.id().to_be_bytes(), Alg::SHA256.id().to_be_bytes()].concat();
+            assert_eq!(
+                Option::<T>::unmarshal(&mut wire.as_slice()),
+                Err(UnmarshalError::Kdf)
+            );
+        }
+
+        // Reject NULL hash with UnmarshalError::Hash.
+        let bad_hash = [
+            expected_alg.id().to_be_bytes(),
+            Alg::NULL.id().to_be_bytes(),
+        ]
+        .concat();
+        assert_eq!(
+            Option::<T>::unmarshal(&mut bad_hash.as_slice()),
+            Err(UnmarshalError::Hash)
+        );
+    }
+
+    #[cfg(feature = "hkdf")]
+    check(
+        Hkdf(TpmiAlgHash::Sha256),
+        Alg::HKDF,
+        &[
+            Alg::KDF2,
+            Alg::KDF1_SP800_56A,
+            Alg::KDF1_SP800_108,
+            Alg::MGF1,
+            Alg::SHA256,
+        ],
+    );
+    #[cfg(not(feature = "hkdf"))]
+    {
+        assert_eq!(<Option<Hkdf>>::MAX_SIZE, Alg::MAX_SIZE);
+        let mut buf = [0u8; <Option<Hkdf>>::MAX_SIZE];
+        let none: Option<Hkdf> = None;
+        let n = none.marshal(&mut buf);
+        assert_eq!(n, 2);
+        assert_eq!(&buf[..n], &Alg::NULL.id().to_be_bytes());
+        let None = Option::<Hkdf>::unmarshal(&mut &buf[..n]).unwrap();
+        for bad_alg in [Alg::HKDF, Alg::KDF2, Alg::KDF1_SP800_56A, Alg::SHA256] {
+            let wire = [bad_alg.id().to_be_bytes(), Alg::SHA256.id().to_be_bytes()].concat();
+            assert_eq!(
+                Option::<Hkdf>::unmarshal(&mut wire.as_slice()),
+                Err(UnmarshalError::Kdf)
+            );
+        }
+    }
+    check(
+        Kdf2(TpmiAlgHash::Sha256),
+        Alg::KDF2,
+        &[
+            Alg::HKDF,
+            Alg::KDF1_SP800_56A,
+            Alg::KDF1_SP800_108,
+            Alg::MGF1,
+            Alg::SHA256,
+        ],
+    );
+    check(
+        Kdf1Sp800_56a(TpmiAlgHash::Sha256),
+        Alg::KDF1_SP800_56A,
+        &[
+            Alg::HKDF,
+            Alg::KDF2,
+            Alg::KDF1_SP800_108,
+            Alg::MGF1,
+            Alg::SHA256,
+        ],
+    );
+}
+
+#[test]
 #[cfg(all(
     feature = "sha256",
     feature = "aes128",

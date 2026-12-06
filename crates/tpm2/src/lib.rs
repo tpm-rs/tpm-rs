@@ -66,8 +66,8 @@
 //!   `curve448`
 //! - **ECC schemes** (`ECDH` is always enabled with `ecc`): `ecdsa`, `ecdaa`,
 //!   `ecschnorr`, `eddsa`, `hash_eddsa`, `sm2` (signing and key exchange),
-//!   `ecmqv`. `eddsa` and `hash_eddsa` require `curve25519` or `curve448`, and
-//!   `hash_eddsa` implies `eddsa`.
+//!   `ecmqv`, `hkdf` (DHKEM). `eddsa` and `hash_eddsa` require `curve25519` or
+//!   `curve448`, and `hash_eddsa` implies `eddsa`.
 //! - **ML-DSA** (at least one parameter set required with `mldsa`):
 //!   `mldsa_44`, `mldsa_65`, `mldsa_87`, and the `hash_mldsa` scheme (which
 //!   implies `mldsa`)
@@ -149,6 +149,7 @@ pub mod crypto;
 mod digest;
 pub mod errors;
 mod handle;
+mod kdf;
 pub mod limits;
 mod marshal;
 mod name;
@@ -158,6 +159,7 @@ pub use commands::{Command, Response, ResponseHandle, UnmarshalCommand, Unmarsha
 pub use constants::*;
 pub use digest::*;
 pub use handle::*;
+pub use kdf::*;
 pub use marshal::{Marshal, Unmarshal};
 pub use name::*;
 pub use structures::*;
