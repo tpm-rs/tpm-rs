@@ -8,7 +8,7 @@ use rsa::{
 };
 use sha2::digest::Digest as _;
 use tpm2::{
-    TpmiAlgHash, TpmtHa,
+    Alg, TpmiAlgHash, TpmtHa,
     crypto::{
         CryptoError,
         backend::{PrivateKey, RsaKey},
@@ -22,79 +22,81 @@ pub struct RsaKeyPair<const MOD_SIZE: usize, const PRIME_SIZE: usize>(RsaPrivate
 
 macro_rules! with_digest {
     ($alg:expr, |$d:ident| $body:expr) => {
-        match $alg {
-            TpmiAlgHash::Sha1 => {
+        match Alg::from($alg) {
+            Alg::SHA1 => {
                 type $d = sha1::Sha1;
                 $body
             }
-            TpmiAlgHash::Sha256 => {
+            Alg::SHA256 => {
                 type $d = sha2::Sha256;
                 $body
             }
-            TpmiAlgHash::Sha384 => {
+            Alg::SHA384 => {
                 type $d = sha2::Sha384;
                 $body
             }
-            TpmiAlgHash::Sha512 => {
+            Alg::SHA512 => {
                 type $d = sha2::Sha512;
                 $body
             }
-            TpmiAlgHash::Sm3_256 => {
+            Alg::SM3_256 => {
                 type $d = sm3::Sm3;
                 $body
             }
-            TpmiAlgHash::Sha3_256 => {
+            Alg::SHA3_256 => {
                 type $d = sha3::Sha3_256;
                 $body
             }
-            TpmiAlgHash::Sha3_384 => {
+            Alg::SHA3_384 => {
                 type $d = sha3::Sha3_384;
                 $body
             }
-            TpmiAlgHash::Sha3_512 => {
+            Alg::SHA3_512 => {
                 type $d = sha3::Sha3_512;
                 $body
             }
+            _ => return Err(CryptoError::Unsupported),
         }
     };
 }
 
 /// DER `DigestInfo` prefix for `RSASSA-PKCS1-v1_5`, matching `MakeDerTag` in
 /// the TPM 2.0 reference implementation.
-fn digest_info_prefix(alg: TpmiAlgHash) -> &'static [u8] {
-    match alg {
-        TpmiAlgHash::Sha1 => &[
+fn digest_info_prefix(alg: TpmiAlgHash) -> Result<&'static [u8], CryptoError> {
+    match Alg::from(alg) {
+        Alg::SHA1 => Ok(&[
             0x30, 0x21, 0x30, 0x09, 0x06, 0x05, 0x2b, 0x0e, 0x03, 0x02, 0x1a, 0x05, 0x00, 0x04,
             0x14,
-        ],
-        TpmiAlgHash::Sha256 => &[
+        ]),
+        Alg::SHA256 => Ok(&[
             0x30, 0x31, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02,
             0x01, 0x05, 0x00, 0x04, 0x20,
-        ],
-        TpmiAlgHash::Sha384 => &[
+        ]),
+        Alg::SHA384 => Ok(&[
             0x30, 0x41, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02,
             0x02, 0x05, 0x00, 0x04, 0x30,
-        ],
-        TpmiAlgHash::Sha512 => &[
+        ]),
+        Alg::SHA512 => Ok(&[
             0x30, 0x51, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02,
             0x03, 0x05, 0x00, 0x04, 0x40,
-        ],
-        TpmiAlgHash::Sm3_256 => &[
+        ]),
+        Alg::SM3_256 => Ok(&[
             0x30, 0x30, 0x30, 0x0c, 0x06, 0x08, 0x2a, 0x81, 0x1c, 0xcf, 0x55, 0x01, 0x83, 0x11,
             0x05, 0x00, 0x04, 0x20,
-        ],
-        TpmiAlgHash::Sha3_256 => &[
+        ]),
+        Alg::SHA3_256 => Ok(&[
             0x30, 0x31, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02,
             0x08, 0x05, 0x00, 0x04, 0x20,
-        ],
-        TpmiAlgHash::Sha3_384 => &[
+        ]),
+        Alg::SHA3_384 => Ok(&[
             0x30, 0x41, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02,
             0x09, 0x05, 0x00, 0x04, 0x30,
-        ],
-        TpmiAlgHash::Sha3_512 => &[
+        ]),
+        Alg::SHA3_512 => Ok(&[
             0x30, 0x51, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02,
             0x0a, 0x05, 0x00, 0x04, 0x40,
-        ],
+        ]),
+        _ => Err(CryptoError::Unsupported),
     }
 }
 
@@ -163,11 +165,11 @@ fn write_sig<const N: usize>(
 }
 
 /// Builds the `RSASSA-PKCS1-v1_5` padding for `digest`.
-fn pkcs1v15_sign(digest: TpmtHa<'_>) -> Pkcs1v15Sign {
-    Pkcs1v15Sign {
+fn pkcs1v15_sign(digest: TpmtHa<'_>) -> Result<Pkcs1v15Sign, CryptoError> {
+    Ok(Pkcs1v15Sign {
         hash_len: Some(digest.digest().len()),
-        prefix: digest_info_prefix(digest.hash_alg()).into(),
-    }
+        prefix: digest_info_prefix(digest.hash_alg())?.into(),
+    })
 }
 
 impl<const MOD_SIZE: usize, const PRIME_SIZE: usize>
@@ -283,8 +285,11 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> RsaKey<MOD_SIZE, PRIME_SIZE
         m: &[u8],
         out: &mut [u8; MOD_SIZE],
     ) -> Result<Option<()>, CryptoError> {
-        let ct =
-            rng.with_chacha(|r| with_digest!(hash, |D| public.encrypt(r, oaep::<D>(label), m)))?;
+        let ct = with_digest!(hash, |D| rng.with_chacha(|r| public.encrypt(
+            r,
+            oaep::<D>(label),
+            m
+        )))?;
         write_ct(ct, out)
     }
 
@@ -296,8 +301,8 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> RsaKey<MOD_SIZE, PRIME_SIZE
         c: &[u8; MOD_SIZE],
         out: &mut [u8; MOD_SIZE],
     ) -> Result<Option<usize>, CryptoError> {
-        let pt = rng.with_chacha(|r| {
-            with_digest!(hash, |D| self.0.decrypt_blinded(r, oaep::<D>(label), c))
+        let pt = with_digest!(hash, |D| {
+            rng.with_chacha(|r| self.0.decrypt_blinded(r, oaep::<D>(label), c))
         })?;
         write_pt(pt, out)
     }
@@ -328,10 +333,8 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> RsaKey<MOD_SIZE, PRIME_SIZE
         digest: TpmtHa<'_>,
         out: &mut [u8; MOD_SIZE],
     ) -> Result<(), CryptoError> {
-        let sig = rng.with_chacha(|r| {
-            self.0
-                .sign_with_rng(r, pkcs1v15_sign(digest), digest.digest())
-        })?;
+        let padding = pkcs1v15_sign(digest)?;
+        let sig = rng.with_chacha(|r| self.0.sign_with_rng(r, padding, digest.digest()))?;
         write_sig(sig, out)
     }
 
@@ -340,9 +343,8 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> RsaKey<MOD_SIZE, PRIME_SIZE
         digest: TpmtHa<'_>,
         sig: &[u8; MOD_SIZE],
     ) -> Result<bool, CryptoError> {
-        Ok(public
-            .verify(pkcs1v15_sign(digest), digest.digest(), sig)
-            .is_ok())
+        let padding = pkcs1v15_sign(digest)?;
+        Ok(public.verify(padding, digest.digest(), sig).is_ok())
     }
 
     fn rsapss_sign(
@@ -356,8 +358,8 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> RsaKey<MOD_SIZE, PRIME_SIZE
         let em_len = (self.0.n().bit_width() as usize - 1).div_ceil(8);
         let max_salt = em_len.checked_sub(hashed.len() + 2);
         let salt_len = max_salt.ok_or(CryptoError::Unsupported)?.min(hashed.len());
-        let sig = rng.with_chacha(|r| {
-            with_digest!(digest.hash_alg(), |D| {
+        let sig = with_digest!(digest.hash_alg(), |D| {
+            rng.with_chacha(|r| {
                 let padding = Pss::<D>::new_blinded_with_salt(salt_len);
                 self.0.sign_with_rng(r, padding, hashed)
             })
