@@ -1,10 +1,7 @@
 //! [`Mldsa`] and [`MldsaKey`].
 
 use super::{PrivateKey, Random};
-use crate::{
-    TpmtHa,
-    crypto::{CryptoError, Rng},
-};
+use crate::{TpmtHa, crypto::CryptoError};
 
 /// Module-Lattice-Based Digital Signature Algorithm (FIPS 204 ML-DSA), with one
 /// associated type per parameter set.
@@ -14,9 +11,9 @@ use crate::{
 ///
 /// See the [module documentation](super) for how to implement this trait.
 pub trait Mldsa: Random {
-    type Mldsa44: MldsaKey<1312, 2420, Self::Rng>;
-    type Mldsa65: MldsaKey<1952, 3309, Self::Rng>;
-    type Mldsa87: MldsaKey<2592, 4627, Self::Rng>;
+    type Mldsa44: MldsaKey<1312, 2420, Self>;
+    type Mldsa65: MldsaKey<1952, 3309, Self>;
+    type Mldsa87: MldsaKey<2592, 4627, Self>;
 }
 
 /// ML-DSA private key operations for a single FIPS 204 parameter set, with
@@ -39,7 +36,7 @@ pub trait Mldsa: Random {
 /// - Public: the `PUB_SIZE`-byte FIPS 204 encoded public key.
 /// - Private: the 32-byte FIPS 204 seed `ξ` (`TPM2B_PRIVATE_KEY_MLDSA`), which
 ///   must expand to `public`.
-pub trait MldsaKey<const PUB_SIZE: usize, const SIG_SIZE: usize, R: Rng>:
+pub trait MldsaKey<const PUB_SIZE: usize, const SIG_SIZE: usize, R: Random + ?Sized>:
     PrivateKey<PUB_SIZE, 32, R>
 {
     /// Signs the concatenation of `msg` slices using pure `ML-DSA` (FIPS 204
@@ -47,7 +44,7 @@ pub trait MldsaKey<const PUB_SIZE: usize, const SIG_SIZE: usize, R: Rng>:
     /// writing the signature into `out_sig`.
     fn sign_message(
         &self,
-        rng: &mut R,
+        rng: &mut R::Rng,
         context: &[u8],
         msg: &[&[u8]],
         out_sig: &mut [u8; SIG_SIZE],
@@ -68,7 +65,7 @@ pub trait MldsaKey<const PUB_SIZE: usize, const SIG_SIZE: usize, R: Rng>:
     /// directly on `µ`, writing the signature into `out_sig`.
     fn sign_mu(
         &self,
-        rng: &mut R,
+        rng: &mut R::Rng,
         mu: &[u8; 64],
         out_sig: &mut [u8; SIG_SIZE],
     ) -> Result<(), CryptoError>;
@@ -90,7 +87,7 @@ pub trait MldsaKey<const PUB_SIZE: usize, const SIG_SIZE: usize, R: Rng>:
     /// not a supported `HashML-DSA` prehash algorithm.
     fn sign_prehash(
         &self,
-        rng: &mut R,
+        rng: &mut R::Rng,
         context: &[u8],
         digest: TpmtHa<'_>,
         out_sig: &mut [u8; SIG_SIZE],
@@ -110,10 +107,12 @@ pub trait MldsaKey<const PUB_SIZE: usize, const SIG_SIZE: usize, R: Rng>:
     ) -> Result<bool, CryptoError>;
 }
 
-impl<const PUB_SIZE: usize, const SIG_SIZE: usize, R: Rng> MldsaKey<PUB_SIZE, SIG_SIZE, R> for ! {
+impl<const PUB_SIZE: usize, const SIG_SIZE: usize, R: Random + ?Sized>
+    MldsaKey<PUB_SIZE, SIG_SIZE, R> for !
+{
     fn sign_message(
         &self,
-        _: &mut R,
+        _: &mut R::Rng,
         _: &[u8],
         _: &[&[u8]],
         _: &mut [u8; SIG_SIZE],
@@ -128,7 +127,12 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize, R: Rng> MldsaKey<PUB_SIZE, SI
     ) -> Result<bool, CryptoError> {
         match *public {}
     }
-    fn sign_mu(&self, _: &mut R, _: &[u8; 64], _: &mut [u8; SIG_SIZE]) -> Result<(), CryptoError> {
+    fn sign_mu(
+        &self,
+        _: &mut R::Rng,
+        _: &[u8; 64],
+        _: &mut [u8; SIG_SIZE],
+    ) -> Result<(), CryptoError> {
         match *self {}
     }
     fn verify_mu(
@@ -140,7 +144,7 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize, R: Rng> MldsaKey<PUB_SIZE, SI
     }
     fn sign_prehash(
         &self,
-        _: &mut R,
+        _: &mut R::Rng,
         _: &[u8],
         _: TpmtHa<'_>,
         _: &mut [u8; SIG_SIZE],

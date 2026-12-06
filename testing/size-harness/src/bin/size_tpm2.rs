@@ -18,8 +18,8 @@ use tpm2::commands::{
     StartAuthSession, Startup, VerifyDigestSignature, responses,
 };
 use tpm2::crypto::{
-    self, CipherInput, CmacContext, Crypto, CryptoError, Direction, EccCoordBuffer, EccPrivateKey,
-    EccPublicKey, HashContext, HmacContext, Rng, RsaEncryptScheme, RsaModulusBuffer,
+    self, CipherInput, CmacContext, Crypto, CryptoError, Direction, Drbg, EccCoordBuffer,
+    EccPrivateKey, EccPublicKey, HashContext, HmacContext, Rng, RsaEncryptScheme, RsaModulusBuffer,
     RsaPrimeBuffer, RsaPrivateKey, RsaPublicKey, SignatureBuffer, SymmetricContext, SymmetricKey,
 };
 use tpm2::{

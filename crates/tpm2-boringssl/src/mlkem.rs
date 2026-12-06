@@ -8,7 +8,7 @@ use tpm2::crypto::{
 
 use crate::bssl_sys;
 use crate::{
-    BoringSsl, BoringSslRng,
+    BoringSsl, BoringSslDrbg, BoringSslRng,
     util::{self, BsslBox, Secret},
 };
 
@@ -68,13 +68,23 @@ macro_rules! impl_mlkem {
             }
         }
 
-        impl PrivateKey<$pub_size, 64, BoringSslRng> for $PrivKey {
+        impl PrivateKey<$pub_size, 64, BoringSsl> for $PrivKey {
             type PublicKey = $PubKey;
 
             #[inline(never)]
             fn generate(rng: &mut BoringSslRng, _: ()) -> Result<Self, CryptoError> {
                 let mut seed = Secret([0u8; 64]);
                 rng.fill_bytes(&mut seed.0)?;
+                Self::from_seed(&seed.0)
+            }
+
+            #[inline(never)]
+            fn generate_deterministic(
+                drbg: &mut BoringSslDrbg,
+                _: (),
+            ) -> Result<Self, CryptoError> {
+                let mut seed = Secret([0u8; 64]);
+                drbg.fill_bytes(&mut seed.0)?;
                 Self::from_seed(&seed.0)
             }
 
@@ -119,15 +129,14 @@ macro_rules! impl_mlkem {
             }
         }
 
-        impl MlkemKey<$pub_size, $ct_size, BoringSslRng> for $PrivKey {
+        impl MlkemKey<$pub_size, $ct_size, BoringSsl> for $PrivKey {
             #[inline(never)]
             fn encapsulate(
                 public: &Self::PublicKey,
-                rng: &mut BoringSslRng,
+                _rng: &mut BoringSslRng,
                 out_ct: &mut [u8; $ct_size],
                 out_ss: &mut [u8; 32],
             ) -> Result<(), CryptoError> {
-                rng.check_system()?;
                 unsafe {
                     bssl_sys::$encap(
                         out_ct.as_mut_ptr(),

@@ -7,7 +7,8 @@ use tpm2::TpmtHa;
 use tpm2::crypto::backend::{MldsaKey, PrivateKey};
 use tpm2::crypto::{CryptoError, Rng};
 
-use crate::rng::OpensslRng;
+use crate::OpensslBackend;
+use crate::rng::{OpensslDrbg, OpensslRng};
 
 pub struct EvpPkey(*mut EVP_PKEY);
 impl Drop for EvpPkey {
@@ -83,7 +84,7 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> OpensslMldsaKey<PUB_SIZE, SIG
     }
 }
 
-impl<const PUB_SIZE: usize, const SIG_SIZE: usize> PrivateKey<PUB_SIZE, 32, OpensslRng>
+impl<const PUB_SIZE: usize, const SIG_SIZE: usize> PrivateKey<PUB_SIZE, 32, OpensslBackend>
     for OpensslMldsaKey<PUB_SIZE, SIG_SIZE>
 {
     type PublicKey = EvpPkey;
@@ -189,6 +190,13 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> PrivateKey<PUB_SIZE, 32, Open
         Self::from_seed(&seed).and_then(|opt| opt.ok_or(CryptoError::Internal))
     }
 
+    fn generate_deterministic(drbg: &mut OpensslDrbg, _: ()) -> Result<Self, CryptoError> {
+        let mut seed = [0u8; 32];
+        drbg.fill_bytes(&mut seed)
+            .map_err(|_| CryptoError::Internal)?;
+        Self::from_seed(&seed).and_then(|opt| opt.ok_or(CryptoError::Internal))
+    }
+
     fn as_public(&self) -> &Self::PublicKey {
         &self.0
     }
@@ -222,7 +230,7 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> PrivateKey<PUB_SIZE, 32, Open
     }
 }
 
-impl<const PUB_SIZE: usize, const SIG_SIZE: usize> MldsaKey<PUB_SIZE, SIG_SIZE, OpensslRng>
+impl<const PUB_SIZE: usize, const SIG_SIZE: usize> MldsaKey<PUB_SIZE, SIG_SIZE, OpensslBackend>
     for OpensslMldsaKey<PUB_SIZE, SIG_SIZE>
 {
     fn sign_message(

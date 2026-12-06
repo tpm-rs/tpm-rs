@@ -9,7 +9,7 @@ use tpm2::crypto::{
     backend::{MlkemKey, PrivateKey},
 };
 
-use crate::RustCryptoRng;
+use crate::{RustCrypto, RustCryptoDrbg, RustCryptoRng};
 
 /// ML-KEM private key, storing the 64-byte seed and the expanded keys.
 pub struct MlkemKeyPair<K: Kem> {
@@ -29,7 +29,7 @@ impl<K: FromSeed<SeedSize = U64>> MlkemKeyPair<K> {
     }
 }
 
-impl<K, const PUB_SIZE: usize> PrivateKey<PUB_SIZE, 64, RustCryptoRng> for MlkemKeyPair<K>
+impl<K, const PUB_SIZE: usize> PrivateKey<PUB_SIZE, 64, RustCrypto> for MlkemKeyPair<K>
 where
     K: FromSeed<SeedSize = U64>,
     <K::EncapsulationKey as KeySizeUser>::KeySize: ArraySize<ArrayType<u8> = [u8; PUB_SIZE]>,
@@ -39,6 +39,12 @@ where
     fn generate(rng: &mut RustCryptoRng, _: ()) -> Result<Self, CryptoError> {
         let mut seed = [0u8; 64];
         rng.fill_bytes(&mut seed)?;
+        Ok(Self::expand(&seed))
+    }
+
+    fn generate_deterministic(drbg: &mut RustCryptoDrbg, _: ()) -> Result<Self, CryptoError> {
+        let mut seed = [0u8; 64];
+        drbg.fill_bytes(&mut seed)?;
         Ok(Self::expand(&seed))
     }
 
@@ -66,7 +72,7 @@ where
     }
 }
 
-impl<K, const PUB_SIZE: usize, const CT_SIZE: usize> MlkemKey<PUB_SIZE, CT_SIZE, RustCryptoRng>
+impl<K, const PUB_SIZE: usize, const CT_SIZE: usize> MlkemKey<PUB_SIZE, CT_SIZE, RustCrypto>
     for MlkemKeyPair<K>
 where
     K: FromSeed<SeedSize = U64> + Kem<SharedKeySize = U32>,

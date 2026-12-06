@@ -3,7 +3,7 @@
 
 use tpm2::commands::{GetRandom, Shutdown, Startup, StirRandom};
 use tpm2::crypto::{
-    Crypto, CryptoError, Rng,
+    Crypto, CryptoError, Drbg, Rng,
     backend::{Cmac, Ecc, Hash, Hmac, Mldsa, Mlkem, Random, Rsa, Symmetric},
 };
 use tpm2::errors::TpmRc;
@@ -29,15 +29,6 @@ pub struct TestRng {
 }
 
 impl Rng for TestRng {
-    fn from_seed(seed: &[u8]) -> Result<Self, CryptoError> {
-        let state = seed.iter().fold(0u8, |acc, &b| acc.wrapping_add(b));
-        Ok(Self {
-            state,
-            fail_fill: false,
-            fail_stir: false,
-        })
-    }
-
     fn fill_bytes(&mut self, out: &mut [u8]) -> Result<(), CryptoError> {
         if self.fail_fill {
             return Err(CryptoError::Internal);
@@ -60,11 +51,23 @@ impl Rng for TestRng {
     }
 }
 
+impl Drbg for TestRng {
+    fn from_seed(seed: &[u8]) -> Result<Self, CryptoError> {
+        let state = seed.iter().fold(0u8, |acc, &b| acc.wrapping_add(b));
+        Ok(Self {
+            state,
+            fail_fill: false,
+            fail_stir: false,
+        })
+    }
+}
+
 /// Minimal fake [`Crypto`] backend with all algorithm families bound to `!`.
 pub struct TestCrypto;
 
 impl Random for TestCrypto {
     type Rng = TestRng;
+    type Drbg = TestRng;
 }
 
 impl Hash for TestCrypto {

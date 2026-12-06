@@ -1,5 +1,5 @@
 #![allow(missing_docs)]
-use crate::RustCryptoRng;
+use crate::{RustCrypto, RustCryptoDrbg, RustCryptoRng};
 use tpm2::crypto::{
     CryptoError, Rng,
     backend::{MontgomeryCurve, PrivateKey},
@@ -11,12 +11,20 @@ pub struct KeyPair {
     pub public: PublicKey,
 }
 
-impl PrivateKey<32, 32, RustCryptoRng> for KeyPair {
+impl PrivateKey<32, 32, RustCrypto> for KeyPair {
     type PublicKey = PublicKey;
 
     fn generate(rng: &mut RustCryptoRng, _: ()) -> Result<Self, CryptoError> {
         let mut secret = [0u8; 32];
         rng.fill_bytes(&mut secret)?;
+        let private = StaticSecret::from(secret);
+        let public = PublicKey::from(&private);
+        Ok(KeyPair { private, public })
+    }
+
+    fn generate_deterministic(drbg: &mut RustCryptoDrbg, _: ()) -> Result<Self, CryptoError> {
+        let mut secret = [0u8; 32];
+        drbg.fill_bytes(&mut secret)?;
         let private = StaticSecret::from(secret);
         let public = PublicKey::from(&private);
         Ok(KeyPair { private, public })
@@ -49,7 +57,7 @@ impl PrivateKey<32, 32, RustCryptoRng> for KeyPair {
     }
 }
 
-impl MontgomeryCurve<32, RustCryptoRng> for KeyPair {
+impl MontgomeryCurve<32, RustCrypto> for KeyPair {
     fn ecdh(
         &self,
         peer_public: &Self::PublicKey,

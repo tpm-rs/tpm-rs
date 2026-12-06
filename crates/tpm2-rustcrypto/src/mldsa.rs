@@ -9,7 +9,7 @@ use tpm2::crypto::{
     backend::{MldsaKey, PrivateKey},
 };
 
-use crate::RustCryptoRng;
+use crate::{RustCrypto, RustCryptoDrbg, RustCryptoRng};
 
 fn der_oid_for_hash(alg: tpm2::TpmiAlgHash) -> &'static [u8] {
     match alg {
@@ -99,7 +99,7 @@ impl<P: MlDsaParams> MldsaKeyPair<P> {
     }
 }
 
-impl<P, const PUB_SIZE: usize> PrivateKey<PUB_SIZE, 32, RustCryptoRng> for MldsaKeyPair<P>
+impl<P, const PUB_SIZE: usize> PrivateKey<PUB_SIZE, 32, RustCrypto> for MldsaKeyPair<P>
 where
     P: MlDsaParams,
     P::VerifyingKeySize: ml_dsa::common::array::ArraySize<ArrayType<u8> = [u8; PUB_SIZE]>,
@@ -109,6 +109,13 @@ where
     fn generate(rng: &mut RustCryptoRng, _: ()) -> Result<Self, CryptoError> {
         let mut seed = [0u8; 32];
         rng.fill_bytes(&mut seed)?;
+        let public = Self::derive_public(&seed);
+        Ok(Self { seed, public })
+    }
+
+    fn generate_deterministic(drbg: &mut RustCryptoDrbg, _: ()) -> Result<Self, CryptoError> {
+        let mut seed = [0u8; 32];
+        drbg.fill_bytes(&mut seed)?;
         let public = Self::derive_public(&seed);
         Ok(Self { seed, public })
     }
@@ -142,7 +149,7 @@ where
     }
 }
 
-impl<P, const PUB_SIZE: usize, const SIG_SIZE: usize> MldsaKey<PUB_SIZE, SIG_SIZE, RustCryptoRng>
+impl<P, const PUB_SIZE: usize, const SIG_SIZE: usize> MldsaKey<PUB_SIZE, SIG_SIZE, RustCrypto>
     for MldsaKeyPair<P>
 where
     P: MlDsaParams,

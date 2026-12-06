@@ -13,7 +13,8 @@ use tpm2::{
     },
 };
 
-use crate::rng::OpensslRng;
+use crate::OpensslBackend;
+use crate::rng::{OpensslDrbg, OpensslRng};
 use crate::sys::{RSA_PKCS1_NO_IMPLICIT_REJECT_PADDING, RSA_PSS_SALTLEN_AUTO};
 
 /// Returns the OpenSSL digest for `alg`.
@@ -75,7 +76,7 @@ fn internal(_: ErrorStack) -> CryptoError {
 /// set) and low bit set are drawn until one passes OpenSSL's primality test
 /// (trial division and the default number of Miller-Rabin rounds).
 fn generate_prime<const PRIME_SIZE: usize>(
-    rng: &mut OpensslRng,
+    rng: &mut impl Rng,
     e: &BigNumRef,
     ctx: &mut BigNumContextRef,
 ) -> Result<BigNum, CryptoError> {
@@ -206,7 +207,7 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> OpensslRsaKey<MOD_SIZE, PRI
 }
 
 impl<const MOD_SIZE: usize, const PRIME_SIZE: usize>
-    PrivateKey<MOD_SIZE, PRIME_SIZE, OpensslRng, u32> for OpensslRsaKey<MOD_SIZE, PRIME_SIZE>
+    PrivateKey<MOD_SIZE, PRIME_SIZE, OpensslBackend, u32> for OpensslRsaKey<MOD_SIZE, PRIME_SIZE>
 {
     type PublicKey = OsRsa<Public>;
 
@@ -264,6 +265,30 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize>
     }
 
     fn generate(rng: &mut OpensslRng, exponent: u32) -> Result<Self, CryptoError> {
+        Self::generate_with(rng, exponent)
+    }
+
+    fn generate_deterministic(drbg: &mut OpensslDrbg, exponent: u32) -> Result<Self, CryptoError> {
+        Self::generate_with(drbg, exponent)
+    }
+
+    fn as_public(&self) -> &Self::PublicKey {
+        &self.pub_key
+    }
+
+    fn store(&self, out: &mut [u8; PRIME_SIZE]) -> Result<(), CryptoError> {
+        let p_bytes = self.priv_key.p().unwrap().to_vec();
+        if p_bytes.len() > PRIME_SIZE {
+            return Err(CryptoError::Internal);
+        }
+        out.fill(0);
+        out[PRIME_SIZE - p_bytes.len()..].copy_from_slice(&p_bytes);
+        Ok(())
+    }
+}
+
+impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> OpensslRsaKey<MOD_SIZE, PRIME_SIZE> {
+    fn generate_with(rng: &mut impl Rng, exponent: u32) -> Result<Self, CryptoError> {
         let mut ctx = BigNumContext::new().map_err(internal)?;
         let e = BigNum::from_u32(exponent).map_err(internal)?;
         let p = generate_prime::<PRIME_SIZE>(rng, &e, &mut ctx)?;
@@ -282,23 +307,9 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize>
         let pub_key = OsRsa::from_public_components(n, e).map_err(internal)?;
         Ok(Self { priv_key, pub_key })
     }
-
-    fn as_public(&self) -> &Self::PublicKey {
-        &self.pub_key
-    }
-
-    fn store(&self, out: &mut [u8; PRIME_SIZE]) -> Result<(), CryptoError> {
-        let p_bytes = self.priv_key.p().unwrap().to_vec();
-        if p_bytes.len() > PRIME_SIZE {
-            return Err(CryptoError::Internal);
-        }
-        out.fill(0);
-        out[PRIME_SIZE - p_bytes.len()..].copy_from_slice(&p_bytes);
-        Ok(())
-    }
 }
 
-impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> RsaKey<MOD_SIZE, PRIME_SIZE, OpensslRng>
+impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> RsaKey<MOD_SIZE, PRIME_SIZE, OpensslBackend>
     for OpensslRsaKey<MOD_SIZE, PRIME_SIZE>
 {
     fn exponent(public: &Self::PublicKey) -> u32 {

@@ -1,9 +1,9 @@
-//! Random number generation: OpenSSL's system RNG (`RAND_bytes`), or a
-//! deterministic NIST SP 800-90A AES-256 `CTR_DRBG` with `Block_Cipher_df`
-//! (matching `tcgtpm`).
+//! Random number generation: OpenSSL's zero-sized system RNG (`RAND_bytes`),
+//! and a deterministic NIST SP 800-90A AES-256 `CTR_DRBG` with
+//! `Block_Cipher_df` (matching `tcgtpm`).
 
 use openssl::symm::{Cipher, Crypter, Mode};
-use tpm2::crypto::{CryptoError, CtrDrbg, CtrDrbgCipher, Rng, backend::Random};
+use tpm2::crypto::{CryptoError, CtrDrbg, CtrDrbgCipher, Drbg, Rng, backend::Random};
 
 use crate::OpensslBackend;
 
@@ -32,45 +32,43 @@ impl CtrDrbgCipher<32> for OpensslAes256 {
     }
 }
 
-/// OpenSSL random number generator.
+/// OpenSSL non-deterministic system RNG (`RAND_bytes`).
 ///
-/// [`Default::default`] returns OpenSSL's system RNG (`RAND_bytes`), which
-/// ignores [`Rng::stir_bytes`]. [`Rng::from_seed`] returns a deterministic
-/// SP 800-90A AES-256 `CTR_DRBG` with `Block_Cipher_df` (matching `tcgtpm`'s
-/// `CryptRand.c`).
-pub struct OpensslRng(Kind);
+/// Zero-sized; [`Rng::stir_bytes`] is a no-op.
+#[derive(Debug, Default)]
+pub struct OpensslRng;
 
-enum Kind {
-    RandBytes,
-    Drbg(CtrDrbg<OpensslAes256>),
+impl Rng for OpensslRng {
+    fn fill_bytes(&mut self, out: &mut [u8]) -> Result<(), CryptoError> {
+        openssl::rand::rand_bytes(out).map_err(|_| CryptoError::Internal)
+    }
+
+    fn stir_bytes(&mut self, _data: &[u8]) -> Result<(), CryptoError> {
+        Ok(())
+    }
 }
 
-impl Default for OpensslRng {
-    fn default() -> Self {
-        Self(Kind::RandBytes)
+/// OpenSSL deterministic SP 800-90A AES-256 `CTR_DRBG` with `Block_Cipher_df`
+/// (matching `tcgtpm`'s `CryptRand.c`), for primary-key generation.
+pub struct OpensslDrbg(CtrDrbg<OpensslAes256>);
+
+impl Rng for OpensslDrbg {
+    fn fill_bytes(&mut self, out: &mut [u8]) -> Result<(), CryptoError> {
+        self.0.fill_bytes(out)
+    }
+
+    fn stir_bytes(&mut self, data: &[u8]) -> Result<(), CryptoError> {
+        self.0.stir_bytes(data)
+    }
+}
+
+impl Drbg for OpensslDrbg {
+    fn from_seed(seed: &[u8]) -> Result<Self, CryptoError> {
+        Ok(Self(CtrDrbg::from_seed(seed)?))
     }
 }
 
 impl Random for OpensslBackend {
     type Rng = OpensslRng;
-}
-
-impl Rng for OpensslRng {
-    fn from_seed(seed: &[u8]) -> Result<Self, CryptoError> {
-        Ok(Self(Kind::Drbg(CtrDrbg::from_seed(seed)?)))
-    }
-
-    fn fill_bytes(&mut self, out: &mut [u8]) -> Result<(), CryptoError> {
-        let Kind::Drbg(drbg) = &mut self.0 else {
-            return openssl::rand::rand_bytes(out).map_err(|_| CryptoError::Internal);
-        };
-        drbg.fill_bytes(out)
-    }
-
-    fn stir_bytes(&mut self, data: &[u8]) -> Result<(), CryptoError> {
-        let Kind::Drbg(drbg) = &mut self.0 else {
-            return Ok(());
-        };
-        drbg.stir_bytes(data)
-    }
+    type Drbg = OpensslDrbg;
 }

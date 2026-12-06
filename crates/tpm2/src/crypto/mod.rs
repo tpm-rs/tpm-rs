@@ -26,8 +26,9 @@
 //! - HMACs: [`HmacContext`]
 //! - Encryption and Decryption: [`SymmetricContext`]
 //! - CMACs: [`CmacContext`]
-//! - Random number generation: [`Rng`] (created via [`Default::default`] or
-//!   [`Rng::from_seed`])
+//! - Random number generation: [`Rng`] (non-deterministic, created via
+//!   [`Default::default`]) and [`Drbg`] (deterministic, created via
+//!   [`Drbg::from_seed`])
 //! - RSA: [`RsaPublicKey`] (`encrypt`, `verify`) and [`RsaPrivateKey`]
 //!   (`decrypt`, `sign`)
 //! - ECC: [`EccPublicKey`] (`verify`, `verify_message`) and [`EccPrivateKey`]

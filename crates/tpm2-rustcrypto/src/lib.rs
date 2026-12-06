@@ -65,7 +65,7 @@ pub mod x25519;
 pub use {
     cmac::CmacWrapper,
     hash::{HashWrapper, HmacWrapper},
-    rng::RustCryptoRng,
+    rng::{RustCryptoDrbg, RustCryptoRng},
     symmetric::AesKey,
 };
 

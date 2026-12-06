@@ -11,7 +11,8 @@ use tpm2::crypto::{
     backend::{Ecc, EccCurve, PrivateKey},
 };
 
-use crate::rng::OpensslRng;
+use crate::OpensslBackend;
+use crate::rng::{OpensslDrbg, OpensslRng};
 
 use foreign_types::ForeignType;
 use std::ffi::CStr;
@@ -57,7 +58,8 @@ pub struct OpensslEccKey<const NID: c_int, const COORD_SIZE: usize, const POINT_
 }
 
 impl<const NID: c_int, const COORD_SIZE: usize, const POINT_SIZE: usize>
-    PrivateKey<POINT_SIZE, COORD_SIZE, OpensslRng> for OpensslEccKey<NID, COORD_SIZE, POINT_SIZE>
+    PrivateKey<POINT_SIZE, COORD_SIZE, OpensslBackend>
+    for OpensslEccKey<NID, COORD_SIZE, POINT_SIZE>
 {
     type PublicKey = EcKey<Public>;
 
@@ -165,6 +167,32 @@ impl<const NID: c_int, const COORD_SIZE: usize, const POINT_SIZE: usize>
     /// big-endian bytes, with the bits above `bitlen(n)` cleared, are
     /// accepted iff `1 <= d < n`.
     fn generate(rng: &mut OpensslRng, _: ()) -> Result<Self, CryptoError> {
+        Self::generate_with(rng)
+    }
+
+    fn generate_deterministic(drbg: &mut OpensslDrbg, _: ()) -> Result<Self, CryptoError> {
+        Self::generate_with(drbg)
+    }
+
+    fn as_public(&self) -> &Self::PublicKey {
+        &self.pub_key
+    }
+
+    fn store(&self, out: &mut [u8; COORD_SIZE]) -> Result<(), CryptoError> {
+        let d_bytes = self.priv_key.private_key().to_vec();
+        if d_bytes.len() > COORD_SIZE {
+            return Err(CryptoError::Internal);
+        }
+        out.fill(0);
+        out[COORD_SIZE - d_bytes.len()..].copy_from_slice(&d_bytes);
+        Ok(())
+    }
+}
+
+impl<const NID: c_int, const COORD_SIZE: usize, const POINT_SIZE: usize>
+    OpensslEccKey<NID, COORD_SIZE, POINT_SIZE>
+{
+    fn generate_with(rng: &mut impl Rng) -> Result<Self, CryptoError> {
         const { assert!(POINT_SIZE == 2 * COORD_SIZE) };
         let internal = |_: openssl::error::ErrorStack| CryptoError::Internal;
         let group = EcGroup::from_curve_name(Nid::from_raw(NID)).map_err(internal)?;
@@ -192,24 +220,11 @@ impl<const NID: c_int, const COORD_SIZE: usize, const POINT_SIZE: usize>
         let pub_key = EcKey::from_public_key(&group, &point).map_err(internal)?;
         Ok(Self { priv_key, pub_key })
     }
-
-    fn as_public(&self) -> &Self::PublicKey {
-        &self.pub_key
-    }
-
-    fn store(&self, out: &mut [u8; COORD_SIZE]) -> Result<(), CryptoError> {
-        let d_bytes = self.priv_key.private_key().to_vec();
-        if d_bytes.len() > COORD_SIZE {
-            return Err(CryptoError::Internal);
-        }
-        out.fill(0);
-        out[COORD_SIZE - d_bytes.len()..].copy_from_slice(&d_bytes);
-        Ok(())
-    }
 }
 
 impl<const NID: c_int, const COORD_SIZE: usize, const POINT_SIZE: usize>
-    EccCurve<COORD_SIZE, POINT_SIZE, OpensslRng> for OpensslEccKey<NID, COORD_SIZE, POINT_SIZE>
+    EccCurve<COORD_SIZE, POINT_SIZE, OpensslBackend>
+    for OpensslEccKey<NID, COORD_SIZE, POINT_SIZE>
 {
     fn ecdh(
         &self,
@@ -461,7 +476,7 @@ impl<const ID: c_int, const SIZE: usize> OpensslEdwardsKey<ID, SIZE> {
     }
 }
 
-impl<const ID: c_int, const SIZE: usize> PrivateKey<SIZE, SIZE, OpensslRng>
+impl<const ID: c_int, const SIZE: usize> PrivateKey<SIZE, SIZE, OpensslBackend>
     for OpensslEdwardsKey<ID, SIZE>
 {
     type PublicKey = PKey<Public>;
@@ -503,6 +518,13 @@ impl<const ID: c_int, const SIZE: usize> PrivateKey<SIZE, SIZE, OpensslRng>
         Self::from_secret(&secret).and_then(|opt| opt.ok_or(CryptoError::Internal))
     }
 
+    fn generate_deterministic(drbg: &mut OpensslDrbg, _: ()) -> Result<Self, CryptoError> {
+        let mut secret = [0u8; SIZE];
+        drbg.fill_bytes(&mut secret)
+            .map_err(|_| CryptoError::Internal)?;
+        Self::from_secret(&secret).and_then(|opt| opt.ok_or(CryptoError::Internal))
+    }
+
     fn as_public(&self) -> &Self::PublicKey {
         &self.pub_key
     }
@@ -520,7 +542,7 @@ impl<const ID: c_int, const SIZE: usize> PrivateKey<SIZE, SIZE, OpensslRng>
     }
 }
 
-impl<const ID: c_int, const SIZE: usize> EdwardsCurve<SIZE, OpensslRng>
+impl<const ID: c_int, const SIZE: usize> EdwardsCurve<SIZE, OpensslBackend>
     for OpensslEdwardsKey<ID, SIZE>
 {
     fn sign_message(
@@ -679,7 +701,7 @@ impl<const ID: c_int, const SIZE: usize> OpensslMontgomeryKey<ID, SIZE> {
     }
 }
 
-impl<const ID: c_int, const SIZE: usize> PrivateKey<SIZE, SIZE, OpensslRng>
+impl<const ID: c_int, const SIZE: usize> PrivateKey<SIZE, SIZE, OpensslBackend>
     for OpensslMontgomeryKey<ID, SIZE>
 {
     type PublicKey = PKey<Public>;
@@ -717,6 +739,13 @@ impl<const ID: c_int, const SIZE: usize> PrivateKey<SIZE, SIZE, OpensslRng>
         Self::from_scalar(&secret).and_then(|opt| opt.ok_or(CryptoError::Internal))
     }
 
+    fn generate_deterministic(drbg: &mut OpensslDrbg, _: ()) -> Result<Self, CryptoError> {
+        let mut secret = [0u8; SIZE];
+        drbg.fill_bytes(&mut secret)
+            .map_err(|_| CryptoError::Internal)?;
+        Self::from_scalar(&secret).and_then(|opt| opt.ok_or(CryptoError::Internal))
+    }
+
     fn as_public(&self) -> &Self::PublicKey {
         &self.pub_key
     }
@@ -734,7 +763,7 @@ impl<const ID: c_int, const SIZE: usize> PrivateKey<SIZE, SIZE, OpensslRng>
     }
 }
 
-impl<const ID: c_int, const SIZE: usize> MontgomeryCurve<SIZE, OpensslRng>
+impl<const ID: c_int, const SIZE: usize> MontgomeryCurve<SIZE, OpensslBackend>
     for OpensslMontgomeryKey<ID, SIZE>
 {
     fn ecdh(

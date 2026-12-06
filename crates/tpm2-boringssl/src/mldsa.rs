@@ -21,7 +21,7 @@ use tpm2::{
 
 use crate::bssl_sys;
 use crate::{
-    BoringSsl, BoringSslRng,
+    BoringSsl, BoringSslDrbg, BoringSslRng,
     util::{self, BsslBox, Secret},
 };
 
@@ -174,13 +174,23 @@ macro_rules! impl_mldsa {
             }
         }
 
-        impl PrivateKey<$pub_size, 32, BoringSslRng> for $PrivKey {
+        impl PrivateKey<$pub_size, 32, BoringSsl> for $PrivKey {
             type PublicKey = $PubKey;
 
             #[inline(never)]
             fn generate(rng: &mut BoringSslRng, _: ()) -> Result<Self, CryptoError> {
                 let mut seed = Secret([0u8; 32]);
                 rng.fill_bytes(&mut seed.0)?;
+                Self::from_seed(&seed.0)
+            }
+
+            #[inline(never)]
+            fn generate_deterministic(
+                drbg: &mut BoringSslDrbg,
+                _: (),
+            ) -> Result<Self, CryptoError> {
+                let mut seed = Secret([0u8; 32]);
+                drbg.fill_bytes(&mut seed.0)?;
                 Self::from_seed(&seed.0)
             }
 
@@ -225,7 +235,7 @@ macro_rules! impl_mldsa {
             }
         }
 
-        impl MldsaKey<$pub_size, $sig_size, BoringSslRng> for $PrivKey {
+        impl MldsaKey<$pub_size, $sig_size, BoringSsl> for $PrivKey {
             #[inline(never)]
             fn sign_message(
                 &self,
@@ -252,11 +262,10 @@ macro_rules! impl_mldsa {
             #[inline(never)]
             fn sign_mu(
                 &self,
-                rng: &mut BoringSslRng,
+                _rng: &mut BoringSslRng,
                 mu: &[u8; 64],
                 out_sig: &mut [u8; $sig_size],
             ) -> Result<(), CryptoError> {
-                rng.check_system()?;
                 let ok = unsafe {
                     bssl_sys::$sign_mu(out_sig.as_mut_ptr(), self.key.as_ptr(), mu.as_ptr())
                 };

@@ -19,17 +19,6 @@ impl Default for TestRng {
 }
 
 impl Rng for TestRng {
-    fn from_seed(seed: &[u8]) -> Result<Self, CryptoError> {
-        let mut state = 0x9e37_79b9_7f4a_7c15u64;
-        for &b in seed {
-            state = state.rotate_left(7) ^ u64::from(b);
-        }
-        if state == 0 {
-            state = 1;
-        }
-        Ok(TestRng(state))
-    }
-
     fn fill_bytes(&mut self, out: &mut [u8]) -> Result<(), CryptoError> {
         for b in out.iter_mut() {
             let mut x = self.0;
@@ -50,6 +39,19 @@ impl Rng for TestRng {
             self.0 = 1;
         }
         Ok(())
+    }
+}
+
+impl Drbg for TestRng {
+    fn from_seed(seed: &[u8]) -> Result<Self, CryptoError> {
+        let mut state = 0x9e37_79b9_7f4a_7c15u64;
+        for &b in seed {
+            state = state.rotate_left(7) ^ u64::from(b);
+        }
+        if state == 0 {
+            state = 1;
+        }
+        Ok(TestRng(state))
     }
 }
 
@@ -320,7 +322,7 @@ impl ToyRsa1024 {
     }
 }
 
-impl PrivateKey<128, 64, TestRng, u32> for ToyRsa1024 {
+impl PrivateKey<128, 64, TestBackend, u32> for ToyRsa1024 {
     type PublicKey = ToyRsa1024Pub;
 
     fn generate(rng: &mut TestRng, exponent: u32) -> Result<Self, CryptoError> {
@@ -333,6 +335,10 @@ impl PrivateKey<128, 64, TestRng, u32> for ToyRsa1024 {
             public: ToyRsa1024Pub { exponent, modulus },
             prime_p,
         })
+    }
+
+    fn generate_deterministic(drbg: &mut TestRng, exponent: u32) -> Result<Self, CryptoError> {
+        Self::generate(drbg, exponent)
     }
 
     fn load_public(
@@ -373,7 +379,7 @@ impl PrivateKey<128, 64, TestRng, u32> for ToyRsa1024 {
     }
 }
 
-impl RsaKey<128, 64, TestRng> for ToyRsa1024 {
+impl RsaKey<128, 64, TestBackend> for ToyRsa1024 {
     fn exponent(public: &Self::PublicKey) -> u32 {
         public.exponent
     }
@@ -539,7 +545,7 @@ impl ToyP256 {
     }
 }
 
-impl PrivateKey<64, 32, TestRng> for ToyP256 {
+impl PrivateKey<64, 32, TestBackend> for ToyP256 {
     type PublicKey = ToyP256Pub;
 
     fn generate(rng: &mut TestRng, _: ()) -> Result<Self, CryptoError> {
@@ -549,6 +555,10 @@ impl PrivateKey<64, 32, TestRng> for ToyP256 {
         scalar[31] |= 0x01;
         let public = Self::point_for_scalar(&scalar).ok_or(CryptoError::Internal)?;
         Ok(ToyP256 { public, scalar })
+    }
+
+    fn generate_deterministic(drbg: &mut TestRng, _: ()) -> Result<Self, CryptoError> {
+        Self::generate(drbg, ())
     }
 
     fn load_public(_: (), point: &[u8; 64]) -> Result<Option<Self::PublicKey>, CryptoError> {
@@ -588,7 +598,7 @@ impl PrivateKey<64, 32, TestRng> for ToyP256 {
     }
 }
 
-impl EccCurve<32, 64, TestRng> for ToyP256 {
+impl EccCurve<32, 64, TestBackend> for ToyP256 {
     fn ecdh(
         &self,
         peer_public: &Self::PublicKey,
@@ -666,7 +676,7 @@ impl<const N: usize> ToyEdwards<N> {
     }
 }
 
-impl<const N: usize> PrivateKey<N, N, TestRng> for ToyEdwards<N> {
+impl<const N: usize> PrivateKey<N, N, TestBackend> for ToyEdwards<N> {
     type PublicKey = ToyEdwardsPub<N>;
 
     fn generate(rng: &mut TestRng, _: ()) -> Result<Self, CryptoError> {
@@ -677,6 +687,10 @@ impl<const N: usize> PrivateKey<N, N, TestRng> for ToyEdwards<N> {
             public: ToyEdwardsPub(Self::derive_point(&secret)),
             secret,
         })
+    }
+
+    fn generate_deterministic(drbg: &mut TestRng, _: ()) -> Result<Self, CryptoError> {
+        Self::generate(drbg, ())
     }
 
     fn load_public(_: (), point: &[u8; N]) -> Result<Option<Self::PublicKey>, CryptoError> {
@@ -711,7 +725,7 @@ impl<const N: usize> PrivateKey<N, N, TestRng> for ToyEdwards<N> {
     }
 }
 
-impl<const N: usize> EdwardsCurve<N, TestRng> for ToyEdwards<N> {
+impl<const N: usize> EdwardsCurve<N, TestBackend> for ToyEdwards<N> {
     fn sign_message(
         &self,
         msg: &[&[u8]],
@@ -797,7 +811,7 @@ impl<const N: usize> ToyMontgomery<N> {
     }
 }
 
-impl<const N: usize> PrivateKey<N, N, TestRng> for ToyMontgomery<N> {
+impl<const N: usize> PrivateKey<N, N, TestBackend> for ToyMontgomery<N> {
     type PublicKey = ToyMontgomeryPub<N>;
 
     fn generate(rng: &mut TestRng, _: ()) -> Result<Self, CryptoError> {
@@ -808,6 +822,10 @@ impl<const N: usize> PrivateKey<N, N, TestRng> for ToyMontgomery<N> {
             public: ToyMontgomeryPub(Self::derive_u(&scalar)),
             scalar,
         })
+    }
+
+    fn generate_deterministic(drbg: &mut TestRng, _: ()) -> Result<Self, CryptoError> {
+        Self::generate(drbg, ())
     }
 
     fn load_public(_: (), u: &[u8; N]) -> Result<Option<Self::PublicKey>, CryptoError> {
@@ -842,7 +860,7 @@ impl<const N: usize> PrivateKey<N, N, TestRng> for ToyMontgomery<N> {
     }
 }
 
-impl<const N: usize> MontgomeryCurve<N, TestRng> for ToyMontgomery<N> {
+impl<const N: usize> MontgomeryCurve<N, TestBackend> for ToyMontgomery<N> {
     fn ecdh(
         &self,
         peer_public: &Self::PublicKey,
@@ -885,7 +903,7 @@ impl ToyMldsa44 {
     }
 }
 
-impl PrivateKey<1312, 32, TestRng> for ToyMldsa44 {
+impl PrivateKey<1312, 32, TestBackend> for ToyMldsa44 {
     type PublicKey = ToyMldsa44Pub;
 
     fn generate(rng: &mut TestRng, _: ()) -> Result<Self, CryptoError> {
@@ -896,6 +914,10 @@ impl PrivateKey<1312, 32, TestRng> for ToyMldsa44 {
             public: Self::public_for_seed(&seed)?,
             seed,
         })
+    }
+
+    fn generate_deterministic(drbg: &mut TestRng, _: ()) -> Result<Self, CryptoError> {
+        Self::generate(drbg, ())
     }
 
     fn load_public(_: (), public: &[u8; 1312]) -> Result<Option<Self::PublicKey>, CryptoError> {
@@ -937,7 +959,7 @@ impl PrivateKey<1312, 32, TestRng> for ToyMldsa44 {
     }
 }
 
-impl MldsaKey<1312, 2420, TestRng> for ToyMldsa44 {
+impl MldsaKey<1312, 2420, TestBackend> for ToyMldsa44 {
     fn sign_message(
         &self,
         rng: &mut TestRng,
@@ -1103,7 +1125,7 @@ impl ToyMlkem768 {
     }
 }
 
-impl PrivateKey<1184, 64, TestRng> for ToyMlkem768 {
+impl PrivateKey<1184, 64, TestBackend> for ToyMlkem768 {
     type PublicKey = ToyMlkem768Pub;
 
     fn generate(rng: &mut TestRng, _: ()) -> Result<Self, CryptoError> {
@@ -1114,6 +1136,10 @@ impl PrivateKey<1184, 64, TestRng> for ToyMlkem768 {
             public: Self::public_for_seed(&seed)?,
             seed,
         })
+    }
+
+    fn generate_deterministic(drbg: &mut TestRng, _: ()) -> Result<Self, CryptoError> {
+        Self::generate(drbg, ())
     }
 
     fn load_public(_: (), public: &[u8; 1184]) -> Result<Option<Self::PublicKey>, CryptoError> {
@@ -1155,7 +1181,7 @@ impl PrivateKey<1184, 64, TestRng> for ToyMlkem768 {
     }
 }
 
-impl MlkemKey<1184, 1088, TestRng> for ToyMlkem768 {
+impl MlkemKey<1184, 1088, TestBackend> for ToyMlkem768 {
     fn encapsulate(
         public: &Self::PublicKey,
         rng: &mut TestRng,
@@ -1268,6 +1294,7 @@ impl Mlkem for TestBackend {
 
 impl Random for TestBackend {
     type Rng = TestRng;
+    type Drbg = TestRng;
 }
 
 impl Crypto for TestBackend {

@@ -1,6 +1,7 @@
 //! [`PrivateKey`].
 
-use crate::crypto::{CryptoError, Rng};
+use super::Random;
+use crate::crypto::CryptoError;
 
 /// Key management common to all asymmetric key traits, with encoded public
 /// keys of `PUB_SIZE` bytes and encoded private keys of `PRIV_SIZE` bytes.
@@ -9,7 +10,8 @@ use crate::crypto::{CryptoError, Rng};
 /// public key ([`as_public`](Self::as_public)). The validated public key type
 /// is [`PublicKey`](Self::PublicKey).
 ///
-/// `R` is the backend's [`Random::Rng`](super::Random::Rng) type, so
+/// `R` is the backend's [`Random`] implementation, exposing both its
+/// non-deterministic [`Random::Rng`] and deterministic [`Random::Drbg`], so
 /// randomized operations can use the RNG's internals (e.g. to call a native
 /// implementation when the RNG uses the system entropy source). Backends
 /// normally implement this trait only for their own `R`.
@@ -19,12 +21,18 @@ use crate::crypto::{CryptoError, Rng};
 ///
 /// Each key trait (e.g. [`EccCurve`](super::EccCurve)) documents its public
 /// and private key encodings.
-pub trait PrivateKey<const PUB_SIZE: usize, const PRIV_SIZE: usize, R: Rng, P = ()>: Sized {
+pub trait PrivateKey<const PUB_SIZE: usize, const PRIV_SIZE: usize, R: Random + ?Sized, P = ()>:
+    Sized
+{
     /// Validated public key.
     type PublicKey;
 
     /// Generates a new private key with `params` using `rng`.
-    fn generate(rng: &mut R, params: P) -> Result<Self, CryptoError>;
+    fn generate(rng: &mut R::Rng, params: P) -> Result<Self, CryptoError>;
+
+    /// Deterministically generates a new private key with `params` using
+    /// `drbg`.
+    fn generate_deterministic(drbg: &mut R::Drbg, params: P) -> Result<Self, CryptoError>;
 
     /// Validates and loads an encoded private key for `public`.
     ///
@@ -52,10 +60,15 @@ pub trait PrivateKey<const PUB_SIZE: usize, const PRIV_SIZE: usize, R: Rng, P = 
     fn store_public(public: &Self::PublicKey, out: &mut [u8; PUB_SIZE]) -> Result<(), CryptoError>;
 }
 
-impl<const PUB_SIZE: usize, const PRIV_SIZE: usize, R: Rng, P> PrivateKey<PUB_SIZE, PRIV_SIZE, R, P> for ! {
+impl<const PUB_SIZE: usize, const PRIV_SIZE: usize, R: Random + ?Sized, P>
+    PrivateKey<PUB_SIZE, PRIV_SIZE, R, P> for !
+{
     type PublicKey = !;
 
-    fn generate(_: &mut R, _: P) -> Result<Self, CryptoError> {
+    fn generate(_: &mut R::Rng, _: P) -> Result<Self, CryptoError> {
+        Err(CryptoError::Unsupported)
+    }
+    fn generate_deterministic(_: &mut R::Drbg, _: P) -> Result<Self, CryptoError> {
         Err(CryptoError::Unsupported)
     }
     fn load(public: !, _: &[u8; PRIV_SIZE]) -> Result<Option<Self>, CryptoError> {

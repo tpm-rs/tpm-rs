@@ -1,7 +1,7 @@
 //! [`Ecc`], [`EccCurve`], [`EdwardsCurve`], and [`MontgomeryCurve`].
 
 use super::{PrivateKey, Random};
-use crate::crypto::{CryptoError, Rng};
+use crate::crypto::CryptoError;
 
 /// Elliptic-curve cryptography, with one associated type per curve (and key
 /// kind for [`Curve25519`](crate::TpmEccCurve::Curve25519) /
@@ -15,21 +15,21 @@ use crate::crypto::{CryptoError, Rng};
 ///
 /// See the [module documentation](super) for how to implement this trait.
 pub trait Ecc: Random {
-    type NistP192: EccCurve<24, 48, Self::Rng>;
-    type NistP224: EccCurve<28, 56, Self::Rng>;
-    type NistP256: EccCurve<32, 64, Self::Rng>;
-    type NistP384: EccCurve<48, 96, Self::Rng>;
-    type NistP521: EccCurve<66, 132, Self::Rng>;
-    type BNP256: EccCurve<32, 64, Self::Rng>;
-    type BNP638: EccCurve<80, 160, Self::Rng>;
-    type SM2P256: EccCurve<32, 64, Self::Rng>;
-    type BpP256R1: EccCurve<32, 64, Self::Rng>;
-    type BpP384R1: EccCurve<48, 96, Self::Rng>;
-    type BpP512R1: EccCurve<64, 128, Self::Rng>;
-    type Ed25519: EdwardsCurve<32, Self::Rng>;
-    type Ed448: EdwardsCurve<57, Self::Rng>;
-    type X25519: MontgomeryCurve<32, Self::Rng>;
-    type X448: MontgomeryCurve<56, Self::Rng>;
+    type NistP192: EccCurve<24, 48, Self>;
+    type NistP224: EccCurve<28, 56, Self>;
+    type NistP256: EccCurve<32, 64, Self>;
+    type NistP384: EccCurve<48, 96, Self>;
+    type NistP521: EccCurve<66, 132, Self>;
+    type BNP256: EccCurve<32, 64, Self>;
+    type BNP638: EccCurve<80, 160, Self>;
+    type SM2P256: EccCurve<32, 64, Self>;
+    type BpP256R1: EccCurve<32, 64, Self>;
+    type BpP384R1: EccCurve<48, 96, Self>;
+    type BpP512R1: EccCurve<64, 128, Self>;
+    type Ed25519: EdwardsCurve<32, Self>;
+    type Ed448: EdwardsCurve<57, Self>;
+    type X25519: MontgomeryCurve<32, Self>;
+    type X448: MontgomeryCurve<56, Self>;
 }
 
 /// Elliptic-curve private key operations for a single Weierstrass curve, with
@@ -44,7 +44,7 @@ pub trait Ecc: Random {
 ///   which must be on the curve and not the point at infinity.
 /// - Private: the secret scalar `d` (`0 < d < n`), which must satisfy
 ///   `[d]G == public`.
-pub trait EccCurve<const COORD_SIZE: usize, const POINT_SIZE: usize, R: Rng>:
+pub trait EccCurve<const COORD_SIZE: usize, const POINT_SIZE: usize, R: Random + ?Sized>:
     PrivateKey<POINT_SIZE, COORD_SIZE, R>
 {
     /// Computes the Diffie-Hellman shared point `Z = [h * d] * peer_public`
@@ -67,7 +67,7 @@ pub trait EccCurve<const COORD_SIZE: usize, const POINT_SIZE: usize, R: Rng>:
     /// leftmost `bitlen(n)` bits are used.
     fn sign(
         &self,
-        rng: &mut R,
+        rng: &mut R::Rng,
         digest: &[u8],
         out_r: &mut [u8; COORD_SIZE],
         out_s: &mut [u8; COORD_SIZE],
@@ -95,7 +95,7 @@ pub trait EccCurve<const COORD_SIZE: usize, const POINT_SIZE: usize, R: Rng>:
     /// Defaults to `Err(`[`CryptoError::Unsupported`]`)`.
     fn sm2_sign(
         &self,
-        rng: &mut R,
+        rng: &mut R::Rng,
         e: &[u8],
         out_r: &mut [u8; COORD_SIZE],
         out_s: &mut [u8; COORD_SIZE],
@@ -121,7 +121,9 @@ pub trait EccCurve<const COORD_SIZE: usize, const POINT_SIZE: usize, R: Rng>:
     }
 }
 
-impl<const COORD_SIZE: usize, const POINT_SIZE: usize, R: Rng> EccCurve<COORD_SIZE, POINT_SIZE, R> for ! {
+impl<const COORD_SIZE: usize, const POINT_SIZE: usize, R: Random + ?Sized>
+    EccCurve<COORD_SIZE, POINT_SIZE, R> for !
+{
     fn ecdh(
         &self,
         _: &Self::PublicKey,
@@ -132,7 +134,7 @@ impl<const COORD_SIZE: usize, const POINT_SIZE: usize, R: Rng> EccCurve<COORD_SI
     }
     fn sign(
         &self,
-        _: &mut R,
+        _: &mut R::Rng,
         _: &[u8],
         _: &mut [u8; COORD_SIZE],
         _: &mut [u8; COORD_SIZE],
@@ -165,7 +167,9 @@ impl<const COORD_SIZE: usize, const POINT_SIZE: usize, R: Rng> EccCurve<COORD_SI
 /// - Public: the canonical RFC 8032 little-endian compressed point, which must
 ///   be on the curve.
 /// - Private: the RFC 8032 secret seed, which must derive `public`.
-pub trait EdwardsCurve<const KEY_SIZE: usize, R: Rng>: PrivateKey<KEY_SIZE, KEY_SIZE, R> {
+pub trait EdwardsCurve<const KEY_SIZE: usize, R: Random + ?Sized>:
+    PrivateKey<KEY_SIZE, KEY_SIZE, R>
+{
     /// Signs the concatenation of `msg` slices using pure `EdDSA` (`Ed25519` or
     /// `Ed448` with an empty context string), writing the RFC 8032 signature
     /// halves `(R, S)` into `out_r` and `out_s`.
@@ -205,7 +209,7 @@ pub trait EdwardsCurve<const KEY_SIZE: usize, R: Rng>: PrivateKey<KEY_SIZE, KEY_
     ) -> Result<bool, CryptoError>;
 }
 
-impl<const KEY_SIZE: usize, R: Rng> EdwardsCurve<KEY_SIZE, R> for ! {
+impl<const KEY_SIZE: usize, R: Random + ?Sized> EdwardsCurve<KEY_SIZE, R> for ! {
     fn sign_message(
         &self,
         _: &[&[u8]],
@@ -251,7 +255,7 @@ impl<const KEY_SIZE: usize, R: Rng> EdwardsCurve<KEY_SIZE, R> for ! {
 /// [`PrivateKey`] encodings:
 /// - Public: the RFC 7748 little-endian `u`-coordinate.
 /// - Private: the RFC 7748 scalar, which must derive `public`.
-pub trait MontgomeryCurve<const KEY_SIZE: usize, R: Rng>:
+pub trait MontgomeryCurve<const KEY_SIZE: usize, R: Random + ?Sized>:
     PrivateKey<KEY_SIZE, KEY_SIZE, R>
 {
     /// Computes the RFC 7748 shared secret `X25519(k, peer_public)` or
@@ -266,7 +270,7 @@ pub trait MontgomeryCurve<const KEY_SIZE: usize, R: Rng>:
     ) -> Result<Option<()>, CryptoError>;
 }
 
-impl<const KEY_SIZE: usize, R: Rng> MontgomeryCurve<KEY_SIZE, R> for ! {
+impl<const KEY_SIZE: usize, R: Random + ?Sized> MontgomeryCurve<KEY_SIZE, R> for ! {
     fn ecdh(&self, _: &Self::PublicKey, _: &mut [u8; KEY_SIZE]) -> Result<Option<()>, CryptoError> {
         match *self {}
     }

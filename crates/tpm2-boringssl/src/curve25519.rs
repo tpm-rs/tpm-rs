@@ -8,7 +8,7 @@ use tpm2::crypto::{
 
 use crate::bssl_sys;
 use crate::{
-    BoringSsl, BoringSslRng,
+    BoringSsl, BoringSslDrbg, BoringSslRng,
     util::{Bn, Secret, bn_ctx},
 };
 
@@ -153,13 +153,20 @@ fn join_sig(sig_r: &[u8; 32], sig_s: &[u8; 32]) -> [u8; 64] {
     sig
 }
 
-impl PrivateKey<32, 32, BoringSslRng> for BoringSslEd25519PrivateKey {
+impl PrivateKey<32, 32, BoringSsl> for BoringSslEd25519PrivateKey {
     type PublicKey = BoringSslEd25519PublicKey;
 
     #[inline(never)]
     fn generate(rng: &mut BoringSslRng, _: ()) -> Result<Self, CryptoError> {
         let mut secret = Secret([0u8; 32]);
         rng.fill_bytes(&mut secret.0)?;
+        Ok(Self::from_secret(&secret.0))
+    }
+
+    #[inline(never)]
+    fn generate_deterministic(drbg: &mut BoringSslDrbg, _: ()) -> Result<Self, CryptoError> {
+        let mut secret = Secret([0u8; 32]);
+        drbg.fill_bytes(&mut secret.0)?;
         Ok(Self::from_secret(&secret.0))
     }
 
@@ -190,7 +197,7 @@ impl PrivateKey<32, 32, BoringSslRng> for BoringSslEd25519PrivateKey {
     }
 }
 
-impl EdwardsCurve<32, BoringSslRng> for BoringSslEd25519PrivateKey {
+impl EdwardsCurve<32, BoringSsl> for BoringSslEd25519PrivateKey {
     #[inline(never)]
     fn sign_message(
         &self,
@@ -299,13 +306,20 @@ impl BoringSslX25519PrivateKey {
     }
 }
 
-impl PrivateKey<32, 32, BoringSslRng> for BoringSslX25519PrivateKey {
+impl PrivateKey<32, 32, BoringSsl> for BoringSslX25519PrivateKey {
     type PublicKey = BoringSslX25519PublicKey;
 
     #[inline(never)]
     fn generate(rng: &mut BoringSslRng, _: ()) -> Result<Self, CryptoError> {
         let mut scalar = Secret([0u8; 32]);
         rng.fill_bytes(&mut scalar.0)?;
+        Ok(Self::from_scalar(&scalar.0))
+    }
+
+    #[inline(never)]
+    fn generate_deterministic(drbg: &mut BoringSslDrbg, _: ()) -> Result<Self, CryptoError> {
+        let mut scalar = Secret([0u8; 32]);
+        drbg.fill_bytes(&mut scalar.0)?;
         Ok(Self::from_scalar(&scalar.0))
     }
 
@@ -335,7 +349,7 @@ impl PrivateKey<32, 32, BoringSslRng> for BoringSslX25519PrivateKey {
     }
 }
 
-impl MontgomeryCurve<32, BoringSslRng> for BoringSslX25519PrivateKey {
+impl MontgomeryCurve<32, BoringSsl> for BoringSslX25519PrivateKey {
     #[inline(never)]
     fn ecdh(
         &self,

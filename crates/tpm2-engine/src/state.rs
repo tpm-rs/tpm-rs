@@ -21,7 +21,7 @@ pub struct State<P: Platform> {
     /// Whether `TPM2_Startup` has completed since the last `_TPM_Init`.
     pub(crate) is_started: bool,
     /// Non-deterministic TPM RNG (not the deterministic `TPM2_CreatePrimary`
-    /// DRBG, which is created per command via [`Rng::from_seed`](tpm2::crypto::Rng::from_seed)).
+    /// DRBG, which is created per command via [`Drbg::from_seed`](tpm2::crypto::Drbg::from_seed)).
     pub(crate) rng: <P::Crypto as Random>::Rng,
 }
 

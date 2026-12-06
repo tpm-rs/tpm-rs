@@ -1,8 +1,8 @@
 //! NIST SP 800-90A `CTR_DRBG` with the TCG reference implementation's
 //! `Block_Cipher_df` derivation function (`CryptRand.c`).
 //!
-//! Sharing this implementation across crypto backends ensures that seeded RNGs
-//! (`Rng::from_seed`, `Rng::instantiate_seeded`, `Rng::stir_bytes`) produce
+//! Sharing this implementation across crypto backends ensures that seeded DRBGs
+//! ([`Drbg::from_seed`], [`Rng::stir_bytes`]) produce
 //! identical byte streams — and identical Primary Objects — across backends and
 //! in alignment with `tcgtpm` and `ibmswtpm2`.
 //!
@@ -11,7 +11,7 @@
 //! `DF_KEY = [0x00, 0x01, ..., 0x1f]`), and all of these parameters can be
 //! overridden via const generics and [`CtrDrbg::with_df_key`].
 
-use super::CryptoError;
+use super::{CryptoError, Drbg, Rng};
 
 /// Default key length in bytes (AES-256).
 pub const CTR_DRBG_KEY_LEN: usize = 32;
@@ -365,6 +365,36 @@ impl<E: CtrDrbgCipher<32>> CtrDrbg<E, 32, 48, 3, 65536> {
         drbg.reseed_raw(&RESEED_ENTROPY)?;
         drbg.fill_bytes(&mut buf)?;
         Ok(buf == EXPECTED_FINAL)
+    }
+}
+
+impl<
+    E: CtrDrbgCipher<KEY_LEN>,
+    const KEY_LEN: usize,
+    const SEED_LEN: usize,
+    const DF_COUNT: usize,
+    const MAX_GENERATE_LEN: usize,
+> Rng for CtrDrbg<E, KEY_LEN, SEED_LEN, DF_COUNT, MAX_GENERATE_LEN>
+{
+    fn fill_bytes(&mut self, out: &mut [u8]) -> Result<(), CryptoError> {
+        Self::fill_bytes(self, out)
+    }
+
+    fn stir_bytes(&mut self, data: &[u8]) -> Result<(), CryptoError> {
+        Self::stir_bytes(self, data)
+    }
+}
+
+impl<
+    E: CtrDrbgCipher<KEY_LEN>,
+    const KEY_LEN: usize,
+    const SEED_LEN: usize,
+    const DF_COUNT: usize,
+    const MAX_GENERATE_LEN: usize,
+> Drbg for CtrDrbg<E, KEY_LEN, SEED_LEN, DF_COUNT, MAX_GENERATE_LEN>
+{
+    fn from_seed(seed: &[u8]) -> Result<Self, CryptoError> {
+        Self::from_seed(seed)
     }
 }
 

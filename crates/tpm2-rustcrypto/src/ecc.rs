@@ -14,7 +14,7 @@ use tpm2::crypto::{
     backend::{EccCurve, PrivateKey},
 };
 
-use crate::RustCryptoRng;
+use crate::{RustCrypto, RustCryptoDrbg, RustCryptoRng};
 
 /// Weierstrass curve private key, storing both the private scalar and the
 /// public point.
@@ -134,7 +134,7 @@ where
     Ok(())
 }
 
-impl<C, const SIZE: usize, const POINT_SIZE: usize> PrivateKey<POINT_SIZE, SIZE, RustCryptoRng>
+impl<C, const SIZE: usize, const POINT_SIZE: usize> PrivateKey<POINT_SIZE, SIZE, RustCrypto>
     for EccKeyPair<C>
 where
     C: CurveArithmetic,
@@ -147,6 +147,12 @@ where
 
     fn generate(rng: &mut RustCryptoRng, _: ()) -> Result<Self, CryptoError> {
         let private = SecretKey::<C>::try_generate_from_rng(rng)?;
+        let public = private.public_key();
+        Ok(EccKeyPair { private, public })
+    }
+
+    fn generate_deterministic(drbg: &mut RustCryptoDrbg, _: ()) -> Result<Self, CryptoError> {
+        let Ok(private) = SecretKey::<C>::try_generate_from_rng(drbg);
         let public = private.public_key();
         Ok(EccKeyPair { private, public })
     }
@@ -193,7 +199,7 @@ where
     }
 }
 
-impl<C, const SIZE: usize, const POINT_SIZE: usize> EccCurve<SIZE, POINT_SIZE, RustCryptoRng>
+impl<C, const SIZE: usize, const POINT_SIZE: usize> EccCurve<SIZE, POINT_SIZE, RustCrypto>
     for EccKeyPair<C>
 where
     C: Ecdsa,

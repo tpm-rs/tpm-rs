@@ -39,18 +39,12 @@
 //! have a matching [`PublicKey`](PrivateKey::PublicKey) associated type.
 //!
 //! The asymmetric family traits ([`Rsa`], [`Ecc`], [`Mldsa`], [`Mlkem`]) extend
-//! [`Random`], and their key traits are parameterized by the backend's
-//! [`Random::Rng`] type. Randomized key operations (e.g.
-//! [`PrivateKey::generate`] or [`RsaKey::rsassa_sign`]) receive that concrete
-//! RNG type, so a backend can use the RNG's internals (e.g. to call a native
-//! implementation when the RNG uses the system entropy source).
-//!
-//! Only key generation ([`PrivateKey::generate`]) needs to be deterministic
-//! for an RNG from [`Rng::from_seed`](super::Rng::from_seed). Operations whose
-//! output depends on randomness (e.g. signing, encryption, and encapsulation)
-//! are always called with a non-deterministic RNG (created via
-//! [`Default::default`]), so a backend may use its own (approved) RNG for them
-//! instead of drawing from the one passed in.
+//! [`Random`], and their key traits are parameterized by `R: Random + ?Sized`.
+//! Non-deterministic randomized key operations (e.g. [`PrivateKey::generate`]
+//! or [`RsaKey::rsassa_sign`]) receive `&mut R::Rng`, so a backend can use the
+//! RNG's internals (e.g. to call a native implementation when the RNG uses the
+//! system entropy source). Deterministic key generation
+//! ([`PrivateKey::generate_deterministic`]) receives `&mut R::Drbg`.
 //!
 //! A complete backend implements all the family traits and the
 //! [`Crypto`](super::Crypto) supertrait.
@@ -101,7 +95,7 @@
 //!
 //! ```
 //! use tpm2::crypto::{
-//!     Crypto, CryptoError, Rng,
+//!     Crypto, CryptoError, Drbg, Rng,
 //!     backend::{Cmac, Ecc, Hash, HashState, Hmac, Mldsa, Mlkem, Random, Rsa, Symmetric},
 //! };
 //!
@@ -199,9 +193,6 @@
 //! struct MyRng { /* ... */ }
 //!
 //! impl Rng for MyRng {
-//!     fn from_seed(seed: &[u8]) -> Result<Self, CryptoError> {
-//!         todo!()
-//!     }
 //!     fn fill_bytes(&mut self, out: &mut [u8]) -> Result<(), CryptoError> {
 //!         todo!()
 //!     }
@@ -210,8 +201,26 @@
 //!     }
 //! }
 //!
+//! struct MyDrbg { /* ... */ }
+//!
+//! impl Rng for MyDrbg {
+//!     fn fill_bytes(&mut self, out: &mut [u8]) -> Result<(), CryptoError> {
+//!         todo!()
+//!     }
+//!     fn stir_bytes(&mut self, data: &[u8]) -> Result<(), CryptoError> {
+//!         todo!()
+//!     }
+//! }
+//!
+//! impl Drbg for MyDrbg {
+//!     fn from_seed(seed: &[u8]) -> Result<Self, CryptoError> {
+//!         todo!()
+//!     }
+//! }
+//!
 //! impl Random for MyBackend {
 //!     type Rng = MyRng;
+//!     type Drbg = MyDrbg;
 //! }
 //!
 //! impl Crypto for MyBackend {

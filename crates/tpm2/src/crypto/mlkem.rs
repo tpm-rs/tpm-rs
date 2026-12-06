@@ -33,11 +33,11 @@ pub type MlkemSharedSecretBuffer = [u8; TpmiMlkemParms::SHARED_SECRET_BYTES];
 /// [crate feature](crate#algorithm-feature-flags) is enabled.
 pub enum MlkemPublicKey<K: Mlkem> {
     #[cfg(feature = "mlkem_512")]
-    Mlkem512(<K::Mlkem512 as PrivateKey<800, 64, K::Rng>>::PublicKey),
+    Mlkem512(<K::Mlkem512 as PrivateKey<800, 64, K>>::PublicKey),
     #[cfg(feature = "mlkem_768")]
-    Mlkem768(<K::Mlkem768 as PrivateKey<1184, 64, K::Rng>>::PublicKey),
+    Mlkem768(<K::Mlkem768 as PrivateKey<1184, 64, K>>::PublicKey),
     #[cfg(feature = "mlkem_1024")]
-    Mlkem1024(<K::Mlkem1024 as PrivateKey<1568, 64, K::Rng>>::PublicKey),
+    Mlkem1024(<K::Mlkem1024 as PrivateKey<1568, 64, K>>::PublicKey),
 }
 
 impl<K: Mlkem> MlkemPublicKey<K> {
@@ -153,6 +153,19 @@ impl<K: Mlkem> MlkemPrivateKey<K> {
         match_mlkem_parms!(match parms {
             TpmiMlkemParms::$Alg => {
                 Ok(Self::$Alg(K::$Alg::generate(rng, ())?))
+            },
+        })
+    }
+
+    /// Deterministically generates a new ML-KEM keypair for `parms` from
+    /// `drbg`.
+    pub fn generate_deterministic(
+        drbg: &mut K::Drbg,
+        parms: TpmiMlkemParms,
+    ) -> Result<Self, CryptoError> {
+        match_mlkem_parms!(match parms {
+            TpmiMlkemParms::$Alg => {
+                Ok(Self::$Alg(K::$Alg::generate_deterministic(drbg, ())?))
             },
         })
     }

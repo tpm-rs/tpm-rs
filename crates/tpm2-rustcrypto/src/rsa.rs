@@ -15,7 +15,7 @@ use tpm2::{
     },
 };
 
-use crate::RustCryptoRng;
+use crate::{RustCrypto, RustCryptoDrbg, RustCryptoRng};
 
 /// RSA private key with a `MOD_SIZE`-byte modulus and `PRIME_SIZE`-byte primes.
 pub struct RsaKeyPair<const MOD_SIZE: usize, const PRIME_SIZE: usize>(RsaPrivateKey);
@@ -171,12 +171,21 @@ fn pkcs1v15_sign(digest: TpmtHa<'_>) -> Pkcs1v15Sign {
 }
 
 impl<const MOD_SIZE: usize, const PRIME_SIZE: usize>
-    PrivateKey<MOD_SIZE, PRIME_SIZE, RustCryptoRng, u32> for RsaKeyPair<MOD_SIZE, PRIME_SIZE>
+    PrivateKey<MOD_SIZE, PRIME_SIZE, RustCrypto, u32> for RsaKeyPair<MOD_SIZE, PRIME_SIZE>
 {
     type PublicKey = RsaPublicKey;
 
     fn generate(rng: &mut RustCryptoRng, exponent: u32) -> Result<Self, CryptoError> {
         rng.with_drbg(|r| RsaPrivateKey::new_with_exp(r, MOD_SIZE * 8, BoxedUint::from(exponent)))?
+            .map(Self)
+            .map_err(|_| CryptoError::Internal)
+    }
+
+    fn generate_deterministic(
+        drbg: &mut RustCryptoDrbg,
+        exponent: u32,
+    ) -> Result<Self, CryptoError> {
+        RsaPrivateKey::new_with_exp(drbg, MOD_SIZE * 8, BoxedUint::from(exponent))
             .map(Self)
             .map_err(|_| CryptoError::Internal)
     }
@@ -228,7 +237,7 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize>
     }
 }
 
-impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> RsaKey<MOD_SIZE, PRIME_SIZE, RustCryptoRng>
+impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> RsaKey<MOD_SIZE, PRIME_SIZE, RustCrypto>
     for RsaKeyPair<MOD_SIZE, PRIME_SIZE>
 {
     fn exponent(public: &Self::PublicKey) -> u32 {

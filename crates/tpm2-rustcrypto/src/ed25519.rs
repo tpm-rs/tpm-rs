@@ -1,5 +1,5 @@
 #![allow(missing_docs)]
-use crate::RustCryptoRng;
+use crate::{RustCrypto, RustCryptoDrbg, RustCryptoRng};
 use ed25519_dalek::{Signature, SigningKey, VerifyingKey};
 use ml_dsa::signature::{MultipartSigner, MultipartVerifier};
 use sha2::digest::typenum::U64;
@@ -47,12 +47,20 @@ pub struct KeyPair {
     pub public: VerifyingKey,
 }
 
-impl PrivateKey<32, 32, RustCryptoRng> for KeyPair {
+impl PrivateKey<32, 32, RustCrypto> for KeyPair {
     type PublicKey = VerifyingKey;
 
     fn generate(rng: &mut RustCryptoRng, _: ()) -> Result<Self, CryptoError> {
         let mut secret = [0u8; 32];
         rng.fill_bytes(&mut secret)?;
+        let private = SigningKey::from_bytes(&secret);
+        let public = private.verifying_key();
+        Ok(KeyPair { private, public })
+    }
+
+    fn generate_deterministic(drbg: &mut RustCryptoDrbg, _: ()) -> Result<Self, CryptoError> {
+        let mut secret = [0u8; 32];
+        drbg.fill_bytes(&mut secret)?;
         let private = SigningKey::from_bytes(&secret);
         let public = private.verifying_key();
         Ok(KeyPair { private, public })
@@ -91,7 +99,7 @@ impl PrivateKey<32, 32, RustCryptoRng> for KeyPair {
     }
 }
 
-impl EdwardsCurve<32, RustCryptoRng> for KeyPair {
+impl EdwardsCurve<32, RustCrypto> for KeyPair {
     fn sign_message(
         &self,
         msg: &[&[u8]],
