@@ -8,8 +8,11 @@
 //!
 //! Each command includes its corresponding request parameters, handle list,
 //! response parameters, and [`Command`] trait implementation.
-use super::{Command, Response, UnmarshalCommand, UnmarshalResponse};
-use crate::{errors::UnmarshalError, *};
+use super::{Command, Response, UnmarshalCommand, UnmarshalResponse, unmarshal_parameter};
+use crate::{
+    errors::{TpmRc, UnmarshalError},
+    *,
+};
 
 /// TPM2_GetRandom (Command)
 #[doc(alias = "TPM2_GetRandom")]
@@ -27,11 +30,12 @@ pub struct GetRandomRsp<'a> {
 
 impl Command for GetRandom {
     const CMD_CODE: TpmCc = TpmCc::GetRandom;
-    type Handles = [EntityHandle<'static>; 0];
-    type Response<'a> = GetRandomRsp<'a>;
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 0;
+    type HandleArray<T> = [T; 0];
+    fn handles(&self) -> [EntityHandle<'_>; 0] {
         []
     }
+    type Response<'a> = GetRandomRsp<'a>;
 }
 impl Marshal for GetRandom {
     const MAX_SIZE: usize = u16::MAX_SIZE;
@@ -41,15 +45,9 @@ impl Marshal for GetRandom {
     }
 }
 impl<'a> UnmarshalCommand<'a> for GetRandom {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
-        src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[] = handles else {
-            return Err(UnmarshalError);
-        };
+    fn unmarshal(&[]: &[EntityHandle<'a>; 0], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            bytes_requested: Unmarshal::unmarshal(src)?,
+            bytes_requested: unmarshal_parameter::<1, _>(src)?,
         })
     }
 }
@@ -66,7 +64,7 @@ impl Marshal for GetRandomRsp<'_> {
     }
 }
 impl<'a> UnmarshalResponse<'a> for GetRandomRsp<'a> {
-    fn unmarshal_response((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+    fn unmarshal((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(Self {
             random_bytes: Unmarshal::unmarshal(src)?,
         })
@@ -81,13 +79,14 @@ pub struct StirRandom<'a> {
     pub in_data: Tpm2bSensitiveData<'a>,
 }
 
-impl<'a> Command for StirRandom<'a> {
+impl Command for StirRandom<'_> {
     const CMD_CODE: TpmCc = TpmCc::StirRandom;
-    type Handles = [EntityHandle<'a>; 0];
-    type Response<'r> = ();
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 0;
+    type HandleArray<T> = [T; 0];
+    fn handles(&self) -> [EntityHandle<'_>; 0] {
         []
     }
+    type Response<'a> = ();
 }
 impl Marshal for StirRandom<'_> {
     const MAX_SIZE: usize = Tpm2bSensitiveData::MAX_SIZE;
@@ -97,15 +96,9 @@ impl Marshal for StirRandom<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for StirRandom<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
-        src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[] = handles else {
-            return Err(UnmarshalError);
-        };
+    fn unmarshal(&[]: &[EntityHandle<'a>; 0], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            in_data: Unmarshal::unmarshal(src)?,
+            in_data: unmarshal_parameter::<1, _>(src)?,
         })
     }
 }

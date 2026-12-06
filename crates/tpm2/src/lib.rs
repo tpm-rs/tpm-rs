@@ -154,9 +154,7 @@ mod marshal;
 mod name;
 mod structures;
 
-pub use commands::{
-    Command, CommandHandles, Response, ResponseHandle, UnmarshalCommand, UnmarshalResponse,
-};
+pub use commands::{Command, Response, ResponseHandle, UnmarshalCommand, UnmarshalResponse};
 pub use constants::*;
 pub use digest::*;
 pub use handle::*;

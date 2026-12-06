@@ -26,11 +26,12 @@ impl Connection for ErrorTpm {
 struct TestCommand(u32);
 impl Command for TestCommand {
     const CMD_CODE: TpmCc = TpmCc::NVUndefineSpaceSpecial;
-    type Handles = [EntityHandle<'static>; 0];
-    type Response<'a> = TestCommand;
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 0;
+    type HandleArray<T> = [T; 0];
+    fn handles(&self) -> [EntityHandle<'_>; 0] {
         []
     }
+    type Response<'a> = TestCommand;
 }
 impl Response for TestCommand {
     type Handle = ();
@@ -44,7 +45,7 @@ impl Marshal for TestCommand {
     }
 }
 impl<'a> UnmarshalResponse<'a> for TestCommand {
-    fn unmarshal_response((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+    fn unmarshal((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         let val = u32::unmarshal(src)?;
         Ok(Self(val))
     }
@@ -197,11 +198,12 @@ impl Marshal for TestSessionsCommand {
 }
 impl Command for TestSessionsCommand {
     const CMD_CODE: TpmCc = TpmCc::NVUndefineSpaceSpecial;
-    type Handles = [EntityHandle<'static>; 0];
-    type Response<'a> = ();
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 0;
+    type HandleArray<T> = [T; 0];
+    fn handles(&self) -> [EntityHandle<'_>; 0] {
         []
     }
+    type Response<'a> = ();
 }
 
 #[test]
@@ -294,4 +296,24 @@ fn test_response_handles() {
     let seq_rsp: responses::HashSequenceStart =
         unmarshal_response::<_, !>(&(), raw_seq_resp).unwrap();
     assert_eq!(seq_rsp.sequence_handle, SequenceHandle(seq_handle));
+}
+
+#[test]
+fn test_client_error_fmt1() {
+    use tpm2::errors::Position;
+
+    let err: ClientError<!> = ClientError::Tpm(TpmRc::VALUE.with(Position::parameter(2)));
+    assert_eq!(err, TpmRc::VALUE);
+    assert_ne!(err, TpmRc::SIZE);
+}
+
+#[test]
+fn test_client_error_unmarshal_display() {
+    extern crate std;
+
+    let unm: ClientError<!> = ClientError::Unmarshal(UnmarshalError::Insufficient);
+    assert_eq!(
+        std::format!("{unm}"),
+        "unmarshal error: Insufficient (TPM_RC(0x09A))"
+    );
 }

@@ -2,8 +2,14 @@
 //!
 //! This module implements the "Signing and Signature Verification" commands defined in
 //! **Section 20** of the TPM 2.0 Specification.
-use super::{Command, Response, UnmarshalCommand, UnmarshalResponse};
-use crate::{errors::UnmarshalError, marshal::marshal_helper, *};
+use super::{
+    Command, Response, UnmarshalCommand, UnmarshalResponse, unmarshal_handle, unmarshal_parameter,
+};
+use crate::{
+    errors::{TpmRc, UnmarshalError},
+    marshal::marshal_helper,
+    *,
+};
 
 /// TPM2_VerifySignature (Command)
 #[doc(alias = "TPM2_VerifySignature")]
@@ -23,13 +29,14 @@ pub struct VerifySignatureRsp<'a> {
     pub validation: TpmtTkVerified<'a>,
 }
 
-impl<'a> Command for VerifySignature<'a> {
+impl Command for VerifySignature<'_> {
     const CMD_CODE: TpmCc = TpmCc::VerifySignature;
-    type Handles = [EntityHandle<'a>; 1];
-    type Response<'r> = VerifySignatureRsp<'r>;
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [self.key_handle.into()]
     }
+    type Response<'a> = VerifySignatureRsp<'a>;
 }
 impl Marshal for VerifySignature<'_> {
     const MAX_SIZE: usize = Tpm2bDigest::MAX_SIZE + TpmtSignature::MAX_SIZE;
@@ -40,17 +47,11 @@ impl Marshal for VerifySignature<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for VerifySignature<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
-        src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[key_handle] = handles else {
-            return Err(UnmarshalError);
-        };
+    fn unmarshal(&[key_handle]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            key_handle: key_handle.try_into()?,
-            digest: Unmarshal::unmarshal(src)?,
-            signature: Unmarshal::unmarshal(src)?,
+            key_handle: unmarshal_handle::<1, _>(key_handle)?,
+            digest: unmarshal_parameter::<1, _>(src)?,
+            signature: unmarshal_parameter::<2, _>(src)?,
         })
     }
 }
@@ -67,7 +68,7 @@ impl Marshal for VerifySignatureRsp<'_> {
     }
 }
 impl<'a> UnmarshalResponse<'a> for VerifySignatureRsp<'a> {
-    fn unmarshal_response((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+    fn unmarshal((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(Self {
             validation: Unmarshal::unmarshal(src)?,
         })
@@ -93,13 +94,14 @@ pub struct SignRsp<'a> {
     pub signature: TpmtSignature<'a>,
 }
 
-impl<'a> Command for Sign<'a> {
+impl Command for Sign<'_> {
     const CMD_CODE: TpmCc = TpmCc::Sign;
-    type Handles = [EntityHandle<'a>; 1];
-    type Response<'r> = SignRsp<'r>;
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [self.key_handle.into()]
     }
+    type Response<'a> = SignRsp<'a>;
 }
 impl Marshal for Sign<'_> {
     const MAX_SIZE: usize =
@@ -112,18 +114,12 @@ impl Marshal for Sign<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for Sign<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
-        src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[key_handle] = handles else {
-            return Err(UnmarshalError);
-        };
+    fn unmarshal(&[key_handle]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            key_handle: key_handle.try_into()?,
-            digest: Unmarshal::unmarshal(src)?,
-            in_scheme: Unmarshal::unmarshal(src)?,
-            validation: Unmarshal::unmarshal(src)?,
+            key_handle: unmarshal_handle::<1, _>(key_handle)?,
+            digest: unmarshal_parameter::<1, _>(src)?,
+            in_scheme: unmarshal_parameter::<2, _>(src)?,
+            validation: unmarshal_parameter::<3, _>(src)?,
         })
     }
 }
@@ -140,7 +136,7 @@ impl Marshal for SignRsp<'_> {
     }
 }
 impl<'a> UnmarshalResponse<'a> for SignRsp<'a> {
-    fn unmarshal_response((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+    fn unmarshal((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(Self {
             signature: Unmarshal::unmarshal(src)?,
         })
@@ -163,13 +159,14 @@ pub struct SignSequenceCompleteRsp<'a> {
     pub signature: TpmtSignature<'a>,
 }
 
-impl<'a> Command for SignSequenceComplete<'a> {
+impl Command for SignSequenceComplete<'_> {
     const CMD_CODE: TpmCc = TpmCc::SignSequenceComplete;
-    type Handles = [EntityHandle<'a>; 2];
-    type Response<'r> = SignSequenceCompleteRsp<'r>;
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 2;
+    type HandleArray<T> = [T; 2];
+    fn handles(&self) -> [EntityHandle<'_>; 2] {
         [self.sequence_handle.into(), self.key_handle.into()]
     }
+    type Response<'a> = SignSequenceCompleteRsp<'a>;
 }
 impl Marshal for SignSequenceComplete<'_> {
     const MAX_SIZE: usize = Tpm2bMaxBuffer::MAX_SIZE;
@@ -179,17 +176,14 @@ impl Marshal for SignSequenceComplete<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for SignSequenceComplete<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
+    fn unmarshal(
+        &[sequence_handle, key_handle]: &[EntityHandle<'a>; 2],
         src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[sequence_handle, key_handle] = handles else {
-            return Err(UnmarshalError);
-        };
+    ) -> Result<Self, TpmRc> {
         Ok(Self {
-            sequence_handle: sequence_handle.try_into()?,
-            key_handle: key_handle.try_into()?,
-            buffer: Unmarshal::unmarshal(src)?,
+            sequence_handle: unmarshal_handle::<1, _>(sequence_handle)?,
+            key_handle: unmarshal_handle::<2, _>(key_handle)?,
+            buffer: unmarshal_parameter::<1, _>(src)?,
         })
     }
 }
@@ -206,7 +200,7 @@ impl Marshal for SignSequenceCompleteRsp<'_> {
     }
 }
 impl<'a> UnmarshalResponse<'a> for SignSequenceCompleteRsp<'a> {
-    fn unmarshal_response((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+    fn unmarshal((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(Self {
             signature: Unmarshal::unmarshal(src)?,
         })
@@ -229,13 +223,14 @@ pub struct VerifySequenceCompleteRsp<'a> {
     pub validation: TpmtTkVerified<'a>,
 }
 
-impl<'a> Command for VerifySequenceComplete<'a> {
+impl Command for VerifySequenceComplete<'_> {
     const CMD_CODE: TpmCc = TpmCc::VerifySequenceComplete;
-    type Handles = [EntityHandle<'a>; 2];
-    type Response<'r> = VerifySequenceCompleteRsp<'r>;
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 2;
+    type HandleArray<T> = [T; 2];
+    fn handles(&self) -> [EntityHandle<'_>; 2] {
         [self.sequence_handle.into(), self.key_handle.into()]
     }
+    type Response<'a> = VerifySequenceCompleteRsp<'a>;
 }
 impl Marshal for VerifySequenceComplete<'_> {
     const MAX_SIZE: usize = TpmtSignature::MAX_SIZE;
@@ -245,17 +240,14 @@ impl Marshal for VerifySequenceComplete<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for VerifySequenceComplete<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
+    fn unmarshal(
+        &[sequence_handle, key_handle]: &[EntityHandle<'a>; 2],
         src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[sequence_handle, key_handle] = handles else {
-            return Err(UnmarshalError);
-        };
+    ) -> Result<Self, TpmRc> {
         Ok(Self {
-            sequence_handle: sequence_handle.try_into()?,
-            key_handle: key_handle.try_into()?,
-            signature: Unmarshal::unmarshal(src)?,
+            sequence_handle: unmarshal_handle::<1, _>(sequence_handle)?,
+            key_handle: unmarshal_handle::<2, _>(key_handle)?,
+            signature: unmarshal_parameter::<1, _>(src)?,
         })
     }
 }
@@ -272,7 +264,7 @@ impl Marshal for VerifySequenceCompleteRsp<'_> {
     }
 }
 impl<'a> UnmarshalResponse<'a> for VerifySequenceCompleteRsp<'a> {
-    fn unmarshal_response((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+    fn unmarshal((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(Self {
             validation: Unmarshal::unmarshal(src)?,
         })
@@ -296,13 +288,14 @@ pub struct SignDigestRsp<'a> {
     pub signature: TpmtSignature<'a>,
 }
 
-impl<'a> Command for SignDigest<'a> {
+impl Command for SignDigest<'_> {
     const CMD_CODE: TpmCc = TpmCc::SignDigest;
-    type Handles = [EntityHandle<'a>; 1];
-    type Response<'r> = SignDigestRsp<'r>;
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [self.key_handle.into()]
     }
+    type Response<'a> = SignDigestRsp<'a>;
 }
 impl Marshal for SignDigest<'_> {
     const MAX_SIZE: usize =
@@ -315,18 +308,12 @@ impl Marshal for SignDigest<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for SignDigest<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
-        src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[key_handle] = handles else {
-            return Err(UnmarshalError);
-        };
+    fn unmarshal(&[key_handle]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            key_handle: key_handle.try_into()?,
-            context: Unmarshal::unmarshal(src)?,
-            digest: Unmarshal::unmarshal(src)?,
-            validation: Unmarshal::unmarshal(src)?,
+            key_handle: unmarshal_handle::<1, _>(key_handle)?,
+            context: unmarshal_parameter::<1, _>(src)?,
+            digest: unmarshal_parameter::<2, _>(src)?,
+            validation: unmarshal_parameter::<3, _>(src)?,
         })
     }
 }
@@ -343,7 +330,7 @@ impl Marshal for SignDigestRsp<'_> {
     }
 }
 impl<'a> UnmarshalResponse<'a> for SignDigestRsp<'a> {
-    fn unmarshal_response((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+    fn unmarshal((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(Self {
             signature: Unmarshal::unmarshal(src)?,
         })
@@ -367,13 +354,14 @@ pub struct VerifyDigestSignatureRsp<'a> {
     pub validation: TpmtTkVerified<'a>,
 }
 
-impl<'a> Command for VerifyDigestSignature<'a> {
+impl Command for VerifyDigestSignature<'_> {
     const CMD_CODE: TpmCc = TpmCc::VerifyDigestSignature;
-    type Handles = [EntityHandle<'a>; 1];
-    type Response<'r> = VerifyDigestSignatureRsp<'r>;
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [self.key_handle.into()]
     }
+    type Response<'a> = VerifyDigestSignatureRsp<'a>;
 }
 impl Marshal for VerifyDigestSignature<'_> {
     const MAX_SIZE: usize =
@@ -386,18 +374,12 @@ impl Marshal for VerifyDigestSignature<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for VerifyDigestSignature<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
-        src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[key_handle] = handles else {
-            return Err(UnmarshalError);
-        };
+    fn unmarshal(&[key_handle]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            key_handle: key_handle.try_into()?,
-            context: Unmarshal::unmarshal(src)?,
-            digest: Unmarshal::unmarshal(src)?,
-            signature: Unmarshal::unmarshal(src)?,
+            key_handle: unmarshal_handle::<1, _>(key_handle)?,
+            context: unmarshal_parameter::<1, _>(src)?,
+            digest: unmarshal_parameter::<2, _>(src)?,
+            signature: unmarshal_parameter::<3, _>(src)?,
         })
     }
 }
@@ -414,7 +396,7 @@ impl Marshal for VerifyDigestSignatureRsp<'_> {
     }
 }
 impl<'a> UnmarshalResponse<'a> for VerifyDigestSignatureRsp<'a> {
-    fn unmarshal_response((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+    fn unmarshal((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(Self {
             validation: Unmarshal::unmarshal(src)?,
         })

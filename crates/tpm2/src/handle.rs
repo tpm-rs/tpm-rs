@@ -49,7 +49,7 @@ impl TryFrom<u8> for TpmHt {
             0x80 => Ok(Self::Transient),
             0x81 => Ok(Self::Persistent),
             0x90 => Ok(Self::AC),
-            _ => Err(UnmarshalError),
+            _ => Err(UnmarshalError::Value),
         }
     }
 }
@@ -144,13 +144,13 @@ impl Marshal for Handle {
     }
 }
 
-/// Returns [`UnmarshalError`] unless `h` is [`EntityHandle::Handle`].
+/// Returns [`UnmarshalError::Handle`] unless `h` is [`EntityHandle::Handle`].
 impl TryFrom<EntityHandle<'_>> for Handle {
     type Error = UnmarshalError;
     fn try_from(h: EntityHandle<'_>) -> Result<Self, UnmarshalError> {
         match h {
             EntityHandle::Handle(h) => Ok(h),
-            _ => Err(UnmarshalError),
+            _ => Err(UnmarshalError::Handle),
         }
     }
 }
@@ -166,13 +166,13 @@ impl<'a> Unmarshal<'a> for Handle {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct SequenceHandle(pub Handle);
 
-/// Returns [`UnmarshalError`] unless `h` is [`EntityHandle::Empty`].
+/// Returns [`UnmarshalError::Handle`] unless `h` is [`EntityHandle::Empty`].
 impl TryFrom<EntityHandle<'_>> for SequenceHandle {
     type Error = UnmarshalError;
     fn try_from(h: EntityHandle<'_>) -> Result<Self, UnmarshalError> {
         match h {
             EntityHandle::Empty(h) => Ok(Self(h)),
-            _ => Err(UnmarshalError),
+            _ => Err(UnmarshalError::Handle),
         }
     }
 }
@@ -205,13 +205,13 @@ impl<'a> NvHandle<'a> {
     }
 }
 
-/// Returns [`UnmarshalError`] unless `h` is [`EntityHandle::Digest`].
+/// Returns [`UnmarshalError::Handle`] unless `h` is [`EntityHandle::Digest`].
 impl<'a> TryFrom<EntityHandle<'a>> for NvHandle<'a> {
     type Error = UnmarshalError;
     fn try_from(h: EntityHandle<'a>) -> Result<Self, UnmarshalError> {
         match h {
             EntityHandle::Digest(handle, digest) => Ok(Self { handle, digest }),
-            _ => Err(UnmarshalError),
+            _ => Err(UnmarshalError::Handle),
         }
     }
 }
@@ -259,7 +259,7 @@ impl<'a> ObjectHandle<'a> {
     }
 }
 
-/// Returns [`UnmarshalError`] if `h` is [`EntityHandle::Handle`].
+/// Returns [`UnmarshalError::Handle`] if `h` is [`EntityHandle::Handle`].
 impl<'a> TryFrom<EntityHandle<'a>> for ObjectHandle<'a> {
     type Error = UnmarshalError;
     fn try_from(h: EntityHandle<'a>) -> Result<Self, UnmarshalError> {
@@ -272,13 +272,13 @@ impl<'a> TryFrom<EntityHandle<'a>> for ObjectHandle<'a> {
                 handle,
                 digest: Some(d),
             }),
-            EntityHandle::Handle(_) => Err(UnmarshalError),
+            EntityHandle::Handle(_) => Err(UnmarshalError::Handle),
         }
     }
 }
 
 /// Maps [`EntityHandle::NULL`] to `Ok(None)`, object handles to `Ok(Some(_))`,
-/// and any other [`EntityHandle::Handle`] to [`UnmarshalError`].
+/// and any other [`EntityHandle::Handle`] to [`UnmarshalError::Handle`].
 impl<'a> TryFrom<EntityHandle<'a>> for Option<ObjectHandle<'a>> {
     type Error = UnmarshalError;
     fn try_from(h: EntityHandle<'a>) -> Result<Self, UnmarshalError> {

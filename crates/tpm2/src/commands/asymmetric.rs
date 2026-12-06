@@ -2,8 +2,14 @@
 //!
 //! This module implements the "Asymmetric Primitives" commands defined in
 //! **Section 14** of the TPM 2.0 Specification.
-use super::{Command, Response, UnmarshalCommand, UnmarshalResponse};
-use crate::{errors::UnmarshalError, marshal::marshal_helper, *};
+use super::{
+    Command, Response, UnmarshalCommand, UnmarshalResponse, unmarshal_handle, unmarshal_parameter,
+};
+use crate::{
+    errors::{TpmRc, UnmarshalError},
+    marshal::marshal_helper,
+    *,
+};
 
 /// TPM2_RSA_Encrypt (Command)
 #[doc(alias = "TPM2_RSA_Encrypt")]
@@ -22,13 +28,14 @@ pub struct RSAEncryptRsp<'a> {
     pub out_data: Tpm2bPublicKeyRsa<'a>,
 }
 
-impl<'a> Command for RSAEncrypt<'a> {
+impl Command for RSAEncrypt<'_> {
     const CMD_CODE: TpmCc = TpmCc::RSAEncrypt;
-    type Handles = [EntityHandle<'a>; 1];
-    type Response<'r> = RSAEncryptRsp<'r>;
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [self.key_handle.into()]
     }
+    type Response<'a> = RSAEncryptRsp<'a>;
 }
 impl Marshal for RSAEncrypt<'_> {
     const MAX_SIZE: usize =
@@ -41,18 +48,12 @@ impl Marshal for RSAEncrypt<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for RSAEncrypt<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
-        src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[key_handle] = handles else {
-            return Err(UnmarshalError);
-        };
+    fn unmarshal(&[key_handle]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            key_handle: key_handle.try_into()?,
-            message: Unmarshal::unmarshal(src)?,
-            in_scheme: Unmarshal::unmarshal(src)?,
-            label: Unmarshal::unmarshal(src)?,
+            key_handle: unmarshal_handle::<1, _>(key_handle)?,
+            message: unmarshal_parameter::<1, _>(src)?,
+            in_scheme: unmarshal_parameter::<2, _>(src)?,
+            label: unmarshal_parameter::<3, _>(src)?,
         })
     }
 }
@@ -69,7 +70,7 @@ impl Marshal for RSAEncryptRsp<'_> {
     }
 }
 impl<'a> UnmarshalResponse<'a> for RSAEncryptRsp<'a> {
-    fn unmarshal_response((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+    fn unmarshal((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(Self {
             out_data: Unmarshal::unmarshal(src)?,
         })
@@ -93,13 +94,14 @@ pub struct RSADecryptRsp<'a> {
     pub message: Tpm2bPublicKeyRsa<'a>,
 }
 
-impl<'a> Command for RSADecrypt<'a> {
+impl Command for RSADecrypt<'_> {
     const CMD_CODE: TpmCc = TpmCc::RSADecrypt;
-    type Handles = [EntityHandle<'a>; 1];
-    type Response<'r> = RSADecryptRsp<'r>;
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [self.key_handle.into()]
     }
+    type Response<'a> = RSADecryptRsp<'a>;
 }
 impl Marshal for RSADecrypt<'_> {
     const MAX_SIZE: usize =
@@ -112,18 +114,12 @@ impl Marshal for RSADecrypt<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for RSADecrypt<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
-        src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[key_handle] = handles else {
-            return Err(UnmarshalError);
-        };
+    fn unmarshal(&[key_handle]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            key_handle: key_handle.try_into()?,
-            cipher_text: Unmarshal::unmarshal(src)?,
-            in_scheme: Unmarshal::unmarshal(src)?,
-            label: Unmarshal::unmarshal(src)?,
+            key_handle: unmarshal_handle::<1, _>(key_handle)?,
+            cipher_text: unmarshal_parameter::<1, _>(src)?,
+            in_scheme: unmarshal_parameter::<2, _>(src)?,
+            label: unmarshal_parameter::<3, _>(src)?,
         })
     }
 }
@@ -140,7 +136,7 @@ impl Marshal for RSADecryptRsp<'_> {
     }
 }
 impl<'a> UnmarshalResponse<'a> for RSADecryptRsp<'a> {
-    fn unmarshal_response((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+    fn unmarshal((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(Self {
             message: Unmarshal::unmarshal(src)?,
         })
@@ -162,13 +158,14 @@ pub struct ECDHKeyGenRsp<'a> {
     pub pub_point: Tpm2bEccPoint<'a>,
 }
 
-impl<'a> Command for ECDHKeyGen<'a> {
+impl Command for ECDHKeyGen<'_> {
     const CMD_CODE: TpmCc = TpmCc::ECDHKeyGen;
-    type Handles = [EntityHandle<'a>; 1];
-    type Response<'r> = ECDHKeyGenRsp<'r>;
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [self.key_handle.into()]
     }
+    type Response<'a> = ECDHKeyGenRsp<'a>;
 }
 impl Marshal for ECDHKeyGen<'_> {
     const MAX_SIZE: usize = 0;
@@ -178,15 +175,9 @@ impl Marshal for ECDHKeyGen<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for ECDHKeyGen<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
-        _: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[key_handle] = handles else {
-            return Err(UnmarshalError);
-        };
+    fn unmarshal(&[key_handle]: &[EntityHandle<'a>; 1], _: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            key_handle: key_handle.try_into()?,
+            key_handle: unmarshal_handle::<1, _>(key_handle)?,
         })
     }
 }
@@ -204,7 +195,7 @@ impl Marshal for ECDHKeyGenRsp<'_> {
     }
 }
 impl<'a> UnmarshalResponse<'a> for ECDHKeyGenRsp<'a> {
-    fn unmarshal_response((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+    fn unmarshal((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(Self {
             z_point: Unmarshal::unmarshal(src)?,
             pub_point: Unmarshal::unmarshal(src)?,
@@ -227,13 +218,14 @@ pub struct ECDHZGenRsp<'a> {
     pub out_point: Tpm2bEccPoint<'a>,
 }
 
-impl<'a> Command for ECDHZGen<'a> {
+impl Command for ECDHZGen<'_> {
     const CMD_CODE: TpmCc = TpmCc::ECDHZGen;
-    type Handles = [EntityHandle<'a>; 1];
-    type Response<'r> = ECDHZGenRsp<'r>;
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [self.key_handle.into()]
     }
+    type Response<'a> = ECDHZGenRsp<'a>;
 }
 impl Marshal for ECDHZGen<'_> {
     const MAX_SIZE: usize = Tpm2bEccPoint::MAX_SIZE;
@@ -243,16 +235,10 @@ impl Marshal for ECDHZGen<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for ECDHZGen<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
-        src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[key_handle] = handles else {
-            return Err(UnmarshalError);
-        };
+    fn unmarshal(&[key_handle]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            key_handle: key_handle.try_into()?,
-            in_point: Unmarshal::unmarshal(src)?,
+            key_handle: unmarshal_handle::<1, _>(key_handle)?,
+            in_point: unmarshal_parameter::<1, _>(src)?,
         })
     }
 }
@@ -269,7 +255,7 @@ impl Marshal for ECDHZGenRsp<'_> {
     }
 }
 impl<'a> UnmarshalResponse<'a> for ECDHZGenRsp<'a> {
-    fn unmarshal_response((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+    fn unmarshal((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(Self {
             out_point: Unmarshal::unmarshal(src)?,
         })
@@ -292,11 +278,12 @@ pub struct ECCParametersRsp<'a> {
 
 impl Command for ECCParameters {
     const CMD_CODE: TpmCc = TpmCc::ECCParameters;
-    type Handles = [EntityHandle<'static>; 0];
-    type Response<'a> = ECCParametersRsp<'a>;
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 0;
+    type HandleArray<T> = [T; 0];
+    fn handles(&self) -> [EntityHandle<'_>; 0] {
         []
     }
+    type Response<'a> = ECCParametersRsp<'a>;
 }
 impl Marshal for ECCParameters {
     const MAX_SIZE: usize = TpmEccCurve::MAX_SIZE;
@@ -306,15 +293,9 @@ impl Marshal for ECCParameters {
     }
 }
 impl<'a> UnmarshalCommand<'a> for ECCParameters {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
-        src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[] = handles else {
-            return Err(UnmarshalError);
-        };
+    fn unmarshal(&[]: &[EntityHandle<'a>; 0], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            curve_id: Unmarshal::unmarshal(src)?,
+            curve_id: unmarshal_parameter::<1, _>(src)?,
         })
     }
 }
@@ -331,7 +312,7 @@ impl Marshal for ECCParametersRsp<'_> {
     }
 }
 impl<'a> UnmarshalResponse<'a> for ECCParametersRsp<'a> {
-    fn unmarshal_response((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+    fn unmarshal((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(Self {
             parameters: Unmarshal::unmarshal(src)?,
         })
@@ -357,13 +338,14 @@ pub struct ZGen2PhaseRsp<'a> {
     pub out_z2: Tpm2bEccPoint<'a>,
 }
 
-impl<'a> Command for ZGen2Phase<'a> {
+impl Command for ZGen2Phase<'_> {
     const CMD_CODE: TpmCc = TpmCc::ZGen2Phase;
-    type Handles = [EntityHandle<'a>; 1];
-    type Response<'r> = ZGen2PhaseRsp<'r>;
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [self.key_a.into()]
     }
+    type Response<'a> = ZGen2PhaseRsp<'a>;
 }
 impl Marshal for ZGen2Phase<'_> {
     const MAX_SIZE: usize = Tpm2bEccPoint::MAX_SIZE
@@ -379,19 +361,13 @@ impl Marshal for ZGen2Phase<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for ZGen2Phase<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
-        src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[key_a] = handles else {
-            return Err(UnmarshalError);
-        };
+    fn unmarshal(&[key_a]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            key_a: key_a.try_into()?,
-            in_qs_b: Unmarshal::unmarshal(src)?,
-            in_qe_b: Unmarshal::unmarshal(src)?,
-            in_scheme: Unmarshal::unmarshal(src)?,
-            counter: Unmarshal::unmarshal(src)?,
+            key_a: unmarshal_handle::<1, _>(key_a)?,
+            in_qs_b: unmarshal_parameter::<1, _>(src)?,
+            in_qe_b: unmarshal_parameter::<2, _>(src)?,
+            in_scheme: unmarshal_parameter::<3, _>(src)?,
+            counter: unmarshal_parameter::<4, _>(src)?,
         })
     }
 }
@@ -409,7 +385,7 @@ impl Marshal for ZGen2PhaseRsp<'_> {
     }
 }
 impl<'a> UnmarshalResponse<'a> for ZGen2PhaseRsp<'a> {
-    fn unmarshal_response((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+    fn unmarshal((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(Self {
             out_z1: Unmarshal::unmarshal(src)?,
             out_z2: Unmarshal::unmarshal(src)?,
@@ -435,13 +411,14 @@ pub struct ECCEncryptRsp<'a> {
     pub c3: Tpm2bDigest<'a>,
 }
 
-impl<'a> Command for ECCEncrypt<'a> {
+impl Command for ECCEncrypt<'_> {
     const CMD_CODE: TpmCc = TpmCc::ECCEncrypt;
-    type Handles = [EntityHandle<'a>; 1];
-    type Response<'r> = ECCEncryptRsp<'r>;
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [self.key_handle.into()]
     }
+    type Response<'a> = ECCEncryptRsp<'a>;
 }
 impl Marshal for ECCEncrypt<'_> {
     const MAX_SIZE: usize = Tpm2bMaxBuffer::MAX_SIZE + <Option<TpmtKdfScheme>>::MAX_SIZE;
@@ -452,17 +429,11 @@ impl Marshal for ECCEncrypt<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for ECCEncrypt<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
-        src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[key_handle] = handles else {
-            return Err(UnmarshalError);
-        };
+    fn unmarshal(&[key_handle]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            key_handle: key_handle.try_into()?,
-            plain_text: Unmarshal::unmarshal(src)?,
-            in_scheme: Unmarshal::unmarshal(src)?,
+            key_handle: unmarshal_handle::<1, _>(key_handle)?,
+            plain_text: unmarshal_parameter::<1, _>(src)?,
+            in_scheme: unmarshal_parameter::<2, _>(src)?,
         })
     }
 }
@@ -482,7 +453,7 @@ impl Marshal for ECCEncryptRsp<'_> {
     }
 }
 impl<'a> UnmarshalResponse<'a> for ECCEncryptRsp<'a> {
-    fn unmarshal_response((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+    fn unmarshal((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(Self {
             c1: Unmarshal::unmarshal(src)?,
             c2: Unmarshal::unmarshal(src)?,
@@ -509,13 +480,14 @@ pub struct ECCDecryptRsp<'a> {
     pub plain_text: Tpm2bMaxBuffer<'a>,
 }
 
-impl<'a> Command for ECCDecrypt<'a> {
+impl Command for ECCDecrypt<'_> {
     const CMD_CODE: TpmCc = TpmCc::ECCDecrypt;
-    type Handles = [EntityHandle<'a>; 1];
-    type Response<'r> = ECCDecryptRsp<'r>;
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [self.key_handle.into()]
     }
+    type Response<'a> = ECCDecryptRsp<'a>;
 }
 impl Marshal for ECCDecrypt<'_> {
     const MAX_SIZE: usize = Tpm2bEccPoint::MAX_SIZE
@@ -531,19 +503,13 @@ impl Marshal for ECCDecrypt<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for ECCDecrypt<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
-        src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[key_handle] = handles else {
-            return Err(UnmarshalError);
-        };
+    fn unmarshal(&[key_handle]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            key_handle: key_handle.try_into()?,
-            c1: Unmarshal::unmarshal(src)?,
-            c2: Unmarshal::unmarshal(src)?,
-            c3: Unmarshal::unmarshal(src)?,
-            in_scheme: Unmarshal::unmarshal(src)?,
+            key_handle: unmarshal_handle::<1, _>(key_handle)?,
+            c1: unmarshal_parameter::<1, _>(src)?,
+            c2: unmarshal_parameter::<2, _>(src)?,
+            c3: unmarshal_parameter::<3, _>(src)?,
+            in_scheme: unmarshal_parameter::<4, _>(src)?,
         })
     }
 }
@@ -560,7 +526,7 @@ impl Marshal for ECCDecryptRsp<'_> {
     }
 }
 impl<'a> UnmarshalResponse<'a> for ECCDecryptRsp<'a> {
-    fn unmarshal_response((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+    fn unmarshal((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(Self {
             plain_text: Unmarshal::unmarshal(src)?,
         })
@@ -582,13 +548,14 @@ pub struct EncapsulateRsp<'a> {
     pub ciphertext: Tpm2bKemCiphertext<'a>,
 }
 
-impl<'a> Command for Encapsulate<'a> {
+impl Command for Encapsulate<'_> {
     const CMD_CODE: TpmCc = TpmCc::Encapsulate;
-    type Handles = [EntityHandle<'a>; 1];
-    type Response<'r> = EncapsulateRsp<'r>;
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [self.key_handle.into()]
     }
+    type Response<'a> = EncapsulateRsp<'a>;
 }
 impl Marshal for Encapsulate<'_> {
     const MAX_SIZE: usize = 0;
@@ -598,15 +565,9 @@ impl Marshal for Encapsulate<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for Encapsulate<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
-        _: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[key_handle] = handles else {
-            return Err(UnmarshalError);
-        };
+    fn unmarshal(&[key_handle]: &[EntityHandle<'a>; 1], _: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            key_handle: key_handle.try_into()?,
+            key_handle: unmarshal_handle::<1, _>(key_handle)?,
         })
     }
 }
@@ -624,7 +585,7 @@ impl Marshal for EncapsulateRsp<'_> {
     }
 }
 impl<'a> UnmarshalResponse<'a> for EncapsulateRsp<'a> {
-    fn unmarshal_response((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+    fn unmarshal((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(Self {
             shared_secret: Unmarshal::unmarshal(src)?,
             ciphertext: Unmarshal::unmarshal(src)?,
@@ -647,13 +608,14 @@ pub struct DecapsulateRsp<'a> {
     pub shared_secret: Tpm2bSharedSecret<'a>,
 }
 
-impl<'a> Command for Decapsulate<'a> {
+impl Command for Decapsulate<'_> {
     const CMD_CODE: TpmCc = TpmCc::Decapsulate;
-    type Handles = [EntityHandle<'a>; 1];
-    type Response<'r> = DecapsulateRsp<'r>;
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [self.key_handle.into()]
     }
+    type Response<'a> = DecapsulateRsp<'a>;
 }
 impl Marshal for Decapsulate<'_> {
     const MAX_SIZE: usize = Tpm2bKemCiphertext::MAX_SIZE;
@@ -663,16 +625,10 @@ impl Marshal for Decapsulate<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for Decapsulate<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
-        src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[key_handle] = handles else {
-            return Err(UnmarshalError);
-        };
+    fn unmarshal(&[key_handle]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            key_handle: key_handle.try_into()?,
-            ciphertext: Unmarshal::unmarshal(src)?,
+            key_handle: unmarshal_handle::<1, _>(key_handle)?,
+            ciphertext: unmarshal_parameter::<1, _>(src)?,
         })
     }
 }
@@ -689,7 +645,7 @@ impl Marshal for DecapsulateRsp<'_> {
     }
 }
 impl<'a> UnmarshalResponse<'a> for DecapsulateRsp<'a> {
-    fn unmarshal_response((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+    fn unmarshal((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(Self {
             shared_secret: Unmarshal::unmarshal(src)?,
         })

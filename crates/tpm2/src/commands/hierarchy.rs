@@ -2,8 +2,14 @@
 //!
 //! This module implements the "Hierarchy Commands" commands defined in
 //! **Section 24** of the TPM 2.0 Specification.
-use super::{Command, Response, UnmarshalCommand, UnmarshalResponse};
-use crate::{errors::UnmarshalError, marshal::marshal_helper, *};
+use super::{
+    Command, Response, UnmarshalCommand, UnmarshalResponse, unmarshal_handle, unmarshal_parameter,
+};
+use crate::{
+    errors::{TpmRc, UnmarshalError},
+    marshal::marshal_helper,
+    *,
+};
 
 /// TPM2_CreatePrimary (Command)
 #[doc(alias = "TPM2_CreatePrimary")]
@@ -28,13 +34,14 @@ pub struct CreatePrimaryRsp<'a> {
     pub name: Name<'a>,
 }
 
-impl<'a> Command for CreatePrimary<'a> {
+impl Command for CreatePrimary<'_> {
     const CMD_CODE: TpmCc = TpmCc::CreatePrimary;
-    type Handles = [EntityHandle<'a>; 1];
-    type Response<'r> = CreatePrimaryRsp<'r>;
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [EntityHandle::Handle(self.primary_handle)]
     }
+    type Response<'a> = CreatePrimaryRsp<'a>;
 }
 impl Marshal for CreatePrimary<'_> {
     const MAX_SIZE: usize = Tpm2bSensitiveCreate::MAX_SIZE
@@ -50,19 +57,16 @@ impl Marshal for CreatePrimary<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for CreatePrimary<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
+    fn unmarshal(
+        &[primary_handle]: &[EntityHandle<'a>; 1],
         src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[primary_handle] = handles else {
-            return Err(UnmarshalError);
-        };
+    ) -> Result<Self, TpmRc> {
         Ok(Self {
-            primary_handle: primary_handle.try_into()?,
-            in_sensitive: Unmarshal::unmarshal(src)?,
-            in_public: Unmarshal::unmarshal(src)?,
-            outside_info: Unmarshal::unmarshal(src)?,
-            creation_pcr: Unmarshal::unmarshal(src)?,
+            primary_handle: unmarshal_handle::<1, _>(primary_handle)?,
+            in_sensitive: unmarshal_parameter::<1, _>(src)?,
+            in_public: unmarshal_parameter::<2, _>(src)?,
+            outside_info: unmarshal_parameter::<3, _>(src)?,
+            creation_pcr: unmarshal_parameter::<4, _>(src)?,
         })
     }
 }
@@ -89,10 +93,7 @@ impl Marshal for CreatePrimaryRsp<'_> {
     }
 }
 impl<'a> UnmarshalResponse<'a> for CreatePrimaryRsp<'a> {
-    fn unmarshal_response(
-        object_handle: Handle,
-        src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
+    fn unmarshal(object_handle: Handle, src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(Self {
             object_handle,
             out_public: Unmarshal::unmarshal(src)?,
@@ -116,11 +117,12 @@ pub struct HierarchyControl {
 
 impl Command for HierarchyControl {
     const CMD_CODE: TpmCc = TpmCc::HierarchyControl;
-    type Handles = [EntityHandle<'static>; 1];
-    type Response<'a> = ();
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [EntityHandle::Handle(self.auth_handle)]
     }
+    type Response<'a> = ();
 }
 impl Marshal for HierarchyControl {
     const MAX_SIZE: usize = Handle::MAX_SIZE + bool::MAX_SIZE;
@@ -131,17 +133,14 @@ impl Marshal for HierarchyControl {
     }
 }
 impl<'a> UnmarshalCommand<'a> for HierarchyControl {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
+    fn unmarshal(
+        &[auth_handle]: &[EntityHandle<'a>; 1],
         src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[auth_handle] = handles else {
-            return Err(UnmarshalError);
-        };
+    ) -> Result<Self, TpmRc> {
         Ok(Self {
-            auth_handle: auth_handle.try_into()?,
-            enable: Unmarshal::unmarshal(src)?,
-            state: Unmarshal::unmarshal(src)?,
+            auth_handle: unmarshal_handle::<1, _>(auth_handle)?,
+            enable: unmarshal_parameter::<1, _>(src)?,
+            state: unmarshal_parameter::<2, _>(src)?,
         })
     }
 }
@@ -156,13 +155,14 @@ pub struct SetPrimaryPolicy<'a> {
     pub hash_alg: Option<TpmiAlgHash>,
 }
 
-impl<'a> Command for SetPrimaryPolicy<'a> {
+impl Command for SetPrimaryPolicy<'_> {
     const CMD_CODE: TpmCc = TpmCc::SetPrimaryPolicy;
-    type Handles = [EntityHandle<'a>; 1];
-    type Response<'r> = ();
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [EntityHandle::Handle(self.auth_handle)]
     }
+    type Response<'a> = ();
 }
 impl Marshal for SetPrimaryPolicy<'_> {
     const MAX_SIZE: usize = Tpm2bDigest::MAX_SIZE + <Option<TpmiAlgHash>>::MAX_SIZE;
@@ -173,17 +173,14 @@ impl Marshal for SetPrimaryPolicy<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for SetPrimaryPolicy<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
+    fn unmarshal(
+        &[auth_handle]: &[EntityHandle<'a>; 1],
         src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[auth_handle] = handles else {
-            return Err(UnmarshalError);
-        };
+    ) -> Result<Self, TpmRc> {
         Ok(Self {
-            auth_handle: auth_handle.try_into()?,
-            auth_policy: Unmarshal::unmarshal(src)?,
-            hash_alg: Unmarshal::unmarshal(src)?,
+            auth_handle: unmarshal_handle::<1, _>(auth_handle)?,
+            auth_policy: unmarshal_parameter::<1, _>(src)?,
+            hash_alg: unmarshal_parameter::<2, _>(src)?,
         })
     }
 }
@@ -198,11 +195,12 @@ pub struct ChangePPS {
 
 impl Command for ChangePPS {
     const CMD_CODE: TpmCc = TpmCc::ChangePPS;
-    type Handles = [EntityHandle<'static>; 1];
-    type Response<'a> = ();
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [EntityHandle::Handle(self.auth_handle)]
     }
+    type Response<'a> = ();
 }
 impl Marshal for ChangePPS {
     const MAX_SIZE: usize = 0;
@@ -212,15 +210,9 @@ impl Marshal for ChangePPS {
     }
 }
 impl<'a> UnmarshalCommand<'a> for ChangePPS {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
-        _: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[auth_handle] = handles else {
-            return Err(UnmarshalError);
-        };
+    fn unmarshal(&[auth_handle]: &[EntityHandle<'a>; 1], _: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            auth_handle: auth_handle.try_into()?,
+            auth_handle: unmarshal_handle::<1, _>(auth_handle)?,
         })
     }
 }
@@ -235,11 +227,12 @@ pub struct ChangeEPS {
 
 impl Command for ChangeEPS {
     const CMD_CODE: TpmCc = TpmCc::ChangeEPS;
-    type Handles = [EntityHandle<'static>; 1];
-    type Response<'a> = ();
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [EntityHandle::Handle(self.auth_handle)]
     }
+    type Response<'a> = ();
 }
 impl Marshal for ChangeEPS {
     const MAX_SIZE: usize = 0;
@@ -249,15 +242,9 @@ impl Marshal for ChangeEPS {
     }
 }
 impl<'a> UnmarshalCommand<'a> for ChangeEPS {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
-        _: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[auth_handle] = handles else {
-            return Err(UnmarshalError);
-        };
+    fn unmarshal(&[auth_handle]: &[EntityHandle<'a>; 1], _: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            auth_handle: auth_handle.try_into()?,
+            auth_handle: unmarshal_handle::<1, _>(auth_handle)?,
         })
     }
 }
@@ -272,11 +259,12 @@ pub struct Clear {
 
 impl Command for Clear {
     const CMD_CODE: TpmCc = TpmCc::Clear;
-    type Handles = [EntityHandle<'static>; 1];
-    type Response<'a> = ();
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [EntityHandle::Handle(self.auth_handle)]
     }
+    type Response<'a> = ();
 }
 impl Marshal for Clear {
     const MAX_SIZE: usize = 0;
@@ -286,15 +274,9 @@ impl Marshal for Clear {
     }
 }
 impl<'a> UnmarshalCommand<'a> for Clear {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
-        _: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[auth_handle] = handles else {
-            return Err(UnmarshalError);
-        };
+    fn unmarshal(&[auth_handle]: &[EntityHandle<'a>; 1], _: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            auth_handle: auth_handle.try_into()?,
+            auth_handle: unmarshal_handle::<1, _>(auth_handle)?,
         })
     }
 }
@@ -310,11 +292,12 @@ pub struct ClearControl {
 
 impl Command for ClearControl {
     const CMD_CODE: TpmCc = TpmCc::ClearControl;
-    type Handles = [EntityHandle<'static>; 1];
-    type Response<'a> = ();
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [EntityHandle::Handle(self.auth)]
     }
+    type Response<'a> = ();
 }
 impl Marshal for ClearControl {
     const MAX_SIZE: usize = bool::MAX_SIZE;
@@ -324,16 +307,10 @@ impl Marshal for ClearControl {
     }
 }
 impl<'a> UnmarshalCommand<'a> for ClearControl {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
-        src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[auth] = handles else {
-            return Err(UnmarshalError);
-        };
+    fn unmarshal(&[auth]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            auth: auth.try_into()?,
-            disable: Unmarshal::unmarshal(src)?,
+            auth: unmarshal_handle::<1, _>(auth)?,
+            disable: unmarshal_parameter::<1, _>(src)?,
         })
     }
 }
@@ -347,13 +324,14 @@ pub struct HierarchyChangeAuth<'a> {
     pub new_auth: Tpm2bAuth<'a>,
 }
 
-impl<'a> Command for HierarchyChangeAuth<'a> {
+impl Command for HierarchyChangeAuth<'_> {
     const CMD_CODE: TpmCc = TpmCc::HierarchyChangeAuth;
-    type Handles = [EntityHandle<'a>; 1];
-    type Response<'r> = ();
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [EntityHandle::Handle(self.auth_handle)]
     }
+    type Response<'a> = ();
 }
 impl Marshal for HierarchyChangeAuth<'_> {
     const MAX_SIZE: usize = Tpm2bAuth::MAX_SIZE;
@@ -363,16 +341,13 @@ impl Marshal for HierarchyChangeAuth<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for HierarchyChangeAuth<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
+    fn unmarshal(
+        &[auth_handle]: &[EntityHandle<'a>; 1],
         src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[auth_handle] = handles else {
-            return Err(UnmarshalError);
-        };
+    ) -> Result<Self, TpmRc> {
         Ok(Self {
-            auth_handle: auth_handle.try_into()?,
-            new_auth: Unmarshal::unmarshal(src)?,
+            auth_handle: unmarshal_handle::<1, _>(auth_handle)?,
+            new_auth: unmarshal_parameter::<1, _>(src)?,
         })
     }
 }
@@ -388,11 +363,12 @@ pub struct ReadOnlyControl {
 
 impl Command for ReadOnlyControl {
     const CMD_CODE: TpmCc = TpmCc::ReadOnlyControl;
-    type Handles = [EntityHandle<'static>; 1];
-    type Response<'a> = ();
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [EntityHandle::Handle(self.auth_handle)]
     }
+    type Response<'a> = ();
 }
 impl Marshal for ReadOnlyControl {
     const MAX_SIZE: usize = bool::MAX_SIZE;
@@ -402,16 +378,13 @@ impl Marshal for ReadOnlyControl {
     }
 }
 impl<'a> UnmarshalCommand<'a> for ReadOnlyControl {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
+    fn unmarshal(
+        &[auth_handle]: &[EntityHandle<'a>; 1],
         src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[auth_handle] = handles else {
-            return Err(UnmarshalError);
-        };
+    ) -> Result<Self, TpmRc> {
         Ok(Self {
-            auth_handle: auth_handle.try_into()?,
-            state: Unmarshal::unmarshal(src)?,
+            auth_handle: unmarshal_handle::<1, _>(auth_handle)?,
+            state: unmarshal_parameter::<1, _>(src)?,
         })
     }
 }

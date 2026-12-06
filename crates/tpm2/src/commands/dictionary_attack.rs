@@ -2,8 +2,8 @@
 //!
 //! This module implements the "Dictionary Attack Functions" commands defined in
 //! **Section 25** of the TPM 2.0 Specification.
-use super::{Command, UnmarshalCommand};
-use crate::{errors::UnmarshalError, marshal::marshal_helper, *};
+use super::{Command, UnmarshalCommand, unmarshal_handle, unmarshal_parameter};
+use crate::{errors::TpmRc, marshal::marshal_helper, *};
 
 /// TPM2_DictionaryAttackLockReset (Command)
 #[doc(alias = "TPM2_DictionaryAttackLockReset")]
@@ -15,11 +15,12 @@ pub struct DictionaryAttackLockReset {
 
 impl Command for DictionaryAttackLockReset {
     const CMD_CODE: TpmCc = TpmCc::DictionaryAttackLockReset;
-    type Handles = [EntityHandle<'static>; 1];
-    type Response<'a> = ();
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [EntityHandle::Handle(self.lock_handle)]
     }
+    type Response<'a> = ();
 }
 impl Marshal for DictionaryAttackLockReset {
     const MAX_SIZE: usize = 0;
@@ -29,15 +30,9 @@ impl Marshal for DictionaryAttackLockReset {
     }
 }
 impl<'a> UnmarshalCommand<'a> for DictionaryAttackLockReset {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
-        _: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[lock_handle] = handles else {
-            return Err(UnmarshalError);
-        };
+    fn unmarshal(&[lock_handle]: &[EntityHandle<'a>; 1], _: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            lock_handle: lock_handle.try_into()?,
+            lock_handle: unmarshal_handle::<1, _>(lock_handle)?,
         })
     }
 }
@@ -55,11 +50,12 @@ pub struct DictionaryAttackParameters {
 
 impl Command for DictionaryAttackParameters {
     const CMD_CODE: TpmCc = TpmCc::DictionaryAttackParameters;
-    type Handles = [EntityHandle<'static>; 1];
-    type Response<'a> = ();
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [EntityHandle::Handle(self.lock_handle)]
     }
+    type Response<'a> = ();
 }
 impl Marshal for DictionaryAttackParameters {
     const MAX_SIZE: usize = u32::MAX_SIZE + u32::MAX_SIZE + u32::MAX_SIZE;
@@ -71,18 +67,15 @@ impl Marshal for DictionaryAttackParameters {
     }
 }
 impl<'a> UnmarshalCommand<'a> for DictionaryAttackParameters {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
+    fn unmarshal(
+        &[lock_handle]: &[EntityHandle<'a>; 1],
         src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[lock_handle] = handles else {
-            return Err(UnmarshalError);
-        };
+    ) -> Result<Self, TpmRc> {
         Ok(Self {
-            lock_handle: lock_handle.try_into()?,
-            new_max_tries: Unmarshal::unmarshal(src)?,
-            new_recovery_time: Unmarshal::unmarshal(src)?,
-            lockout_recovery: Unmarshal::unmarshal(src)?,
+            lock_handle: unmarshal_handle::<1, _>(lock_handle)?,
+            new_max_tries: unmarshal_parameter::<1, _>(src)?,
+            new_recovery_time: unmarshal_parameter::<2, _>(src)?,
+            lockout_recovery: unmarshal_parameter::<3, _>(src)?,
         })
     }
 }

@@ -14,7 +14,7 @@ pub(crate) fn get_random<P: Platform>(
     params: &[u8],
     rsp_body: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {
-    let cmd = unmarshal_command::<GetRandom>(params)?;
+    let cmd: GetRandom = unmarshal_command(&[], params)?;
     let count = usize::from(cmd.bytes_requested).min(Tpm2bDigest::CAP);
 
     let mut random_buf = [0u8; Tpm2bDigest::CAP];
@@ -41,7 +41,7 @@ pub(crate) fn stir_random<P: Platform>(
     params: &[u8],
     _rsp_body: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {
-    let cmd = unmarshal_command::<StirRandom<'_>>(params)?;
+    let cmd: StirRandom<'_> = unmarshal_command(&[], params)?;
     engine
         .state
         .rng

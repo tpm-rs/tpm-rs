@@ -47,7 +47,7 @@ impl<'a> Unmarshal<'a> for Option<TpmtKeyedHashScheme> {
         Ok(Some(match alg {
             Alg::HMAC => TpmtKeyedHashScheme::Hmac(Unmarshal::unmarshal(src)?),
             Alg::XOR => TpmtKeyedHashScheme::Xor(Unmarshal::unmarshal(src)?),
-            _ => return Err(UnmarshalError),
+            _ => return Err(UnmarshalError::Value),
         }))
     }
 }
@@ -97,14 +97,6 @@ impl AlgSym {
     #[doc(alias = "TPM2_MAX_SYM_BLOCK_SIZE")]
     pub const BLOCK_SIZE: usize = 16;
 
-    /// Returns [`None`] if the specified algorithm + key size isn't supported.
-    pub const fn new(alg: Alg, bits: u16) -> Option<Self> {
-        find_by!(Self::ALL, |s| {
-            let (a, b) = s.info();
-            a.id() == alg.id() && b == bits
-        })
-    }
-
     const fn info(self) -> (Alg, u16) {
         match self {
             #[cfg(feature = "aes128")]
@@ -151,7 +143,38 @@ impl Marshal for AlgSym {
 
 impl<'a> Unmarshal<'a> for AlgSym {
     fn unmarshal(src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
-        Self::new(Alg::unmarshal(src)?, u16::unmarshal(src)?).ok_or(UnmarshalError)
+        match Alg::unmarshal(src)? {
+            #[cfg(any(feature = "aes128", feature = "aes192", feature = "aes256"))]
+            Alg::AES => match u16::unmarshal(src)? {
+                #[cfg(feature = "aes128")]
+                128 => Ok(Self::Aes128),
+                #[cfg(feature = "aes192")]
+                192 => Ok(Self::Aes192),
+                #[cfg(feature = "aes256")]
+                256 => Ok(Self::Aes256),
+                _ => Err(UnmarshalError::Value),
+            },
+            #[cfg(feature = "sm4_128")]
+            Alg::SM4 => match u16::unmarshal(src)? {
+                128 => Ok(Self::Sm4_128),
+                _ => Err(UnmarshalError::Value),
+            },
+            #[cfg(any(
+                feature = "camellia128",
+                feature = "camellia192",
+                feature = "camellia256"
+            ))]
+            Alg::CAMELLIA => match u16::unmarshal(src)? {
+                #[cfg(feature = "camellia128")]
+                128 => Ok(Self::Camellia128),
+                #[cfg(feature = "camellia192")]
+                192 => Ok(Self::Camellia192),
+                #[cfg(feature = "camellia256")]
+                256 => Ok(Self::Camellia256),
+                _ => Err(UnmarshalError::Value),
+            },
+            _ => Err(UnmarshalError::Symmetric),
+        }
     }
 }
 
@@ -422,7 +445,7 @@ impl<'a> Unmarshal<'a> for TpmtSignature<'a> {
             Alg::MLDSA => Self::Mldsa(Unmarshal::unmarshal(src)?),
             #[cfg(feature = "hash_mldsa")]
             Alg::HASH_MLDSA => Self::HashMldsa(Unmarshal::unmarshal(src)?),
-            _ => return Err(UnmarshalError),
+            _ => return Err(UnmarshalError::Scheme),
         })
     }
 }
@@ -579,7 +602,7 @@ impl<'a> Unmarshal<'a> for Option<TpmtSigScheme> {
             Alg::MLDSA => TpmtSigScheme::Mldsa,
             #[cfg(feature = "hash_mldsa")]
             Alg::HASH_MLDSA => TpmtSigScheme::HashMldsa,
-            _ => return Err(UnmarshalError),
+            _ => return Err(UnmarshalError::Scheme),
         }))
     }
 }
@@ -653,7 +676,7 @@ impl<'a> Unmarshal<'a> for Option<TpmtRsaScheme> {
             #[cfg(feature = "rsapss")]
             Alg::RSAPSS => TpmtRsaScheme::Rsapss(Unmarshal::unmarshal(src)?),
             Alg::OAEP => TpmtRsaScheme::Oaep(Unmarshal::unmarshal(src)?),
-            _ => return Err(UnmarshalError),
+            _ => return Err(UnmarshalError::Value),
         }))
     }
 }
@@ -707,7 +730,7 @@ impl<'a> Unmarshal<'a> for Option<TpmtRsaDecrypt> {
             #[cfg(feature = "rsaes")]
             Alg::RSAES => TpmtRsaDecrypt::Rsaes,
             Alg::OAEP => TpmtRsaDecrypt::Oaep(Unmarshal::unmarshal(src)?),
-            _ => return Err(UnmarshalError),
+            _ => return Err(UnmarshalError::Value),
         }))
     }
 }
@@ -851,7 +874,7 @@ impl<'a> Unmarshal<'a> for Option<TpmtEccScheme> {
             Alg::EDDSA => TpmtEccScheme::Eddsa,
             #[cfg(feature = "hash_eddsa")]
             Alg::HASH_EDDSA => TpmtEccScheme::HashEddsa,
-            _ => return Err(UnmarshalError),
+            _ => return Err(UnmarshalError::Scheme),
         }))
     }
 }
@@ -1085,7 +1108,7 @@ impl<'a> Unmarshal<'a> for TpmtPublicParms {
             Alg::HASH_MLDSA => Self::HashMldsa(Unmarshal::unmarshal(src)?),
             #[cfg(feature = "mlkem")]
             Alg::MLKEM => Self::Mlkem(Unmarshal::unmarshal(src)?),
-            _ => return Err(UnmarshalError),
+            _ => return Err(UnmarshalError::Type),
         })
     }
 }
@@ -1145,7 +1168,7 @@ impl Marshal for TpmtTkCreation<'_> {
 fn unmarshal_hierarchy(src: &mut &[u8]) -> Result<Handle, UnmarshalError> {
     let hierarchy: Handle = Unmarshal::unmarshal(src)?;
     if !hierarchy.is_hierarchy() {
-        return Err(UnmarshalError);
+        return Err(UnmarshalError::Value);
     }
     Ok(hierarchy)
 }
@@ -1156,7 +1179,7 @@ impl<'a> Unmarshal<'a> for TpmtTkCreation<'a> {
             TpmSt::CREATION => {
                 Self::Creation(unmarshal_hierarchy(src)?, Unmarshal::unmarshal(src)?)
             }
-            _ => return Err(UnmarshalError),
+            _ => return Err(UnmarshalError::Tag),
         })
     }
 }
@@ -1233,7 +1256,7 @@ impl<'a> Unmarshal<'a> for TpmtTkVerified<'a> {
                 Unmarshal::unmarshal(src)?,
                 Unmarshal::unmarshal(src)?,
             ),
-            _ => return Err(UnmarshalError),
+            _ => return Err(UnmarshalError::Tag),
         })
     }
 }
@@ -1293,7 +1316,7 @@ impl<'a> Unmarshal<'a> for TpmtTkAuth<'a> {
             TpmSt::AUTH_SECRET => {
                 Self::Secret(unmarshal_hierarchy(src)?, Unmarshal::unmarshal(src)?)
             }
-            _ => return Err(UnmarshalError),
+            _ => return Err(UnmarshalError::Tag),
         })
     }
 }
@@ -1348,7 +1371,7 @@ impl<'a> Unmarshal<'a> for TpmtTkHashcheck<'a> {
             TpmSt::HASHCHECK => {
                 Self::Hashcheck(unmarshal_hierarchy(src)?, Unmarshal::unmarshal(src)?)
             }
-            _ => return Err(UnmarshalError),
+            _ => return Err(UnmarshalError::Tag),
         })
     }
 }
@@ -1395,6 +1418,9 @@ impl Marshal for TpmtPublic<'_> {
 impl<'a> Unmarshal<'a> for TpmtPublic<'a> {
     fn unmarshal(src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         let selector = Alg::unmarshal(src)?;
+        if !PublicParmsAndId::is_valid_selector(selector) {
+            return Err(UnmarshalError::Type);
+        }
         Ok(TpmtPublic {
             name_alg: Unmarshal::unmarshal(src)?,
             object_attributes: Unmarshal::unmarshal(src)?,
@@ -1439,7 +1465,10 @@ impl Marshal for TpmtSensitive<'_> {
 
 impl<'a> Unmarshal<'a> for TpmtSensitive<'a> {
     fn unmarshal(src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
-        let selector = Unmarshal::unmarshal(src)?;
+        let selector = Alg::unmarshal(src)?;
+        if !PublicParmsAndId::is_valid_selector(selector) {
+            return Err(UnmarshalError::Type);
+        }
         Ok(Self {
             auth_value: Unmarshal::unmarshal(src)?,
             seed_value: Unmarshal::unmarshal(src)?,
@@ -1495,16 +1524,17 @@ impl Marshal for TpmtNvPublic2<'_> {
 
 impl<'a> Unmarshal<'a> for TpmtNvPublic2<'a> {
     fn unmarshal(src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
-        let handle_type = TpmHt::unmarshal(src)?;
+        let handle_type =
+            TpmHt::try_from(u8::unmarshal(src)?).map_err(|_| UnmarshalError::Selector)?;
         let public = match handle_type {
             TpmHt::NVIndex => Self::NvIndex(Unmarshal::unmarshal(src)?),
             TpmHt::ExternalNV => Self::ExternalNv(Unmarshal::unmarshal(src)?),
             TpmHt::PermanentNV => Self::PermanentNv(Unmarshal::unmarshal(src)?),
-            _ => return Err(UnmarshalError),
+            _ => return Err(UnmarshalError::Selector),
         };
         // The selector must match the handle type of nvIndex.
         if public.nv_index().handle_type() != Some(handle_type) {
-            return Err(UnmarshalError);
+            return Err(UnmarshalError::Value);
         }
         Ok(public)
     }

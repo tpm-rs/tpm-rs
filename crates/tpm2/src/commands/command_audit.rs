@@ -2,8 +2,8 @@
 //!
 //! This module implements the "Command Audit" commands defined in
 //! **Section 21** of the TPM 2.0 Specification.
-use super::{Command, UnmarshalCommand};
-use crate::{errors::UnmarshalError, marshal::marshal_helper, *};
+use super::{Command, UnmarshalCommand, unmarshal_handle, unmarshal_parameter};
+use crate::{errors::TpmRc, marshal::marshal_helper, *};
 
 /// TPM2_SetCommandCodeAuditStatus (Command)
 #[doc(alias = "TPM2_SetCommandCodeAuditStatus")]
@@ -18,11 +18,12 @@ pub struct SetCommandCodeAuditStatus {
 
 impl Command for SetCommandCodeAuditStatus {
     const CMD_CODE: TpmCc = TpmCc::SetCommandCodeAuditStatus;
-    type Handles = [EntityHandle<'static>; 1];
-    type Response<'a> = ();
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [EntityHandle::Handle(self.auth)]
     }
+    type Response<'a> = ();
 }
 impl Marshal for SetCommandCodeAuditStatus {
     const MAX_SIZE: usize = <Option<TpmiAlgHash>>::MAX_SIZE + TpmlCc::MAX_SIZE + TpmlCc::MAX_SIZE;
@@ -34,18 +35,12 @@ impl Marshal for SetCommandCodeAuditStatus {
     }
 }
 impl<'a> UnmarshalCommand<'a> for SetCommandCodeAuditStatus {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
-        src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[auth] = handles else {
-            return Err(UnmarshalError);
-        };
+    fn unmarshal(&[auth]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            auth: auth.try_into()?,
-            audit_alg: Unmarshal::unmarshal(src)?,
-            set_list: Unmarshal::unmarshal(src)?,
-            clear_list: Unmarshal::unmarshal(src)?,
+            auth: unmarshal_handle::<1, _>(auth)?,
+            audit_alg: unmarshal_parameter::<1, _>(src)?,
+            set_list: unmarshal_parameter::<2, _>(src)?,
+            clear_list: unmarshal_parameter::<3, _>(src)?,
         })
     }
 }

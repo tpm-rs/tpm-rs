@@ -2,8 +2,14 @@
 //!
 //! This module implements the "Ephemeral EC Keys" commands defined in
 //! **Section 19** of the TPM 2.0 Specification.
-use super::{Command, Response, UnmarshalCommand, UnmarshalResponse};
-use crate::{errors::UnmarshalError, marshal::marshal_helper, *};
+use super::{
+    Command, Response, UnmarshalCommand, UnmarshalResponse, unmarshal_handle, unmarshal_parameter,
+};
+use crate::{
+    errors::{TpmRc, UnmarshalError},
+    marshal::marshal_helper,
+    *,
+};
 
 /// TPM2_Commit (Command)
 #[doc(alias = "TPM2_Commit")]
@@ -25,13 +31,14 @@ pub struct CommitRsp<'a> {
     pub counter: u16,
 }
 
-impl<'a> Command for Commit<'a> {
+impl Command for Commit<'_> {
     const CMD_CODE: TpmCc = TpmCc::Commit;
-    type Handles = [EntityHandle<'a>; 1];
-    type Response<'r> = CommitRsp<'r>;
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [self.sign_handle.into()]
     }
+    type Response<'a> = CommitRsp<'a>;
 }
 impl Marshal for Commit<'_> {
     const MAX_SIZE: usize =
@@ -44,18 +51,15 @@ impl Marshal for Commit<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for Commit<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
+    fn unmarshal(
+        &[sign_handle]: &[EntityHandle<'a>; 1],
         src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[sign_handle] = handles else {
-            return Err(UnmarshalError);
-        };
+    ) -> Result<Self, TpmRc> {
         Ok(Self {
-            sign_handle: sign_handle.try_into()?,
-            p1: Unmarshal::unmarshal(src)?,
-            s2: Unmarshal::unmarshal(src)?,
-            y2: Unmarshal::unmarshal(src)?,
+            sign_handle: unmarshal_handle::<1, _>(sign_handle)?,
+            p1: unmarshal_parameter::<1, _>(src)?,
+            s2: unmarshal_parameter::<2, _>(src)?,
+            y2: unmarshal_parameter::<3, _>(src)?,
         })
     }
 }
@@ -76,7 +80,7 @@ impl Marshal for CommitRsp<'_> {
     }
 }
 impl<'a> UnmarshalResponse<'a> for CommitRsp<'a> {
-    fn unmarshal_response((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+    fn unmarshal((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(Self {
             k: Unmarshal::unmarshal(src)?,
             l: Unmarshal::unmarshal(src)?,
@@ -103,11 +107,12 @@ pub struct ECEphemeralRsp<'a> {
 
 impl Command for ECEphemeral {
     const CMD_CODE: TpmCc = TpmCc::ECEphemeral;
-    type Handles = [EntityHandle<'static>; 0];
-    type Response<'a> = ECEphemeralRsp<'a>;
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 0;
+    type HandleArray<T> = [T; 0];
+    fn handles(&self) -> [EntityHandle<'_>; 0] {
         []
     }
+    type Response<'a> = ECEphemeralRsp<'a>;
 }
 impl Marshal for ECEphemeral {
     const MAX_SIZE: usize = TpmEccCurve::MAX_SIZE;
@@ -117,15 +122,9 @@ impl Marshal for ECEphemeral {
     }
 }
 impl<'a> UnmarshalCommand<'a> for ECEphemeral {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
-        src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[] = handles else {
-            return Err(UnmarshalError);
-        };
+    fn unmarshal(&[]: &[EntityHandle<'a>; 0], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            curve_id: Unmarshal::unmarshal(src)?,
+            curve_id: unmarshal_parameter::<1, _>(src)?,
         })
     }
 }
@@ -143,7 +142,7 @@ impl Marshal for ECEphemeralRsp<'_> {
     }
 }
 impl<'a> UnmarshalResponse<'a> for ECEphemeralRsp<'a> {
-    fn unmarshal_response((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+    fn unmarshal((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(Self {
             q: Unmarshal::unmarshal(src)?,
             counter: Unmarshal::unmarshal(src)?,

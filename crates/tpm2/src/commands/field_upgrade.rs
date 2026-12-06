@@ -2,8 +2,14 @@
 //!
 //! This module implements the "Field Upgrade" commands defined in
 //! **Section 27** of the TPM 2.0 Specification.
-use super::{Command, Response, UnmarshalCommand, UnmarshalResponse};
-use crate::{errors::UnmarshalError, marshal::marshal_helper, *};
+use super::{
+    Command, Response, UnmarshalCommand, UnmarshalResponse, unmarshal_handle, unmarshal_parameter,
+};
+use crate::{
+    errors::{TpmRc, UnmarshalError},
+    marshal::marshal_helper,
+    *,
+};
 
 /// TPM2_FieldUpgradeStart (Command)
 #[doc(alias = "TPM2_FieldUpgradeStart")]
@@ -16,16 +22,17 @@ pub struct FieldUpgradeStart<'a> {
     pub manifest_signature: TpmtSignature<'a>,
 }
 
-impl<'a> Command for FieldUpgradeStart<'a> {
+impl Command for FieldUpgradeStart<'_> {
     const CMD_CODE: TpmCc = TpmCc::FieldUpgradeStart;
-    type Handles = [EntityHandle<'a>; 2];
-    type Response<'r> = ();
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 2;
+    type HandleArray<T> = [T; 2];
+    fn handles(&self) -> [EntityHandle<'_>; 2] {
         [
             EntityHandle::Handle(self.authorization),
             self.key_handle.into(),
         ]
     }
+    type Response<'a> = ();
 }
 impl Marshal for FieldUpgradeStart<'_> {
     const MAX_SIZE: usize = Tpm2bDigest::MAX_SIZE + TpmtSignature::MAX_SIZE;
@@ -36,18 +43,15 @@ impl Marshal for FieldUpgradeStart<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for FieldUpgradeStart<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
+    fn unmarshal(
+        &[authorization, key_handle]: &[EntityHandle<'a>; 2],
         src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[authorization, key_handle] = handles else {
-            return Err(UnmarshalError);
-        };
+    ) -> Result<Self, TpmRc> {
         Ok(Self {
-            authorization: authorization.try_into()?,
-            key_handle: key_handle.try_into()?,
-            fu_digest: Unmarshal::unmarshal(src)?,
-            manifest_signature: Unmarshal::unmarshal(src)?,
+            authorization: unmarshal_handle::<1, _>(authorization)?,
+            key_handle: unmarshal_handle::<2, _>(key_handle)?,
+            fu_digest: unmarshal_parameter::<1, _>(src)?,
+            manifest_signature: unmarshal_parameter::<2, _>(src)?,
         })
     }
 }
@@ -67,13 +71,14 @@ pub struct FieldUpgradeDataRsp<'a> {
     pub first_digest: TpmtHa<'a>,
 }
 
-impl<'a> Command for FieldUpgradeData<'a> {
+impl Command for FieldUpgradeData<'_> {
     const CMD_CODE: TpmCc = TpmCc::FieldUpgradeData;
-    type Handles = [EntityHandle<'a>; 0];
-    type Response<'r> = FieldUpgradeDataRsp<'r>;
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 0;
+    type HandleArray<T> = [T; 0];
+    fn handles(&self) -> [EntityHandle<'_>; 0] {
         []
     }
+    type Response<'a> = FieldUpgradeDataRsp<'a>;
 }
 impl Marshal for FieldUpgradeData<'_> {
     const MAX_SIZE: usize = Tpm2bMaxBuffer::MAX_SIZE;
@@ -83,15 +88,9 @@ impl Marshal for FieldUpgradeData<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for FieldUpgradeData<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
-        src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[] = handles else {
-            return Err(UnmarshalError);
-        };
+    fn unmarshal(&[]: &[EntityHandle<'a>; 0], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            fu_data: Unmarshal::unmarshal(src)?,
+            fu_data: unmarshal_parameter::<1, _>(src)?,
         })
     }
 }
@@ -109,7 +108,7 @@ impl Marshal for FieldUpgradeDataRsp<'_> {
     }
 }
 impl<'a> UnmarshalResponse<'a> for FieldUpgradeDataRsp<'a> {
-    fn unmarshal_response((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+    fn unmarshal((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(Self {
             next_digest: Unmarshal::unmarshal(src)?,
             first_digest: Unmarshal::unmarshal(src)?,
@@ -133,11 +132,12 @@ pub struct FirmwareReadRsp<'a> {
 
 impl Command for FirmwareRead {
     const CMD_CODE: TpmCc = TpmCc::FirmwareRead;
-    type Handles = [EntityHandle<'static>; 0];
-    type Response<'a> = FirmwareReadRsp<'a>;
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 0;
+    type HandleArray<T> = [T; 0];
+    fn handles(&self) -> [EntityHandle<'_>; 0] {
         []
     }
+    type Response<'a> = FirmwareReadRsp<'a>;
 }
 impl Marshal for FirmwareRead {
     const MAX_SIZE: usize = u32::MAX_SIZE;
@@ -147,15 +147,9 @@ impl Marshal for FirmwareRead {
     }
 }
 impl<'a> UnmarshalCommand<'a> for FirmwareRead {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
-        src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[] = handles else {
-            return Err(UnmarshalError);
-        };
+    fn unmarshal(&[]: &[EntityHandle<'a>; 0], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            sequence_number: Unmarshal::unmarshal(src)?,
+            sequence_number: unmarshal_parameter::<1, _>(src)?,
         })
     }
 }
@@ -172,7 +166,7 @@ impl Marshal for FirmwareReadRsp<'_> {
     }
 }
 impl<'a> UnmarshalResponse<'a> for FirmwareReadRsp<'a> {
-    fn unmarshal_response((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+    fn unmarshal((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(Self {
             fu_data: Unmarshal::unmarshal(src)?,
         })
