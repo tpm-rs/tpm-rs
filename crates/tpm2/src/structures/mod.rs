@@ -12,7 +12,7 @@
 //! - [`tpma`]: Attribute types (`TPMA_` prefix). Typically represented via the
 //!   `bitflags` crate (e.g., [`TpmaLocality`], [`TpmaNv`]).
 //! - [`tpmi`]: Interface types (`TPMI_` prefix). Constrained subsets of larger
-//!   types (e.g. [`TpmiAlgHash`], [`TpmiAlgKdf`]), which support conversion to
+//!   types (e.g. [`TpmiAlgHash`], [`TpmiAlgCipherMode`]), which support conversion to
 //!   and from the larger type.
 //! - [`tpml`]: List types (`TPML_` prefix). Counted arrays containing lists of
 //!   handles, digests, algorithms, etc... which have a fixed maximum capacity

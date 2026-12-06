@@ -400,7 +400,7 @@ impl<'a> UnmarshalResponse<'a> for ZGen2PhaseRsp<'a> {
 pub struct ECCEncrypt<'a> {
     pub key_handle: ObjectHandle<'a>,
     pub plain_text: Tpm2bMaxBuffer<'a>,
-    pub in_scheme: Option<TpmtKdfScheme>,
+    pub in_scheme: Option<Kdf2>,
 }
 /// TPM2_ECC_Encrypt (Response)
 #[doc(alias = "ECC_Encrypt_Out")]
@@ -421,7 +421,7 @@ impl Command for ECCEncrypt<'_> {
     type Response<'a> = ECCEncryptRsp<'a>;
 }
 impl Marshal for ECCEncrypt<'_> {
-    const MAX_SIZE: usize = Tpm2bMaxBuffer::MAX_SIZE + <Option<TpmtKdfScheme>>::MAX_SIZE;
+    const MAX_SIZE: usize = Tpm2bMaxBuffer::MAX_SIZE + <Option<Kdf2>>::MAX_SIZE;
     type MaxBuffer = [u8; ECCEncrypt::MAX_SIZE];
     fn marshal(&self, dst: &mut Self::MaxBuffer) -> usize {
         let count = marshal_helper(&self.plain_text, dst, 0);
@@ -471,7 +471,7 @@ pub struct ECCDecrypt<'a> {
     pub c1: Tpm2bEccPoint<'a>,
     pub c2: Tpm2bMaxBuffer<'a>,
     pub c3: Tpm2bDigest<'a>,
-    pub in_scheme: Option<TpmtKdfScheme>,
+    pub in_scheme: Option<Kdf2>,
 }
 /// TPM2_ECC_Decrypt (Response)
 #[doc(alias = "ECC_Decrypt_Out")]
@@ -493,7 +493,7 @@ impl Marshal for ECCDecrypt<'_> {
     const MAX_SIZE: usize = Tpm2bEccPoint::MAX_SIZE
         + Tpm2bMaxBuffer::MAX_SIZE
         + Tpm2bDigest::MAX_SIZE
-        + <Option<TpmtKdfScheme>>::MAX_SIZE;
+        + <Option<Kdf2>>::MAX_SIZE;
     type MaxBuffer = [u8; ECCDecrypt::MAX_SIZE];
     fn marshal(&self, dst: &mut Self::MaxBuffer) -> usize {
         let count = marshal_helper(&self.c1, dst, 0);

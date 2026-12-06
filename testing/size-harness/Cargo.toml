@@ -73,6 +73,7 @@ v185 = [
     "tpm2/curve448",
     "tpm2/eddsa",
     "tpm2/hash_eddsa",
+    "tpm2/hkdf",
     "tpm2/mldsa",
     "tpm2/mldsa_44",
     "tpm2/mldsa_65",

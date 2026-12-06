@@ -32,7 +32,7 @@ default = [
     "nist_p192", "nist_p224", "nist_p256", "nist_p384", "nist_p521", "bn_p256", "bn_p638",
     "sm2_p256", "bp_p256_r1", "bp_p384_r1", "bp_p512_r1", "curve25519", "curve448",
     # ECC Schemes
-    "ecdsa", "ecdaa", "ecschnorr", "eddsa", "hash_eddsa", "sm2", "ecmqv",
+    "ecdsa", "ecdaa", "ecschnorr", "eddsa", "hash_eddsa", "sm2", "ecmqv", "hkdf",
     # ML-DSA Parameter Sets and Schemes
     "mldsa_44", "mldsa_65", "mldsa_87", "hash_mldsa",
     # ML-KEM Parameter Sets
@@ -111,6 +111,7 @@ eddsa = ["ecc"] # Requires Curve25519 or Curve448
 hash_eddsa = ["eddsa"] # Pre-hash EdDSA requires the pure variant.
 sm2 = ["ecc"] # SM2 signing and key exchange
 ecmqv = ["ecc"]
+hkdf = ["ecc"] # DHKEM (TPM2_Encapsulate / TPM2_Decapsulate)
 
 # ML-DSA Parameter Sets and Schemes
 mldsa_44 = ["mldsa"]
