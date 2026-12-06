@@ -1,11 +1,12 @@
 #![allow(missing_docs)]
-use crate::{RustCrypto, RustCryptoDrbg, RustCryptoRng};
+use crate::RustCrypto;
 use tpm2::crypto::{
     CryptoError, Rng,
-    backend::{MontgomeryCurve, PrivateKey},
+    backend::{MontgomeryCurve, PrivateKey, Random},
 };
 use x25519_dalek::{PublicKey, StaticSecret};
 
+/// X25519 private key, storing both the static secret and public key.
 pub struct KeyPair {
     pub private: StaticSecret,
     pub public: PublicKey,
@@ -14,7 +15,7 @@ pub struct KeyPair {
 impl PrivateKey<32, 32, RustCrypto> for KeyPair {
     type PublicKey = PublicKey;
 
-    fn generate(rng: &mut RustCryptoRng, _: ()) -> Result<Self, CryptoError> {
+    fn generate(rng: &mut <RustCrypto as Random>::Rng, _: ()) -> Result<Self, CryptoError> {
         let mut secret = [0u8; 32];
         rng.fill_bytes(&mut secret)?;
         let private = StaticSecret::from(secret);
@@ -22,7 +23,10 @@ impl PrivateKey<32, 32, RustCrypto> for KeyPair {
         Ok(KeyPair { private, public })
     }
 
-    fn generate_deterministic(drbg: &mut RustCryptoDrbg, _: ()) -> Result<Self, CryptoError> {
+    fn generate_deterministic(
+        drbg: &mut <RustCrypto as Random>::Drbg,
+        _: (),
+    ) -> Result<Self, CryptoError> {
         let mut secret = [0u8; 32];
         drbg.fill_bytes(&mut secret)?;
         let private = StaticSecret::from(secret);

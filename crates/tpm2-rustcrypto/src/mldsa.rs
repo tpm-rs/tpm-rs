@@ -6,10 +6,10 @@ use shake::{ExtendableOutput, Shake256, Update, XofReader};
 use tpm2::TpmtHa;
 use tpm2::crypto::{
     CryptoError, Rng,
-    backend::{MldsaKey, PrivateKey},
+    backend::{MldsaKey, PrivateKey, Random},
 };
 
-use crate::{RustCrypto, RustCryptoDrbg, RustCryptoRng};
+use crate::RustCrypto;
 
 fn der_oid_for_hash(alg: tpm2::TpmiAlgHash) -> &'static [u8] {
     match alg {
@@ -76,7 +76,7 @@ impl<P: MlDsaParams> MldsaKeyPair<P> {
 
     #[inline(never)]
     fn sign_mu_inner(
-        rng: &mut RustCryptoRng,
+        rng: &mut <RustCrypto as Random>::Rng,
         seed: &[u8; 32],
         mu: &[u8; 64],
         out_sig: &mut [u8],
@@ -84,7 +84,7 @@ impl<P: MlDsaParams> MldsaKeyPair<P> {
         let sk = SigningKey::<P>::from_seed(seed.into());
         let sig = sk
             .expanded_key()
-            .sign_mu_randomized(mu.into(), rng)
+            .sign_mu_randomized(mu.into(), &mut rng.0)
             .map_err(|_| CryptoError::Internal)?;
         out_sig.copy_from_slice(&sig.encode());
         Ok(())
@@ -106,14 +106,17 @@ where
 {
     type PublicKey = EncodedVerifyingKey<P>;
 
-    fn generate(rng: &mut RustCryptoRng, _: ()) -> Result<Self, CryptoError> {
+    fn generate(rng: &mut <RustCrypto as Random>::Rng, _: ()) -> Result<Self, CryptoError> {
         let mut seed = [0u8; 32];
         rng.fill_bytes(&mut seed)?;
         let public = Self::derive_public(&seed);
         Ok(Self { seed, public })
     }
 
-    fn generate_deterministic(drbg: &mut RustCryptoDrbg, _: ()) -> Result<Self, CryptoError> {
+    fn generate_deterministic(
+        drbg: &mut <RustCrypto as Random>::Drbg,
+        _: (),
+    ) -> Result<Self, CryptoError> {
         let mut seed = [0u8; 32];
         drbg.fill_bytes(&mut seed)?;
         let public = Self::derive_public(&seed);
@@ -158,7 +161,7 @@ where
 {
     fn sign_message(
         &self,
-        rng: &mut RustCryptoRng,
+        rng: &mut <RustCrypto as Random>::Rng,
         context: &[u8],
         msg: &[&[u8]],
         out_sig: &mut [u8; SIG_SIZE],
@@ -179,7 +182,7 @@ where
 
     fn sign_mu(
         &self,
-        rng: &mut RustCryptoRng,
+        rng: &mut <RustCrypto as Random>::Rng,
         mu: &[u8; 64],
         out_sig: &mut [u8; SIG_SIZE],
     ) -> Result<(), CryptoError> {
@@ -196,7 +199,7 @@ where
 
     fn sign_prehash(
         &self,
-        rng: &mut RustCryptoRng,
+        rng: &mut <RustCrypto as Random>::Rng,
         context: &[u8],
         digest: TpmtHa<'_>,
         out_sig: &mut [u8; SIG_SIZE],

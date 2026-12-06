@@ -41,43 +41,36 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
-#[cfg(feature = "rsa")]
-extern crate alloc;
-
-use tpm2::crypto::{
-    Crypto,
-    backend::{Cmac, Ecc, Hash, Hmac, Rsa, Symmetric},
-};
-
 mod cmac;
 mod ecc;
+mod ed25519;
 mod hash;
+mod mldsa;
+mod mlkem;
 mod rng;
 #[cfg(feature = "rsa")]
 mod rsa;
 mod symmetric;
-
-pub mod ed25519;
-pub mod mldsa;
-pub mod mlkem;
-pub mod x25519;
-
-pub use {
-    cmac::CmacWrapper,
-    hash::{HashWrapper, HmacWrapper},
-    rng::{RustCryptoDrbg, RustCryptoRng},
-    symmetric::AesKey,
-};
+mod x25519;
 
 #[cfg(feature = "rsa")]
 pub use rsa::RsaKeyPair;
-
-pub use ecc::EccKeyPair;
+pub use {
+    cmac::CmacWrapper,
+    ecc::EccKeyPair,
+    ed25519::KeyPair as Ed25519KeyPair,
+    hash::{HashWrapper, HmacWrapper},
+    mldsa::MldsaKeyPair,
+    mlkem::MlkemKeyWrapper,
+    rng::{DrbgWrapper, RngWrapper},
+    symmetric::AesKey,
+    x25519::KeyPair as X25519KeyPair,
+};
 
 /// Cryptography backend implemented using the RustCrypto crates.
 pub struct RustCrypto;
 
-impl Hash for RustCrypto {
+impl tpm2::crypto::backend::Hash for RustCrypto {
     type Sha1 = HashWrapper<sha1::Sha1>;
     type Sha256 = HashWrapper<sha2::Sha256>;
     type Sha384 = HashWrapper<sha2::Sha384>;
@@ -88,7 +81,7 @@ impl Hash for RustCrypto {
     type Sha3_512 = HashWrapper<sha3::Sha3_512>;
 }
 
-impl Hmac for RustCrypto {
+impl tpm2::crypto::backend::Hmac for RustCrypto {
     type Sha1 = HmacWrapper<sha1::Sha1>;
     type Sha256 = HmacWrapper<sha2::Sha256>;
     type Sha384 = HmacWrapper<sha2::Sha384>;
@@ -99,7 +92,7 @@ impl Hmac for RustCrypto {
     type Sha3_512 = HmacWrapper<sha3::Sha3_512>;
 }
 
-impl Symmetric for RustCrypto {
+impl tpm2::crypto::backend::Symmetric for RustCrypto {
     type Aes128 = AesKey<aes::Aes128>;
     type Aes192 = AesKey<aes::Aes192>;
     type Aes256 = AesKey<aes::Aes256>;
@@ -109,7 +102,7 @@ impl Symmetric for RustCrypto {
     type Camellia256 = AesKey<camellia::Camellia256>;
 }
 
-impl Cmac for RustCrypto {
+impl tpm2::crypto::backend::Cmac for RustCrypto {
     type Aes128 = CmacWrapper<aes::Aes128>;
     type Aes192 = CmacWrapper<aes::Aes192>;
     type Aes256 = CmacWrapper<aes::Aes256>;
@@ -120,7 +113,7 @@ impl Cmac for RustCrypto {
 }
 
 #[cfg(feature = "rsa")]
-impl Rsa for RustCrypto {
+impl tpm2::crypto::backend::Rsa for RustCrypto {
     type Rsa1024 = RsaKeyPair<128, 64>;
     type Rsa2048 = RsaKeyPair<256, 128>;
     type Rsa3072 = RsaKeyPair<384, 192>;
@@ -128,14 +121,14 @@ impl Rsa for RustCrypto {
 }
 
 #[cfg(not(feature = "rsa"))]
-impl Rsa for RustCrypto {
+impl tpm2::crypto::backend::Rsa for RustCrypto {
     type Rsa1024 = !;
     type Rsa2048 = !;
     type Rsa3072 = !;
     type Rsa4096 = !;
 }
 
-impl Ecc for RustCrypto {
+impl tpm2::crypto::backend::Ecc for RustCrypto {
     type NistP192 = EccKeyPair<p192::NistP192>;
     type NistP224 = EccKeyPair<p224::NistP224>;
     type NistP256 = EccKeyPair<p256::NistP256>;
@@ -147,25 +140,30 @@ impl Ecc for RustCrypto {
     type BpP256R1 = !;
     type BpP384R1 = !;
     type BpP512R1 = !;
-    type Ed25519 = ed25519::KeyPair;
+    type Ed25519 = Ed25519KeyPair;
     type Ed448 = !;
-    type X25519 = x25519::KeyPair;
+    type X25519 = X25519KeyPair;
     type X448 = !;
 }
 
 impl tpm2::crypto::backend::Mldsa for RustCrypto {
-    type Mldsa44 = mldsa::MldsaKeyPair<ml_dsa::MlDsa44>;
-    type Mldsa65 = mldsa::MldsaKeyPair<ml_dsa::MlDsa65>;
-    type Mldsa87 = mldsa::MldsaKeyPair<ml_dsa::MlDsa87>;
+    type Mldsa44 = MldsaKeyPair<ml_dsa::MlDsa44>;
+    type Mldsa65 = MldsaKeyPair<ml_dsa::MlDsa65>;
+    type Mldsa87 = MldsaKeyPair<ml_dsa::MlDsa87>;
 }
 
 impl tpm2::crypto::backend::Mlkem for RustCrypto {
-    type Mlkem512 = mlkem::MlkemKeyPair<ml_kem::MlKem512>;
-    type Mlkem768 = mlkem::MlkemKeyPair<ml_kem::MlKem768>;
-    type Mlkem1024 = mlkem::MlkemKeyPair<ml_kem::MlKem1024>;
+    type Mlkem512 = MlkemKeyWrapper<ml_kem::MlKem512>;
+    type Mlkem768 = MlkemKeyWrapper<ml_kem::MlKem768>;
+    type Mlkem1024 = MlkemKeyWrapper<ml_kem::MlKem1024>;
 }
 
-impl Crypto for RustCrypto {
+impl tpm2::crypto::backend::Random for RustCrypto {
+    type Rng = RngWrapper<getrandom::SysRng>;
+    type Drbg = DrbgWrapper<rand_chacha::ChaCha20Rng>;
+}
+
+impl tpm2::crypto::Crypto for RustCrypto {
     fn ct_eq(a: &[u8], b: &[u8]) -> bool {
         ctutils::CtEq::ct_eq(a, b).into()
     }
