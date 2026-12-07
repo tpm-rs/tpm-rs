@@ -1,0 +1,138 @@
+//! Handler for `TPM2_MakeCredential` (`0x00000168`).
+
+use tpm2::commands::{MakeCredential, responses};
+use tpm2::crypto::{Block, CipherInput, Direction, SymmetricKey, hmac, kdfa};
+use tpm2::errors::{Position, TpmRc};
+use tpm2::{
+    AlgSym, Marshal, Name, Tpm2bDigest, Tpm2bEncryptedSecret, Tpm2bIdObject, TpmaObject,
+    TpmiAlgHash,
+};
+
+use crate::Engine;
+use crate::dispatch::MAX_RESPONSE_BODY;
+use crate::handler::attest::map_crypto_err;
+use crate::handler::{
+    HandleKind, check_handle, marshal_response, unmarshal_command, unmarshal_handles,
+};
+use crate::platform::Platform;
+
+/// Handles `TPM2_MakeCredential` (Part 3, Section 12.6).
+pub(crate) fn make_credential<P: Platform>(
+    engine: &mut Engine<'_, P>,
+    mut body: &[u8],
+    rsp_body: &mut [u8; MAX_RESPONSE_BODY],
+) -> Result<usize, TpmRc> {
+    let handles = unmarshal_handles::<1>(&mut body)?;
+    check_handle(
+        handles[0].handle(),
+        HandleKind::DhObject,
+        Position::handle(1),
+    )?;
+    let cmd: MakeCredential<'_> = unmarshal_command(&handles, body)?;
+
+    let handle = cmd.handle.handle;
+
+    // 1. Validate protector key: must be asymmetric, restricted decryption key.
+    let protector = engine.resolve_object(handle, Position::handle(1))?;
+    if protector.is_sequence {
+        return Err(TpmRc::TYPE.with(Position::handle(1)));
+    }
+    let attrs = protector.object_attributes;
+    if !protector.key.is_asymmetric()
+        || !attrs.contains(TpmaObject::DECRYPT)
+        || !attrs.contains(TpmaObject::RESTRICTED)
+    {
+        return Err(TpmRc::TYPE.with(Position::handle(1)));
+    }
+    let name_alg = protector
+        .name_alg
+        .ok_or(TpmRc::TYPE.with(Position::handle(1)))?;
+    let protector_sym = protector
+        .key
+        .symmetric()
+        .ok_or(TpmRc::TYPE.with(Position::handle(1)))?;
+    let digest_size = name_alg.digest_size();
+
+    // Credential may not exceed the protector key's nameAlg digest size.
+    let cred_bytes = cmd.credential.as_slice();
+    if cred_bytes.len() > digest_size {
+        return Err(TpmRc::SIZE.with(Position::parameter(1)));
+    }
+
+    // 2. Generate and encrypt seed (`CryptSecretEncrypt`).
+    let mut seed = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
+    let mut secret_buf = [0u8; Tpm2bEncryptedSecret::CAP];
+    let (seed_len, secret_len) =
+        engine.crypt_secret_encrypt(handle, c"IDENTITY", &mut seed, &mut secret_buf)?;
+    let secret = Tpm2bEncryptedSecret::new(&secret_buf[..secret_len]).ok_or(TpmRc::FAILURE)?;
+
+    // 3. Derive symmetric key (always CFB mode) and integrity HMAC key via KDFa.
+    let sym_key_len = protector_sym.alg.key_bytes();
+    let mut sym_key_buf = [0u8; AlgSym::MAX_KEY_BYTES];
+    let mut integrity_key = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
+
+    let mut obj_name_buf = [0u8; Name::MAX_BYTES];
+    let obj_name_bytes = cmd.object_name.to_bytes(&mut obj_name_buf);
+
+    kdfa::<P::Crypto>(
+        name_alg,
+        &seed[..seed_len],
+        c"STORAGE",
+        (obj_name_bytes, &[]),
+        &mut sym_key_buf[..sym_key_len],
+    )
+    .map_err(|e| map_crypto_err(e, TpmRc::HASH.to_rc()))?;
+    kdfa::<P::Crypto>(
+        name_alg,
+        &seed[..seed_len],
+        c"INTEGRITY",
+        (&[], &[]),
+        &mut integrity_key[..digest_size],
+    )
+    .map_err(|e| map_crypto_err(e, TpmRc::HASH.to_rc()))?;
+
+    // 4. Marshal `credential` (2-byte size prefix + bytes) and encrypt in CFB mode.
+    let mut cred_to_encrypt = [0u8; Tpm2bDigest::MAX_SIZE];
+    let encrypt_len = cmd.credential.marshal(&mut cred_to_encrypt);
+
+    let sym_key =
+        SymmetricKey::new(protector_sym.alg, &sym_key_buf[..sym_key_len]).ok_or(TpmRc::FAILURE)?;
+    let mut iv = Block::default();
+    sym_key
+        .crypt::<P::Crypto>(
+            Direction::Encrypt,
+            CipherInput::Cfb(&mut iv, &mut cred_to_encrypt[..encrypt_len]),
+        )
+        .map_err(|e| map_crypto_err(e, TpmRc::SYMMETRIC.to_rc()))?;
+
+    // 5. Compute integrity HMAC over encrypted credential || objectName.
+    let mut hmac_buf = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
+    let mac = hmac::<P::Crypto>(
+        name_alg,
+        &integrity_key[..digest_size],
+        &[&cred_to_encrypt[..encrypt_len], obj_name_bytes],
+        &mut hmac_buf,
+    )
+    .map_err(|e| map_crypto_err(e, TpmRc::HASH.to_rc()))?;
+    let integrity_hmac = Tpm2bDigest::new(mac.digest()).ok_or(TpmRc::FAILURE)?;
+
+    // 6. Assemble `TPMS_ID_OBJECT` (`integrityHMAC || encIdentity`) into `Tpm2bIdObject`.
+    let mut id_obj_buf = [0u8; Tpm2bIdObject::CAP];
+    let mut hmac_wire = [0u8; Tpm2bDigest::MAX_SIZE];
+    let hmac_wire_len = integrity_hmac.marshal(&mut hmac_wire);
+    let total_len = hmac_wire_len + encrypt_len;
+    if total_len > id_obj_buf.len() {
+        return Err(TpmRc::FAILURE);
+    }
+    id_obj_buf[..hmac_wire_len].copy_from_slice(&hmac_wire[..hmac_wire_len]);
+    id_obj_buf[hmac_wire_len..total_len].copy_from_slice(&cred_to_encrypt[..encrypt_len]);
+    let credential_blob = Tpm2bIdObject::new(&id_obj_buf[..total_len]).ok_or(TpmRc::FAILURE)?;
+
+    Ok(marshal_response(
+        &responses::MakeCredential {
+            credential_blob,
+            secret,
+        },
+        rsp_body,
+    ))
+}

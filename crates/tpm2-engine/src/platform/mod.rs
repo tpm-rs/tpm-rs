@@ -26,4 +26,10 @@ pub trait Platform {
     /// fail-closed software DRBG should seed `rng` from hardware entropy via a
     /// backend-specific method here.
     fn reseed(&mut self, rng: &mut <Self::Crypto as Random>::Rng) -> Result<(), CryptoError>;
+
+    /// Returns the 64-bit firmware version embedded in attestation structures
+    /// (`(TPM_PT_FIRMWARE_VERSION_1 << 32) | TPM_PT_FIRMWARE_VERSION_2`).
+    fn firmware_version(&self) -> u64 {
+        0
+    }
 }

@@ -8,6 +8,7 @@
 
 mod dispatch;
 mod handler;
+pub mod object;
 pub mod platform;
 pub mod state;
 
@@ -41,6 +42,10 @@ impl<'a, P: Platform> Engine<'a, P> {
         state.failure = None;
         state.is_started = false;
         state.rng = Default::default();
+        state.objects.clear();
+        state.pcrs = Default::default();
+        state.audit_sessions.clear();
+        state.null_proof = [0u8; state::PROOF_SIZE];
         Self { platform, state }
     }
 
@@ -51,6 +56,11 @@ impl<'a, P: Platform> Engine<'a, P> {
 
     /// Returns a shared reference to the engine's [`State`].
     pub fn state(&self) -> &State<P> {
+        self.state
+    }
+
+    /// Returns a mutable reference to the engine's [`State`].
+    pub fn state_mut(&mut self) -> &mut State<P> {
         self.state
     }
 
