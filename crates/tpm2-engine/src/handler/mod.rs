@@ -1,6 +1,7 @@
 pub(crate) mod attest;
 pub(crate) mod nv;
 pub(crate) mod random;
+pub(crate) mod session;
 pub(crate) mod startup;
 
 use tpm2::errors::{Position, TpmRc};

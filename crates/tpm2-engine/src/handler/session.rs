@@ -1,0 +1,187 @@
+//! Authorization session area parsing, password verification, and session
+//! response marshaling (TPM 2.0 Part 1 §18–19, ported from `exp`).
+
+use tpm2::errors::{Position, TpmRc};
+use tpm2::{
+    Handle, Marshal, Response, Tpm2bAuth, Tpm2bData, Tpm2bNonce, TpmaSession, TpmiStCommandTag,
+    TpmsAuthCommand, TpmsAuthResponse, Unmarshal,
+};
+
+use crate::dispatch::MAX_RESPONSE_BODY;
+
+/// Maximum number of authorization sessions per command (`MAX_SESSION_NUM`).
+pub(crate) const MAX_SESSIONS: usize = 3;
+
+/// Parsed authorization sessions from a command's session area.
+#[derive(Clone, Copy)]
+pub(crate) struct ParsedSessions<'a> {
+    pub(crate) tag: TpmiStCommandTag,
+    pub(crate) auths: [TpmsAuthCommand<'a>; MAX_SESSIONS],
+    pub(crate) count: usize,
+}
+
+impl<'a> ParsedSessions<'a> {
+    /// Returns the slice of parsed [`TpmsAuthCommand`] entries.
+    pub(crate) fn as_slice(&self) -> &[TpmsAuthCommand<'a>] {
+        &self.auths[..self.count]
+    }
+}
+
+/// Parses the authorization area following the handle area when `tag` is
+/// [`TpmiStCommandTag::Sessions`].
+pub(crate) fn parse_sessions<'a>(
+    tag: TpmiStCommandTag,
+    body: &mut &'a [u8],
+) -> Result<ParsedSessions<'a>, TpmRc> {
+    let empty_auth = TpmsAuthCommand {
+        session_handle: Handle::RS_PW,
+        nonce: Tpm2bNonce::default(),
+        session_attributes: TpmaSession(0),
+        hmac: Tpm2bAuth::default(),
+    };
+    let mut parsed = ParsedSessions {
+        tag,
+        auths: [empty_auth; MAX_SESSIONS],
+        count: 0,
+    };
+
+    if tag != TpmiStCommandTag::Sessions {
+        return Ok(parsed);
+    }
+
+    let auth_size = u32::unmarshal(body).map_err(|_| TpmRc::SIZE.to_rc())? as usize;
+    if auth_size == 0 {
+        return Err(TpmRc::SIZE.to_rc());
+    }
+    let (mut auth_slice, rest) = body
+        .split_at_checked(auth_size)
+        .ok_or_else(|| TpmRc::SIZE.to_rc())?;
+    *body = rest;
+
+    while !auth_slice.is_empty() {
+        if parsed.count >= MAX_SESSIONS {
+            return Err(TpmRc::SIZE.with(Position::session(4)));
+        }
+        let session_num = (parsed.count + 1) as u8;
+        let auth = TpmsAuthCommand::unmarshal(&mut auth_slice)
+            .map_err(|e| e.with(Position::session(session_num)))?;
+
+        if auth.session_handle == Handle::RS_PW {
+            // Part 1 §19.6.3: password session nonce must be empty, and only
+            // `continueSession` (bit 0) may be set (ignored on input).
+            if !auth.nonce.as_slice().is_empty() {
+                return Err(TpmRc::SIZE.with(Position::session(session_num)));
+            }
+            if (auth.session_attributes.0 & !0x01) != 0 {
+                return Err(TpmRc::ATTRIBUTES.with(Position::session(session_num)));
+            }
+        } else {
+            // HMAC and policy session tables are not yet implemented.
+            return Err(TpmRc::HANDLE.with(Position::session(session_num)));
+        }
+
+        parsed.auths[parsed.count] = auth;
+        parsed.count += 1;
+    }
+
+    Ok(parsed)
+}
+
+/// Strips trailing zero bytes per TPM 2.0 Part 1 §19.6.3 authorization rules.
+pub(crate) fn strip_trailing_zeros(mut bytes: &[u8]) -> &[u8] {
+    while let Some((&0, rest)) = bytes.split_last() {
+        bytes = rest;
+    }
+    bytes
+}
+
+/// Constant-time byte-slice equality.
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+/// Verifies password authorization (`TPM_RS_PW`) in constant time after
+/// stripping trailing zeros from both values.
+pub(crate) fn verify_password_auth(auth: &TpmsAuthCommand<'_>, expected_auth: &[u8]) -> bool {
+    if auth.session_handle == Handle::RS_PW {
+        let provided = strip_trailing_zeros(auth.hmac.as_slice());
+        let expected = strip_trailing_zeros(expected_auth);
+        constant_time_eq(expected, provided)
+    } else {
+        true
+    }
+}
+
+/// Marshals a zero-handle response parameter area and (when `sessions.tag` is
+/// [`TpmiStCommandTag::Sessions`]) the `parameterSize` prefix and session
+/// response entries into `dst`.
+pub(crate) fn marshal_response_with_sessions<R, const N: usize>(
+    rsp: &R,
+    sessions: &ParsedSessions<'_>,
+    dst: &mut [u8; MAX_RESPONSE_BODY],
+) -> Result<usize, TpmRc>
+where
+    R: Response<Handle = (), MaxBuffer = [u8; N]>,
+{
+    let mut param_buf = [0u8; N];
+    let param_len = rsp.marshal(&mut param_buf);
+    write_response_bytes(&param_buf[..param_len], sessions, dst)
+}
+
+/// Marshals an empty response body (zero handles, zero parameters) along with
+/// `parameterSize = 0` and session responses when `sessions.tag == Sessions`.
+pub(crate) fn marshal_empty_response_with_sessions(
+    sessions: &ParsedSessions<'_>,
+    dst: &mut [u8; MAX_RESPONSE_BODY],
+) -> Result<usize, TpmRc> {
+    write_response_bytes(&[], sessions, dst)
+}
+
+fn write_response_bytes(
+    params: &[u8],
+    sessions: &ParsedSessions<'_>,
+    dst: &mut [u8; MAX_RESPONSE_BODY],
+) -> Result<usize, TpmRc> {
+    if sessions.tag != TpmiStCommandTag::Sessions {
+        if params.len() > dst.len() {
+            return Err(TpmRc::FAILURE);
+        }
+        dst[..params.len()].copy_from_slice(params);
+        return Ok(params.len());
+    }
+
+    let mut offset = 0usize;
+    let param_size_bytes = (params.len() as u32).to_be_bytes();
+    if offset + 4 + params.len() > dst.len() {
+        return Err(TpmRc::FAILURE);
+    }
+    dst[offset..offset + 4].copy_from_slice(&param_size_bytes);
+    offset += 4;
+    dst[offset..offset + params.len()].copy_from_slice(params);
+    offset += params.len();
+
+    for auth in sessions.as_slice() {
+        let continue_bit = (auth.session_attributes.0 & 1) | 1;
+        let auth_rsp = TpmsAuthResponse {
+            nonce: Tpm2bNonce::default(),
+            session_attributes: TpmaSession(continue_bit),
+            hmac: Tpm2bData::default(),
+        };
+        let mut s_buf = [0u8; TpmsAuthResponse::MAX_SIZE];
+        let s_len = auth_rsp.marshal(&mut s_buf);
+        if offset + s_len > dst.len() {
+            return Err(TpmRc::FAILURE);
+        }
+        dst[offset..offset + s_len].copy_from_slice(&s_buf[..s_len]);
+        offset += s_len;
+    }
+
+    Ok(offset)
+}

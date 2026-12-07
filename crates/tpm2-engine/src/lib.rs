@@ -80,16 +80,20 @@ impl<'a, P: Platform> Engine<'a, P> {
             .unwrap();
         let rsp_body: &mut [u8; MAX_RESPONSE_BODY] = rsp_body.try_into().unwrap();
 
-        let body_len = self.try_execute(cmd, rsp_body);
-        if body_len == Err(TpmRc::FAILURE) {
+        let result = self.try_execute(cmd, rsp_body);
+        if result == Err(TpmRc::FAILURE) {
             self.state.failure.get_or_insert_default();
-        } else if body_len.is_ok() {
+        } else if result.is_ok() {
             self.platform.store_nv(&self.state.nv);
         }
 
+        let (tag, body_len) = match result {
+            Ok((tag, len)) => (tag, Ok(len)),
+            Err(rc) => (TpmiStCommandTag::NoSessions, Err(rc)),
+        };
         let len = ResponseHeader::MAX_SIZE + body_len.unwrap_or(0);
         ResponseHeader {
-            tag: TpmiStCommandTag::NoSessions,
+            tag,
             size: len as u32,
             rc: body_len.map(|_| ()),
         }
@@ -101,7 +105,7 @@ impl<'a, P: Platform> Engine<'a, P> {
         &mut self,
         mut cmd: &[u8],
         rsp_body: &mut [u8; MAX_RESPONSE_BODY],
-    ) -> Result<usize, TpmRc> {
+    ) -> Result<(TpmiStCommandTag, usize), TpmRc> {
         if self.state.failure.is_some() {
             // TODO: `TPM2_GetTestResult` and `TPM2_GetCapability` must still
             // execute in failure mode once implemented.
@@ -122,12 +126,19 @@ impl<'a, P: Platform> Engine<'a, P> {
             return Err(TpmRc::INITIALIZE);
         }
 
-        // TODO: Parse session areas (`TPM2_Startup` permanently forbids sessions).
-        if hdr.tag == TpmiStCommandTag::Sessions {
+        // `TPM2_Startup` permanently forbids sessions; other 0-auth commands
+        // reject sessions until audit/parameter-encryption sessions land.
+        if hdr.tag == TpmiStCommandTag::Sessions
+            && matches!(
+                hdr.code,
+                TpmCc::Startup | TpmCc::Shutdown | TpmCc::GetRandom | TpmCc::StirRandom
+            )
+        {
             return Err(TpmRc::AUTH_CONTEXT);
         }
 
-        handler(self, cmd, rsp_body)
+        let body_len = handler(self, hdr.tag, cmd, rsp_body)?;
+        Ok((hdr.tag, body_len))
     }
 }
 

@@ -98,6 +98,11 @@ pub struct ClearData {
     /// Platform NV enable (`phEnableNV`, defaults to `true`).
     #[doc(alias = "phEnableNV")]
     pub ph_enable_nv: bool,
+    /// Platform hierarchy authorization value (`platformAuth`, cleared on TPM Reset/Restart).
+    #[doc(alias = "platformAuth")]
+    pub platform_auth: [u8; TpmiAlgHash::MAX_DIGEST_BYTES],
+    /// Active byte length of [`Self::platform_auth`].
+    pub platform_auth_len: usize,
 }
 
 impl Default for ClearData {
@@ -105,7 +110,16 @@ impl Default for ClearData {
         Self {
             sh_enable: true,
             ph_enable_nv: true,
+            platform_auth: [0u8; TpmiAlgHash::MAX_DIGEST_BYTES],
+            platform_auth_len: 0,
         }
+    }
+}
+
+impl ClearData {
+    /// Returns the active slice of [`Self::platform_auth`].
+    pub fn platform_auth(&self) -> &[u8] {
+        &self.platform_auth[..self.platform_auth_len]
     }
 }
 
@@ -123,7 +137,7 @@ pub struct ResetData {
 
 /// Immediately saved persistent NV data.
 #[doc(alias("PERSISTENT_DATA", "gp"))]
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PersistentData {
     /// Pending orderly shutdown type, or `None` when not orderly.
     #[doc(alias("orderlyState", "SU_NONE_VALUE"))]
@@ -146,4 +160,32 @@ pub struct PersistentData {
     /// Platform hierarchy proof (`phProof`).
     #[doc(alias = "phProof")]
     pub ph_proof: [u8; PROOF_SIZE],
+    /// Owner hierarchy authorization value (`ownerAuth`).
+    #[doc(alias = "ownerAuth")]
+    pub owner_auth: [u8; TpmiAlgHash::MAX_DIGEST_BYTES],
+    /// Active byte length of [`Self::owner_auth`].
+    pub owner_auth_len: usize,
+}
+
+impl Default for PersistentData {
+    fn default() -> Self {
+        Self {
+            orderly_state: None,
+            reset_count: 0,
+            total_reset_count: 0,
+            max_counter: 0,
+            sh_proof: [0u8; PROOF_SIZE],
+            eh_proof: [0u8; PROOF_SIZE],
+            ph_proof: [0u8; PROOF_SIZE],
+            owner_auth: [0u8; TpmiAlgHash::MAX_DIGEST_BYTES],
+            owner_auth_len: 0,
+        }
+    }
+}
+
+impl PersistentData {
+    /// Returns the active slice of [`Self::owner_auth`].
+    pub fn owner_auth(&self) -> &[u8] {
+        &self.owner_auth[..self.owner_auth_len]
+    }
 }

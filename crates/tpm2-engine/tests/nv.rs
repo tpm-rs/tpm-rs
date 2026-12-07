@@ -15,7 +15,8 @@ use tpm2::{
     TpmiMldsaParms, TpmsAttest, TpmsEccParms, TpmsNvPublic, TpmtEccScheme, TpmtHa, TpmtSigScheme,
     TpmuAttest,
 };
-use tpm2_client::{ClientError, run_command};
+use tpm2_client::sessions::PasswordSession;
+use tpm2_client::{ClientError, run_command, run_command_with_sessions};
 use tpm2_engine::nv::ram_storage_mock::RamStorageMock;
 use tpm2_engine::object::{LoadedObject, NameBuf, ObjectKey};
 use tpm2_engine::platform::{EvictData, Platform};
@@ -96,7 +97,7 @@ fn define_index(
         attrs |= TpmaNv::PLATFORMCREATE;
     }
     let mut rsp = [0u8; MAX_RESPONSE_SIZE];
-    run_command(
+    run_command_with_sessions(
         &NVDefineSpace {
             auth_handle,
             auth: Tpm2bAuth::new(b"").unwrap(),
@@ -108,6 +109,7 @@ fn define_index(
                 data_size,
             }),
         },
+        PasswordSession::default(),
         engine,
         &mut rsp,
     )
@@ -170,13 +172,14 @@ fn nv_define_read_public_write_read_and_undefine() {
     assert_eq!(pub_rsp.nv_name, Name::Digest(ha));
 
     // Reading before first write returns NV_UNINITIALIZED.
-    let err = run_command(
+    let err = run_command_with_sessions(
         &NVRead {
             auth_handle: EntityHandle::OWNER,
             nv_index: nv_handle(idx),
             size: 4,
             offset: 0,
         },
+        PasswordSession::default(),
         &mut engine,
         &mut rsp_buf,
     )
@@ -184,25 +187,27 @@ fn nv_define_read_public_write_read_and_undefine() {
     assert_eq!(err, ClientError::Tpm(TpmRc::NV_UNINITIALIZED));
 
     // Partial first write at offset 4 leaves unwritten bytes at 0xFF (non-orderly erase value).
-    run_command(
+    run_command_with_sessions(
         &NVWrite {
             auth_handle: EntityHandle::OWNER,
             nv_index: nv_handle(idx),
             data: Tpm2bMaxNvBuffer::new(b"ABCD").unwrap(),
             offset: 4,
         },
+        PasswordSession::default(),
         &mut engine,
         &mut rsp_buf,
     )
     .unwrap();
 
-    let read_rsp = run_command(
+    let read_rsp = run_command_with_sessions(
         &NVRead {
             auth_handle: EntityHandle::OWNER,
             nv_index: nv_handle(idx),
             size: 16,
             offset: 0,
         },
+        PasswordSession::default(),
         &mut engine,
         &mut rsp_buf,
     )
@@ -212,26 +217,28 @@ fn nv_define_read_public_write_read_and_undefine() {
     assert_eq!(read_rsp.data.as_slice(), &expected);
 
     // Out-of-range write returns NV_RANGE; offset > data_size returns VALUE + P2.
-    let err = run_command(
+    let err = run_command_with_sessions(
         &NVWrite {
             auth_handle: EntityHandle::OWNER,
             nv_index: nv_handle(idx),
             data: Tpm2bMaxNvBuffer::new(b"12345").unwrap(),
             offset: 12,
         },
+        PasswordSession::default(),
         &mut engine,
         &mut rsp_buf,
     )
     .unwrap_err();
     assert_eq!(err, ClientError::Tpm(TpmRc::NV_RANGE));
 
-    let err = run_command(
+    let err = run_command_with_sessions(
         &NVWrite {
             auth_handle: EntityHandle::OWNER,
             nv_index: nv_handle(idx),
             data: Tpm2bMaxNvBuffer::new(b"").unwrap(),
             offset: 17,
         },
+        PasswordSession::default(),
         &mut engine,
         &mut rsp_buf,
     )
@@ -253,24 +260,26 @@ fn nv_define_read_public_write_read_and_undefine() {
     )
     .unwrap();
     // WRITEALL rejects partial write.
-    let err = run_command(
+    let err = run_command_with_sessions(
         &NVWrite {
             auth_handle: EntityHandle::PLATFORM,
             nv_index: nv_handle(plat_idx),
             data: Tpm2bMaxNvBuffer::new(b"1234").unwrap(),
             offset: 0,
         },
+        PasswordSession::default(),
         &mut engine,
         &mut rsp_buf,
     )
     .unwrap_err();
     assert_eq!(err, ClientError::Tpm(TpmRc::NV_RANGE));
 
-    let err = run_command(
+    let err = run_command_with_sessions(
         &NVUndefineSpace {
             auth_handle: Handle::RH_OWNER,
             nv_index: nv_handle(plat_idx),
         },
+        PasswordSession::default(),
         &mut engine,
         &mut rsp_buf,
     )
@@ -278,20 +287,22 @@ fn nv_define_read_public_write_read_and_undefine() {
     assert_eq!(err, ClientError::Tpm(TpmRc::NV_AUTHORIZATION));
 
     // Undefining both indices succeeds and makes them inaccessible.
-    run_command(
+    run_command_with_sessions(
         &NVUndefineSpace {
             auth_handle: Handle::RH_OWNER,
             nv_index: nv_handle(idx),
         },
+        PasswordSession::default(),
         &mut engine,
         &mut rsp_buf,
     )
     .unwrap();
-    run_command(
+    run_command_with_sessions(
         &NVUndefineSpace {
             auth_handle: Handle::RH_PLATFORM,
             nv_index: nv_handle(plat_idx),
         },
+        PasswordSession::default(),
         &mut engine,
         &mut rsp_buf,
     )
@@ -336,33 +347,36 @@ fn nv_counter_bits_extend_and_orderly_counter_recovery() {
         )
         .unwrap();
         for _ in 0..2 {
-            run_command(
+            run_command_with_sessions(
                 &NVIncrement {
                     auth_handle: EntityHandle::OWNER,
                     nv_index: nv_handle(ctr_idx),
                 },
+                PasswordSession::default(),
                 &mut engine,
                 &mut rsp_buf,
             )
             .unwrap();
         }
-        let r = run_command(
+        let r = run_command_with_sessions(
             &NVRead {
                 auth_handle: EntityHandle::OWNER,
                 nv_index: nv_handle(ctr_idx),
                 size: 8,
                 offset: 0,
             },
+            PasswordSession::default(),
             &mut engine,
             &mut rsp_buf,
         )
         .unwrap();
         assert_eq!(u64::from_be_bytes(r.data.as_slice().try_into().unwrap()), 2);
-        run_command(
+        run_command_with_sessions(
             &NVUndefineSpace {
                 auth_handle: Handle::RH_OWNER,
                 nv_index: nv_handle(ctr_idx),
             },
+            PasswordSession::default(),
             &mut engine,
             &mut rsp_buf,
         )
@@ -378,22 +392,24 @@ fn nv_counter_bits_extend_and_orderly_counter_recovery() {
             8,
         )
         .unwrap();
-        run_command(
+        run_command_with_sessions(
             &NVIncrement {
                 auth_handle: EntityHandle::OWNER,
                 nv_index: nv_handle(ctr_idx),
             },
+            PasswordSession::default(),
             &mut engine,
             &mut rsp_buf,
         )
         .unwrap();
-        let r = run_command(
+        let r = run_command_with_sessions(
             &NVRead {
                 auth_handle: EntityHandle::OWNER,
                 nv_index: nv_handle(ctr_idx),
                 size: 8,
                 offset: 0,
             },
+            PasswordSession::default(),
             &mut engine,
             &mut rsp_buf,
         )
@@ -402,33 +418,36 @@ fn nv_counter_bits_extend_and_orderly_counter_recovery() {
 
         // 2. Bits: bitwise OR from 0.
         define_index(&mut engine, Handle::RH_OWNER, bits_idx, TpmNt::Bits, rw, 8).unwrap();
-        run_command(
+        run_command_with_sessions(
             &NVSetBits {
                 auth_handle: EntityHandle::OWNER,
                 nv_index: nv_handle(bits_idx),
                 bits: 0x0000_0000_0000_00A5,
             },
+            PasswordSession::default(),
             &mut engine,
             &mut rsp_buf,
         )
         .unwrap();
-        run_command(
+        run_command_with_sessions(
             &NVSetBits {
                 auth_handle: EntityHandle::OWNER,
                 nv_index: nv_handle(bits_idx),
                 bits: 0x1000_0000_0000_0050,
             },
+            PasswordSession::default(),
             &mut engine,
             &mut rsp_buf,
         )
         .unwrap();
-        let r = run_command(
+        let r = run_command_with_sessions(
             &NVRead {
                 auth_handle: EntityHandle::OWNER,
                 nv_index: nv_handle(bits_idx),
                 size: 8,
                 offset: 0,
             },
+            PasswordSession::default(),
             &mut engine,
             &mut rsp_buf,
         )
@@ -448,12 +467,13 @@ fn nv_counter_bits_extend_and_orderly_counter_recovery() {
             32,
         )
         .unwrap();
-        run_command(
+        run_command_with_sessions(
             &NVExtend {
                 auth_handle: EntityHandle::OWNER,
                 nv_index: nv_handle(ext_idx),
                 data: Tpm2bMaxNvBuffer::new(b"ev1").unwrap(),
             },
+            PasswordSession::default(),
             &mut engine,
             &mut rsp_buf,
         )
@@ -465,13 +485,14 @@ fn nv_counter_bits_extend_and_orderly_counter_recovery() {
             &mut expected_ext,
         )
         .unwrap();
-        let r = run_command(
+        let r = run_command_with_sessions(
             &NVRead {
                 auth_handle: EntityHandle::OWNER,
                 nv_index: nv_handle(ext_idx),
                 size: 32,
                 offset: 0,
             },
+            PasswordSession::default(),
             &mut engine,
             &mut rsp_buf,
         )
@@ -490,20 +511,22 @@ fn nv_counter_bits_extend_and_orderly_counter_recovery() {
             8,
         )
         .unwrap();
-        run_command(
+        run_command_with_sessions(
             &NVIncrement {
                 auth_handle: EntityHandle::OWNER,
                 nv_index: nv_handle(ord_ctr_idx),
             },
+            PasswordSession::default(),
             &mut engine,
             &mut rsp_buf,
         )
         .unwrap();
-        run_command(
+        run_command_with_sessions(
             &NVIncrement {
                 auth_handle: EntityHandle::OWNER,
                 nv_index: nv_handle(ord_ctr_idx),
             },
+            PasswordSession::default(),
             &mut engine,
             &mut rsp_buf,
         )
@@ -513,13 +536,14 @@ fn nv_counter_bits_extend_and_orderly_counter_recovery() {
     // Unorderly reboot (no Shutdown): orderly counter recovers to `3 | 0xFF = 255`.
     {
         let mut engine = start_engine(&mut platform, &mut state, TpmSu::Clear);
-        let r = run_command(
+        let r = run_command_with_sessions(
             &NVRead {
                 auth_handle: EntityHandle::OWNER,
                 nv_index: nv_handle(ord_ctr_idx),
                 size: 8,
                 offset: 0,
             },
+            PasswordSession::default(),
             &mut engine,
             &mut rsp_buf,
         )
@@ -563,20 +587,22 @@ fn nv_write_lock_read_lock_and_startup_lifecycle() {
         .unwrap();
 
         // ReadLock is allowed even on an unwritten index and is idempotent.
-        run_command(
+        run_command_with_sessions(
             &NVReadLock {
                 auth_handle: EntityHandle::OWNER,
                 nv_index: nv_handle(stclear_idx),
             },
+            PasswordSession::default(),
             &mut engine,
             &mut rsp_buf,
         )
         .unwrap();
-        run_command(
+        run_command_with_sessions(
             &NVReadLock {
                 auth_handle: EntityHandle::OWNER,
                 nv_index: nv_handle(stclear_idx),
             },
+            PasswordSession::default(),
             &mut engine,
             &mut rsp_buf,
         )
@@ -584,31 +610,34 @@ fn nv_write_lock_read_lock_and_startup_lifecycle() {
 
         // Write both indices, then WriteLock both (and verify idempotency).
         for idx in [stclear_idx, perm_idx] {
-            run_command(
+            run_command_with_sessions(
                 &NVWrite {
                     auth_handle: EntityHandle::OWNER,
                     nv_index: nv_handle(idx),
                     data: Tpm2bMaxNvBuffer::new(b"12345678").unwrap(),
                     offset: 0,
                 },
+                PasswordSession::default(),
                 &mut engine,
                 &mut rsp_buf,
             )
             .unwrap();
-            run_command(
+            run_command_with_sessions(
                 &NVWriteLock {
                     auth_handle: EntityHandle::OWNER,
                     nv_index: nv_handle(idx),
                 },
+                PasswordSession::default(),
                 &mut engine,
                 &mut rsp_buf,
             )
             .unwrap();
-            run_command(
+            run_command_with_sessions(
                 &NVWriteLock {
                     auth_handle: EntityHandle::OWNER,
                     nv_index: nv_handle(idx),
                 },
+                PasswordSession::default(),
                 &mut engine,
                 &mut rsp_buf,
             )
@@ -616,26 +645,28 @@ fn nv_write_lock_read_lock_and_startup_lifecycle() {
         }
 
         // Subsequent write and read fail with NV_LOCKED.
-        let err = run_command(
+        let err = run_command_with_sessions(
             &NVWrite {
                 auth_handle: EntityHandle::OWNER,
                 nv_index: nv_handle(stclear_idx),
                 data: Tpm2bMaxNvBuffer::new(b"xxxxxxxx").unwrap(),
                 offset: 0,
             },
+            PasswordSession::default(),
             &mut engine,
             &mut rsp_buf,
         )
         .unwrap_err();
         assert_eq!(err, ClientError::Tpm(TpmRc::NV_LOCKED));
 
-        let err = run_command(
+        let err = run_command_with_sessions(
             &NVRead {
                 auth_handle: EntityHandle::OWNER,
                 nv_index: nv_handle(stclear_idx),
                 size: 8,
                 offset: 0,
             },
+            PasswordSession::default(),
             &mut engine,
             &mut rsp_buf,
         )
@@ -655,13 +686,14 @@ fn nv_write_lock_read_lock_and_startup_lifecycle() {
     // TPM Resume preserves both READLOCKED and WRITE_STCLEAR locks.
     {
         let mut engine = start_engine(&mut platform, &mut state, TpmSu::State);
-        let err = run_command(
+        let err = run_command_with_sessions(
             &NVRead {
                 auth_handle: EntityHandle::OWNER,
                 nv_index: nv_handle(stclear_idx),
                 size: 8,
                 offset: 0,
             },
+            PasswordSession::default(),
             &mut engine,
             &mut rsp_buf,
         )
@@ -680,38 +712,41 @@ fn nv_write_lock_read_lock_and_startup_lifecycle() {
     // TPM Reset clears READLOCKED and WRITE_STCLEAR, but keeps WRITEDEFINE locked.
     {
         let mut engine = start_engine(&mut platform, &mut state, TpmSu::Clear);
-        let r = run_command(
+        let r = run_command_with_sessions(
             &NVRead {
                 auth_handle: EntityHandle::OWNER,
                 nv_index: nv_handle(stclear_idx),
                 size: 8,
                 offset: 0,
             },
+            PasswordSession::default(),
             &mut engine,
             &mut rsp_buf,
         )
         .unwrap();
         assert_eq!(r.data.as_slice(), b"12345678");
 
-        run_command(
+        run_command_with_sessions(
             &NVWrite {
                 auth_handle: EntityHandle::OWNER,
                 nv_index: nv_handle(stclear_idx),
                 data: Tpm2bMaxNvBuffer::new(b"updated!").unwrap(),
                 offset: 0,
             },
+            PasswordSession::default(),
             &mut engine,
             &mut rsp_buf,
         )
         .unwrap();
 
-        let err = run_command(
+        let err = run_command_with_sessions(
             &NVWrite {
                 auth_handle: EntityHandle::OWNER,
                 nv_index: nv_handle(perm_idx),
                 data: Tpm2bMaxNvBuffer::new(b"blocked!").unwrap(),
                 offset: 0,
             },
+            PasswordSession::default(),
             &mut engine,
             &mut rsp_buf,
         )
@@ -738,13 +773,14 @@ fn nv_certify_contents_digest_pqc_and_unsigned() {
     )
     .unwrap();
     let payload = b"0123456789ABCDEF";
-    run_command(
+    run_command_with_sessions(
         &NVWrite {
             auth_handle: EntityHandle::OWNER,
             nv_index: nv_handle(idx),
             data: Tpm2bMaxNvBuffer::new(payload).unwrap(),
             offset: 0,
         },
+        PasswordSession::default(),
         &mut engine,
         &mut rsp_buf,
     )
@@ -819,8 +855,10 @@ fn nv_certify_contents_digest_pqc_and_unsigned() {
         })
         .unwrap();
 
+    let two_pw = (PasswordSession::default(), PasswordSession::default());
+
     // 1. TPM_ST_ATTEST_NV (offset=4, size=6) signed by ECC P-256.
-    let rsp = run_command(
+    let rsp = run_command_with_sessions(
         &NVCertify {
             sign_handle: Some(obj_handle(ecc_handle)),
             auth_handle: EntityHandle::OWNER,
@@ -830,6 +868,7 @@ fn nv_certify_contents_digest_pqc_and_unsigned() {
             size: 6,
             offset: 4,
         },
+        two_pw,
         &mut engine,
         &mut rsp_buf,
     )
@@ -856,7 +895,7 @@ fn nv_certify_contents_digest_pqc_and_unsigned() {
     //    (uses signer's nameAlg = SHA-256 per v185 errata §2.7).
     let mut expected_nv_digest = [0u8; 32];
     hash::<RustCrypto>(TpmiAlgHash::Sha256, &[payload], &mut expected_nv_digest).unwrap();
-    let rsp = run_command(
+    let rsp = run_command_with_sessions(
         &NVCertify {
             sign_handle: Some(obj_handle(mldsa_handle)),
             auth_handle: EntityHandle::OWNER,
@@ -866,6 +905,7 @@ fn nv_certify_contents_digest_pqc_and_unsigned() {
             size: 0,
             offset: 0,
         },
+        two_pw,
         &mut engine,
         &mut rsp_buf,
     )
@@ -885,7 +925,7 @@ fn nv_certify_contents_digest_pqc_and_unsigned() {
     );
 
     // 3. Unsigned NV_Certify digest (sign_handle=None, hashed inScheme) succeeds with NULL sig.
-    let rsp = run_command(
+    let rsp = run_command_with_sessions(
         &NVCertify {
             sign_handle: None,
             auth_handle: EntityHandle::OWNER,
@@ -895,6 +935,7 @@ fn nv_certify_contents_digest_pqc_and_unsigned() {
             size: 0,
             offset: 0,
         },
+        two_pw,
         &mut engine,
         &mut rsp_buf,
     )
@@ -908,7 +949,7 @@ fn nv_certify_contents_digest_pqc_and_unsigned() {
     }
 
     // 4. Unsigned NV_Certify digest with NULL inScheme returns SCHEME + P2.
-    let err = run_command(
+    let err = run_command_with_sessions(
         &NVCertify {
             sign_handle: None,
             auth_handle: EntityHandle::OWNER,
@@ -918,6 +959,7 @@ fn nv_certify_contents_digest_pqc_and_unsigned() {
             size: 0,
             offset: 0,
         },
+        two_pw,
         &mut engine,
         &mut rsp_buf,
     )
@@ -943,7 +985,7 @@ fn nv_define_space_rejects_unsupported_hash() {
     )
     .unwrap();
 
-    let err = run_command(
+    let err = run_command_with_sessions(
         &NVDefineSpace {
             auth_handle: Handle::RH_OWNER,
             auth: Tpm2bAuth::new(b"").unwrap(),
@@ -955,6 +997,7 @@ fn nv_define_space_rejects_unsupported_hash() {
                 data_size: 8,
             }),
         },
+        PasswordSession::default(),
         &mut engine,
         &mut rsp_buf,
     )
@@ -963,4 +1006,189 @@ fn nv_define_space_rejects_unsupported_hash() {
         err,
         ClientError::Tpm(TpmRc::HASH.with(Position::parameter(2)))
     );
+}
+
+#[test]
+fn nv_session_authorization() {
+    let mut platform = CryptoPlatform::default();
+    let mut state = State::default();
+    let mut engine = start_engine(&mut platform, &mut state, TpmSu::Clear);
+    let mut rsp_buf = [0u8; MAX_RESPONSE_SIZE];
+
+    let idx = Handle(0x0100_0040);
+
+    // 1. Missing session on an authorized NV command returns AUTH_MISSING.
+    let err = run_command(
+        &NVDefineSpace {
+            auth_handle: Handle::RH_OWNER,
+            auth: Tpm2bAuth::new(b"secret").unwrap(),
+            public_info: Tpm2b(TpmsNvPublic {
+                nv_index: idx,
+                name_alg: TpmiAlgHash::Sha256,
+                attributes: TpmaNv::AUTHWRITE | TpmaNv::AUTHREAD,
+                auth_policy: Tpm2bDigest::new(b"").unwrap(),
+                data_size: 8,
+            }),
+        },
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap_err();
+    assert_eq!(err, ClientError::Tpm(TpmRc::AUTH_MISSING));
+
+    // 2. Wrong owner password returns AUTH_FAIL + S1.
+    let err = run_command_with_sessions(
+        &NVDefineSpace {
+            auth_handle: Handle::RH_OWNER,
+            auth: Tpm2bAuth::new(b"secret").unwrap(),
+            public_info: Tpm2b(TpmsNvPublic {
+                nv_index: idx,
+                name_alg: TpmiAlgHash::Sha256,
+                attributes: TpmaNv::AUTHWRITE | TpmaNv::AUTHREAD,
+                auth_policy: Tpm2bDigest::new(b"").unwrap(),
+                data_size: 8,
+            }),
+        },
+        PasswordSession::new(b"wrong-owner").unwrap(),
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap_err();
+    assert_eq!(
+        err,
+        ClientError::Tpm(TpmRc::AUTH_FAIL.with(Position::session(1)))
+    );
+
+    // 3. Define index with custom authValue (with trailing zeros stripped per spec).
+    run_command_with_sessions(
+        &NVDefineSpace {
+            auth_handle: Handle::RH_OWNER,
+            auth: Tpm2bAuth::new(b"secret\0\0").unwrap(),
+            public_info: Tpm2b(TpmsNvPublic {
+                nv_index: idx,
+                name_alg: TpmiAlgHash::Sha256,
+                attributes: TpmaNv::AUTHWRITE | TpmaNv::AUTHREAD,
+                auth_policy: Tpm2bDigest::new(b"").unwrap(),
+                data_size: 8,
+            }),
+        },
+        PasswordSession::default(),
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap();
+
+    // 4. Self-authorization with wrong index password fails with AUTH_FAIL + S1.
+    let err = run_command_with_sessions(
+        &NVWrite {
+            auth_handle: EntityHandle::Handle(idx),
+            nv_index: nv_handle(idx),
+            data: Tpm2bMaxNvBuffer::new(b"12345678").unwrap(),
+            offset: 0,
+        },
+        PasswordSession::new(b"bad").unwrap(),
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap_err();
+    assert_eq!(
+        err,
+        ClientError::Tpm(TpmRc::AUTH_FAIL.with(Position::session(1)))
+    );
+
+    // 5. Self-authorization with matching password (trailing zeros stripped) succeeds.
+    run_command_with_sessions(
+        &NVWrite {
+            auth_handle: EntityHandle::Handle(idx),
+            nv_index: nv_handle(idx),
+            data: Tpm2bMaxNvBuffer::new(b"12345678").unwrap(),
+            offset: 0,
+        },
+        PasswordSession::new(b"secret").unwrap(),
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap();
+
+    let read_rsp = run_command_with_sessions(
+        &NVRead {
+            auth_handle: EntityHandle::Handle(idx),
+            nv_index: nv_handle(idx),
+            size: 8,
+            offset: 0,
+        },
+        PasswordSession::new(b"secret\0").unwrap(),
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap();
+    assert_eq!(read_rsp.data.as_slice(), b"12345678");
+
+    // 6. NV_Certify enforces session 2 for authHandle.
+    let err = run_command_with_sessions(
+        &NVCertify {
+            sign_handle: None,
+            auth_handle: EntityHandle::Handle(idx),
+            nv_index: nv_handle(idx),
+            qualifying_data: Tpm2bData::new(b"").unwrap(),
+            in_scheme: Some(TpmtSigScheme::Ecdsa(TpmiAlgHash::Sha256)),
+            size: 8,
+            offset: 0,
+        },
+        (
+            PasswordSession::default(),
+            PasswordSession::new(b"wrong").unwrap(),
+        ),
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap_err();
+    assert_eq!(
+        err,
+        ClientError::Tpm(TpmRc::AUTH_FAIL.with(Position::session(2)))
+    );
+
+    run_command_with_sessions(
+        &NVCertify {
+            sign_handle: None,
+            auth_handle: EntityHandle::Handle(idx),
+            nv_index: nv_handle(idx),
+            qualifying_data: Tpm2bData::new(b"").unwrap(),
+            in_scheme: Some(TpmtSigScheme::Ecdsa(TpmiAlgHash::Sha256)),
+            size: 8,
+            offset: 0,
+        },
+        (
+            PasswordSession::default(),
+            PasswordSession::new(b"secret").unwrap(),
+        ),
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap();
+
+    // 7. Self-authorization without AUTHWRITE/AUTHREAD returns AUTH_UNAVAILABLE.
+    let owner_only = Handle(0x0100_0041);
+    define_index(
+        &mut engine,
+        Handle::RH_OWNER,
+        owner_only,
+        TpmNt::Ordinary,
+        TpmaNv::OWNERWRITE | TpmaNv::OWNERREAD,
+        8,
+    )
+    .unwrap();
+    let err = run_command_with_sessions(
+        &NVWrite {
+            auth_handle: EntityHandle::Handle(owner_only),
+            nv_index: nv_handle(owner_only),
+            data: Tpm2bMaxNvBuffer::new(b"12345678").unwrap(),
+            offset: 0,
+        },
+        PasswordSession::default(),
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap_err();
+    assert_eq!(err, ClientError::Tpm(TpmRc::AUTH_UNAVAILABLE));
 }

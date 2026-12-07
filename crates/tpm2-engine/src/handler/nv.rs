@@ -22,8 +22,8 @@ use tpm2::errors::{Position, TpmRc};
 use tpm2::limits::MAX_NV_BUFFER_SIZE;
 use tpm2::{
     Handle, Marshal, Name, Tpm2b, Tpm2bAuth, Tpm2bDigest, Tpm2bMaxNvBuffer, Tpm2bNvPublic,
-    TpmGenerated, TpmHt, TpmNt, TpmaNv, TpmiAlgHash, TpmsAttest, TpmsNvCertifyInfo,
-    TpmsNvDigestCertifyInfo, TpmsNvPublic, TpmuAttest, Unmarshal,
+    TpmGenerated, TpmHt, TpmNt, TpmaNv, TpmiAlgHash, TpmiStCommandTag, TpmsAttest,
+    TpmsNvCertifyInfo, TpmsNvDigestCertifyInfo, TpmsNvPublic, TpmuAttest, Unmarshal,
 };
 
 use crate::Engine;
@@ -31,9 +31,11 @@ use crate::dispatch::MAX_RESPONSE_BODY;
 use crate::handler::attest::{
     attest_hash_alg, check_hash_supported, map_crypto_err, resolve_attest_scheme, sig_scheme_hash,
 };
-use crate::handler::{
-    HandleKind, check_handle, marshal_response, unmarshal_command, unmarshal_handles,
+use crate::handler::session::{
+    ParsedSessions, marshal_empty_response_with_sessions, marshal_response_with_sessions,
+    parse_sessions, strip_trailing_zeros, verify_password_auth,
 };
+use crate::handler::{HandleKind, check_handle, unmarshal_command, unmarshal_handles};
 use crate::nv::record::{NV_INDEX_HEADER_BUF_SIZE, NvIndexRecord, encode_nv_index_header};
 use crate::nv::{IndexState, StorageError, nv_capacity, orderly_ram};
 use crate::platform::Platform;
@@ -102,13 +104,6 @@ impl NvIndexHeader {
     }
 }
 
-fn strip_trailing_zeros(mut bytes: &[u8]) -> &[u8] {
-    while let Some((&0, rest)) = bytes.split_last() {
-        bytes = rest;
-    }
-    bytes
-}
-
 /// Extracts the `TPM_NT` index type from `attributes`, returning `TPM_RC_ATTRIBUTES`
 /// if the 4-bit type field is not a valid [`TpmNt`].
 fn index_type(attributes: TpmaNv, pos: Option<Position>) -> Result<TpmNt, TpmRc> {
@@ -166,6 +161,50 @@ fn nv_read_access_checks(
 }
 
 impl<P: Platform> Engine<'_, P> {
+    /// Verifies authorization for an NV command handle (`RH_OWNER`, `RH_PLATFORM`,
+    /// or an NV Index authorizing itself) using session `session_idx` (0-based).
+    fn authorize_nv_handle(
+        &self,
+        sessions: &ParsedSessions<'_>,
+        session_idx: usize,
+        auth_handle: Handle,
+        header: Option<&NvIndexHeader>,
+        write: bool,
+    ) -> Result<(), TpmRc> {
+        let Some(auth_cmd) = sessions.as_slice().get(session_idx) else {
+            return Err(TpmRc::AUTH_MISSING);
+        };
+        let session_pos = Position::session((session_idx + 1) as u8);
+        let expected: &[u8] = if auth_handle == Handle::RH_OWNER {
+            self.state.nv.persistent.owner_auth()
+        } else if auth_handle == Handle::RH_PLATFORM {
+            self.state.nv.clear.platform_auth()
+        } else if let Some(hdr) = header
+            && auth_handle == hdr.nv_index
+        {
+            let attr_needed = if write {
+                TpmaNv::AUTHWRITE
+            } else {
+                TpmaNv::AUTHREAD
+            };
+            let is_pin = matches!(
+                hdr.attributes.get_index_type(),
+                Some(TpmNt::PinFail | TpmNt::PinPass)
+            );
+            if !hdr.attributes.contains(attr_needed) && (write || !is_pin) {
+                return Err(TpmRc::AUTH_UNAVAILABLE);
+            }
+            &hdr.auth[..hdr.auth_len]
+        } else {
+            // Mismatched NV handle will be rejected by `nv_{read,write}_access_checks`.
+            return Ok(());
+        };
+        if !verify_password_auth(auth_cmd, expected) {
+            return Err(TpmRc::AUTH_FAIL.with(session_pos));
+        }
+        Ok(())
+    }
+
     fn nv_read_index_header(
         &self,
         nv_index: Handle,
@@ -473,8 +512,9 @@ fn validate_nv_public_attributes<P: Platform>(
 /// Handles `TPM2_NV_DefineSpace` (Part 3, Section 31.2).
 pub(crate) fn nv_define_space<P: Platform>(
     engine: &mut Engine<'_, P>,
+    tag: TpmiStCommandTag,
     mut body: &[u8],
-    _rsp_body: &mut [u8; MAX_RESPONSE_BODY],
+    rsp_body: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {
     let handles = unmarshal_handles::<1>(&mut body)?;
     check_handle(
@@ -482,7 +522,9 @@ pub(crate) fn nv_define_space<P: Platform>(
         HandleKind::RhProvision,
         Position::handle(1),
     )?;
+    let sessions = parse_sessions(tag, &mut body)?;
     let cmd: NVDefineSpace<'_> = unmarshal_command(&handles, body)?;
+    engine.authorize_nv_handle(&sessions, 0, cmd.auth_handle, None, true)?;
 
     let nv_public = &cmd.public_info.0;
     validate_nv_public_attributes::<P>(
@@ -542,14 +584,15 @@ pub(crate) fn nv_define_space<P: Platform>(
         orderly_ram::save(&mut engine.state.nv.index).map_err(|_| TpmRc::FAILURE)?;
     }
 
-    Ok(0)
+    marshal_empty_response_with_sessions(&sessions, rsp_body)
 }
 
 /// Handles `TPM2_NV_UndefineSpace` (Part 3, Section 31.3).
 pub(crate) fn nv_undefine_space<P: Platform>(
     engine: &mut Engine<'_, P>,
+    tag: TpmiStCommandTag,
     mut body: &[u8],
-    _rsp_body: &mut [u8; MAX_RESPONSE_BODY],
+    rsp_body: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {
     let handles = unmarshal_handles::<2>(&mut body)?;
     check_handle(
@@ -562,10 +605,12 @@ pub(crate) fn nv_undefine_space<P: Platform>(
         HandleKind::RhNvIndex,
         Position::handle(2),
     )?;
+    let sessions = parse_sessions(tag, &mut body)?;
     let cmd: NVUndefineSpace<'_> = unmarshal_command(&handles, body)?;
 
     let nv_index = cmd.nv_index.handle;
     let header = engine.nv_accessible_index_header(nv_index, Position::handle(2))?;
+    engine.authorize_nv_handle(&sessions, 0, cmd.auth_handle, None, true)?;
 
     if header.attributes.contains(TpmaNv::POLICY_DELETE) {
         return Err(TpmRc::ATTRIBUTES.with(Position::handle(2)));
@@ -575,12 +620,13 @@ pub(crate) fn nv_undefine_space<P: Platform>(
     }
 
     engine.nv_delete_index(nv_index, &header)?;
-    Ok(0)
+    marshal_empty_response_with_sessions(&sessions, rsp_body)
 }
 
 /// Handles `TPM2_NV_ReadPublic` (Part 3, Section 31.5).
 pub(crate) fn nv_read_public<P: Platform>(
     engine: &mut Engine<'_, P>,
+    tag: TpmiStCommandTag,
     mut body: &[u8],
     rsp_body: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {
@@ -590,6 +636,7 @@ pub(crate) fn nv_read_public<P: Platform>(
         HandleKind::RhNvIndex,
         Position::handle(1),
     )?;
+    let sessions = parse_sessions(tag, &mut body)?;
     let cmd: NVReadPublic<'_> = unmarshal_command(&handles, body)?;
 
     let nv_index = cmd.nv_index.handle;
@@ -615,20 +662,22 @@ pub(crate) fn nv_read_public<P: Platform>(
     .map_err(|e| map_crypto_err(e, TpmRc::HASH.to_rc()))?;
     let nv_name = Name::Digest(digest);
 
-    Ok(marshal_response(
+    marshal_response_with_sessions(
         &responses::NVReadPublic {
             nv_public: record.public_info,
             nv_name,
         },
+        &sessions,
         rsp_body,
-    ))
+    )
 }
 
 /// Handles `TPM2_NV_Write` (Part 3, Section 31.6).
 pub(crate) fn nv_write<P: Platform>(
     engine: &mut Engine<'_, P>,
+    tag: TpmiStCommandTag,
     mut body: &[u8],
-    _rsp_body: &mut [u8; MAX_RESPONSE_BODY],
+    rsp_body: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {
     let handles = unmarshal_handles::<2>(&mut body)?;
     check_handle(
@@ -641,11 +690,13 @@ pub(crate) fn nv_write<P: Platform>(
         HandleKind::RhNvIndex,
         Position::handle(2),
     )?;
+    let sessions = parse_sessions(tag, &mut body)?;
     let cmd: NVWrite<'_> = unmarshal_command(&handles, body)?;
 
     let auth_handle = cmd.auth_handle.handle();
     let nv_index = cmd.nv_index.handle;
     let header = engine.nv_accessible_index_header(nv_index, Position::handle(2))?;
+    engine.authorize_nv_handle(&sessions, 0, auth_handle, Some(&header), true)?;
 
     nv_write_access_checks(auth_handle, nv_index, header.attributes)?;
     if matches!(
@@ -667,14 +718,15 @@ pub(crate) fn nv_write<P: Platform>(
     }
 
     engine.nv_write_index_data(nv_index, &header, cmd.offset, cmd.data.as_slice())?;
-    Ok(0)
+    marshal_empty_response_with_sessions(&sessions, rsp_body)
 }
 
 /// Handles `TPM2_NV_Increment` (Part 3, Section 31.7).
 pub(crate) fn nv_increment<P: Platform>(
     engine: &mut Engine<'_, P>,
+    tag: TpmiStCommandTag,
     mut body: &[u8],
-    _rsp_body: &mut [u8; MAX_RESPONSE_BODY],
+    rsp_body: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {
     let handles = unmarshal_handles::<2>(&mut body)?;
     check_handle(
@@ -687,11 +739,13 @@ pub(crate) fn nv_increment<P: Platform>(
         HandleKind::RhNvIndex,
         Position::handle(2),
     )?;
+    let sessions = parse_sessions(tag, &mut body)?;
     let cmd: NVIncrement<'_> = unmarshal_command(&handles, body)?;
 
     let auth_handle = cmd.auth_handle.handle();
     let nv_index = cmd.nv_index.handle;
     let header = engine.nv_accessible_index_header(nv_index, Position::handle(2))?;
+    engine.authorize_nv_handle(&sessions, 0, auth_handle, Some(&header), true)?;
 
     nv_write_access_checks(auth_handle, nv_index, header.attributes)?;
     if index_type(header.attributes, Some(Position::handle(2)))? != TpmNt::Counter {
@@ -711,14 +765,15 @@ pub(crate) fn nv_increment<P: Platform>(
         orderly_ram::save(&mut engine.state.nv.index).map_err(|_| TpmRc::FAILURE)?;
     }
 
-    Ok(0)
+    marshal_empty_response_with_sessions(&sessions, rsp_body)
 }
 
 /// Handles `TPM2_NV_Extend` (Part 3, Section 31.8).
 pub(crate) fn nv_extend<P: Platform>(
     engine: &mut Engine<'_, P>,
+    tag: TpmiStCommandTag,
     mut body: &[u8],
-    _rsp_body: &mut [u8; MAX_RESPONSE_BODY],
+    rsp_body: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {
     let handles = unmarshal_handles::<2>(&mut body)?;
     check_handle(
@@ -731,11 +786,13 @@ pub(crate) fn nv_extend<P: Platform>(
         HandleKind::RhNvIndex,
         Position::handle(2),
     )?;
+    let sessions = parse_sessions(tag, &mut body)?;
     let cmd: NVExtend<'_> = unmarshal_command(&handles, body)?;
 
     let auth_handle = cmd.auth_handle.handle();
     let nv_index = cmd.nv_index.handle;
     let header = engine.nv_accessible_index_header(nv_index, Position::handle(2))?;
+    engine.authorize_nv_handle(&sessions, 0, auth_handle, Some(&header), true)?;
 
     nv_write_access_checks(auth_handle, nv_index, header.attributes)?;
     if index_type(header.attributes, Some(Position::handle(2)))? != TpmNt::Extend {
@@ -772,14 +829,15 @@ pub(crate) fn nv_extend<P: Platform>(
     }
 
     engine.nv_write_index_data(nv_index, &header, 0, new_digest.digest())?;
-    Ok(0)
+    marshal_empty_response_with_sessions(&sessions, rsp_body)
 }
 
 /// Handles `TPM2_NV_SetBits` (Part 3, Section 31.9).
 pub(crate) fn nv_set_bits<P: Platform>(
     engine: &mut Engine<'_, P>,
+    tag: TpmiStCommandTag,
     mut body: &[u8],
-    _rsp_body: &mut [u8; MAX_RESPONSE_BODY],
+    rsp_body: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {
     let handles = unmarshal_handles::<2>(&mut body)?;
     check_handle(
@@ -792,11 +850,13 @@ pub(crate) fn nv_set_bits<P: Platform>(
         HandleKind::RhNvIndex,
         Position::handle(2),
     )?;
+    let sessions = parse_sessions(tag, &mut body)?;
     let cmd: NVSetBits<'_> = unmarshal_command(&handles, body)?;
 
     let auth_handle = cmd.auth_handle.handle();
     let nv_index = cmd.nv_index.handle;
     let header = engine.nv_accessible_index_header(nv_index, Position::handle(2))?;
+    engine.authorize_nv_handle(&sessions, 0, auth_handle, Some(&header), true)?;
 
     nv_write_access_checks(auth_handle, nv_index, header.attributes)?;
     if index_type(header.attributes, Some(Position::handle(2)))? != TpmNt::Bits {
@@ -810,14 +870,15 @@ pub(crate) fn nv_set_bits<P: Platform>(
     };
     let new_val = old_val | cmd.bits;
     engine.nv_write_index_data(nv_index, &header, 0, &new_val.to_be_bytes())?;
-    Ok(0)
+    marshal_empty_response_with_sessions(&sessions, rsp_body)
 }
 
 /// Handles `TPM2_NV_WriteLock` (Part 3, Section 31.10).
 pub(crate) fn nv_write_lock<P: Platform>(
     engine: &mut Engine<'_, P>,
+    tag: TpmiStCommandTag,
     mut body: &[u8],
-    _rsp_body: &mut [u8; MAX_RESPONSE_BODY],
+    rsp_body: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {
     let handles = unmarshal_handles::<2>(&mut body)?;
     check_handle(
@@ -830,11 +891,13 @@ pub(crate) fn nv_write_lock<P: Platform>(
         HandleKind::RhNvIndex,
         Position::handle(2),
     )?;
+    let sessions = parse_sessions(tag, &mut body)?;
     let cmd: NVWriteLock<'_> = unmarshal_command(&handles, body)?;
 
     let auth_handle = cmd.auth_handle.handle();
     let nv_index = cmd.nv_index.handle;
     let header = engine.nv_accessible_index_header(nv_index, Position::handle(2))?;
+    engine.authorize_nv_handle(&sessions, 0, auth_handle, Some(&header), true)?;
 
     let attributes = header.attributes;
     match nv_write_access_checks(auth_handle, nv_index, attributes) {
@@ -851,12 +914,13 @@ pub(crate) fn nv_write_lock<P: Platform>(
         Err(_) => {}
     }
 
-    Ok(0)
+    marshal_empty_response_with_sessions(&sessions, rsp_body)
 }
 
 /// Handles `TPM2_NV_Read` (Part 3, Section 31.12).
 pub(crate) fn nv_read<P: Platform>(
     engine: &mut Engine<'_, P>,
+    tag: TpmiStCommandTag,
     mut body: &[u8],
     rsp_body: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {
@@ -871,11 +935,13 @@ pub(crate) fn nv_read<P: Platform>(
         HandleKind::RhNvIndex,
         Position::handle(2),
     )?;
+    let sessions = parse_sessions(tag, &mut body)?;
     let cmd: NVRead<'_> = unmarshal_command(&handles, body)?;
 
     let auth_handle = cmd.auth_handle.handle();
     let nv_index = cmd.nv_index.handle;
     let header = engine.nv_accessible_index_header(nv_index, Position::handle(2))?;
+    engine.authorize_nv_handle(&sessions, 0, auth_handle, Some(&header), false)?;
 
     nv_read_access_checks(auth_handle, nv_index, header.attributes)?;
     if usize::from(cmd.size) > MAX_NV_BUFFER_SIZE {
@@ -903,14 +969,15 @@ pub(crate) fn nv_read<P: Platform>(
         .map_err(|_| TpmRc::FAILURE)?;
 
     let data = Tpm2bMaxNvBuffer::new(&read_data[..len]).ok_or(TpmRc::FAILURE)?;
-    Ok(marshal_response(&responses::NVRead { data }, rsp_body))
+    marshal_response_with_sessions(&responses::NVRead { data }, &sessions, rsp_body)
 }
 
 /// Handles `TPM2_NV_ReadLock` (Part 3, Section 31.13).
 pub(crate) fn nv_read_lock<P: Platform>(
     engine: &mut Engine<'_, P>,
+    tag: TpmiStCommandTag,
     mut body: &[u8],
-    _rsp_body: &mut [u8; MAX_RESPONSE_BODY],
+    rsp_body: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {
     let handles = unmarshal_handles::<2>(&mut body)?;
     check_handle(
@@ -923,11 +990,13 @@ pub(crate) fn nv_read_lock<P: Platform>(
         HandleKind::RhNvIndex,
         Position::handle(2),
     )?;
+    let sessions = parse_sessions(tag, &mut body)?;
     let cmd: NVReadLock<'_> = unmarshal_command(&handles, body)?;
 
     let auth_handle = cmd.auth_handle.handle();
     let nv_index = cmd.nv_index.handle;
     let header = engine.nv_accessible_index_header(nv_index, Position::handle(2))?;
+    engine.authorize_nv_handle(&sessions, 0, auth_handle, Some(&header), false)?;
 
     let attributes = header.attributes;
     match nv_read_access_checks(auth_handle, nv_index, attributes) {
@@ -944,12 +1013,13 @@ pub(crate) fn nv_read_lock<P: Platform>(
         }
     }
 
-    Ok(0)
+    marshal_empty_response_with_sessions(&sessions, rsp_body)
 }
 
 /// Handles `TPM2_NV_Certify` (Part 3, Section 31.15).
 pub(crate) fn nv_certify<P: Platform>(
     engine: &mut Engine<'_, P>,
+    tag: TpmiStCommandTag,
     mut body: &[u8],
     rsp_body: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {
@@ -969,6 +1039,7 @@ pub(crate) fn nv_certify<P: Platform>(
         HandleKind::RhNvIndex,
         Position::handle(3),
     )?;
+    let sessions = parse_sessions(tag, &mut body)?;
     let cmd: NVCertify<'_> = unmarshal_command(&handles, body)?;
 
     let sign_handle = cmd.sign_handle.map(|h| h.handle);
@@ -981,6 +1052,17 @@ pub(crate) fn nv_certify<P: Platform>(
         Some(h) => Some(engine.resolve_object(h, Position::handle(1))?),
     };
     let header = engine.nv_accessible_index_header(nv_index, Position::handle(3))?;
+
+    // 2. Authorize `signHandle` (session 1) and `authHandle` (session 2).
+    //    Per Part 1 §18.2 / Part 3 §18.4, both `@signHandle` (even when
+    //    `TPM_RH_NULL`) and `@authHandle` require an authorization session.
+    let Some(sign_auth) = sessions.as_slice().first() else {
+        return Err(TpmRc::AUTH_MISSING);
+    };
+    if !verify_password_auth(sign_auth, &[]) {
+        return Err(TpmRc::AUTH_FAIL.with(Position::session(1)));
+    }
+    engine.authorize_nv_handle(&sessions, 1, auth_handle, Some(&header), false)?;
 
     // 2. Validate signing key and scheme before NV access checks.
     let actual_scheme = resolve_attest_scheme(
@@ -1083,11 +1165,12 @@ pub(crate) fn nv_certify<P: Platform>(
 
     let attest =
         TpmsAttest::unmarshal(&mut &attest_buf[..attest_len]).map_err(|_| TpmRc::FAILURE)?;
-    Ok(marshal_response(
+    marshal_response_with_sessions(
         &responses::NVCertify {
             certify_info: Tpm2b(attest),
             signature,
         },
+        &sessions,
         rsp_body,
-    ))
+    )
 }
