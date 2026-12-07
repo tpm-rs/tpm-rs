@@ -13,9 +13,9 @@ use core::panic::PanicInfo;
 
 use tpm2::commands::{CreatePrimary, Encapsulate, GetCapability, GetRandom, SignDigest, Startup};
 use tpm2::{
-    Connection, Handle, Name, ObjectHandle, PublicParmsAndId, Tpm2b, Tpm2bData, Tpm2bDigest,
-    Tpm2bSensitiveCreate, Tpm2bSignatureCtx, TpmCap, TpmSt, TpmSu, TpmaObject, TpmiAlgHash,
-    TpmlPcrSelection, TpmsSensitiveCreate, TpmtPublic, TpmtTkHashcheck,
+    Connection, Handle, Locality, Name, ObjectHandle, PublicParmsAndId, Tpm2b, Tpm2bData,
+    Tpm2bDigest, Tpm2bSensitiveCreate, Tpm2bSignatureCtx, TpmCap, TpmSt, TpmSu, TpmaObject,
+    TpmiAlgHash, TpmlPcrSelection, TpmsSensitiveCreate, TpmtPublic, TpmtTkHashcheck,
 };
 use tpm2_client::protocol::RESP_BUFFER_SIZE;
 use tpm2_client::sessions::PasswordSession;
@@ -36,10 +36,11 @@ impl Connection for StubConn {
     #[inline(never)]
     fn transact<'a>(
         &mut self,
+        locality: Locality,
         cmd: &[u8],
         resp: &'a mut [u8],
     ) -> Result<&'a mut [u8], Self::Error> {
-        let _ = black_box(cmd);
+        let _ = black_box((locality, cmd));
         let n = black_box(resp.len().min(64));
         Ok(black_box(&mut resp[..n]))
     }

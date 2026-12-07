@@ -13,8 +13,8 @@
 use core::hint::black_box;
 use core::panic::PanicInfo;
 
-use tpm2::Connection;
 use tpm2::crypto::CryptoError;
+use tpm2::{Connection, Locality};
 use tpm2_engine::platform::{EvictData, IndexData, Platform};
 use tpm2_engine::state::State;
 use tpm2_engine::{Engine, MAX_RESPONSE_SIZE};
@@ -65,13 +65,14 @@ fn measure_server() -> usize {
     let mut state = State::<StubPlatform>::default();
     let mut engine = Engine::init(&mut platform, &mut state);
 
+    let locality = black_box(Locality::ZERO);
     let req_buf = black_box([0u8; 64]);
     let req = black_box(&req_buf[..]);
     let mut resp = [0u8; MAX_RESPONSE_SIZE];
-    let n1 = engine.execute_command(req, &mut resp).len();
+    let n1 = engine.execute_command(locality, req, &mut resp).len();
     let _ = black_box(&resp[..n1]);
 
-    let n2 = match engine.transact(req, black_box(&mut resp[..])) {
+    let n2 = match engine.transact(locality, req, black_box(&mut resp[..])) {
         Ok(out) => black_box(out).len(),
         Err(_) => 0,
     };

@@ -8,7 +8,7 @@ use tpm2::crypto::{
 };
 use tpm2::errors::TpmRc;
 use tpm2::{
-    CommandHeader, Marshal, ResponseHeader, Tpm2bSensitiveData, TpmCc, TpmSt, TpmSu,
+    CommandHeader, Locality, Marshal, ResponseHeader, Tpm2bSensitiveData, TpmCc, TpmSt, TpmSu,
     TpmiStCommandTag, Unmarshal,
 };
 use tpm2_client::protocol::RESP_BUFFER_SIZE;
@@ -205,7 +205,7 @@ pub fn parse_error_response(rsp: &[u8]) -> TpmRc {
 
 pub fn exec_rc(engine: &mut Engine<'_, TestPlatform>, cmd: &[u8]) -> TpmRc {
     let mut rsp = [0u8; MAX_RESPONSE_SIZE];
-    parse_error_response(engine.execute_command(cmd, &mut rsp))
+    parse_error_response(engine.execute_command(Locality::ZERO, cmd, &mut rsp))
 }
 
 pub fn raw_cmd(tag: u16, size: u32, code: TpmCc, params: &[u8]) -> Vec<u8> {

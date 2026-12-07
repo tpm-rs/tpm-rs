@@ -5,7 +5,7 @@ use common::{
     stir_random,
 };
 use tpm2::errors::{Position, TpmRc};
-use tpm2::{TpmCc, TpmSu};
+use tpm2::{Locality, TpmCc, TpmSu};
 use tpm2_client::ClientError;
 use tpm2_engine::state::State;
 use tpm2_engine::{Engine, MAX_RESPONSE_SIZE};
@@ -49,7 +49,7 @@ fn startup_reset_restart_and_resume_lifecycle() {
         let wire = raw_cmd(NO_SESSIONS, 12, TpmCc::Startup, &[0, 0]);
         let mut rsp = [0xFFu8; MAX_RESPONSE_SIZE];
         assert_eq!(
-            engine.execute_command(&wire, &mut rsp),
+            engine.execute_command(Locality::ZERO, &wire, &mut rsp),
             b"\x80\x01\x00\x00\x00\x0a\x00\x00\x00\x00"
         );
         assert_eq!(engine.platform().reseed_calls, 1);
