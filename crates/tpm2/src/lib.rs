@@ -152,6 +152,7 @@ mod handle;
 pub mod limits;
 mod marshal;
 mod name;
+pub mod platform;
 mod structures;
 
 pub use commands::{Command, Response, ResponseHandle, UnmarshalCommand, UnmarshalResponse};

@@ -8,6 +8,8 @@
 
 mod dispatch;
 mod handler;
+pub mod nv;
+pub mod object;
 pub mod platform;
 pub mod state;
 
@@ -41,6 +43,9 @@ impl<'a, P: Platform> Engine<'a, P> {
         state.failure = None;
         state.is_started = false;
         state.rng = Default::default();
+        state.objects.clear();
+        state.null_proof = [0u8; state::PROOF_SIZE];
+        platform.load_nv(&mut state.nv);
         Self { platform, state }
     }
 
@@ -51,6 +56,11 @@ impl<'a, P: Platform> Engine<'a, P> {
 
     /// Returns a shared reference to the engine's [`State`].
     pub fn state(&self) -> &State<P> {
+        self.state
+    }
+
+    /// Returns a mutable reference to the engine's [`State`].
+    pub fn state_mut(&mut self) -> &mut State<P> {
         self.state
     }
 
@@ -73,6 +83,8 @@ impl<'a, P: Platform> Engine<'a, P> {
         let body_len = self.try_execute(cmd, rsp_body);
         if body_len == Err(TpmRc::FAILURE) {
             self.state.failure.get_or_insert_default();
+        } else if body_len.is_ok() {
+            self.platform.store_nv(&self.state.nv);
         }
 
         let len = ResponseHeader::MAX_SIZE + body_len.unwrap_or(0);

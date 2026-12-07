@@ -3,7 +3,10 @@
 //! Buffer sizes are computed from the headers, handle areas, and parameter
 //! areas of the implemented commands (session areas are not yet supported).
 
-use tpm2::commands::{GetRandom, Shutdown, Startup, StirRandom};
+use tpm2::commands::{
+    GetRandom, NVCertify, NVDefineSpace, NVExtend, NVIncrement, NVRead, NVReadLock, NVReadPublic,
+    NVSetBits, NVUndefineSpace, NVWrite, NVWriteLock, Shutdown, Startup, StirRandom,
+};
 use tpm2::errors::TpmRc;
 use tpm2::{Command, CommandHeader, Handle, Marshal, Response, ResponseHeader, TpmCc};
 
@@ -32,6 +35,17 @@ pub const MAX_COMMAND_SIZE: usize = max(&[
     cmd_max_size::<Shutdown>(),
     cmd_max_size::<GetRandom>(),
     cmd_max_size::<StirRandom<'_>>(),
+    cmd_max_size::<NVUndefineSpace<'_>>(),
+    cmd_max_size::<NVDefineSpace<'_>>(),
+    cmd_max_size::<NVIncrement<'_>>(),
+    cmd_max_size::<NVSetBits<'_>>(),
+    cmd_max_size::<NVExtend<'_>>(),
+    cmd_max_size::<NVWrite<'_>>(),
+    cmd_max_size::<NVWriteLock<'_>>(),
+    cmd_max_size::<NVRead<'_>>(),
+    cmd_max_size::<NVReadLock<'_>>(),
+    cmd_max_size::<NVReadPublic<'_>>(),
+    cmd_max_size::<NVCertify<'_>>(),
 ]);
 
 const fn rsp_max_size<C: Command>() -> usize {
@@ -46,6 +60,17 @@ pub const MAX_RESPONSE_SIZE: usize = max(&[
     rsp_max_size::<Shutdown>(),
     rsp_max_size::<GetRandom>(),
     rsp_max_size::<StirRandom<'_>>(),
+    rsp_max_size::<NVUndefineSpace<'_>>(),
+    rsp_max_size::<NVDefineSpace<'_>>(),
+    rsp_max_size::<NVIncrement<'_>>(),
+    rsp_max_size::<NVSetBits<'_>>(),
+    rsp_max_size::<NVExtend<'_>>(),
+    rsp_max_size::<NVWrite<'_>>(),
+    rsp_max_size::<NVWriteLock<'_>>(),
+    rsp_max_size::<NVRead<'_>>(),
+    rsp_max_size::<NVReadLock<'_>>(),
+    rsp_max_size::<NVReadPublic<'_>>(),
+    rsp_max_size::<NVCertify<'_>>(),
 ]);
 
 /// Maximum response payload size following [`ResponseHeader`].
@@ -64,6 +89,17 @@ pub(crate) fn handler<P: Platform>(code: TpmCc) -> Option<Handler<P>> {
         TpmCc::Shutdown => handler::startup::shutdown,
         TpmCc::GetRandom => handler::random::get_random,
         TpmCc::StirRandom => handler::random::stir_random,
+        TpmCc::NVUndefineSpace => handler::nv::nv_undefine_space,
+        TpmCc::NVDefineSpace => handler::nv::nv_define_space,
+        TpmCc::NVIncrement => handler::nv::nv_increment,
+        TpmCc::NVSetBits => handler::nv::nv_set_bits,
+        TpmCc::NVExtend => handler::nv::nv_extend,
+        TpmCc::NVWrite => handler::nv::nv_write,
+        TpmCc::NVWriteLock => handler::nv::nv_write_lock,
+        TpmCc::NVRead => handler::nv::nv_read,
+        TpmCc::NVReadLock => handler::nv::nv_read_lock,
+        TpmCc::NVReadPublic => handler::nv::nv_read_public,
+        TpmCc::NVCertify => handler::nv::nv_certify,
         _ => return None,
     })
 }
