@@ -108,7 +108,7 @@ impl<'a> UnmarshalResponse<'a> for CreatePrimaryRsp<'a> {
 /// TPM2_HierarchyControl (Command)
 #[doc(alias = "TPM2_HierarchyControl")]
 #[doc(alias = "HierarchyControl_In")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct HierarchyControl {
     pub auth_handle: Handle,
     pub enable: Handle,
@@ -149,7 +149,7 @@ impl<'a> UnmarshalCommand<'a> for HierarchyControl {
 /// TPM2_SetPrimaryPolicy (Command)
 #[doc(alias = "TPM2_SetPrimaryPolicy")]
 #[doc(alias = "SetPrimaryPolicy_In")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct SetPrimaryPolicy<'a> {
     pub auth_handle: Handle,
     pub auth_policy: Tpm2bDigest<'a>,
@@ -189,7 +189,7 @@ impl<'a> UnmarshalCommand<'a> for SetPrimaryPolicy<'a> {
 /// TPM2_ChangePPS (Command)
 #[doc(alias = "TPM2_ChangePPS")]
 #[doc(alias = "ChangePPS_In")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct ChangePPS {
     pub auth_handle: Handle,
 }
@@ -221,7 +221,7 @@ impl<'a> UnmarshalCommand<'a> for ChangePPS {
 /// TPM2_ChangeEPS (Command)
 #[doc(alias = "TPM2_ChangeEPS")]
 #[doc(alias = "ChangeEPS_In")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct ChangeEPS {
     pub auth_handle: Handle,
 }
@@ -253,7 +253,7 @@ impl<'a> UnmarshalCommand<'a> for ChangeEPS {
 /// TPM2_Clear (Command)
 #[doc(alias = "TPM2_Clear")]
 #[doc(alias = "Clear_In")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct Clear {
     pub auth_handle: Handle,
 }
@@ -285,7 +285,7 @@ impl<'a> UnmarshalCommand<'a> for Clear {
 /// TPM2_ClearControl (Command)
 #[doc(alias = "TPM2_ClearControl")]
 #[doc(alias = "ClearControl_In")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct ClearControl {
     pub auth: Handle,
     pub disable: bool,
@@ -319,7 +319,7 @@ impl<'a> UnmarshalCommand<'a> for ClearControl {
 /// TPM2_HierarchyChangeAuth (Command)
 #[doc(alias = "TPM2_HierarchyChangeAuth")]
 #[doc(alias = "HierarchyChangeAuth_In")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct HierarchyChangeAuth<'a> {
     pub auth_handle: Handle,
     pub new_auth: Tpm2bAuth<'a>,
@@ -356,7 +356,7 @@ impl<'a> UnmarshalCommand<'a> for HierarchyChangeAuth<'a> {
 /// TPM2_ReadOnlyControl (Command)
 #[doc(alias = "TPM2_ReadOnlyControl")]
 #[doc(alias = "ReadOnlyControl_In")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct ReadOnlyControl {
     pub auth_handle: Handle,
     pub state: bool,

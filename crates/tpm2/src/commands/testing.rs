@@ -12,7 +12,7 @@ use crate::{
 /// TPM2_SelfTest (Command)
 #[doc(alias = "TPM2_SelfTest")]
 #[doc(alias = "SelfTest_In")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct SelfTest {
     pub full_test: bool,
 }
@@ -44,13 +44,13 @@ impl<'a> UnmarshalCommand<'a> for SelfTest {
 /// TPM2_IncrementalSelfTest (Command)
 #[doc(alias = "TPM2_IncrementalSelfTest")]
 #[doc(alias = "IncrementalSelfTest_In")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct IncrementalSelfTest {
     pub to_test: TpmlAlg,
 }
 /// TPM2_IncrementalSelfTest (Response)
 #[doc(alias = "IncrementalSelfTest_Out")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct IncrementalSelfTestRsp {
     pub to_do_list: TpmlAlg,
 }
@@ -101,7 +101,7 @@ impl<'a> UnmarshalResponse<'a> for IncrementalSelfTestRsp {
 /// TPM2_GetTestResult (Command)
 #[doc(alias = "TPM2_GetTestResult")]
 #[doc(alias = "GetTestResult_In")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct GetTestResult;
 /// TPM2_GetTestResult (Response)
 #[doc(alias = "GetTestResult_Out")]
@@ -109,16 +109,6 @@ pub struct GetTestResult;
 pub struct GetTestResultRsp<'a> {
     pub out_data: Tpm2bMaxBuffer<'a>,
     pub test_result: Result<(), errors::TpmRc>,
-}
-/// The default response has an empty `out_data` and a `test_result` of
-/// `TPM_RC_SUCCESS`.
-impl Default for GetTestResultRsp<'_> {
-    fn default() -> Self {
-        Self {
-            out_data: Tpm2bMaxBuffer::default(),
-            test_result: Ok(()),
-        }
-    }
 }
 
 impl Command for GetTestResult {

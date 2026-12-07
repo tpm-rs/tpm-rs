@@ -104,12 +104,12 @@ pub(crate) fn get_test_result<P: Platform>(
     // fixed by `bug-fix-get-test-result-needs-test.patch`.) There is no manufacturer-specific
     // information outside Failure mode, which the engine handles before the command.
     let rsp = responses::GetTestResult {
+        out_data: Default::default(),
         test_result: if engine.state.self_test.all_tested() {
             Ok(())
         } else {
             Err(TpmRc::NEEDS_TEST)
         },
-        ..Default::default()
     };
 
     let response = request.into_response();

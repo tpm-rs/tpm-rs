@@ -230,7 +230,7 @@ impl<'a> UnmarshalCommand<'a> for PolicyTicket<'a> {
 /// TPM2_PolicyOR (Command)
 #[doc(alias = "TPM2_PolicyOR")]
 #[doc(alias = "PolicyOR_In")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct PolicyOR<'a> {
     pub policy_session: Handle,
     pub p_hash_list: TpmlDigest<'a>,
@@ -268,7 +268,7 @@ impl<'a> UnmarshalCommand<'a> for PolicyOR<'a> {
 /// TPM2_PolicyPCR (Command)
 #[doc(alias = "TPM2_PolicyPCR")]
 #[doc(alias = "PolicyPCR_In")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct PolicyPCR<'a> {
     pub policy_session: Handle,
     pub pcr_digest: Tpm2bDigest<'a>,
@@ -308,7 +308,7 @@ impl<'a> UnmarshalCommand<'a> for PolicyPCR<'a> {
 /// TPM2_PolicyLocality (Command)
 #[doc(alias = "TPM2_PolicyLocality")]
 #[doc(alias = "PolicyLocality_In")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct PolicyLocality {
     pub policy_session: Handle,
     pub locality: TpmaLocality,
@@ -439,7 +439,7 @@ impl<'a> UnmarshalCommand<'a> for PolicyCounterTimer<'a> {
 /// TPM2_PolicyCommandCode (Command)
 #[doc(alias = "TPM2_PolicyCommandCode")]
 #[doc(alias = "PolicyCommandCode_In")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct PolicyCommandCode {
     pub policy_session: Handle,
     pub code: TpmCc,
@@ -476,7 +476,7 @@ impl<'a> UnmarshalCommand<'a> for PolicyCommandCode {
 /// TPM2_PolicyPhysicalPresence (Command)
 #[doc(alias = "TPM2_PolicyPhysicalPresence")]
 #[doc(alias = "PolicyPhysicalPresence_In")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct PolicyPhysicalPresence {
     pub policy_session: Handle,
 }
@@ -511,7 +511,7 @@ impl<'a> UnmarshalCommand<'a> for PolicyPhysicalPresence {
 /// TPM2_PolicyCpHash (Command)
 #[doc(alias = "TPM2_PolicyCpHash")]
 #[doc(alias = "PolicyCpHash_In")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct PolicyCpHash<'a> {
     pub policy_session: Handle,
     pub cp_hash_a: Tpm2bDigest<'a>,
@@ -548,7 +548,7 @@ impl<'a> UnmarshalCommand<'a> for PolicyCpHash<'a> {
 /// TPM2_PolicyNameHash (Command)
 #[doc(alias = "TPM2_PolicyNameHash")]
 #[doc(alias = "PolicyNameHash_In")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct PolicyNameHash<'a> {
     pub policy_session: Handle,
     pub name_hash: Tpm2bDigest<'a>,
@@ -585,7 +585,7 @@ impl<'a> UnmarshalCommand<'a> for PolicyNameHash<'a> {
 /// TPM2_PolicyDuplicationSelect (Command)
 #[doc(alias = "TPM2_PolicyDuplicationSelect")]
 #[doc(alias = "PolicyDuplicationSelect_In")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct PolicyDuplicationSelect<'a> {
     pub policy_session: Handle,
     pub object_name: Name<'a>,
@@ -675,7 +675,7 @@ impl<'a> UnmarshalCommand<'a> for PolicyAuthorize<'a> {
 /// TPM2_PolicyAuthValue (Command)
 #[doc(alias = "TPM2_PolicyAuthValue")]
 #[doc(alias = "PolicyAuthValue_In")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct PolicyAuthValue {
     pub policy_session: Handle,
 }
@@ -710,7 +710,7 @@ impl<'a> UnmarshalCommand<'a> for PolicyAuthValue {
 /// TPM2_PolicyPassword (Command)
 #[doc(alias = "TPM2_PolicyPassword")]
 #[doc(alias = "PolicyPassword_In")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct PolicyPassword {
     pub policy_session: Handle,
 }
@@ -745,13 +745,13 @@ impl<'a> UnmarshalCommand<'a> for PolicyPassword {
 /// TPM2_PolicyGetDigest (Command)
 #[doc(alias = "TPM2_PolicyGetDigest")]
 #[doc(alias = "PolicyGetDigest_In")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct PolicyGetDigest {
     pub policy_session: Handle,
 }
 /// TPM2_PolicyGetDigest (Response)
 #[doc(alias = "PolicyGetDigest_Out")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct PolicyGetDigestRsp<'a> {
     pub policy_digest: Tpm2bDigest<'a>,
 }
@@ -805,7 +805,7 @@ impl<'a> UnmarshalResponse<'a> for PolicyGetDigestRsp<'a> {
 /// TPM2_PolicyNvWritten (Command)
 #[doc(alias = "TPM2_PolicyNvWritten")]
 #[doc(alias = "PolicyNvWritten_In")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct PolicyNvWritten {
     pub policy_session: Handle,
     pub written_set: bool,
@@ -842,7 +842,7 @@ impl<'a> UnmarshalCommand<'a> for PolicyNvWritten {
 /// TPM2_PolicyTemplate (Command)
 #[doc(alias = "TPM2_PolicyTemplate")]
 #[doc(alias = "PolicyTemplate_In")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct PolicyTemplate<'a> {
     pub policy_session: Handle,
     pub template_hash: Tpm2bDigest<'a>,
@@ -972,7 +972,7 @@ impl<'a> UnmarshalCommand<'a> for PolicyCapability<'a> {
 /// TPM2_PolicyParameters (Command)
 #[doc(alias = "TPM2_PolicyParameters")]
 #[doc(alias = "PolicyParameters_In")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct PolicyParameters<'a> {
     pub policy_session: Handle,
     pub p_hash: Tpm2bDigest<'a>,
@@ -1009,7 +1009,7 @@ impl<'a> UnmarshalCommand<'a> for PolicyParameters<'a> {
 /// TPM2_PolicyTransportSPDM (Command)
 #[doc(alias = "TPM2_PolicyTransportSPDM")]
 #[doc(alias = "PolicyTransportSPDM_In")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct PolicyTransportSPDM<'a> {
     pub policy_session: Handle,
     pub req_key_name: Name<'a>,

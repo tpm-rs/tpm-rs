@@ -13,7 +13,7 @@ use crate::{
 /// TPM2_ReadClock (Command)
 #[doc(alias = "TPM2_ReadClock")]
 #[doc(alias = "ReadClock_In")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct ReadClock;
 /// TPM2_ReadClock (Response)
 #[doc(alias = "ReadClock_Out")]
@@ -66,7 +66,7 @@ impl<'a> UnmarshalResponse<'a> for ReadClockRsp {
 /// TPM2_ClockSet (Command)
 #[doc(alias = "TPM2_ClockSet")]
 #[doc(alias = "ClockSet_In")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct ClockSet {
     pub auth: Handle,
     pub new_time: u64,
@@ -134,7 +134,7 @@ impl<'a> UnmarshalCommand<'a> for ClockRateAdjust {
 /// TPM2_ACT_SetTimeout (Command)
 #[doc(alias = "TPM2_ACT_SetTimeout")]
 #[doc(alias = "ACT_SetTimeout_In")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct ACTSetTimeout {
     pub act_handle: Handle,
     pub start_timeout: u32,

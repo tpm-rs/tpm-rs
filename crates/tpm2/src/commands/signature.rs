@@ -347,7 +347,7 @@ pub struct VerifyDigestSignature<'a> {
     pub digest: Tpm2bDigest<'a>,
     pub signature: TpmtSignature<'a>,
 }
-/// [TPM2.0 1.83] 20.4 TPM2_VerifyDigestSignature (Response)
+/// TPM2_VerifyDigestSignature (Response)
 #[doc(alias = "VerifyDigestSignature_Out")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct VerifyDigestSignatureRsp<'a> {

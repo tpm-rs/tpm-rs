@@ -112,7 +112,7 @@ pub struct Load<'a> {
 }
 /// TPM2_Load (Response)
 #[doc(alias = "Load_Out")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct LoadRsp<'a> {
     pub object_handle: Handle,
     pub name: Name<'a>,
@@ -251,7 +251,7 @@ pub struct ActivateCredential<'a> {
 }
 /// TPM2_ActivateCredential (Response)
 #[doc(alias = "ActivateCredential_Out")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct ActivateCredentialRsp<'a> {
     pub cert_info: Tpm2bDigest<'a>,
 }
@@ -317,7 +317,7 @@ pub struct MakeCredential<'a> {
 }
 /// TPM2_MakeCredential (Response)
 #[doc(alias = "MakeCredential_Out")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct MakeCredentialRsp<'a> {
     pub credential_blob: Tpm2bIdObject<'a>,
     pub secret: Tpm2bEncryptedSecret<'a>,
@@ -380,7 +380,7 @@ pub struct Unseal<'a> {
 }
 /// TPM2_Unseal (Response)
 #[doc(alias = "Unseal_Out")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct UnsealRsp<'a> {
     pub out_data: Tpm2bSensitiveData<'a>,
 }
@@ -439,7 +439,7 @@ pub struct ObjectChangeAuth<'a> {
 }
 /// TPM2_ObjectChangeAuth (Response)
 #[doc(alias = "ObjectChangeAuth_Out")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct ObjectChangeAuthRsp<'a> {
     pub out_private: Tpm2bPrivate<'a>,
 }
@@ -503,7 +503,7 @@ pub struct LoadExternal<'a> {
 }
 /// TPM2_LoadExternal (Response)
 #[doc(alias = "LoadExternal_Out")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct LoadExternalRsp<'a> {
     pub object_handle: Handle,
     pub name: Name<'a>,

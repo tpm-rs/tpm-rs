@@ -12,13 +12,7 @@
 use super::{Command, UnmarshalCommand, unmarshal_parameter};
 use crate::{errors::TpmRc, *};
 
-/// [TPM2.0 1.83] 9.2 _TPM_Init
-///
-/// Hardware indication / architectural platform signal sent by the platform
-/// to reset the TPM (power-on, reset, or restart). Not transmitted as an over-the-wire command.
-pub struct Init {}
-
-/// [TPM2.0 1.83] 9.3 TPM2_Startup (Command)
+/// TPM2_Startup (Command)
 #[doc(alias = "TPM2_Startup")]
 #[doc(alias = "Startup_In")]
 #[derive(Clone, Copy, PartialEq, Debug, Eq)]

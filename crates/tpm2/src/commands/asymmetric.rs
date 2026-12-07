@@ -152,7 +152,7 @@ pub struct ECDHKeyGen<'a> {
 }
 /// TPM2_ECDH_KeyGen (Response)
 #[doc(alias = "ECDH_KeyGen_Out")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct ECDHKeyGenRsp<'a> {
     pub z_point: Tpm2bEccPoint<'a>,
     pub pub_point: Tpm2bEccPoint<'a>,
@@ -213,7 +213,7 @@ pub struct ECDHZGen<'a> {
 }
 /// TPM2_ECDH_ZGen (Response)
 #[doc(alias = "ECDH_ZGen_Out")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct ECDHZGenRsp<'a> {
     pub out_point: Tpm2bEccPoint<'a>,
 }
@@ -404,7 +404,7 @@ pub struct ECCEncrypt<'a> {
 }
 /// TPM2_ECC_Encrypt (Response)
 #[doc(alias = "ECC_Encrypt_Out")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct ECCEncryptRsp<'a> {
     pub c1: Tpm2bEccPoint<'a>,
     pub c2: Tpm2bMaxBuffer<'a>,
@@ -475,7 +475,7 @@ pub struct ECCDecrypt<'a> {
 }
 /// TPM2_ECC_Decrypt (Response)
 #[doc(alias = "ECC_Decrypt_Out")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct ECCDecryptRsp<'a> {
     pub plain_text: Tpm2bMaxBuffer<'a>,
 }

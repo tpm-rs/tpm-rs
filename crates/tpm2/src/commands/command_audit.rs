@@ -8,7 +8,7 @@ use crate::{errors::TpmRc, marshal::marshal_helper, *};
 /// TPM2_SetCommandCodeAuditStatus (Command)
 #[doc(alias = "TPM2_SetCommandCodeAuditStatus")]
 #[doc(alias = "SetCommandCodeAuditStatus_In")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct SetCommandCodeAuditStatus {
     pub auth: Handle,
     pub audit_alg: Option<TpmiAlgHash>,

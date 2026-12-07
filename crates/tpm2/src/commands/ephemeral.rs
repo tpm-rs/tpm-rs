@@ -23,7 +23,7 @@ pub struct Commit<'a> {
 }
 /// TPM2_Commit (Response)
 #[doc(alias = "Commit_Out")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct CommitRsp<'a> {
     pub k: Tpm2bEccPoint<'a>,
     pub l: Tpm2bEccPoint<'a>,
@@ -99,7 +99,7 @@ pub struct ECEphemeral {
 }
 /// TPM2_EC_Ephemeral (Response)
 #[doc(alias = "EC_Ephemeral_Out")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct ECEphemeralRsp<'a> {
     pub q: Tpm2bEccPoint<'a>,
     pub counter: u16,

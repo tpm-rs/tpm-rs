@@ -23,7 +23,7 @@ pub struct Certify<'a> {
 }
 /// TPM2_Certify (Response)
 #[doc(alias = "Certify_Out")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct CertifyRsp<'a> {
     pub certify_info: Tpm2bAttest<'a>,
     pub signature: Option<TpmtSignature<'a>>,
@@ -95,7 +95,7 @@ pub struct CertifyCreation<'a> {
 }
 /// TPM2_CertifyCreation (Response)
 #[doc(alias = "CertifyCreation_Out")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct CertifyCreationRsp<'a> {
     pub certify_info: Tpm2bAttest<'a>,
     pub signature: Option<TpmtSignature<'a>>,
@@ -172,7 +172,7 @@ pub struct Quote<'a> {
 }
 /// TPM2_Quote (Response)
 #[doc(alias = "Quote_Out")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct QuoteRsp<'a> {
     pub quoted: Tpm2bAttest<'a>,
     pub signature: Option<TpmtSignature<'a>>,
@@ -245,7 +245,7 @@ pub struct GetSessionAuditDigest<'a> {
 }
 /// TPM2_GetSessionAuditDigest (Response)
 #[doc(alias = "GetSessionAuditDigest_Out")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct GetSessionAuditDigestRsp<'a> {
     pub audit_info: Tpm2bAttest<'a>,
     pub signature: Option<TpmtSignature<'a>>,
@@ -320,7 +320,7 @@ pub struct GetCommandAuditDigest<'a> {
 }
 /// TPM2_GetCommandAuditDigest (Response)
 #[doc(alias = "GetCommandAuditDigest_Out")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct GetCommandAuditDigestRsp<'a> {
     pub audit_info: Tpm2bAttest<'a>,
     pub signature: Option<TpmtSignature<'a>>,
@@ -393,7 +393,7 @@ pub struct GetTime<'a> {
 }
 /// TPM2_GetTime (Response)
 #[doc(alias = "GetTime_Out")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct GetTimeRsp<'a> {
     pub time_info: Tpm2bAttest<'a>,
     pub signature: Option<TpmtSignature<'a>>,

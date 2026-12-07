@@ -123,7 +123,7 @@ impl<'a> UnmarshalCommand<'a> for MACStart<'a> {
 /// [TPM2.0 1.83] 17.4 TPM2_HashSequenceStart (Command)
 #[doc(alias = "TPM2_HashSequenceStart")]
 #[doc(alias = "HashSequenceStart_In")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct HashSequenceStart<'a> {
     pub auth: Tpm2bAuth<'a>,
     pub hash_alg: Option<TpmiAlgHash>,

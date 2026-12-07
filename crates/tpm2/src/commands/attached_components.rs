@@ -179,7 +179,7 @@ impl<'a> UnmarshalResponse<'a> for ACSendRsp {
 #[doc(alias = "TPM2_Policy_AC_SendSelect")]
 #[doc(alias = "Policy_AC_SendSelect_In")]
 #[deprecated]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct PolicyACSendSelect<'a> {
     /// Handle for the policy session being extended (`TPMI_SH_POLICY`).
     pub policy_session: Handle,

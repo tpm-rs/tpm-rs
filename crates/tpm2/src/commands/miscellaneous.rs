@@ -8,7 +8,7 @@ use crate::{errors::TpmRc, marshal::marshal_helper, *};
 /// TPM2_PP_Commands (Command)
 #[doc(alias = "TPM2_PP_Commands")]
 #[doc(alias = "PP_Commands_In")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct PPCommands {
     pub auth: Handle,
     pub set_list: TpmlCc,
@@ -45,7 +45,7 @@ impl<'a> UnmarshalCommand<'a> for PPCommands {
 /// TPM2_SetAlgorithmSet (Command)
 #[doc(alias = "TPM2_SetAlgorithmSet")]
 #[doc(alias = "SetAlgorithmSet_In")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct SetAlgorithmSet {
     pub auth_handle: Handle,
     pub algorithm_set: u32,

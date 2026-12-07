@@ -23,7 +23,7 @@ pub struct Duplicate<'a> {
 }
 /// TPM2_Duplicate (Response)
 #[doc(alias = "Duplicate_Out")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct DuplicateRsp<'a> {
     pub encryption_key_out: Tpm2bData<'a>,
     pub duplicate: Tpm2bPrivate<'a>,
@@ -98,7 +98,7 @@ pub struct Rewrap<'a> {
 }
 /// TPM2_Rewrap (Response)
 #[doc(alias = "Rewrap_Out")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct RewrapRsp<'a> {
     pub out_duplicate: Tpm2bPrivate<'a>,
     pub out_sym_seed: Tpm2bEncryptedSecret<'a>,
@@ -173,7 +173,7 @@ pub struct Import<'a> {
 }
 /// TPM2_Import (Response)
 #[doc(alias = "Import_Out")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct ImportRsp<'a> {
     pub out_private: Tpm2bPrivate<'a>,
 }

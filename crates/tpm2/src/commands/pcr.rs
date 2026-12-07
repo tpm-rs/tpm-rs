@@ -14,7 +14,7 @@ use crate::{
 /// TPM2_PCR_Extend (Command)
 #[doc(alias = "TPM2_PCR_Extend")]
 #[doc(alias = "PCR_Extend_In")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct PCRExtend<'a> {
     pub pcr_handle: Handle,
     pub digests: TpmlDigestValues<'a>,
@@ -177,7 +177,7 @@ pub struct PCRAllocate {
 }
 /// TPM2_PCR_Allocate (Response)
 #[doc(alias = "PCR_Allocate_Out")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct PCRAllocateRsp {
     pub allocation_success: bool,
     pub max_pcr: u32,
@@ -241,7 +241,7 @@ impl<'a> UnmarshalResponse<'a> for PCRAllocateRsp {
 /// TPM2_PCR_SetAuthPolicy (Command)
 #[doc(alias = "TPM2_PCR_SetAuthPolicy")]
 #[doc(alias = "PCR_SetAuthPolicy_In")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct PCRSetAuthPolicy<'a> {
     pub auth_handle: Handle,
     pub auth_policy: Tpm2bDigest<'a>,
@@ -287,7 +287,7 @@ impl<'a> UnmarshalCommand<'a> for PCRSetAuthPolicy<'a> {
 /// TPM2_PCR_SetAuthValue (Command)
 #[doc(alias = "TPM2_PCR_SetAuthValue")]
 #[doc(alias = "PCR_SetAuthValue_In")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct PCRSetAuthValue<'a> {
     pub pcr_handle: Handle,
     pub auth: Tpm2bDigest<'a>,
@@ -321,7 +321,7 @@ impl<'a> UnmarshalCommand<'a> for PCRSetAuthValue<'a> {
 /// TPM2_PCR_Reset (Command)
 #[doc(alias = "TPM2_PCR_Reset")]
 #[doc(alias = "PCR_Reset_In")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct PCRReset {
     pub pcr_handle: Handle,
 }

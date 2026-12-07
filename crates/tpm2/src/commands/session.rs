@@ -26,7 +26,7 @@ pub struct StartAuthSession<'a> {
 }
 /// TPM2_StartAuthSession (Response)
 #[doc(alias = "StartAuthSession_Out")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct StartAuthSessionRsp<'a> {
     pub session_handle: Handle,
     pub nonce_tpm: Tpm2bNonce<'a>,
@@ -98,7 +98,7 @@ impl<'a> UnmarshalResponse<'a> for StartAuthSessionRsp<'a> {
 /// TPM2_PolicyRestart (Command)
 #[doc(alias = "TPM2_PolicyRestart")]
 #[doc(alias = "PolicyRestart_In")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct PolicyRestart {
     pub session_handle: Handle,
 }

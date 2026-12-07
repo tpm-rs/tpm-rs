@@ -25,7 +25,7 @@ pub struct ContextSave {
 }
 /// TPM2_ContextSave (Response)
 #[doc(alias = "ContextSave_Out")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct ContextSaveRsp<'a> {
     pub context: TpmsContext<'a>,
 }
@@ -76,13 +76,13 @@ impl<'a> UnmarshalResponse<'a> for ContextSaveRsp<'a> {
 /// TPM2_ContextLoad (Command)
 #[doc(alias = "TPM2_ContextLoad")]
 #[doc(alias = "ContextLoad_In")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct ContextLoad<'a> {
     pub context: TpmsContext<'a>,
 }
 /// TPM2_ContextLoad (Response)
 #[doc(alias = "ContextLoad_Out")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct ContextLoadRsp {
     pub loaded_handle: Handle,
 }
@@ -133,7 +133,7 @@ impl<'a> UnmarshalResponse<'a> for ContextLoadRsp {
 /// TPM2_FlushContext (Command)
 #[doc(alias = "TPM2_FlushContext")]
 #[doc(alias = "FlushContext_In")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct FlushContext {
     pub flush_handle: Handle,
 }

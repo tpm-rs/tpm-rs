@@ -26,7 +26,7 @@ pub struct EncryptDecrypt<'a> {
 /// TPM2_EncryptDecrypt (Response)
 #[doc(alias = "EncryptDecrypt_Out")]
 #[deprecated]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct EncryptDecryptRsp<'a> {
     pub out_data: Tpm2bMaxBuffer<'a>,
     pub iv_out: Tpm2bIv<'a>,
@@ -100,7 +100,7 @@ pub struct EncryptDecrypt2<'a> {
 }
 /// TPM2_EncryptDecrypt2 (Response)
 #[doc(alias = "EncryptDecrypt2_Out")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct EncryptDecrypt2Rsp<'a> {
     pub out_data: Tpm2bMaxBuffer<'a>,
     pub iv_out: Tpm2bIv<'a>,
@@ -240,7 +240,7 @@ pub struct HMAC<'a> {
 }
 /// TPM2_HMAC (Response)
 #[doc(alias = "HMAC_Out")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct HMACRsp<'a> {
     pub out_hmac: Tpm2bDigest<'a>,
 }

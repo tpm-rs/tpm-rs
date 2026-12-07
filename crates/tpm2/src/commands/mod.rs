@@ -281,7 +281,7 @@ pub use {
         Sign, SignDigest, SignSequenceComplete, VerifyDigestSignature, VerifySequenceComplete,
         VerifySignature,
     },
-    startup::{Init, Shutdown, Startup},
+    startup::{Shutdown, Startup},
     symmetric::{EncryptDecrypt, EncryptDecrypt2, HMAC, Hash, MAC},
     testing::{GetTestResult, IncrementalSelfTest, SelfTest},
     vendor::{Ntc2CfgStruct, Ntc2GetConfig, Ntc2LockPreConfig, Ntc2PreConfig, VendorTcgTest},

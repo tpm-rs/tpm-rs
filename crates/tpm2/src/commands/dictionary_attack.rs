@@ -8,7 +8,7 @@ use crate::{errors::TpmRc, marshal::marshal_helper, *};
 /// TPM2_DictionaryAttackLockReset (Command)
 #[doc(alias = "TPM2_DictionaryAttackLockReset")]
 #[doc(alias = "DictionaryAttackLockReset_In")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct DictionaryAttackLockReset {
     pub lock_handle: Handle,
 }
@@ -40,7 +40,7 @@ impl<'a> UnmarshalCommand<'a> for DictionaryAttackLockReset {
 /// TPM2_DictionaryAttackParameters (Command)
 #[doc(alias = "TPM2_DictionaryAttackParameters")]
 #[doc(alias = "DictionaryAttackParameters_In")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct DictionaryAttackParameters {
     pub lock_handle: Handle,
     pub new_max_tries: u32,

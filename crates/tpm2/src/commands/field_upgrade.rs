@@ -59,7 +59,7 @@ impl<'a> UnmarshalCommand<'a> for FieldUpgradeStart<'a> {
 /// TPM2_FieldUpgradeData (Command)
 #[doc(alias = "TPM2_FieldUpgradeData")]
 #[doc(alias = "FieldUpgradeData_In")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct FieldUpgradeData<'a> {
     pub fu_data: Tpm2bMaxBuffer<'a>,
 }
@@ -119,13 +119,13 @@ impl<'a> UnmarshalResponse<'a> for FieldUpgradeDataRsp<'a> {
 /// TPM2_FirmwareRead (Command)
 #[doc(alias = "TPM2_FirmwareRead")]
 #[doc(alias = "FirmwareRead_In")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct FirmwareRead {
     pub sequence_number: u32,
 }
 /// TPM2_FirmwareRead (Response)
 #[doc(alias = "FirmwareRead_Out")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct FirmwareReadRsp<'a> {
     pub fu_data: Tpm2bMaxBuffer<'a>,
 }

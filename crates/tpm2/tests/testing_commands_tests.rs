@@ -28,9 +28,13 @@ fn test_testing_commands_implement_command_trait() {
 
     // Verify type aliases in `responses` module match the command Response associated types.
     let _inc_rsp: <IncrementalSelfTest as Command>::Response<'static> =
-        responses::IncrementalSelfTest::default();
-    let _get_rsp: <GetTestResult as Command>::Response<'static> =
-        responses::GetTestResult::default();
+        responses::IncrementalSelfTest {
+            to_do_list: TpmlAlg::default(),
+        };
+    let _get_rsp: <GetTestResult as Command>::Response<'static> = responses::GetTestResult {
+        out_data: Tpm2bMaxBuffer::default(),
+        test_result: Ok(()),
+    };
 }
 
 #[test]
@@ -115,19 +119,22 @@ fn test_get_test_result_command_and_response_roundtrip() {
     let mut cmd_slice: &[u8] = &[];
     assert_eq!(GetTestResult::unmarshal(&[], &mut cmd_slice).unwrap(), cmd);
 
-    // Default response (empty out_data, TPM_RC_SUCCESS)
-    let default_rsp = GetTestResultRsp::default();
-    assert_eq!(default_rsp.test_result, Ok(()));
-    assert_eq!(default_rsp.out_data.get_buffer(), &[]);
+    // Empty out_data, TPM_RC_SUCCESS
+    let empty_rsp = GetTestResultRsp {
+        out_data: Tpm2bMaxBuffer::default(),
+        test_result: Ok(()),
+    };
+    assert_eq!(empty_rsp.test_result, Ok(()));
+    assert_eq!(empty_rsp.out_data.get_buffer(), &[]);
 
     let mut rsp_buf = [0u8; GetTestResultRsp::MAX_SIZE];
-    let len = default_rsp.marshal(&mut rsp_buf);
+    let len = empty_rsp.marshal(&mut rsp_buf);
     assert_eq!(len, 2 + 4);
     assert_eq!(&rsp_buf[..len], &[0, 0, 0, 0, 0, 0]);
 
     let mut slice = &rsp_buf[..len];
     let unmarshaled = GetTestResultRsp::unmarshal((), &mut slice).unwrap();
-    assert_eq!(unmarshaled, default_rsp);
+    assert_eq!(unmarshaled, empty_rsp);
     assert!(slice.is_empty());
 
     // Non-empty out_data and various test_result status codes

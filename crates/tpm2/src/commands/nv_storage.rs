@@ -14,7 +14,7 @@ use crate::{
 /// TPM2_NV_DefineSpace (Command)
 #[doc(alias = "TPM2_NV_DefineSpace")]
 #[doc(alias = "NV_DefineSpace_In")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct NVDefineSpace<'a> {
     pub auth_handle: Handle,
     pub auth: Tpm2bAuth<'a>,
@@ -136,7 +136,7 @@ pub struct NVReadPublic<'a> {
 }
 /// TPM2_NV_ReadPublic (Response)
 #[doc(alias = "NV_ReadPublic_Out")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct NVReadPublicRsp<'a> {
     pub nv_public: Tpm2bNvPublic<'a>,
     pub nv_name: Name<'a>,
@@ -384,7 +384,7 @@ impl<'a> UnmarshalCommand<'a> for NVWriteLock<'a> {
 /// TPM2_NV_GlobalWriteLock (Command)
 #[doc(alias = "TPM2_NV_GlobalWriteLock")]
 #[doc(alias = "NV_GlobalWriteLock_In")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct NVGlobalWriteLock {
     pub auth_handle: Handle,
 }
@@ -566,7 +566,7 @@ pub struct NVCertify<'a> {
 }
 /// TPM2_NV_Certify (Response)
 #[doc(alias = "NV_Certify_Out")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct NVCertifyRsp<'a> {
     pub certify_info: Tpm2bAttest<'a>,
     pub signature: Option<TpmtSignature<'a>>,

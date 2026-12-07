@@ -17,13 +17,13 @@ use crate::{
 /// [TPM2.0 1.83] 34.2 TPM2_Vendor_TCG_Test (Command)
 #[doc(alias = "TPM2_Vendor_TCG_Test")]
 #[doc(alias = "Vendor_TCG_Test_In")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct VendorTcgTest<'a> {
     pub input_data: Tpm2bData<'a>,
 }
 /// [TPM2.0 1.83] 34.2 TPM2_Vendor_TCG_Test (Response)
 #[doc(alias = "Vendor_TCG_Test_Out")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct VendorTcgTestRsp<'a> {
     pub output_data: Tpm2bData<'a>,
 }
@@ -85,7 +85,7 @@ impl<'a> UnmarshalResponse<'a> for VendorTcgTestRsp<'a> {
 /// `ntc2lib.h`): 18 one-byte fields, marshaled as 18 raw bytes in field order
 /// (no size prefix).
 #[doc(alias = "NTC2_CFG_STRUCT")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct Ntc2CfgStruct {
     pub i2c_loc1_2: u8,
     pub i2c_loc3_4: u8,
@@ -181,7 +181,7 @@ impl<'a> Unmarshal<'a> for Ntc2CfgStruct {
 /// `NTC2_PreConfig` (`0x20000211`): sets the configuration unless it is locked.
 #[doc(alias = "NTC2_PreConfig")]
 #[doc(alias = "NTC2_PreConfig_In")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct Ntc2PreConfig {
     pub pre_config: Ntc2CfgStruct,
 }
@@ -237,11 +237,11 @@ impl<'a> UnmarshalCommand<'a> for Ntc2LockPreConfig {
 
 /// `NTC2_GetConfig` (`0x20000213`): returns the configuration.
 #[doc(alias = "NTC2_GetConfig")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct Ntc2GetConfig;
 /// `NTC2_GetConfig` (Response).
 #[doc(alias = "NTC2_GetConfig_Out")]
-#[derive(Clone, Copy, PartialEq, Debug, Default, Eq)]
+#[derive(Clone, Copy, PartialEq, Debug, Eq)]
 pub struct Ntc2GetConfigRsp {
     pub pre_config: Ntc2CfgStruct,
 }
