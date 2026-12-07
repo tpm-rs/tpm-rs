@@ -1,6 +1,7 @@
 use tpm2::commands::{Shutdown, Startup};
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{Locality, TpmSu, TpmsPcrSelect};
+use zeroize::Zeroize;
 
 use crate::Engine;
 use crate::dispatch::MAX_RESPONSE_BODY;
@@ -67,6 +68,7 @@ pub(crate) fn startup<P: Platform>(
     let is_resume = matches!(kind, StartupKind::Resume);
     match kind {
         StartupKind::Reset(next_total_reset_count) => {
+            engine.state.nv.reset.null_proof.zeroize();
             engine.state.nv.reset = ResetData::default();
             engine.state.nv.clear = ClearData::default();
             engine.state.nv.persistent.reset_count =

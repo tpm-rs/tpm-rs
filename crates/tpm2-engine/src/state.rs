@@ -1,14 +1,194 @@
 //! Volatile and non-volatile TPM state.
 
-use tpm2::Locality;
 use tpm2::crypto::backend::Random;
+use tpm2::errors::TpmRc;
+use tpm2::{Handle, Locality, TpmiAlgHash, TpmtHa, TpmtHaBuf};
+use zeroize::Zeroize;
 
+use crate::object::ObjectStore;
 use crate::pcr::PcrState;
-use crate::platform::Platform;
+use crate::platform::{Platform, SlotStorage};
+
+/// Byte length of hierarchy proofs (`shProof`, `ehProof`, `phProof`, `nullProof`),
+/// sized to the largest enabled hash digest.
+pub const PROOF_SIZE: usize = TpmiAlgHash::MAX_DIGEST_BYTES;
 
 /// Diagnostic data recorded when the TPM enters failure mode.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct FailureData {}
+
+/// Kind of active TPM session and its associated running digest.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SessionKind {
+    /// HMAC session without the `audit` attribute.
+    Hmac {
+        /// Session authorization hash algorithm (`authHash`).
+        auth_hash: TpmiAlgHash,
+    },
+    /// HMAC session with the `audit` attribute set.
+    Audit {
+        /// Running audit digest tagged with the session's `authHash`.
+        digest: TpmtHaBuf,
+        /// Whether this session is currently the TPM's exclusive audit session.
+        exclusive: bool,
+    },
+    /// Policy session with its running `policyDigest` tagged with `authHash`.
+    Policy { digest: TpmtHaBuf },
+    /// Trial policy session with its running `policyDigest` tagged with `authHash`.
+    Trial { digest: TpmtHaBuf },
+}
+
+/// Active TPM session stored in [`SessionStore`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Session {
+    /// Session handle (`0x02xx_xxxx` for HMAC/audit, `0x03xx_xxxx` for policy/trial).
+    pub handle: Handle,
+    /// Session kind and running digest state.
+    pub kind: SessionKind,
+}
+
+impl Session {
+    /// Returns the session's authorization hash algorithm (`authHash`).
+    pub const fn auth_hash(&self) -> TpmiAlgHash {
+        match &self.kind {
+            SessionKind::Hmac { auth_hash } => *auth_hash,
+            SessionKind::Audit { digest, .. }
+            | SessionKind::Policy { digest }
+            | SessionKind::Trial { digest } => digest.hash_alg(),
+        }
+    }
+
+    /// Returns the running audit digest if this is an audit session.
+    pub const fn audit_digest(&self) -> Option<TpmtHa<'_>> {
+        match &self.kind {
+            SessionKind::Audit { digest, .. } => Some(digest.as_tpmt_ha()),
+            _ => None,
+        }
+    }
+
+    /// Returns whether this session is currently the exclusive audit session.
+    pub const fn is_exclusive_audit(&self) -> bool {
+        matches!(
+            self.kind,
+            SessionKind::Audit {
+                exclusive: true,
+                ..
+            }
+        )
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        match &mut self.kind {
+            SessionKind::Hmac { .. } => {}
+            SessionKind::Audit { digest, .. }
+            | SessionKind::Policy { digest }
+            | SessionKind::Trial { digest } => {
+                digest.digest_mut().zeroize();
+            }
+        }
+    }
+}
+
+/// Platform-sized table of active TPM sessions.
+pub struct SessionStore<S> {
+    slots: S,
+}
+
+impl<S: SlotStorage> Default for SessionStore<S> {
+    fn default() -> Self {
+        Self { slots: S::empty() }
+    }
+}
+
+impl<S: SlotStorage<Item = Session>> SessionStore<S> {
+    /// Clears all active sessions, dropping every slot in place so sensitive
+    /// session material is zeroized.
+    pub fn clear(&mut self) {
+        for slot in self.slots.as_mut_slice() {
+            *slot = None;
+        }
+    }
+
+    /// Inserts or replaces the session entry for `session.handle`.
+    ///
+    /// If `session` is marked as the exclusive audit session, clears the
+    /// exclusive flag on any previously exclusive audit session so at most one
+    /// session is exclusive at any time.
+    ///
+    /// Returns [`TpmRc::SESSION_MEMORY`] if the table is full and no slot
+    /// matches `session.handle`.
+    pub fn insert(&mut self, session: Session) -> Result<(), TpmRc> {
+        let inserted_handle = session.handle;
+        let is_exclusive = session.is_exclusive_audit();
+        let mut target = None;
+
+        for slot in self.slots.as_mut_slice() {
+            match slot {
+                Some(existing) if existing.handle == inserted_handle => {
+                    target = Some(slot);
+                    break;
+                }
+                None if target.is_none() => target = Some(slot),
+                _ => {}
+            }
+        }
+
+        *target.ok_or(TpmRc::SESSION_MEMORY)? = Some(session);
+
+        if is_exclusive {
+            for existing in self.slots.as_mut_slice().iter_mut().flatten() {
+                if existing.handle != inserted_handle
+                    && let SessionKind::Audit { exclusive, .. } = &mut existing.kind
+                {
+                    *exclusive = false;
+                }
+            }
+        }
+
+        Ok(())
+    }
+
+    /// Looks up a session by `handle`.
+    pub fn get(&self, handle: Handle) -> Option<&Session> {
+        self.slots
+            .as_slice()
+            .iter()
+            .flatten()
+            .find(|s| s.handle == handle)
+    }
+
+    /// Marks the audit session with `handle` as the sole exclusive audit
+    /// session, clearing exclusivity on all other audit sessions.
+    ///
+    /// Returns [`TpmRc::HANDLE`] if `handle` is not loaded or [`TpmRc::TYPE`]
+    /// if the session is not an audit session.
+    pub fn set_exclusive_audit(&mut self, handle: Handle) -> Result<(), TpmRc> {
+        match self.get(handle) {
+            None => return Err(TpmRc::HANDLE.to_rc()),
+            Some(s) if !matches!(s.kind, SessionKind::Audit { .. }) => {
+                return Err(TpmRc::TYPE.to_rc());
+            }
+            Some(_) => {}
+        }
+        for session in self.slots.as_mut_slice().iter_mut().flatten() {
+            if let SessionKind::Audit { exclusive, .. } = &mut session.kind {
+                *exclusive = session.handle == handle;
+            }
+        }
+        Ok(())
+    }
+
+    /// Clears the exclusive audit flag on any active audit session.
+    pub fn clear_exclusive_audit(&mut self) {
+        for session in self.slots.as_mut_slice().iter_mut().flatten() {
+            if let SessionKind::Audit { exclusive, .. } = &mut session.kind {
+                *exclusive = false;
+            }
+        }
+    }
+}
 
 /// Top-level TPM state passed to [`Engine::init`](crate::Engine::init).
 ///
@@ -24,6 +204,10 @@ pub struct State<P: Platform> {
     /// Non-deterministic TPM RNG (not the deterministic `TPM2_CreatePrimary`
     /// DRBG, which is created per command via [`Drbg::from_seed`](tpm2::crypto::Drbg::from_seed)).
     pub(crate) rng: <P::Crypto as Random>::Rng,
+    /// Loaded transient and persistent objects.
+    pub objects: ObjectStore<P::ObjectSlots>,
+    /// Active TPM sessions (HMAC, audit, policy, and trial).
+    pub sessions: SessionStore<P::SessionSlots>,
     /// Platform-defined volatile PCR state.
     pub pcrs: P::PcrState,
 }
@@ -39,6 +223,8 @@ impl<P: Platform> State<P> {
             failure: None,
             startup_locality: None,
             rng: Default::default(),
+            objects: ObjectStore::default(),
+            sessions: SessionStore::default(),
             pcrs,
         }
     }
@@ -84,7 +270,12 @@ impl<P: Platform> Default for Nv<P> {
 /// Data saved on any `TPM2_Shutdown` and restored on any `TPM2_Startup`.
 #[doc(alias("ORDERLY_DATA", "go"))]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct OrderlyData {}
+pub struct OrderlyData {
+    /// TPM clock value in milliseconds (`TPMS_CLOCK_INFO::clock`).
+    pub clock: u64,
+    /// Whether `clock` is guaranteed to be greater than any previously reported value.
+    pub clock_safe: bool,
+}
 
 /// Data saved by `TPM2_Shutdown(STATE)` and cleared on TPM Reset or TPM Restart.
 #[doc(alias("STATE_CLEAR_DATA", "gc"))]
@@ -104,7 +295,7 @@ impl<P: Platform> Default for ClearData<P> {
 
 /// Data saved by `TPM2_Shutdown(STATE)` and cleared on TPM Reset.
 #[doc(alias("STATE_RESET_DATA", "gr"))]
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ResetData {
     /// Incremented on TPM Restart or TPM Resume; reset to zero on TPM Reset.
     #[doc(alias = "restartCount")]
@@ -116,6 +307,20 @@ pub struct ResetData {
     /// zero on TPM Reset.
     #[doc(alias = "pcrUpdateCounter")]
     pub pcr_update_counter: u32,
+    /// Hierarchy proof for `TPM_RH_NULL` (`nullProof`), cleared on TPM Reset.
+    #[doc(alias = "nullProof")]
+    pub null_proof: [u8; PROOF_SIZE],
+}
+
+impl Default for ResetData {
+    fn default() -> Self {
+        Self {
+            restart_count: 0,
+            clear_count: 0,
+            pcr_update_counter: 0,
+            null_proof: [0u8; PROOF_SIZE],
+        }
+    }
 }
 
 /// State recorded by `TPM2_Shutdown` for the next `TPM2_Startup`.
@@ -131,7 +336,7 @@ pub enum OrderlyState {
 
 /// Immediately saved persistent NV data.
 #[doc(alias("PERSISTENT_DATA", "gp"))]
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PersistentData {
     /// Pending orderly shutdown state, or `None` when not orderly.
     #[doc(alias("orderlyState", "SU_NONE_VALUE"))]
@@ -142,4 +347,26 @@ pub struct PersistentData {
     /// Lifetime counter incremented on every TPM Reset; overflow enters failure mode.
     #[doc(alias = "totalResetCount")]
     pub total_reset_count: u64,
+    /// Storage (Owner) hierarchy proof (`shProof`).
+    #[doc(alias = "shProof")]
+    pub sh_proof: [u8; PROOF_SIZE],
+    /// Endorsement hierarchy proof (`ehProof`).
+    #[doc(alias = "ehProof")]
+    pub eh_proof: [u8; PROOF_SIZE],
+    /// Platform hierarchy proof (`phProof`).
+    #[doc(alias = "phProof")]
+    pub ph_proof: [u8; PROOF_SIZE],
+}
+
+impl Default for PersistentData {
+    fn default() -> Self {
+        Self {
+            orderly_state: None,
+            reset_count: 0,
+            total_reset_count: 0,
+            sh_proof: [0u8; PROOF_SIZE],
+            eh_proof: [0u8; PROOF_SIZE],
+            ph_proof: [0u8; PROOF_SIZE],
+        }
+    }
 }

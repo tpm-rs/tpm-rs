@@ -444,10 +444,59 @@ pub struct TpmsAttest<'a> {
     pub attested: TpmuAttest<'a>,
 }
 
-impl TpmsAttest<'_> {
+impl<'a> TpmsAttest<'a> {
+    /// Creates a [`TpmsAttest`] carrying `attested` with default header fields
+    /// (`magic = TpmGenerated`, empty signer and extra data, zeroed clock info
+    /// and firmware version).
+    pub const fn new(attested: TpmuAttest<'a>) -> Self {
+        Self {
+            magic: TpmGenerated,
+            qualified_signer: Name::Empty,
+            extra_data: Tpm2bData::new(&[]).unwrap(),
+            clock_info: TpmsClockInfo {
+                clock: 0,
+                reset_count: 0,
+                restart_count: 0,
+                safe: false,
+            },
+            firmware_version: 0,
+            attested,
+        }
+    }
+
     #[doc(alias = "TPMI_ST_ATTEST")]
     pub fn attested_type(&self) -> TpmSt {
         self.attested.attested_type()
+    }
+
+    /// Obfuscates `firmware_version`, `clock_info.reset_count`, and
+    /// `clock_info.restart_count` in place per TPM 2.0 Part 3
+    /// (`FillInAttestInfo`) via
+    /// `KDFa(hash_alg, sh_proof, "OBFUSCATE", qualified_signer, NULL, 128)`.
+    pub fn obfuscate<H: crate::crypto::backend::Hmac>(
+        &mut self,
+        hash_alg: TpmiAlgHash,
+        sh_proof: &[u8],
+    ) -> Result<(), crate::crypto::CryptoError> {
+        let mut signer_name_buf = [0u8; Name::MAX_BYTES];
+        let signer_name = self.qualified_signer.to_bytes(&mut signer_name_buf);
+        let mut obfuscation = [0u8; 16];
+        crate::crypto::kdfa::<H>(
+            hash_alg,
+            sh_proof,
+            c"OBFUSCATE",
+            (signer_name, &[]),
+            &mut obfuscation,
+        )?;
+        let obf0 = u64::from_le_bytes(obfuscation[..8].try_into().unwrap());
+        let obf1 = u64::from_le_bytes(obfuscation[8..].try_into().unwrap());
+        self.firmware_version = self.firmware_version.wrapping_add(obf0);
+        self.clock_info.reset_count = self
+            .clock_info
+            .reset_count
+            .wrapping_add((obf1 >> 32) as u32);
+        self.clock_info.restart_count = self.clock_info.restart_count.wrapping_add(obf1 as u32);
+        Ok(())
     }
 }
 

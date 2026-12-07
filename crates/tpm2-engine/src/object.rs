@@ -1,0 +1,201 @@
+//! Loaded TPM object representations for command handlers.
+//!
+//! Provides platform-sized, allocation-free storage for loaded objects until
+//! the full object/context management subsystem lands.
+
+use tpm2::crypto::{
+    Crypto, EccPrivateKey, EccPublicKey, MldsaPrivateKey, MldsaPublicKey, MlkemPrivateKey,
+    MlkemPublicKey, RsaPrivateKey, RsaPublicKey,
+};
+use tpm2::errors::{Position, TpmRc};
+use tpm2::limits::{SensitiveData, Tag};
+use tpm2::{
+    Handle, NameBuf, TpmaObject, TpmiAlgHash, TpmiMldsaParms, TpmsEccParms, TpmsHashMldsaParms,
+    TpmsMlkemParms, TpmsRsaParms, TpmtKeyedHashScheme, TpmtSymDefObject,
+};
+use zeroize::Zeroize;
+
+use crate::Engine;
+use crate::platform::{Platform, SlotStorage};
+
+/// Kind of active sequence object (Part 3, Section 17 and v185
+/// signing/verification sequences).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SequenceType {
+    /// Plain hash sequence (`TPM2_HashSequenceStart`).
+    Hash,
+    /// HMAC/MAC sequence (`TPM2_HMAC_Start` / `TPM2_MAC_Start`).
+    Hmac,
+    /// PCR event sequence (`TPM2_HashSequenceStart` with `TPM_ALG_NULL`).
+    Event,
+    /// Signing sequence (`TPM2_SignSequenceStart`, v185).
+    Sign,
+    /// Verification sequence (`TPM2_VerifySequenceStart`, v185).
+    Verify,
+}
+
+/// Key parameters and backend key handles for a [`LoadedObject`].
+pub enum ObjectKey<C: Crypto> {
+    /// Keyed-hash object (HMAC signing or sealing).
+    KeyedHash {
+        scheme: Option<TpmtKeyedHashScheme>,
+        secret: [u8; SensitiveData::CAP],
+        secret_len: usize,
+    },
+    /// Symmetric cipher object (cannot sign or protect credentials).
+    Sym,
+    /// RSA key pair (or public-only key).
+    Rsa {
+        parms: TpmsRsaParms,
+        public: RsaPublicKey<C>,
+        private: Option<RsaPrivateKey<C>>,
+    },
+    /// ECC key pair (or public-only key).
+    Ecc {
+        parms: TpmsEccParms,
+        public: EccPublicKey<C>,
+        private: Option<EccPrivateKey<C>>,
+    },
+    /// Pure ML-DSA key pair (or public-only key).
+    Mldsa {
+        parms: TpmiMldsaParms,
+        public: MldsaPublicKey<C>,
+        private: Option<MldsaPrivateKey<C>>,
+    },
+    /// Pre-hash ML-DSA (HashML-DSA) key pair (or public-only key).
+    HashMldsa {
+        parms: TpmsHashMldsaParms,
+        public: MldsaPublicKey<C>,
+        private: Option<MldsaPrivateKey<C>>,
+    },
+    /// ML-KEM key pair (or public-only key).
+    Mlkem {
+        parms: TpmsMlkemParms,
+        public: MlkemPublicKey<C>,
+        private: Option<MlkemPrivateKey<C>>,
+    },
+}
+
+impl<C: Crypto> ObjectKey<C> {
+    /// Returns whether this key is an asymmetric key type.
+    pub const fn is_asymmetric(&self) -> bool {
+        matches!(
+            self,
+            Self::Rsa { .. }
+                | Self::Ecc { .. }
+                | Self::Mldsa { .. }
+                | Self::HashMldsa { .. }
+                | Self::Mlkem { .. }
+        )
+    }
+
+    /// Returns the symmetric protection parameters of an asymmetric
+    /// storage/protector key.
+    pub const fn symmetric_params(&self) -> Option<TpmtSymDefObject> {
+        match self {
+            Self::Rsa { parms, .. } => parms.symmetric,
+            Self::Ecc { parms, .. } => parms.symmetric,
+            Self::Mlkem { parms, .. } => parms.symmetric,
+            _ => None,
+        }
+    }
+}
+
+impl<C: Crypto> Drop for ObjectKey<C> {
+    fn drop(&mut self) {
+        if let Self::KeyedHash {
+            secret, secret_len, ..
+        } = self
+        {
+            secret.zeroize();
+            *secret_len = 0;
+        }
+    }
+}
+
+/// A loaded transient or persistent TPM object.
+pub struct LoadedObject<C: Crypto> {
+    /// Handle assigned to this object.
+    pub handle: Handle,
+    /// Hierarchy to which this object belongs (`RH_OWNER`, `RH_ENDORSEMENT`,
+    /// `RH_PLATFORM`, `RH_NULL`, or a limited hierarchy).
+    pub hierarchy: Handle,
+    /// Object attributes (`TPMA_OBJECT`).
+    pub object_attributes: TpmaObject,
+    /// Hash algorithm used to compute this object's Name (`None` for `TPM_ALG_NULL`).
+    pub name_alg: Option<TpmiAlgHash>,
+    /// Object Name.
+    pub name: NameBuf,
+    /// Object Qualified Name.
+    pub qualified_name: NameBuf,
+    /// Active sequence kind if this object is a sequence object, or `None` for
+    /// a regular loaded object.
+    pub sequence: Option<SequenceType>,
+    /// Key parameters and backend key handles.
+    pub key: ObjectKey<C>,
+}
+
+/// Platform-sized table of loaded objects in volatile TPM state.
+pub struct ObjectStore<S> {
+    slots: S,
+}
+
+impl<S: SlotStorage> Default for ObjectStore<S> {
+    fn default() -> Self {
+        Self { slots: S::empty() }
+    }
+}
+
+impl<C: Crypto, S: SlotStorage<Item = LoadedObject<C>>> ObjectStore<S> {
+    /// Clears all loaded objects, dropping every slot in place so sensitive
+    /// key material is zeroized.
+    pub fn clear(&mut self) {
+        for slot in self.slots.as_mut_slice() {
+            *slot = None;
+        }
+    }
+
+    /// Inserts or replaces the object with `obj.handle`.
+    ///
+    /// Returns [`TpmRc::OBJECT_MEMORY`] if the table is full and no slot
+    /// matches `obj.handle`.
+    pub fn insert(&mut self, obj: LoadedObject<C>) -> Result<(), TpmRc> {
+        let mut empty = None;
+        for slot in self.slots.as_mut_slice() {
+            match slot {
+                Some(existing) if existing.handle == obj.handle => {
+                    *slot = Some(obj);
+                    return Ok(());
+                }
+                None if empty.is_none() => empty = Some(slot),
+                _ => {}
+            }
+        }
+        *empty.ok_or(TpmRc::OBJECT_MEMORY)? = Some(obj);
+        Ok(())
+    }
+
+    /// Looks up a loaded object by `handle`.
+    pub fn get(&self, handle: Handle) -> Option<&LoadedObject<C>> {
+        self.slots
+            .as_slice()
+            .iter()
+            .flatten()
+            .find(|o| o.handle == handle)
+    }
+}
+
+impl<P: Platform> Engine<'_, P> {
+    /// Looks up a loaded object by `handle`, returning `TPM_RC_HANDLE + pos` if
+    /// not loaded.
+    pub(crate) fn resolve_object(
+        &self,
+        handle: Handle,
+        pos: Position,
+    ) -> Result<&LoadedObject<P::Crypto>, TpmRc> {
+        self.state
+            .objects
+            .get(handle)
+            .ok_or_else(|| TpmRc::HANDLE.with(pos))
+    }
+}

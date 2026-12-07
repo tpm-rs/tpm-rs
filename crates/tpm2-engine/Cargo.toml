@@ -15,6 +15,7 @@ categories.workspace = true
 
 [dependencies]
 tpm2 = { workspace = true }
+zeroize = { workspace = true }
 
 [dev-dependencies]
 tpm2-client = { workspace = true }

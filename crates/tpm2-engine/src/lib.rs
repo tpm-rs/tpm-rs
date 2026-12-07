@@ -6,8 +6,10 @@
 #![forbid(unsafe_code)]
 #![forbid(unreachable_pub)]
 
+mod attest;
 mod dispatch;
 mod handler;
+pub mod object;
 pub mod pcr;
 pub mod platform;
 pub mod state;
@@ -43,6 +45,8 @@ impl<'a, P: Platform> Engine<'a, P> {
         state.failure = None;
         state.startup_locality = None;
         state.rng = Default::default();
+        state.objects.clear();
+        state.sessions.clear();
         state.pcrs.reset(Locality::ZERO);
         Self { platform, state }
     }
@@ -54,6 +58,11 @@ impl<'a, P: Platform> Engine<'a, P> {
 
     /// Returns a shared reference to the engine's [`State`].
     pub fn state(&self) -> &State<P> {
+        self.state
+    }
+
+    /// Returns a mutable reference to the engine's [`State`].
+    pub fn state_mut(&mut self) -> &mut State<P> {
         self.state
     }
 

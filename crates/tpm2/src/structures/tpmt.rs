@@ -548,6 +548,33 @@ impl TpmtSigScheme {
             Self::HashMldsa => Alg::HASH_MLDSA,
         }
     }
+
+    /// Returns the hash algorithm carried by this signature scheme, if any.
+    pub const fn hash_alg(self) -> Option<TpmiAlgHash> {
+        match self {
+            Self::Hmac(h) => Some(h),
+            #[cfg(feature = "rsassa")]
+            Self::Rsassa(h) => Some(h),
+            #[cfg(feature = "rsapss")]
+            Self::Rsapss(h) => Some(h),
+            #[cfg(feature = "ecdsa")]
+            Self::Ecdsa(h) => Some(h),
+            #[cfg(feature = "ecdaa")]
+            Self::Ecdaa(s) => Some(s.hash_alg),
+            #[cfg(feature = "sm2")]
+            Self::Sm2(h) => Some(h),
+            #[cfg(feature = "ecschnorr")]
+            Self::Ecschnorr(h) => Some(h),
+            #[cfg(feature = "eddsa")]
+            Self::Eddsa => None,
+            #[cfg(feature = "hash_eddsa")]
+            Self::HashEddsa => None,
+            #[cfg(feature = "mldsa")]
+            Self::Mldsa => None,
+            #[cfg(feature = "hash_mldsa")]
+            Self::HashMldsa => None,
+        }
+    }
 }
 
 impl Marshal for Option<TpmtSigScheme> {
