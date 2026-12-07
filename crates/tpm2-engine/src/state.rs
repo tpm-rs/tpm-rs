@@ -1,6 +1,6 @@
 //! Volatile and non-volatile TPM state.
 
-use tpm2::TpmSu;
+use tpm2::Locality;
 use tpm2::crypto::backend::Random;
 
 use crate::platform::Platform;
@@ -18,8 +18,8 @@ pub struct State<P: Platform> {
     pub nv: Nv<P>,
     /// Set when the TPM has entered failure mode.
     pub failure: Option<FailureData>,
-    /// Whether `TPM2_Startup` has completed since the last `_TPM_Init`.
-    pub(crate) is_started: bool,
+    /// Startup locality of the current boot cycle, or `None` before `TPM2_Startup`.
+    pub(crate) startup_locality: Option<Locality>,
     /// Non-deterministic TPM RNG (not the deterministic `TPM2_CreatePrimary`
     /// DRBG, which is created per command via [`Drbg::from_seed`](tpm2::crypto::Drbg::from_seed)).
     pub(crate) rng: <P::Crypto as Random>::Rng,
@@ -30,7 +30,7 @@ impl<P: Platform> Default for State<P> {
         Self {
             nv: Nv::default(),
             failure: None,
-            is_started: false,
+            startup_locality: None,
             rng: Default::default(),
         }
     }
@@ -89,13 +89,24 @@ pub struct ResetData {
     pub clear_count: u32,
 }
 
+/// State recorded by `TPM2_Shutdown` for the next `TPM2_Startup`.
+#[doc(alias = "orderlyState")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OrderlyState {
+    /// Saved by `TPM2_Shutdown(TPM_SU_CLEAR)`.
+    Clear,
+    /// Saved by `TPM2_Shutdown(TPM_SU_STATE)`, preserving the boot cycle's startup
+    /// locality so `TPM2_Startup(TPM_SU_STATE)` can verify it on TPM Resume.
+    State { startup_locality: Locality },
+}
+
 /// Immediately saved persistent NV data.
 #[doc(alias("PERSISTENT_DATA", "gp"))]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PersistentData {
-    /// Pending orderly shutdown type, or `None` when not orderly.
+    /// Pending orderly shutdown state, or `None` when not orderly.
     #[doc(alias("orderlyState", "SU_NONE_VALUE"))]
-    pub orderly_state: Option<TpmSu>,
+    pub orderly_state: Option<OrderlyState>,
     /// Counter incremented on every TPM Reset.
     #[doc(alias = "resetCount")]
     pub reset_count: u32,

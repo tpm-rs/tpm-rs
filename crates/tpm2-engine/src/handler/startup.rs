@@ -6,7 +6,7 @@ use crate::Engine;
 use crate::dispatch::MAX_RESPONSE_BODY;
 use crate::handler::unmarshal_command;
 use crate::platform::Platform;
-use crate::state::{ClearData, ResetData};
+use crate::state::{ClearData, OrderlyState, ResetData};
 
 enum StartupKind {
     Reset(u64),
@@ -14,20 +14,33 @@ enum StartupKind {
     Resume,
 }
 
-/// Handles `TPM2_Startup` (implicitly locality 0 until locality tracking is added).
+/// Handles `TPM2_Startup`.
+///
+/// Follows the PC Client restriction that only localities 0 and 3 may execute
+/// `TPM2_Startup`, and requires `TPM2_Startup(TPM_SU_STATE)` (TPM Resume) to
+/// match the startup locality of the previous boot cycle.
 pub(crate) fn startup<P: Platform>(
     engine: &mut Engine<'_, P>,
-    _locality: Locality,
+    locality: Locality,
     params: &[u8],
     _rsp_body: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {
     let cmd: Startup = unmarshal_command(&[], params)?;
 
+    if !matches!(locality, Locality::ZERO | Locality::THREE) {
+        return Err(TpmRc::LOCALITY);
+    }
+
     let prev_orderly = engine.state.nv.persistent.orderly_state;
     let kind = match (prev_orderly, cmd.startup_type) {
-        (Some(TpmSu::State), TpmSu::State) => StartupKind::Resume,
-        (Some(TpmSu::State), TpmSu::Clear) => StartupKind::Restart,
-        (None | Some(TpmSu::Clear), TpmSu::Clear) => {
+        (Some(OrderlyState::State { startup_locality }), TpmSu::State) => {
+            if locality != startup_locality {
+                return Err(TpmRc::LOCALITY);
+            }
+            StartupKind::Resume
+        }
+        (Some(OrderlyState::State { .. }), TpmSu::Clear) => StartupKind::Restart,
+        (None | Some(OrderlyState::Clear), TpmSu::Clear) => {
             // Leave `total_reset_count` untouched on overflow so subsequent
             // resets also enter failure mode.
             let next = engine
@@ -39,7 +52,7 @@ pub(crate) fn startup<P: Platform>(
                 .ok_or(TpmRc::FAILURE)?;
             StartupKind::Reset(next)
         }
-        (None | Some(TpmSu::Clear), TpmSu::State) => {
+        (None | Some(OrderlyState::Clear), TpmSu::State) => {
             return Err(TpmRc::VALUE.with(Position::parameter(1)));
         }
     };
@@ -71,7 +84,7 @@ pub(crate) fn startup<P: Platform>(
     }
 
     engine.state.nv.persistent.orderly_state = None;
-    engine.state.is_started = true;
+    engine.state.startup_locality = Some(locality);
     Ok(0)
 }
 
@@ -83,6 +96,10 @@ pub(crate) fn shutdown<P: Platform>(
     _rsp_body: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {
     let cmd: Shutdown = unmarshal_command(&[], params)?;
-    engine.state.nv.persistent.orderly_state = Some(cmd.shutdown_type);
+    let startup_locality = engine.state.startup_locality.ok_or(TpmRc::INITIALIZE)?;
+    engine.state.nv.persistent.orderly_state = Some(match cmd.shutdown_type {
+        TpmSu::Clear => OrderlyState::Clear,
+        TpmSu::State => OrderlyState::State { startup_locality },
+    });
     Ok(0)
 }
