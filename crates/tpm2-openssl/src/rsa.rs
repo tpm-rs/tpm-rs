@@ -6,7 +6,7 @@ use openssl::pkey_ctx::PkeyCtx;
 use openssl::rsa::{Padding, Rsa as OsRsa};
 use openssl::sign::RsaPssSaltlen;
 use tpm2::{
-    TpmiAlgHash, TpmtHa,
+    Alg, TpmiAlgHash, TpmtHa,
     crypto::{
         CryptoError, Rng,
         backend::{PrivateKey, Rsa, RsaKey},
@@ -18,17 +18,17 @@ use crate::rng::{OpensslDrbg, OpensslRng};
 use crate::sys::{RSA_PKCS1_NO_IMPLICIT_REJECT_PADDING, RSA_PSS_SALTLEN_AUTO};
 
 /// Returns the OpenSSL digest for `alg`.
-fn md(alg: tpm2::Alg) -> &'static MdRef {
-    match alg {
-        tpm2::Alg::SHA1 => Md::sha1(),
-        tpm2::Alg::SHA256 => Md::sha256(),
-        tpm2::Alg::SHA384 => Md::sha384(),
-        tpm2::Alg::SHA512 => Md::sha512(),
-        tpm2::Alg::SM3_256 => Md::sm3(),
-        tpm2::Alg::SHA3_256 => Md::sha3_256(),
-        tpm2::Alg::SHA3_384 => Md::sha3_384(),
-        tpm2::Alg::SHA3_512 => Md::sha3_512(),
-        _ => unreachable!("unsupported TpmiAlgHash"),
+fn md(alg: TpmiAlgHash) -> Result<&'static MdRef, CryptoError> {
+    match Alg::from(alg) {
+        Alg::SHA1 => Ok(Md::sha1()),
+        Alg::SHA256 => Ok(Md::sha256()),
+        Alg::SHA384 => Ok(Md::sha384()),
+        Alg::SHA512 => Ok(Md::sha512()),
+        Alg::SM3_256 => Ok(Md::sm3()),
+        Alg::SHA3_256 => Ok(Md::sha3_256()),
+        Alg::SHA3_384 => Ok(Md::sha3_384()),
+        Alg::SHA3_512 => Ok(Md::sha3_512()),
+        _ => Err(CryptoError::Unsupported),
     }
 }
 
@@ -54,7 +54,7 @@ fn decrypt_result<const MOD_SIZE: usize>(
 /// Configures `pctx` (initialized for encryption or decryption) for
 /// `RSAES-OAEP` with `hash` and `label`.
 fn set_oaep<T>(pctx: &mut PkeyCtx<T>, hash: TpmiAlgHash, label: &[u8]) -> Result<(), CryptoError> {
-    let md = md(hash.into());
+    let md = md(hash)?;
     pctx.set_rsa_padding(Padding::PKCS1_OAEP)
         .map_err(|_| CryptoError::Internal)?;
     pctx.set_rsa_oaep_md(md)
@@ -145,7 +145,7 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> OpensslRsaKey<MOD_SIZE, PRI
         digest: TpmtHa<'_>,
         out: &mut [u8; MOD_SIZE],
     ) -> Result<(), CryptoError> {
-        let md = md(digest.hash_alg().into());
+        let md = md(digest.hash_alg())?;
         let pkey = PKey::from_rsa(self.priv_key.clone()).map_err(|_| CryptoError::Internal)?;
         let mut pctx = PkeyCtx::new(&pkey).map_err(|_| CryptoError::Internal)?;
         pctx.sign_init().map_err(|_| CryptoError::Internal)?;
@@ -184,7 +184,7 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> OpensslRsaKey<MOD_SIZE, PRI
         digest: TpmtHa<'_>,
         sig: &[u8; MOD_SIZE],
     ) -> Result<bool, CryptoError> {
-        let md = md(digest.hash_alg().into());
+        let md = md(digest.hash_alg())?;
         let pkey = PKey::from_rsa(public.clone()).map_err(|_| CryptoError::Internal)?;
         let mut pctx = PkeyCtx::new(&pkey).map_err(|_| CryptoError::Internal)?;
         pctx.verify_init().map_err(|_| CryptoError::Internal)?;
@@ -360,7 +360,7 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> RsaKey<MOD_SIZE, PRIME_SIZE
         m: &[u8],
         out: &mut [u8; MOD_SIZE],
     ) -> Result<Option<()>, CryptoError> {
-        if m.len() + 2 * md(hash.into()).size() + 2 > MOD_SIZE {
+        if m.len() + 2 * md(hash)?.size() + 2 > MOD_SIZE {
             return Ok(None);
         }
         let pkey = PKey::from_rsa(public.clone()).map_err(|_| CryptoError::Internal)?;

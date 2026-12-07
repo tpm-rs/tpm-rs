@@ -12,7 +12,7 @@
 use core::{mem::MaybeUninit, ptr::null_mut};
 
 use tpm2::{
-    TpmtHa,
+    Alg, TpmiAlgHash, TpmtHa,
     crypto::{
         CryptoError, Rng,
         backend::{Mldsa, MldsaKey, PrivateKey},
@@ -28,24 +28,24 @@ use crate::{
 /// Returns the ASN.1 DER `OBJECT IDENTIFIER` TLV for a FIPS 204 `HashML-DSA`
 /// prehash algorithm (`SHA-256/384/512` and `SHA3-256/384/512`), or
 /// `Err(CryptoError::Unsupported)` for non-FIPS-204 hashes (`SHA-1`, `SM3-256`).
-const fn hash_mldsa_oid(alg: tpm2::Alg) -> Result<&'static [u8], CryptoError> {
-    match alg {
-        tpm2::Alg::SHA256 => Ok(&[
+fn hash_mldsa_oid(alg: TpmiAlgHash) -> Result<&'static [u8], CryptoError> {
+    match Alg::from(alg) {
+        Alg::SHA256 => Ok(&[
             0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01,
         ]),
-        tpm2::Alg::SHA384 => Ok(&[
+        Alg::SHA384 => Ok(&[
             0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x02,
         ]),
-        tpm2::Alg::SHA512 => Ok(&[
+        Alg::SHA512 => Ok(&[
             0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x03,
         ]),
-        tpm2::Alg::SHA3_256 => Ok(&[
+        Alg::SHA3_256 => Ok(&[
             0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x08,
         ]),
-        tpm2::Alg::SHA3_384 => Ok(&[
+        Alg::SHA3_384 => Ok(&[
             0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x09,
         ]),
-        tpm2::Alg::SHA3_512 => Ok(&[
+        Alg::SHA3_512 => Ok(&[
             0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x0A,
         ]),
         _ => Err(CryptoError::Unsupported),
@@ -81,7 +81,7 @@ fn hash_mldsa_mu(
     digest: TpmtHa<'_>,
 ) -> Result<[u8; 64], CryptoError> {
     let ctx_len = u8::try_from(context.len()).map_err(|_| CryptoError::Internal)?;
-    let oid = hash_mldsa_oid(digest.hash_alg().into())?;
+    let oid = hash_mldsa_oid(digest.hash_alg())?;
     let tr = shake256(&[encoded_pub])?;
     shake256(&[&tr, &[0x01, ctx_len], context, oid, digest.digest()])
 }

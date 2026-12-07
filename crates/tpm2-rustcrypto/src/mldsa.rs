@@ -3,37 +3,37 @@
 use ml_dsa::{EncodedVerifyingKey, MlDsaParams, Signature, SigningKey, VerifyingKey};
 use shake::{ExtendableOutput, Shake256, Update, XofReader};
 
-use tpm2::TpmtHa;
 use tpm2::crypto::{
     CryptoError, Rng,
     backend::{MldsaKey, PrivateKey, Random},
 };
+use tpm2::{Alg, TpmiAlgHash, TpmtHa};
 
 use crate::RustCrypto;
 
-fn der_oid_for_hash(alg: tpm2::Alg) -> &'static [u8] {
-    match alg {
-        tpm2::Alg::SHA1 => &[0x06, 0x05, 0x2b, 0x0e, 0x03, 0x02, 0x1a],
-        tpm2::Alg::SHA256 => &[
+fn der_oid_for_hash(alg: TpmiAlgHash) -> Result<&'static [u8], CryptoError> {
+    match Alg::from(alg) {
+        Alg::SHA1 => Ok(&[0x06, 0x05, 0x2b, 0x0e, 0x03, 0x02, 0x1a]),
+        Alg::SHA256 => Ok(&[
             0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01,
-        ],
-        tpm2::Alg::SHA384 => &[
+        ]),
+        Alg::SHA384 => Ok(&[
             0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x02,
-        ],
-        tpm2::Alg::SHA512 => &[
+        ]),
+        Alg::SHA512 => Ok(&[
             0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x03,
-        ],
-        tpm2::Alg::SM3_256 => &[0x06, 0x08, 0x2a, 0x81, 0x1c, 0xcf, 0x55, 0x01, 0x83, 0x11],
-        tpm2::Alg::SHA3_256 => &[
+        ]),
+        Alg::SM3_256 => Ok(&[0x06, 0x08, 0x2a, 0x81, 0x1c, 0xcf, 0x55, 0x01, 0x83, 0x11]),
+        Alg::SHA3_256 => Ok(&[
             0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x08,
-        ],
-        tpm2::Alg::SHA3_384 => &[
+        ]),
+        Alg::SHA3_384 => Ok(&[
             0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x09,
-        ],
-        tpm2::Alg::SHA3_512 => &[
+        ]),
+        Alg::SHA3_512 => Ok(&[
             0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x0a,
-        ],
-        _ => unreachable!("unsupported TpmiAlgHash"),
+        ]),
+        _ => Err(CryptoError::Unsupported),
     }
 }
 
@@ -205,7 +205,7 @@ where
         digest: TpmtHa<'_>,
         out_sig: &mut [u8; SIG_SIZE],
     ) -> Result<(), CryptoError> {
-        let der_oid = der_oid_for_hash(digest.hash_alg().into());
+        let der_oid = der_oid_for_hash(digest.hash_alg())?;
         let mu = compute_mu(&self.public, 0x01, context, &[der_oid, digest.digest()])?;
         self.sign_mu(rng, &mu, out_sig)
     }
@@ -216,7 +216,7 @@ where
         digest: TpmtHa<'_>,
         sig: &[u8; SIG_SIZE],
     ) -> Result<bool, CryptoError> {
-        let der_oid = der_oid_for_hash(digest.hash_alg().into());
+        let der_oid = der_oid_for_hash(digest.hash_alg())?;
         let mu = compute_mu(public, 0x01, context, &[der_oid, digest.digest()])?;
         Self::verify_mu(public, &mu, sig)
     }
