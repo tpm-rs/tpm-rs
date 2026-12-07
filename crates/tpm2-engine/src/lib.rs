@@ -41,6 +41,8 @@ impl<'a, P: Platform> Engine<'a, P> {
         state.failure = None;
         state.is_started = false;
         state.rng = Default::default();
+        state.pcrs.reset_values(0);
+        state.locality = 0;
         Self { platform, state }
     }
 
@@ -51,6 +53,11 @@ impl<'a, P: Platform> Engine<'a, P> {
 
     /// Returns a shared reference to the engine's [`State`].
     pub fn state(&self) -> &State<P> {
+        self.state
+    }
+
+    /// Returns a mutable reference to the engine's [`State`].
+    pub fn state_mut(&mut self) -> &mut State<P> {
         self.state
     }
 

@@ -3,7 +3,7 @@
 //! Buffer sizes are computed from the headers, handle areas, and parameter
 //! areas of the implemented commands (session areas are not yet supported).
 
-use tpm2::commands::{GetRandom, Shutdown, Startup, StirRandom};
+use tpm2::commands::{GetRandom, PCREvent, PCRExtend, PCRRead, Shutdown, Startup, StirRandom};
 use tpm2::errors::TpmRc;
 use tpm2::{Command, CommandHeader, Handle, Marshal, Response, ResponseHeader, TpmCc};
 
@@ -32,6 +32,9 @@ pub const MAX_COMMAND_SIZE: usize = max(&[
     cmd_max_size::<Shutdown>(),
     cmd_max_size::<GetRandom>(),
     cmd_max_size::<StirRandom<'_>>(),
+    cmd_max_size::<PCREvent<'_>>(),
+    cmd_max_size::<PCRRead>(),
+    cmd_max_size::<PCRExtend<'_>>(),
 ]);
 
 const fn rsp_max_size<C: Command>() -> usize {
@@ -46,6 +49,9 @@ pub const MAX_RESPONSE_SIZE: usize = max(&[
     rsp_max_size::<Shutdown>(),
     rsp_max_size::<GetRandom>(),
     rsp_max_size::<StirRandom<'_>>(),
+    rsp_max_size::<PCREvent<'_>>(),
+    rsp_max_size::<PCRRead>(),
+    rsp_max_size::<PCRExtend<'_>>(),
 ]);
 
 /// Maximum response payload size following [`ResponseHeader`].
@@ -64,6 +70,9 @@ pub(crate) fn handler<P: Platform>(code: TpmCc) -> Option<Handler<P>> {
         TpmCc::Shutdown => handler::startup::shutdown,
         TpmCc::GetRandom => handler::random::get_random,
         TpmCc::StirRandom => handler::random::stir_random,
+        TpmCc::PCREvent => handler::pcr::pcr_event,
+        TpmCc::PCRRead => handler::pcr::pcr_read,
+        TpmCc::PCRExtend => handler::pcr::pcr_extend,
         _ => return None,
     })
 }

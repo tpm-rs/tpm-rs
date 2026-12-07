@@ -1,13 +1,118 @@
 //! Volatile and non-volatile TPM state.
 
-use tpm2::TpmSu;
 use tpm2::crypto::backend::Random;
+use tpm2::{TpmSu, TpmiAlgHash, TpmlPcrSelection, TpmsPcrSelect, TpmsPcrSelection};
 
 use crate::platform::Platform;
+
+/// Number of state-saved PCRs (PCRs 0–15, saved on `TPM2_Shutdown(STATE)`).
+pub const STATE_SAVED_PCRS: usize = 16;
 
 /// Diagnostic data recorded when the TPM enters failure mode.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct FailureData {}
+
+/// Volatile PCR bank values.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PcrState {
+    /// SHA-1 PCR bank (24 PCRs × 20 bytes).
+    pub sha1: [[u8; 20]; TpmsPcrSelect::PLATFORM_PCRS],
+    /// SHA-256 PCR bank (24 PCRs × 32 bytes).
+    pub sha256: [[u8; 32]; TpmsPcrSelect::PLATFORM_PCRS],
+    /// SHA-384 PCR bank (24 PCRs × 48 bytes).
+    pub sha384: [[u8; 48]; TpmsPcrSelect::PLATFORM_PCRS],
+    /// SHA-512 PCR bank (24 PCRs × 64 bytes).
+    pub sha512: [[u8; 64]; TpmsPcrSelect::PLATFORM_PCRS],
+}
+
+impl Default for PcrState {
+    fn default() -> Self {
+        let mut state = Self {
+            sha1: [[0u8; 20]; TpmsPcrSelect::PLATFORM_PCRS],
+            sha256: [[0u8; 32]; TpmsPcrSelect::PLATFORM_PCRS],
+            sha384: [[0u8; 48]; TpmsPcrSelect::PLATFORM_PCRS],
+            sha512: [[0u8; 64]; TpmsPcrSelect::PLATFORM_PCRS],
+        };
+        state.reset_values(0);
+        state
+    }
+}
+
+impl PcrState {
+    /// Hash banks supported by [`PcrState`], in ascending algorithm-ID order.
+    pub const IMPLEMENTED_BANKS: &[TpmiAlgHash] = &[
+        TpmiAlgHash::Sha1,
+        TpmiAlgHash::Sha256,
+        TpmiAlgHash::Sha384,
+        TpmiAlgHash::Sha512,
+    ];
+
+    /// Resets all PCR values to their startup defaults: `0x00` for PCRs 0–16
+    /// and 23 (with PCR 0's last byte set to `startup_locality` per PC Client
+    /// PTP / `HCRTM_PCR`), and `0xFF` for DRTM PCRs 17–22.
+    pub fn reset_values(&mut self, startup_locality: u8) {
+        for pcr in 0..TpmsPcrSelect::PLATFORM_PCRS {
+            let fill = if (17..=22).contains(&pcr) { 0xFF } else { 0x00 };
+            self.sha1[pcr].fill(fill);
+            self.sha256[pcr].fill(fill);
+            self.sha384[pcr].fill(fill);
+            self.sha512[pcr].fill(fill);
+        }
+        self.sha1[0][19] = startup_locality;
+        self.sha256[0][31] = startup_locality;
+        self.sha384[0][47] = startup_locality;
+        self.sha512[0][63] = startup_locality;
+    }
+
+    /// Returns the stored digest slice for `(bank, pcr)`, or `None` if unsupported.
+    pub fn value(&self, bank: TpmiAlgHash, pcr: usize) -> Option<&[u8]> {
+        if pcr >= TpmsPcrSelect::PLATFORM_PCRS {
+            return None;
+        }
+        match bank {
+            TpmiAlgHash::Sha1 => Some(&self.sha1[pcr]),
+            TpmiAlgHash::Sha256 => Some(&self.sha256[pcr]),
+            TpmiAlgHash::Sha384 => Some(&self.sha384[pcr]),
+            TpmiAlgHash::Sha512 => Some(&self.sha512[pcr]),
+            _ => None,
+        }
+    }
+
+    /// Returns a mutable digest slice for `(bank, pcr)`, or `None` if unsupported.
+    pub fn value_mut(&mut self, bank: TpmiAlgHash, pcr: usize) -> Option<&mut [u8]> {
+        if pcr >= TpmsPcrSelect::PLATFORM_PCRS {
+            return None;
+        }
+        match bank {
+            TpmiAlgHash::Sha1 => Some(&mut self.sha1[pcr]),
+            TpmiAlgHash::Sha256 => Some(&mut self.sha256[pcr]),
+            TpmiAlgHash::Sha384 => Some(&mut self.sha384[pcr]),
+            TpmiAlgHash::Sha512 => Some(&mut self.sha512[pcr]),
+            _ => None,
+        }
+    }
+}
+
+/// Saved values of state-saved PCRs 0–15 persisted across `TPM2_Shutdown(STATE)`
+/// and `TPM2_Startup(STATE)` (TPM Resume).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PcrSaveData {
+    pub sha1: [[u8; 20]; STATE_SAVED_PCRS],
+    pub sha256: [[u8; 32]; STATE_SAVED_PCRS],
+    pub sha384: [[u8; 48]; STATE_SAVED_PCRS],
+    pub sha512: [[u8; 64]; STATE_SAVED_PCRS],
+}
+
+impl Default for PcrSaveData {
+    fn default() -> Self {
+        Self {
+            sha1: [[0u8; 20]; STATE_SAVED_PCRS],
+            sha256: [[0u8; 32]; STATE_SAVED_PCRS],
+            sha384: [[0u8; 48]; STATE_SAVED_PCRS],
+            sha512: [[0u8; 64]; STATE_SAVED_PCRS],
+        }
+    }
+}
 
 /// Top-level TPM state passed to [`Engine::init`](crate::Engine::init).
 ///
@@ -23,6 +128,10 @@ pub struct State<P: Platform> {
     /// Non-deterministic TPM RNG (not the deterministic `TPM2_CreatePrimary`
     /// DRBG, which is created per command via [`Drbg::from_seed`](tpm2::crypto::Drbg::from_seed)).
     pub(crate) rng: <P::Crypto as Random>::Rng,
+    /// Volatile PCR bank values.
+    pub pcrs: PcrState,
+    /// Active command locality (0–4).
+    pub locality: u8,
 }
 
 impl<P: Platform> Default for State<P> {
@@ -32,6 +141,8 @@ impl<P: Platform> Default for State<P> {
             failure: None,
             is_started: false,
             rng: Default::default(),
+            pcrs: PcrState::default(),
+            locality: 0,
         }
     }
 }
@@ -75,7 +186,11 @@ pub struct OrderlyData {}
 /// Data saved by `TPM2_Shutdown(STATE)` and cleared on TPM Reset or TPM Restart.
 #[doc(alias("STATE_CLEAR_DATA", "gc"))]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ClearData {}
+pub struct ClearData {
+    /// Saved values of state-saved PCRs 0–15.
+    #[doc(alias = "pcrSave")]
+    pub pcr_save: PcrSaveData,
+}
 
 /// Data saved by `TPM2_Shutdown(STATE)` and cleared on TPM Reset.
 #[doc(alias("STATE_RESET_DATA", "gr"))]
@@ -87,11 +202,14 @@ pub struct ResetData {
     /// Incremented on TPM Restart; reset to zero on TPM Reset.
     #[doc(alias = "clearCount")]
     pub clear_count: u32,
+    /// Incremented whenever a non-TCB PCR is updated; reset to zero on TPM Reset.
+    #[doc(alias = "pcrUpdateCounter")]
+    pub pcr_update_counter: u32,
 }
 
 /// Immediately saved persistent NV data.
 #[doc(alias("PERSISTENT_DATA", "gp"))]
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PersistentData {
     /// Pending orderly shutdown type, or `None` when not orderly.
     #[doc(alias("orderlyState", "SU_NONE_VALUE"))]
@@ -102,4 +220,64 @@ pub struct PersistentData {
     /// Lifetime counter incremented on every TPM Reset; overflow enters failure mode.
     #[doc(alias = "totalResetCount")]
     pub total_reset_count: u64,
+    /// Allocated PCR banks and bitmasks.
+    #[doc(alias = "pcrAllocated")]
+    pub pcr_allocated: TpmlPcrSelection,
+}
+
+impl Default for PersistentData {
+    fn default() -> Self {
+        // Default PC Client allocation: SHA-256 bank with all 24 platform PCRs.
+        let sha256_sel = TpmsPcrSelection {
+            hash: TpmiAlgHash::Sha256,
+            selection: TpmsPcrSelect::new(&[0xFF, 0xFF, 0xFF]).unwrap(),
+        };
+        Self {
+            orderly_state: None,
+            reset_count: 0,
+            total_reset_count: 0,
+            pcr_allocated: TpmlPcrSelection::new(&[sha256_sel]).unwrap(),
+        }
+    }
+}
+
+impl PersistentData {
+    /// Returns whether `(bank, pcr)` is allocated in [`Self::pcr_allocated`].
+    pub fn is_pcr_allocated(&self, bank: TpmiAlgHash, pcr: usize) -> bool {
+        if pcr >= TpmsPcrSelect::PLATFORM_PCRS {
+            return false;
+        }
+        let byte_idx = pcr / 8;
+        let bit_mask = 1u8 << (pcr % 8);
+        self.pcr_allocated.as_slice().iter().any(|sel| {
+            sel.hash == bank
+                && sel
+                    .selection
+                    .pcrs()
+                    .get(byte_idx)
+                    .is_some_and(|&b| (b & bit_mask) != 0)
+        })
+    }
+
+    /// Filters a single [`TpmsPcrSelection`] against [`Self::pcr_allocated`],
+    /// preserving its `hash` and `sizeof_select`.
+    pub fn filter_pcr_selection(&self, sel: &TpmsPcrSelection) -> TpmsPcrSelection {
+        let requested = sel.selection.pcrs();
+        let mut bytes = [0u8; TpmsPcrSelect::MAX];
+        if let Some(alloc) = self
+            .pcr_allocated
+            .as_slice()
+            .iter()
+            .find(|a| a.hash == sel.hash)
+        {
+            let alloc_bits = alloc.selection.pcrs();
+            for (i, byte) in bytes.iter_mut().enumerate().take(requested.len()) {
+                *byte = requested[i] & alloc_bits.get(i).copied().unwrap_or(0);
+            }
+        }
+        TpmsPcrSelection {
+            hash: sel.hash,
+            selection: TpmsPcrSelect::new(&bytes[..requested.len()]).unwrap_or_default(),
+        }
+    }
 }

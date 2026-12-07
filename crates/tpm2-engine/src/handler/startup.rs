@@ -4,9 +4,10 @@ use tpm2::errors::{Position, TpmRc};
 
 use crate::Engine;
 use crate::dispatch::MAX_RESPONSE_BODY;
+use crate::handler::pcr::{IMPLEMENTATION_PCR, pcr_is_state_saved};
 use crate::handler::unmarshal_command;
 use crate::platform::Platform;
-use crate::state::{ClearData, ResetData};
+use crate::state::{ClearData, ResetData, STATE_SAVED_PCRS};
 
 enum StartupKind {
     Reset(u64),
@@ -14,7 +15,7 @@ enum StartupKind {
     Resume,
 }
 
-/// Handles `TPM2_Startup` (implicitly locality 0 until locality tracking is added).
+/// Handles `TPM2_Startup`.
 pub(crate) fn startup<P: Platform>(
     engine: &mut Engine<'_, P>,
     params: &[u8],
@@ -49,6 +50,7 @@ pub(crate) fn startup<P: Platform>(
         .reseed(&mut engine.state.rng)
         .map_err(|_| TpmRc::FAILURE)?;
 
+    let is_resume = matches!(kind, StartupKind::Resume);
     match kind {
         StartupKind::Reset(next_total_reset_count) => {
             engine.state.nv.reset = ResetData::default();
@@ -69,6 +71,25 @@ pub(crate) fn startup<P: Platform>(
         }
     }
 
+    // Reinitialize PCRs: restore state-saved PCRs 0–15 on TPM Resume, and
+    // increment `pcr_update_counter` for every non-state-saved PCR reset.
+    engine.state.pcrs.reset_values(engine.state.locality);
+    if is_resume {
+        engine.state.pcrs.sha1[..STATE_SAVED_PCRS]
+            .copy_from_slice(&engine.state.nv.clear.pcr_save.sha1);
+        engine.state.pcrs.sha256[..STATE_SAVED_PCRS]
+            .copy_from_slice(&engine.state.nv.clear.pcr_save.sha256);
+        engine.state.pcrs.sha384[..STATE_SAVED_PCRS]
+            .copy_from_slice(&engine.state.nv.clear.pcr_save.sha384);
+        engine.state.pcrs.sha512[..STATE_SAVED_PCRS]
+            .copy_from_slice(&engine.state.nv.clear.pcr_save.sha512);
+    }
+    for pcr in 0..IMPLEMENTATION_PCR {
+        if !(is_resume && pcr_is_state_saved(pcr)) {
+            engine.pcr_changed(pcr)?;
+        }
+    }
+
     engine.state.nv.persistent.orderly_state = None;
     engine.state.is_started = true;
     Ok(0)
@@ -81,6 +102,36 @@ pub(crate) fn shutdown<P: Platform>(
     _rsp_body: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {
     let cmd: Shutdown = unmarshal_command(&[], params)?;
+    if cmd.shutdown_type == TpmSu::State {
+        engine
+            .state
+            .nv
+            .clear
+            .pcr_save
+            .sha1
+            .copy_from_slice(&engine.state.pcrs.sha1[..STATE_SAVED_PCRS]);
+        engine
+            .state
+            .nv
+            .clear
+            .pcr_save
+            .sha256
+            .copy_from_slice(&engine.state.pcrs.sha256[..STATE_SAVED_PCRS]);
+        engine
+            .state
+            .nv
+            .clear
+            .pcr_save
+            .sha384
+            .copy_from_slice(&engine.state.pcrs.sha384[..STATE_SAVED_PCRS]);
+        engine
+            .state
+            .nv
+            .clear
+            .pcr_save
+            .sha512
+            .copy_from_slice(&engine.state.pcrs.sha512[..STATE_SAVED_PCRS]);
+    }
     engine.state.nv.persistent.orderly_state = Some(cmd.shutdown_type);
     Ok(0)
 }
