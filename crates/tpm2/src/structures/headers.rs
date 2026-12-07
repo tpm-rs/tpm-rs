@@ -80,7 +80,7 @@ impl<'a> Unmarshal<'a> for ResponseHeader {
             tag,
             TpmSt::NO_SESSIONS | TpmSt::SESSIONS | TpmSt::RSP_COMMAND
         ) {
-            return Err(UnmarshalError::BAD_TAG);
+            return Err(UnmarshalError::Tag);
         }
         Ok(Self {
             tag,

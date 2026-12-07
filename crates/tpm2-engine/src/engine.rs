@@ -1217,7 +1217,7 @@ impl<P: Platform> Engine<'_, P> {
 
     /// Manufactures the TPM (`TPM_Manufacture` / `HierarchyPreInstall_Init`): draws the three
     /// Primary Seeds and the three hierarchy proofs as independent values from the TPM's DRBG
-    /// ([`Self::crypto_rng`]) and persists them, and clears the reserved NV entries.
+    /// ([`crate::State::rng`]) and persists them, and clears the reserved NV entries.
     ///
     /// TPM 2.0 Part 1, "Primary Seeds" and "Hierarchy Proofs": each seed and proof is a
     /// secret, statistically unique random value. The draw order and sizes follow the reference
@@ -2516,10 +2516,8 @@ impl<P: Platform> Engine<'_, P> {
             if auth_sessions_len >= 3 {
                 return Err(TpmRc::SIZE.with(Position::session(4)));
             }
-            let auth = OwnedAuthCommand::unmarshal(&mut unmarsh).map_err(|e| {
-                e.with_position(Position::session((auth_sessions_len + 1) as u8))
-                    .to_rc()
-            })?;
+            let auth = OwnedAuthCommand::unmarshal(&mut unmarsh)
+                .map_err(|e| e.with(Position::session((auth_sessions_len + 1) as u8)))?;
             auth_sessions[auth_sessions_len] = auth;
             auth_sessions_len += 1;
             // As in the C reference `RetrieveSessionData()`, each session is checked right

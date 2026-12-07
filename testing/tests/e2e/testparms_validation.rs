@@ -181,7 +181,7 @@ fn truncated_input_and_unsupported_curve() {
     let mut sim = Tpm::new();
     let mut trailing = symcipher_parms(0x0043);
     trailing.push(0xAA);
-    assert_eq!(test_parms(&mut sim, &trailing), TpmRc::SIZE.get());
+    assert_eq!(test_parms(&mut sim, &trailing), TpmRc::SIZE.to_rc().get());
 
     // SYMCIPHER / AES without keyBits and mode.
     let mut truncated = 0x0025u16.to_be_bytes().to_vec();
@@ -200,7 +200,7 @@ fn truncated_input_and_unsupported_curve() {
     let mut params = 0x0003u16.to_be_bytes().to_vec();
     params.push(0);
     let cmd = build_raw_cmd(ST_NO_SESSIONS, CC_ECC_PARAMETERS, &[], None, &params);
-    assert_eq!(mssim_rc_of(&mut sim, &cmd), TpmRc::SIZE.get());
+    assert_eq!(mssim_rc_of(&mut sim, &cmd), TpmRc::SIZE.to_rc().get());
 }
 
 /// Malformed `TPM2_TestParms` parameter buffers: unknown selector and truncated parameters.
@@ -246,7 +246,7 @@ fn xor_null_kdf_and_trailing_bytes() {
 
     let mut trailing = symcipher_parms(0x0043);
     trailing.push(0);
-    assert_eq!(test_parms(&mut sim, &trailing), TpmRc::SIZE.get());
+    assert_eq!(test_parms(&mut sim, &trailing), TpmRc::SIZE.to_rc().get());
 }
 
 /// TPM2_TestParms reports the first parameter field that fails to unmarshal, in wire order, with

@@ -2,15 +2,14 @@
 //!
 //! This module implements the "Symmetric Primitives" commands defined in
 //! **Section 15** of the TPM 2.0 Specification.
-//!
-//! These commands perform symmetric block cipher encryption, decryption,
-//! and MAC computations.
-//!
-//! Each command includes its corresponding request parameters, handle list,
-//! response parameters, and [`Command`] trait implementation.
-#![allow(deprecated)] // So we can define the now-deprecated `EncryptDecrypt` command / impls.
-use super::{Command, Response, UnmarshalCommand, UnmarshalResponse};
-use crate::{errors::UnmarshalError, marshal::marshal_helper, *};
+use super::{
+    Command, Response, UnmarshalCommand, UnmarshalResponse, unmarshal_handle, unmarshal_parameter,
+};
+use crate::{
+    errors::{TpmRc, UnmarshalError},
+    marshal::marshal_helper,
+    *,
+};
 
 /// TPM2_EncryptDecrypt (Command)
 #[doc(alias = "TPM2_EncryptDecrypt")]
@@ -33,13 +32,14 @@ pub struct EncryptDecryptRsp<'a> {
     pub iv_out: Tpm2bIv<'a>,
 }
 
-impl<'a> Command for EncryptDecrypt<'a> {
+impl Command for EncryptDecrypt<'_> {
     const CMD_CODE: TpmCc = TpmCc::EncryptDecrypt;
-    type Handles = [EntityHandle<'a>; 1];
-    type Response<'r> = EncryptDecryptRsp<'r>;
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [self.key_handle.into()]
     }
+    type Response<'a> = EncryptDecryptRsp<'a>;
 }
 impl Marshal for EncryptDecrypt<'_> {
     const MAX_SIZE: usize = bool::MAX_SIZE
@@ -55,19 +55,13 @@ impl Marshal for EncryptDecrypt<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for EncryptDecrypt<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
-        src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[key_handle] = handles else {
-            return Err(UnmarshalError::INSUFFICIENT);
-        };
+    fn unmarshal(&[key_handle]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            key_handle: key_handle.try_into()?,
-            decrypt: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(1))?,
-            mode: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(2))?,
-            iv_in: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(3))?,
-            in_data: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(4))?,
+            key_handle: unmarshal_handle::<1, _>(key_handle)?,
+            decrypt: unmarshal_parameter::<1, _>(src)?,
+            mode: unmarshal_parameter::<2, _>(src)?,
+            iv_in: unmarshal_parameter::<3, _>(src)?,
+            in_data: unmarshal_parameter::<4, _>(src)?,
         })
     }
 }
@@ -85,7 +79,7 @@ impl Marshal for EncryptDecryptRsp<'_> {
     }
 }
 impl<'a> UnmarshalResponse<'a> for EncryptDecryptRsp<'a> {
-    fn unmarshal_response((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+    fn unmarshal((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(Self {
             out_data: Unmarshal::unmarshal(src)?,
             iv_out: Unmarshal::unmarshal(src)?,
@@ -112,13 +106,14 @@ pub struct EncryptDecrypt2Rsp<'a> {
     pub iv_out: Tpm2bIv<'a>,
 }
 
-impl<'a> Command for EncryptDecrypt2<'a> {
+impl Command for EncryptDecrypt2<'_> {
     const CMD_CODE: TpmCc = TpmCc::EncryptDecrypt2;
-    type Handles = [EntityHandle<'a>; 1];
-    type Response<'r> = EncryptDecrypt2Rsp<'r>;
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [self.key_handle.into()]
     }
+    type Response<'a> = EncryptDecrypt2Rsp<'a>;
 }
 impl Marshal for EncryptDecrypt2<'_> {
     const MAX_SIZE: usize = Tpm2bMaxBuffer::MAX_SIZE
@@ -134,19 +129,13 @@ impl Marshal for EncryptDecrypt2<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for EncryptDecrypt2<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
-        src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[key_handle] = handles else {
-            return Err(UnmarshalError::INSUFFICIENT);
-        };
+    fn unmarshal(&[key_handle]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            key_handle: key_handle.try_into()?,
-            in_data: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(1))?,
-            decrypt: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(2))?,
-            mode: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(3))?,
-            iv_in: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(4))?,
+            key_handle: unmarshal_handle::<1, _>(key_handle)?,
+            in_data: unmarshal_parameter::<1, _>(src)?,
+            decrypt: unmarshal_parameter::<2, _>(src)?,
+            mode: unmarshal_parameter::<3, _>(src)?,
+            iv_in: unmarshal_parameter::<4, _>(src)?,
         })
     }
 }
@@ -164,7 +153,7 @@ impl Marshal for EncryptDecrypt2Rsp<'_> {
     }
 }
 impl<'a> UnmarshalResponse<'a> for EncryptDecrypt2Rsp<'a> {
-    fn unmarshal_response((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+    fn unmarshal((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(Self {
             out_data: Unmarshal::unmarshal(src)?,
             iv_out: Unmarshal::unmarshal(src)?,
@@ -189,13 +178,14 @@ pub struct HashRsp<'a> {
     pub validation: TpmtTkHashcheck<'a>,
 }
 
-impl<'a> Command for Hash<'a> {
+impl Command for Hash<'_> {
     const CMD_CODE: TpmCc = TpmCc::Hash;
-    type Handles = [EntityHandle<'a>; 0];
-    type Response<'r> = HashRsp<'r>;
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 0;
+    type HandleArray<T> = [T; 0];
+    fn handles(&self) -> [EntityHandle<'_>; 0] {
         []
     }
+    type Response<'a> = HashRsp<'a>;
 }
 impl Marshal for Hash<'_> {
     const MAX_SIZE: usize = Tpm2bMaxBuffer::MAX_SIZE + TpmiAlgHash::MAX_SIZE + Handle::MAX_SIZE;
@@ -207,21 +197,13 @@ impl Marshal for Hash<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for Hash<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
-        src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[] = handles else {
-            return Err(UnmarshalError::INSUFFICIENT);
-        };
+    fn unmarshal(&[]: &[EntityHandle<'a>; 0], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            data: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(1))?,
-            hash_alg: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(2))?,
+            data: unmarshal_parameter::<1, _>(src)?,
+            hash_alg: unmarshal_parameter::<2, _>(src)?,
             // `hierarchy` is a `TPMI_RH_HIERARCHY+` command parameter (not a
             // handle), so its range is validated here.
-            hierarchy: TpmiRhHierarchy::unmarshal(src)
-                .map_err(|e| e.in_parameter(3))?
-                .0,
+            hierarchy: unmarshal_parameter::<3, TpmiRhHierarchy>(src)?.0,
         })
     }
 }
@@ -239,7 +221,7 @@ impl Marshal for HashRsp<'_> {
     }
 }
 impl<'a> UnmarshalResponse<'a> for HashRsp<'a> {
-    fn unmarshal_response((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+    fn unmarshal((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(Self {
             out_hash: Unmarshal::unmarshal(src)?,
             validation: Unmarshal::unmarshal(src)?,
@@ -263,13 +245,14 @@ pub struct HMACRsp<'a> {
     pub out_hmac: Tpm2bDigest<'a>,
 }
 
-impl<'a> Command for HMAC<'a> {
+impl Command for HMAC<'_> {
     const CMD_CODE: TpmCc = TpmCc::HMAC;
-    type Handles = [EntityHandle<'a>; 1];
-    type Response<'r> = HMACRsp<'r>;
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [self.handle.into()]
     }
+    type Response<'a> = HMACRsp<'a>;
 }
 impl Marshal for HMAC<'_> {
     const MAX_SIZE: usize = Tpm2bMaxBuffer::MAX_SIZE + <Option<TpmiAlgHash>>::MAX_SIZE;
@@ -280,17 +263,11 @@ impl Marshal for HMAC<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for HMAC<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
-        src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[handle] = handles else {
-            return Err(UnmarshalError::INSUFFICIENT);
-        };
+    fn unmarshal(&[handle]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            handle: handle.try_into()?,
-            buffer: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(1))?,
-            hash_alg: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(2))?,
+            handle: unmarshal_handle::<1, _>(handle)?,
+            buffer: unmarshal_parameter::<1, _>(src)?,
+            hash_alg: unmarshal_parameter::<2, _>(src)?,
         })
     }
 }
@@ -307,7 +284,7 @@ impl Marshal for HMACRsp<'_> {
     }
 }
 impl<'a> UnmarshalResponse<'a> for HMACRsp<'a> {
-    fn unmarshal_response((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+    fn unmarshal((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(Self {
             out_hmac: Unmarshal::unmarshal(src)?,
         })
@@ -330,13 +307,14 @@ pub struct MAC<'a> {
     pub in_scheme: Option<TpmiAlgMacScheme>,
 }
 
-impl<'a> Command for MAC<'a> {
+impl Command for MAC<'_> {
     const CMD_CODE: TpmCc = TpmCc::MAC;
-    type Handles = [EntityHandle<'a>; 1];
-    type Response<'r> = HMACRsp<'r>;
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [self.handle.into()]
     }
+    type Response<'a> = HMACRsp<'a>;
 }
 impl Marshal for MAC<'_> {
     const MAX_SIZE: usize = Tpm2bMaxBuffer::MAX_SIZE + <Option<TpmiAlgMacScheme>>::MAX_SIZE;
@@ -347,17 +325,11 @@ impl Marshal for MAC<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for MAC<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
-        src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[handle] = handles else {
-            return Err(UnmarshalError::INSUFFICIENT);
-        };
+    fn unmarshal(&[handle]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            handle: handle.try_into()?,
-            buffer: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(1))?,
-            in_scheme: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(2))?,
+            handle: unmarshal_handle::<1, _>(handle)?,
+            buffer: unmarshal_parameter::<1, _>(src)?,
+            in_scheme: unmarshal_parameter::<2, _>(src)?,
         })
     }
 }

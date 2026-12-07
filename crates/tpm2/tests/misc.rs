@@ -38,7 +38,7 @@ fn test_tpma_composite_structures_reject_reserved_bits() {
     let mut slice = &buf[..len];
     assert_eq!(
         TpmsAuthCommand::unmarshal(&mut slice),
-        Err(UnmarshalError::RESERVED_BITS)
+        Err(UnmarshalError::ReservedBits)
     );
 
     // 2. TpmsNvPublic with reserved TpmaNv bit (bit 8 = 0x0000_0100)
@@ -54,7 +54,7 @@ fn test_tpma_composite_structures_reject_reserved_bits() {
     let mut nv_slice = &nv_buf[..nv_len];
     assert_eq!(
         TpmsNvPublic::unmarshal(&mut nv_slice),
-        Err(UnmarshalError::RESERVED_BITS)
+        Err(UnmarshalError::ReservedBits)
     );
 
     // 3. TpmsAlgProperty with reserved TpmaAlgorithm bit (bit 4 = 0x0000_0010)
@@ -67,7 +67,7 @@ fn test_tpma_composite_structures_reject_reserved_bits() {
     let mut alg_slice = &alg_buf[..alg_len];
     assert_eq!(
         TpmsAlgProperty::unmarshal(&mut alg_slice),
-        Err(UnmarshalError::RESERVED_BITS)
+        Err(UnmarshalError::ReservedBits)
     );
 
     // 4. Verify all standard TPMA_* bitfields and TpmaObject new flags exist and reject reserved bits
@@ -76,34 +76,34 @@ fn test_tpma_composite_structures_reject_reserved_bits() {
     assert_eq!(TpmaObject::RESERVED_BITS_MASK, 0xfff0_f009);
     assert_eq!(
         TpmaObject::unmarshal(&mut &0x0000_0008u32.to_be_bytes()[..]),
-        Err(UnmarshalError::RESERVED_BITS)
+        Err(UnmarshalError::ReservedBits)
     );
     assert_eq!(
         TpmaPermanent::unmarshal(&mut &0x0000_0008u32.to_be_bytes()[..]),
-        Err(UnmarshalError::RESERVED_BITS)
+        Err(UnmarshalError::ReservedBits)
     );
     assert_eq!(
         TpmaStartupClear::unmarshal(&mut &0x0000_0020u32.to_be_bytes()[..]),
-        Err(UnmarshalError::RESERVED_BITS)
+        Err(UnmarshalError::ReservedBits)
     );
     assert_eq!(
         TpmaMemory::unmarshal(&mut &0x0000_0008u32.to_be_bytes()[..]),
-        Err(UnmarshalError::RESERVED_BITS)
+        Err(UnmarshalError::ReservedBits)
     );
     assert_eq!(
         TpmaModes::unmarshal(&mut &0x0000_0010u32.to_be_bytes()[..]),
-        Err(UnmarshalError::RESERVED_BITS)
+        Err(UnmarshalError::ReservedBits)
     );
     assert_eq!(
         TpmaX509KeyUsage::unmarshal(&mut &0x0040_0000u32.to_be_bytes()[..]),
-        Err(UnmarshalError::RESERVED_BITS)
+        Err(UnmarshalError::ReservedBits)
     );
     assert_eq!(
         TpmaAct::unmarshal(&mut &0x0000_0004u32.to_be_bytes()[..]),
-        Err(UnmarshalError::RESERVED_BITS)
+        Err(UnmarshalError::ReservedBits)
     );
     assert_eq!(
         TpmaNvExp::unmarshal(&mut &0x0000_0008_0000_0000u64.to_be_bytes()[..]),
-        Err(UnmarshalError::RESERVED_BITS)
+        Err(UnmarshalError::ReservedBits)
     );
 }

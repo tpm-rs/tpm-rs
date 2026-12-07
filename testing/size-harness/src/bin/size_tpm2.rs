@@ -18,8 +18,8 @@ use tpm2::commands::{
     StartAuthSession, Startup, VerifyDigestSignature, responses,
 };
 use tpm2::crypto::{
-    self, CipherInput, CmacContext, Crypto, CryptoError, Direction, EccCoordBuffer, EccPrivateKey,
-    EccPublicKey, HashContext, HmacContext, Rng, RsaEncryptScheme, RsaModulusBuffer,
+    self, CipherInput, CmacContext, Crypto, CryptoError, Direction, Drbg, EccCoordBuffer,
+    EccPrivateKey, EccPublicKey, HashContext, HmacContext, Rng, RsaEncryptScheme, RsaModulusBuffer,
     RsaPrimeBuffer, RsaPrivateKey, RsaPublicKey, SignatureBuffer, SymmetricContext, SymmetricKey,
 };
 use tpm2::{
@@ -75,7 +75,7 @@ where
 
 #[inline(never)]
 fn roundtrip_cmd<'a, C>(
-    handles: &[EntityHandle<'a>],
+    handles: &C::HandleArray<EntityHandle<'a>>,
     raw: &'a [u8],
     dst: &mut C::MaxBuffer,
 ) -> usize
@@ -85,7 +85,7 @@ where
 {
     let mut src = black_box(raw);
     let handles = black_box(handles);
-    let Ok(cmd) = C::unmarshal_command(handles, &mut src) else {
+    let Ok(cmd) = C::unmarshal(handles, &mut src) else {
         return 0;
     };
     let _ = black_box(cmd.handles());
@@ -101,7 +101,7 @@ where
 {
     let mut src = black_box(raw);
     let handle = black_box(R::Handle::default());
-    let Ok(rsp) = R::unmarshal_response(handle, &mut src) else {
+    let Ok(rsp) = R::unmarshal(handle, &mut src) else {
         return 0;
     };
     let _ = black_box(rsp.handle());

@@ -136,7 +136,7 @@ static URANDOM_FILE: OnceLock<Mutex<File>> = OnceLock::new();
 ///
 /// Implements the platform [`Rng`] of [`LinuxPlatform`]: [`Rng::fill_bytes`]
 /// draws from the [`PlatformCryptoProvider`]'s entropy source
-/// ([`Random::rand_bytes`], the `getrandom` syscall), falling back to
+/// ([`Random::Rng`], backed by the `getrandom` syscall), falling back to
 /// `/dev/urandom`. [`Rng::stir_bytes`] is a no-op,
 /// because the OS entropy source cannot be stirred.
 pub struct LinuxRng {}
@@ -159,10 +159,6 @@ impl LinuxRng {
 }
 
 impl Rng for LinuxRng {
-    fn from_seed(_seed: &[u8]) -> Result<Self, CryptoError> {
-        Err(CryptoError::Unsupported)
-    }
-
     /// Fills `dest` with random bytes from the OS entropy source.
     ///
     /// # Errors
@@ -345,7 +341,7 @@ impl<'a, C: Crypto, I: IndexState> LinuxPlatform<'a, C, I> {
     /// (the TPM's DRBG, which [`tpm2_engine::Engine`] asks for; e.g. a `ReferenceRng`
     /// of `ReferenceCryptoProvider`, the `reference-rng` feature, that reproduces a C reference
     /// TPM process). Later calls of [`Platform::crypto_rng`] return new generators of the
-    /// backend ([`Random::from_entropy`]) again.
+    /// backend (`<C as Random>::Rng::default()`) again.
     pub fn set_crypto_rng(&mut self, rng: <C as Random>::Rng) {
         self.crypto_rng = Some(rng);
     }
@@ -365,7 +361,7 @@ impl<C: Crypto, I: IndexState> Platform for LinuxPlatform<'_, C, I> {
     }
 
     /// The generator given to [`LinuxPlatform::set_crypto_rng`] (once), or a new one of the
-    /// backend ([`Random::from_entropy`]).
+    /// backend (`<C as Random>::Rng::default()`).
     fn crypto_rng(&mut self) -> Result<<C as Random>::Rng, CryptoError> {
         match self.crypto_rng.take() {
             Some(rng) => Ok(rng),

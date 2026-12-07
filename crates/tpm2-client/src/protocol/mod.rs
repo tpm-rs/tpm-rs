@@ -30,11 +30,12 @@ pub const RESP_BUFFER_SIZE: usize = 4096;
 ///
 /// # impl Command for TooBig {
 /// #     const CMD_CODE: TpmCc = TpmCc::new(0);
-/// #     type Handles = [EntityHandle<'static>; 0];
-/// #     type Response<'a> = ();
-/// #     fn handles(&self) -> Self::Handles {
+/// #     const NUM_HANDLES: usize = 0;
+/// #     type HandleArray<T> = [T; 0];
+/// #     fn handles(&self) -> [EntityHandle<'_>; 0] {
 /// #         []
 /// #     }
+/// #     type Response<'a> = ();
 /// # }
 /// impl Marshal for TooBig {
 ///     const MAX_SIZE: usize = CMD_BUFFER_SIZE;
@@ -57,7 +58,7 @@ pub fn marshal_command<C: Command<MaxBuffer = [u8; N]>, const N: usize>(
 ) -> usize {
     const {
         let max_size = CommandHeader::MAX_SIZE
-            + C::Handles::NUM_HANDLES * Handle::MAX_SIZE
+            + C::NUM_HANDLES * Handle::MAX_SIZE
             + (u32::MAX_SIZE + 3 * TpmsAuthCommand::MAX_SIZE)
             + C::MAX_SIZE;
         assert!(max_size <= CMD_BUFFER_SIZE, "command is too big for buffer");
@@ -71,7 +72,7 @@ pub fn marshal_command<C: Command<MaxBuffer = [u8; N]>, const N: usize>(
     let mut bytes_written = CommandHeader::MAX_SIZE;
 
     // Marshal Handles
-    for handle in cmd.handles().as_slice() {
+    for handle in cmd.handles().as_ref() {
         let handle_buf: &mut [u8; Handle::MAX_SIZE];
         (handle_buf, remaining_buf) = remaining_buf.split_first_chunk_mut().unwrap();
         bytes_written += handle.handle().marshal(handle_buf);
@@ -141,13 +142,13 @@ pub fn unmarshal_response<'a, R: UnmarshalResponse<'a>, E>(
         let param_size = u32::unmarshal(&mut remaining)? as usize;
         (remaining, sessions) = remaining
             .split_at_checked(param_size)
-            .ok_or(UnmarshalError::INSUFFICIENT)?;
+            .ok_or(UnmarshalError::Insufficient)?;
     } else {
         sessions = &[];
     }
 
     // Unmarshal Parameters
-    let resp = R::unmarshal_response(rsp_handle, &mut remaining)?;
+    let resp = R::unmarshal(rsp_handle, &mut remaining)?;
     if !remaining.is_empty() {
         return Err(ClientError::TrailingBytes);
     }

@@ -224,7 +224,7 @@ fn trailing_bytes_checked_before_orderly() {
     assert_eq!(mssim_rc_of(&mut sim, &shutdown), 0);
     nv_off(&mut sim);
     let cmd = build_raw_cmd(ST_NO_SESSIONS, CC_CONTEXT_SAVE, &[key.0], None, &[0x00]);
-    assert_eq!(mssim_rc_of(&mut sim, &cmd), TpmRc::SIZE.get());
+    assert_eq!(mssim_rc_of(&mut sim, &cmd), TpmRc::SIZE.to_rc().get());
     // Without trailing bytes the orderly check applies.
     let cmd = build_raw_cmd(ST_NO_SESSIONS, CC_CONTEXT_SAVE, &[key.0], None, &[]);
     assert_eq!(mssim_rc_of(&mut sim, &cmd), TpmRc::NV_UNAVAILABLE.get());

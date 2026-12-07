@@ -55,7 +55,7 @@ fn test_tpms_auth_response_hmac_uses_tpm2b_auth() {
         let mut slice = &raw[..5 + size as usize];
         assert_eq!(
             TpmsAuthResponse::unmarshal(&mut slice),
-            Err(UnmarshalError::SIZE)
+            Err(UnmarshalError::Size)
         );
     }
 }
@@ -115,14 +115,14 @@ fn test_tpms_id_object_enc_identity_raw_encrypted_bytes() {
     let oversized_ciphertext = [0xFFu8; Tpm2bDigest::MAX_SIZE + 1];
     assert_eq!(
         TpmsIdObject::new(hmac, &oversized_ciphertext),
-        Err(UnmarshalError::SIZE)
+        Err(UnmarshalError::Size)
     );
     let mut bad_struct = id_obj;
     bad_struct.enc_identity_len = Tpm2bDigest::MAX_SIZE + 1;
     let mut bad_buf = [0u8; TpmsIdObject::MAX_SIZE];
     assert_eq!(
         Tpm2bIdObject::from_struct_in(&bad_struct, &mut bad_buf),
-        Err(UnmarshalError::SIZE)
+        Err(UnmarshalError::Size)
     );
 }
 
@@ -149,24 +149,24 @@ fn test_tpms_nv_public_data_size_max_nv_index_size_bounds() {
     let unmarshaled = TpmsNvPublic::unmarshal(&mut slice).unwrap();
     assert_eq!(unmarshaled, zero_size_pub);
 
-    // data_size = TPM2_MAX_NV_INDEX_SIZE + 1 (2049) must fail with UnmarshalError::SIZE
+    // data_size = TPM2_MAX_NV_INDEX_SIZE + 1 (2049) must fail with UnmarshalError::Size
     let mut invalid_nv_pub = valid_nv_pub;
     invalid_nv_pub.data_size = TPM2_MAX_NV_INDEX_SIZE + 1;
     let len = invalid_nv_pub.marshal(&mut buf);
     let mut slice = &buf[..len];
     assert_eq!(
         TpmsNvPublic::unmarshal(&mut slice),
-        Err(UnmarshalError::SIZE)
+        Err(UnmarshalError::Size)
     );
 
-    // data_size = u16::MAX (65535) must fail with UnmarshalError::SIZE
+    // data_size = u16::MAX (65535) must fail with UnmarshalError::Size
     let mut max_u16_pub = valid_nv_pub;
     max_u16_pub.data_size = u16::MAX;
     let len = max_u16_pub.marshal(&mut buf);
     let mut slice = &buf[..len];
     assert_eq!(
         TpmsNvPublic::unmarshal(&mut slice),
-        Err(UnmarshalError::SIZE)
+        Err(UnmarshalError::Size)
     );
 }
 
@@ -250,12 +250,12 @@ fn test_tpms_nv_pin_counter_parameters() {
     assert!(slice.is_empty());
     assert_eq!(unmarshaled, params);
 
-    // Short buffers (< 8 bytes) must fail with UnmarshalError::INSUFFICIENT
+    // Short buffers (< 8 bytes) must fail with UnmarshalError::Insufficient
     for short_len in 0..8 {
         let mut short_slice = &buf[..short_len];
         assert_eq!(
             TpmsNvPinCounterParameters::unmarshal(&mut short_slice),
-            Err(UnmarshalError::INSUFFICIENT)
+            Err(UnmarshalError::Insufficient)
         );
     }
 }
@@ -302,7 +302,7 @@ fn test_tpms_pcr_select() {
     let mut empty: &[u8] = &[];
     assert_eq!(
         TpmsPcrSelect::unmarshal(&mut empty),
-        Err(UnmarshalError::INSUFFICIENT)
+        Err(UnmarshalError::Insufficient)
     );
 
     // Unmarshal with sizeof_select < TPM2_PCR_SELECT_MIN (0, 1, 2) -> VALUE
@@ -312,12 +312,12 @@ fn test_tpms_pcr_select() {
         let mut s1 = &raw[..1];
         assert_eq!(
             TpmsPcrSelect::unmarshal(&mut s1),
-            Err(UnmarshalError::VALUE)
+            Err(UnmarshalError::Value)
         );
         let mut s2 = &raw[..];
         assert_eq!(
             TpmsPcrSelect::unmarshal(&mut s2),
-            Err(UnmarshalError::VALUE)
+            Err(UnmarshalError::Value)
         );
     }
 
@@ -327,12 +327,12 @@ fn test_tpms_pcr_select() {
         let mut s1 = &raw[..1];
         assert_eq!(
             TpmsPcrSelect::unmarshal(&mut s1),
-            Err(UnmarshalError::VALUE)
+            Err(UnmarshalError::Value)
         );
         let mut s2 = &raw[..];
         assert_eq!(
             TpmsPcrSelect::unmarshal(&mut s2),
-            Err(UnmarshalError::VALUE)
+            Err(UnmarshalError::Value)
         );
     }
 
@@ -342,7 +342,7 @@ fn test_tpms_pcr_select() {
         let mut s = &raw[..1 + rem_len];
         assert_eq!(
             TpmsPcrSelect::unmarshal(&mut s),
-            Err(UnmarshalError::INSUFFICIENT)
+            Err(UnmarshalError::Insufficient)
         );
     }
 

@@ -363,7 +363,7 @@ fn mismatching_nv_digest_rejected() {
         policy_session: active_session.session_handle,
     };
     let res = execute_with_password_sessions(&mut sim, &cmd, 1, &[]);
-    assert_eq!(res.err(), Some(TpmRc::VALUE.get()));
+    assert_eq!(res.err(), Some(TpmRc::VALUE.to_rc().get()));
 }
 
 /// PolicyAuthorizeNV with owner auth on an index without OWNERREAD is TPM_RC_NV_AUTHORIZATION
@@ -469,7 +469,7 @@ fn tpmt_ha_unmarshal_and_error_positions() {
     let s = start_session_with_hash(&mut sim, TpmSe::Policy, TpmiAlgHash::Sha384).session_handle;
     assert_eq!(
         policy_authorize_nv(&mut sim, Handle::RH_OWNER, index, s),
-        Err(TpmRc::HASH.get())
+        Err(TpmRc::HASH.to_rc().get())
     );
 
     // A truncated SHA-256 TPMT_HA with a SHA-1 session: TPM_RC_INSUFFICIENT, not TPM_RC_HASH.
@@ -481,7 +481,7 @@ fn tpmt_ha_unmarshal_and_error_positions() {
     let s = start_session_with_hash(&mut sim, TpmSe::Policy, TpmiAlgHash::Sha1).session_handle;
     assert_eq!(
         policy_authorize_nv(&mut sim, Handle::RH_OWNER, short, s),
-        Err(TpmRc::INSUFFICIENT.get())
+        Err(TpmRc::INSUFFICIENT.to_rc().get())
     );
 
     // authHandle is a different NV Index: TPM_RC_NV_AUTHORIZATION.
@@ -642,7 +642,7 @@ fn truncated_stored_digest_rejected() {
 
     let res = execute_with_password_sessions(&mut sim, &cmd, 1, &[]);
     // Should return Insufficient error because 10 < 34
-    assert_eq!(res.err(), Some(TpmRc::INSUFFICIENT.get()));
+    assert_eq!(res.err(), Some(TpmRc::INSUFFICIENT.to_rc().get()));
 }
 
 /// PolicyAuthorizeNV on an unwritten NV index fails in a policy session

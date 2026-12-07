@@ -2,8 +2,14 @@
 //!
 //! This module implements the "Non-volatile Storage" commands defined in
 //! **Section 31** of the TPM 2.0 Specification.
-use super::{Command, Response, UnmarshalCommand, UnmarshalResponse};
-use crate::{errors::UnmarshalError, marshal::marshal_helper, *};
+use super::{
+    Command, Response, UnmarshalCommand, UnmarshalResponse, unmarshal_handle, unmarshal_parameter,
+};
+use crate::{
+    errors::{TpmRc, UnmarshalError},
+    marshal::marshal_helper,
+    *,
+};
 
 /// TPM2_NV_DefineSpace (Command)
 #[doc(alias = "TPM2_NV_DefineSpace")]
@@ -15,13 +21,14 @@ pub struct NVDefineSpace<'a> {
     pub public_info: Tpm2bNvPublic<'a>,
 }
 
-impl<'a> Command for NVDefineSpace<'a> {
+impl Command for NVDefineSpace<'_> {
     const CMD_CODE: TpmCc = TpmCc::NVDefineSpace;
-    type Handles = [EntityHandle<'a>; 1];
-    type Response<'r> = ();
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [EntityHandle::Handle(self.auth_handle)]
     }
+    type Response<'a> = ();
 }
 impl Marshal for NVDefineSpace<'_> {
     const MAX_SIZE: usize = Tpm2bAuth::MAX_SIZE + Tpm2bNvPublic::MAX_SIZE;
@@ -32,17 +39,14 @@ impl Marshal for NVDefineSpace<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for NVDefineSpace<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
+    fn unmarshal(
+        &[auth_handle]: &[EntityHandle<'a>; 1],
         src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[auth_handle] = handles else {
-            return Err(UnmarshalError::INSUFFICIENT);
-        };
+    ) -> Result<Self, TpmRc> {
         Ok(Self {
-            auth_handle: auth_handle.try_into()?,
-            auth: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(1))?,
-            public_info: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(2))?,
+            auth_handle: unmarshal_handle::<1, _>(auth_handle)?,
+            auth: unmarshal_parameter::<1, _>(src)?,
+            public_info: unmarshal_parameter::<2, _>(src)?,
         })
     }
 }
@@ -56,13 +60,14 @@ pub struct NVUndefineSpace<'a> {
     pub nv_index: NvHandle<'a>,
 }
 
-impl<'a> Command for NVUndefineSpace<'a> {
+impl Command for NVUndefineSpace<'_> {
     const CMD_CODE: TpmCc = TpmCc::NVUndefineSpace;
-    type Handles = [EntityHandle<'a>; 2];
-    type Response<'r> = ();
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 2;
+    type HandleArray<T> = [T; 2];
+    fn handles(&self) -> [EntityHandle<'_>; 2] {
         [EntityHandle::Handle(self.auth_handle), self.nv_index.into()]
     }
+    type Response<'a> = ();
 }
 impl Marshal for NVUndefineSpace<'_> {
     const MAX_SIZE: usize = 0;
@@ -72,16 +77,13 @@ impl Marshal for NVUndefineSpace<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for NVUndefineSpace<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
+    fn unmarshal(
+        &[auth_handle, nv_index]: &[EntityHandle<'a>; 2],
         _: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[auth_handle, nv_index] = handles else {
-            return Err(UnmarshalError::INSUFFICIENT);
-        };
+    ) -> Result<Self, TpmRc> {
         Ok(Self {
-            auth_handle: auth_handle.try_into()?,
-            nv_index: nv_index.try_into()?,
+            auth_handle: unmarshal_handle::<1, _>(auth_handle)?,
+            nv_index: unmarshal_handle::<2, _>(nv_index)?,
         })
     }
 }
@@ -95,13 +97,14 @@ pub struct NVUndefineSpaceSpecial<'a> {
     pub platform: Handle,
 }
 
-impl<'a> Command for NVUndefineSpaceSpecial<'a> {
+impl Command for NVUndefineSpaceSpecial<'_> {
     const CMD_CODE: TpmCc = TpmCc::NVUndefineSpaceSpecial;
-    type Handles = [EntityHandle<'a>; 2];
-    type Response<'r> = ();
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 2;
+    type HandleArray<T> = [T; 2];
+    fn handles(&self) -> [EntityHandle<'_>; 2] {
         [self.nv_index.into(), EntityHandle::Handle(self.platform)]
     }
+    type Response<'a> = ();
 }
 impl Marshal for NVUndefineSpaceSpecial<'_> {
     const MAX_SIZE: usize = 0;
@@ -111,16 +114,13 @@ impl Marshal for NVUndefineSpaceSpecial<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for NVUndefineSpaceSpecial<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
+    fn unmarshal(
+        &[nv_index, platform]: &[EntityHandle<'a>; 2],
         _: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[nv_index, platform] = handles else {
-            return Err(UnmarshalError::INSUFFICIENT);
-        };
+    ) -> Result<Self, TpmRc> {
         Ok(Self {
-            nv_index: nv_index.try_into()?,
-            platform: platform.try_into()?,
+            nv_index: unmarshal_handle::<1, _>(nv_index)?,
+            platform: unmarshal_handle::<2, _>(platform)?,
         })
     }
 }
@@ -142,13 +142,14 @@ pub struct NVReadPublicRsp<'a> {
     pub nv_name: Name<'a>,
 }
 
-impl<'a> Command for NVReadPublic<'a> {
+impl Command for NVReadPublic<'_> {
     const CMD_CODE: TpmCc = TpmCc::NVReadPublic;
-    type Handles = [EntityHandle<'a>; 1];
-    type Response<'r> = NVReadPublicRsp<'r>;
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [self.nv_index.into()]
     }
+    type Response<'a> = NVReadPublicRsp<'a>;
 }
 impl Marshal for NVReadPublic<'_> {
     const MAX_SIZE: usize = 0;
@@ -158,15 +159,9 @@ impl Marshal for NVReadPublic<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for NVReadPublic<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
-        _: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[nv_index] = handles else {
-            return Err(UnmarshalError::INSUFFICIENT);
-        };
+    fn unmarshal(&[nv_index]: &[EntityHandle<'a>; 1], _: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            nv_index: nv_index.try_into()?,
+            nv_index: unmarshal_handle::<1, _>(nv_index)?,
         })
     }
 }
@@ -184,7 +179,7 @@ impl Marshal for NVReadPublicRsp<'_> {
     }
 }
 impl<'a> UnmarshalResponse<'a> for NVReadPublicRsp<'a> {
-    fn unmarshal_response((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+    fn unmarshal((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(Self {
             nv_public: Unmarshal::unmarshal(src)?,
             nv_name: Unmarshal::unmarshal(src)?,
@@ -203,13 +198,14 @@ pub struct NVWrite<'a> {
     pub offset: u16,
 }
 
-impl<'a> Command for NVWrite<'a> {
+impl Command for NVWrite<'_> {
     const CMD_CODE: TpmCc = TpmCc::NVWrite;
-    type Handles = [EntityHandle<'a>; 2];
-    type Response<'r> = ();
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 2;
+    type HandleArray<T> = [T; 2];
+    fn handles(&self) -> [EntityHandle<'_>; 2] {
         [self.auth_handle, self.nv_index.into()]
     }
+    type Response<'a> = ();
 }
 impl Marshal for NVWrite<'_> {
     const MAX_SIZE: usize = Tpm2bMaxNvBuffer::MAX_SIZE + u16::MAX_SIZE;
@@ -220,18 +216,15 @@ impl Marshal for NVWrite<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for NVWrite<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
+    fn unmarshal(
+        &[auth_handle, nv_index]: &[EntityHandle<'a>; 2],
         src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[auth_handle, nv_index] = handles else {
-            return Err(UnmarshalError::INSUFFICIENT);
-        };
+    ) -> Result<Self, TpmRc> {
         Ok(Self {
             auth_handle,
-            nv_index: nv_index.try_into()?,
-            data: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(1))?,
-            offset: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(2))?,
+            nv_index: unmarshal_handle::<2, _>(nv_index)?,
+            data: unmarshal_parameter::<1, _>(src)?,
+            offset: unmarshal_parameter::<2, _>(src)?,
         })
     }
 }
@@ -245,13 +238,14 @@ pub struct NVIncrement<'a> {
     pub nv_index: NvHandle<'a>,
 }
 
-impl<'a> Command for NVIncrement<'a> {
+impl Command for NVIncrement<'_> {
     const CMD_CODE: TpmCc = TpmCc::NVIncrement;
-    type Handles = [EntityHandle<'a>; 2];
-    type Response<'r> = ();
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 2;
+    type HandleArray<T> = [T; 2];
+    fn handles(&self) -> [EntityHandle<'_>; 2] {
         [self.auth_handle, self.nv_index.into()]
     }
+    type Response<'a> = ();
 }
 impl Marshal for NVIncrement<'_> {
     const MAX_SIZE: usize = 0;
@@ -261,16 +255,13 @@ impl Marshal for NVIncrement<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for NVIncrement<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
+    fn unmarshal(
+        &[auth_handle, nv_index]: &[EntityHandle<'a>; 2],
         _: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[auth_handle, nv_index] = handles else {
-            return Err(UnmarshalError::INSUFFICIENT);
-        };
+    ) -> Result<Self, TpmRc> {
         Ok(Self {
             auth_handle,
-            nv_index: nv_index.try_into()?,
+            nv_index: unmarshal_handle::<2, _>(nv_index)?,
         })
     }
 }
@@ -285,13 +276,14 @@ pub struct NVExtend<'a> {
     pub data: Tpm2bMaxNvBuffer<'a>,
 }
 
-impl<'a> Command for NVExtend<'a> {
+impl Command for NVExtend<'_> {
     const CMD_CODE: TpmCc = TpmCc::NVExtend;
-    type Handles = [EntityHandle<'a>; 2];
-    type Response<'r> = ();
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 2;
+    type HandleArray<T> = [T; 2];
+    fn handles(&self) -> [EntityHandle<'_>; 2] {
         [self.auth_handle, self.nv_index.into()]
     }
+    type Response<'a> = ();
 }
 impl Marshal for NVExtend<'_> {
     const MAX_SIZE: usize = Tpm2bMaxNvBuffer::MAX_SIZE;
@@ -301,17 +293,14 @@ impl Marshal for NVExtend<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for NVExtend<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
+    fn unmarshal(
+        &[auth_handle, nv_index]: &[EntityHandle<'a>; 2],
         src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[auth_handle, nv_index] = handles else {
-            return Err(UnmarshalError::INSUFFICIENT);
-        };
+    ) -> Result<Self, TpmRc> {
         Ok(Self {
             auth_handle,
-            nv_index: nv_index.try_into()?,
-            data: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(1))?,
+            nv_index: unmarshal_handle::<2, _>(nv_index)?,
+            data: unmarshal_parameter::<1, _>(src)?,
         })
     }
 }
@@ -326,13 +315,14 @@ pub struct NVSetBits<'a> {
     pub bits: u64,
 }
 
-impl<'a> Command for NVSetBits<'a> {
+impl Command for NVSetBits<'_> {
     const CMD_CODE: TpmCc = TpmCc::NVSetBits;
-    type Handles = [EntityHandle<'a>; 2];
-    type Response<'r> = ();
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 2;
+    type HandleArray<T> = [T; 2];
+    fn handles(&self) -> [EntityHandle<'_>; 2] {
         [self.auth_handle, self.nv_index.into()]
     }
+    type Response<'a> = ();
 }
 impl Marshal for NVSetBits<'_> {
     const MAX_SIZE: usize = u64::MAX_SIZE;
@@ -342,17 +332,14 @@ impl Marshal for NVSetBits<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for NVSetBits<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
+    fn unmarshal(
+        &[auth_handle, nv_index]: &[EntityHandle<'a>; 2],
         src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[auth_handle, nv_index] = handles else {
-            return Err(UnmarshalError::INSUFFICIENT);
-        };
+    ) -> Result<Self, TpmRc> {
         Ok(Self {
             auth_handle,
-            nv_index: nv_index.try_into()?,
-            bits: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(1))?,
+            nv_index: unmarshal_handle::<2, _>(nv_index)?,
+            bits: unmarshal_parameter::<1, _>(src)?,
         })
     }
 }
@@ -366,13 +353,14 @@ pub struct NVWriteLock<'a> {
     pub nv_index: NvHandle<'a>,
 }
 
-impl<'a> Command for NVWriteLock<'a> {
+impl Command for NVWriteLock<'_> {
     const CMD_CODE: TpmCc = TpmCc::NVWriteLock;
-    type Handles = [EntityHandle<'a>; 2];
-    type Response<'r> = ();
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 2;
+    type HandleArray<T> = [T; 2];
+    fn handles(&self) -> [EntityHandle<'_>; 2] {
         [self.auth_handle, self.nv_index.into()]
     }
+    type Response<'a> = ();
 }
 impl Marshal for NVWriteLock<'_> {
     const MAX_SIZE: usize = 0;
@@ -382,16 +370,13 @@ impl Marshal for NVWriteLock<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for NVWriteLock<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
+    fn unmarshal(
+        &[auth_handle, nv_index]: &[EntityHandle<'a>; 2],
         _: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[auth_handle, nv_index] = handles else {
-            return Err(UnmarshalError::INSUFFICIENT);
-        };
+    ) -> Result<Self, TpmRc> {
         Ok(Self {
             auth_handle,
-            nv_index: nv_index.try_into()?,
+            nv_index: unmarshal_handle::<2, _>(nv_index)?,
         })
     }
 }
@@ -406,11 +391,12 @@ pub struct NVGlobalWriteLock {
 
 impl Command for NVGlobalWriteLock {
     const CMD_CODE: TpmCc = TpmCc::NVGlobalWriteLock;
-    type Handles = [EntityHandle<'static>; 1];
-    type Response<'a> = ();
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [EntityHandle::Handle(self.auth_handle)]
     }
+    type Response<'a> = ();
 }
 impl Marshal for NVGlobalWriteLock {
     const MAX_SIZE: usize = 0;
@@ -420,15 +406,9 @@ impl Marshal for NVGlobalWriteLock {
     }
 }
 impl<'a> UnmarshalCommand<'a> for NVGlobalWriteLock {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
-        _: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[auth_handle] = handles else {
-            return Err(UnmarshalError::INSUFFICIENT);
-        };
+    fn unmarshal(&[auth_handle]: &[EntityHandle<'a>; 1], _: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            auth_handle: auth_handle.try_into()?,
+            auth_handle: unmarshal_handle::<1, _>(auth_handle)?,
         })
     }
 }
@@ -450,13 +430,14 @@ pub struct NVReadRsp<'a> {
     pub data: Tpm2bMaxNvBuffer<'a>,
 }
 
-impl<'a> Command for NVRead<'a> {
+impl Command for NVRead<'_> {
     const CMD_CODE: TpmCc = TpmCc::NVRead;
-    type Handles = [EntityHandle<'a>; 2];
-    type Response<'r> = NVReadRsp<'r>;
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 2;
+    type HandleArray<T> = [T; 2];
+    fn handles(&self) -> [EntityHandle<'_>; 2] {
         [self.auth_handle, self.nv_index.into()]
     }
+    type Response<'a> = NVReadRsp<'a>;
 }
 impl Marshal for NVRead<'_> {
     const MAX_SIZE: usize = u16::MAX_SIZE + u16::MAX_SIZE;
@@ -467,18 +448,15 @@ impl Marshal for NVRead<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for NVRead<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
+    fn unmarshal(
+        &[auth_handle, nv_index]: &[EntityHandle<'a>; 2],
         src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[auth_handle, nv_index] = handles else {
-            return Err(UnmarshalError::INSUFFICIENT);
-        };
+    ) -> Result<Self, TpmRc> {
         Ok(Self {
             auth_handle,
-            nv_index: nv_index.try_into()?,
-            size: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(1))?,
-            offset: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(2))?,
+            nv_index: unmarshal_handle::<2, _>(nv_index)?,
+            size: unmarshal_parameter::<1, _>(src)?,
+            offset: unmarshal_parameter::<2, _>(src)?,
         })
     }
 }
@@ -495,7 +473,7 @@ impl Marshal for NVReadRsp<'_> {
     }
 }
 impl<'a> UnmarshalResponse<'a> for NVReadRsp<'a> {
-    fn unmarshal_response((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+    fn unmarshal((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(Self {
             data: Unmarshal::unmarshal(src)?,
         })
@@ -511,13 +489,14 @@ pub struct NVReadLock<'a> {
     pub nv_index: NvHandle<'a>,
 }
 
-impl<'a> Command for NVReadLock<'a> {
+impl Command for NVReadLock<'_> {
     const CMD_CODE: TpmCc = TpmCc::NVReadLock;
-    type Handles = [EntityHandle<'a>; 2];
-    type Response<'r> = ();
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 2;
+    type HandleArray<T> = [T; 2];
+    fn handles(&self) -> [EntityHandle<'_>; 2] {
         [self.auth_handle, self.nv_index.into()]
     }
+    type Response<'a> = ();
 }
 impl Marshal for NVReadLock<'_> {
     const MAX_SIZE: usize = 0;
@@ -527,16 +506,13 @@ impl Marshal for NVReadLock<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for NVReadLock<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
+    fn unmarshal(
+        &[auth_handle, nv_index]: &[EntityHandle<'a>; 2],
         _: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[auth_handle, nv_index] = handles else {
-            return Err(UnmarshalError::INSUFFICIENT);
-        };
+    ) -> Result<Self, TpmRc> {
         Ok(Self {
             auth_handle,
-            nv_index: nv_index.try_into()?,
+            nv_index: unmarshal_handle::<2, _>(nv_index)?,
         })
     }
 }
@@ -550,13 +526,14 @@ pub struct NVChangeAuth<'a> {
     pub new_auth: Tpm2bAuth<'a>,
 }
 
-impl<'a> Command for NVChangeAuth<'a> {
+impl Command for NVChangeAuth<'_> {
     const CMD_CODE: TpmCc = TpmCc::NVChangeAuth;
-    type Handles = [EntityHandle<'a>; 1];
-    type Response<'r> = ();
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [self.nv_index.into()]
     }
+    type Response<'a> = ();
 }
 impl Marshal for NVChangeAuth<'_> {
     const MAX_SIZE: usize = Tpm2bAuth::MAX_SIZE;
@@ -566,16 +543,10 @@ impl Marshal for NVChangeAuth<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for NVChangeAuth<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
-        src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[nv_index] = handles else {
-            return Err(UnmarshalError::INSUFFICIENT);
-        };
+    fn unmarshal(&[nv_index]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            nv_index: nv_index.try_into()?,
-            new_auth: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(1))?,
+            nv_index: unmarshal_handle::<1, _>(nv_index)?,
+            new_auth: unmarshal_parameter::<1, _>(src)?,
         })
     }
 }
@@ -601,17 +572,18 @@ pub struct NVCertifyRsp<'a> {
     pub signature: Option<TpmtSignature<'a>>,
 }
 
-impl<'a> Command for NVCertify<'a> {
+impl Command for NVCertify<'_> {
     const CMD_CODE: TpmCc = TpmCc::NVCertify;
-    type Handles = [EntityHandle<'a>; 3];
-    type Response<'r> = NVCertifyRsp<'r>;
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 3;
+    type HandleArray<T> = [T; 3];
+    fn handles(&self) -> [EntityHandle<'_>; 3] {
         [
             self.sign_handle.into(),
             self.auth_handle,
             self.nv_index.into(),
         ]
     }
+    type Response<'a> = NVCertifyRsp<'a>;
 }
 impl Marshal for NVCertify<'_> {
     const MAX_SIZE: usize =
@@ -625,21 +597,18 @@ impl Marshal for NVCertify<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for NVCertify<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
+    fn unmarshal(
+        &[sign_handle, auth_handle, nv_index]: &[EntityHandle<'a>; 3],
         src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[sign_handle, auth_handle, nv_index] = handles else {
-            return Err(UnmarshalError::INSUFFICIENT);
-        };
+    ) -> Result<Self, TpmRc> {
         Ok(Self {
-            sign_handle: sign_handle.try_into()?,
+            sign_handle: unmarshal_handle::<1, _>(sign_handle)?,
             auth_handle,
-            nv_index: nv_index.try_into()?,
-            qualifying_data: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(1))?,
-            in_scheme: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(2))?,
-            size: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(3))?,
-            offset: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(4))?,
+            nv_index: unmarshal_handle::<3, _>(nv_index)?,
+            qualifying_data: unmarshal_parameter::<1, _>(src)?,
+            in_scheme: unmarshal_parameter::<2, _>(src)?,
+            size: unmarshal_parameter::<3, _>(src)?,
+            offset: unmarshal_parameter::<4, _>(src)?,
         })
     }
 }
@@ -657,7 +626,7 @@ impl Marshal for NVCertifyRsp<'_> {
     }
 }
 impl<'a> UnmarshalResponse<'a> for NVCertifyRsp<'a> {
-    fn unmarshal_response((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+    fn unmarshal((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(Self {
             certify_info: Unmarshal::unmarshal(src)?,
             signature: Unmarshal::unmarshal(src)?,
@@ -675,13 +644,14 @@ pub struct NVDefineSpace2<'a> {
     pub public_info: Tpm2bNvPublic2<'a>,
 }
 
-impl<'a> Command for NVDefineSpace2<'a> {
+impl Command for NVDefineSpace2<'_> {
     const CMD_CODE: TpmCc = TpmCc::NVDefineSpace2;
-    type Handles = [EntityHandle<'a>; 1];
-    type Response<'r> = ();
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [EntityHandle::Handle(self.auth_handle)]
     }
+    type Response<'a> = ();
 }
 impl Marshal for NVDefineSpace2<'_> {
     const MAX_SIZE: usize = Tpm2bAuth::MAX_SIZE + Tpm2bNvPublic2::MAX_SIZE;
@@ -692,17 +662,14 @@ impl Marshal for NVDefineSpace2<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for NVDefineSpace2<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
+    fn unmarshal(
+        &[auth_handle]: &[EntityHandle<'a>; 1],
         src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[auth_handle] = handles else {
-            return Err(UnmarshalError::INSUFFICIENT);
-        };
+    ) -> Result<Self, TpmRc> {
         Ok(Self {
-            auth_handle: auth_handle.try_into()?,
-            auth: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(1))?,
-            public_info: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(2))?,
+            auth_handle: unmarshal_handle::<1, _>(auth_handle)?,
+            auth: unmarshal_parameter::<1, _>(src)?,
+            public_info: unmarshal_parameter::<2, _>(src)?,
         })
     }
 }
@@ -724,13 +691,14 @@ pub struct NVReadPublic2Rsp<'a> {
     pub nv_name: Name<'a>,
 }
 
-impl<'a> Command for NVReadPublic2<'a> {
+impl Command for NVReadPublic2<'_> {
     const CMD_CODE: TpmCc = TpmCc::NVReadPublic2;
-    type Handles = [EntityHandle<'a>; 1];
-    type Response<'r> = NVReadPublic2Rsp<'r>;
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [self.nv_index.into()]
     }
+    type Response<'a> = NVReadPublic2Rsp<'a>;
 }
 impl Marshal for NVReadPublic2<'_> {
     const MAX_SIZE: usize = 0;
@@ -740,15 +708,9 @@ impl Marshal for NVReadPublic2<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for NVReadPublic2<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
-        _: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[nv_index] = handles else {
-            return Err(UnmarshalError::INSUFFICIENT);
-        };
+    fn unmarshal(&[nv_index]: &[EntityHandle<'a>; 1], _: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            nv_index: nv_index.try_into()?,
+            nv_index: unmarshal_handle::<1, _>(nv_index)?,
         })
     }
 }
@@ -766,7 +728,7 @@ impl Marshal for NVReadPublic2Rsp<'_> {
     }
 }
 impl<'a> UnmarshalResponse<'a> for NVReadPublic2Rsp<'a> {
-    fn unmarshal_response((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+    fn unmarshal((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(Self {
             nv_public: Unmarshal::unmarshal(src)?,
             nv_name: Unmarshal::unmarshal(src)?,

@@ -43,7 +43,7 @@ impl<const CAP: usize> OwnedTpm2b<CAP> {
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, UnmarshalError> {
-        Self::new(bytes).ok_or(UnmarshalError::SIZE)
+        Self::new(bytes).ok_or(UnmarshalError::Size)
     }
 
     pub const fn get_size(&self) -> u16 {
@@ -143,10 +143,10 @@ impl<'a, const CAP: usize> Unmarshal<'a> for OwnedTpm2b<CAP> {
     fn unmarshal(src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         let len = u16::unmarshal(src)? as usize;
         if len > CAP {
-            return Err(UnmarshalError::SIZE);
+            return Err(UnmarshalError::Size);
         }
         if src.len() < len {
-            return Err(UnmarshalError::INSUFFICIENT);
+            return Err(UnmarshalError::Insufficient);
         }
         let mut buffer = [0u8; CAP];
         buffer[..len].copy_from_slice(&src[..len]);
@@ -377,7 +377,7 @@ impl OwnedPublic {
 
     pub fn to_struct(&self) -> Result<TpmtPublic<'_>, UnmarshalError> {
         if self.name_alg.is_none() {
-            return Err(UnmarshalError::HASH);
+            return Err(UnmarshalError::Hash);
         }
         Ok(self.as_tpmt())
     }

@@ -13,7 +13,7 @@ use tpm2::crypto::{
 
 use crate::bssl_sys::{self, EC_GROUP, EC_KEY, EC_POINT};
 use crate::{
-    BoringSsl, BoringSslRng,
+    BoringSsl, BoringSslDrbg, BoringSslRng,
     util::{Owned, Secret, check},
 };
 
@@ -107,16 +107,8 @@ impl<const COORD_SIZE: usize, const POINT_SIZE: usize>
         }
         Ok(Some(Self(BoringSslEccPublicKey(key))))
     }
-}
-
-impl<const COORD_SIZE: usize, const POINT_SIZE: usize>
-    PrivateKey<POINT_SIZE, COORD_SIZE, BoringSslRng>
-    for BoringSslEccPrivateKey<COORD_SIZE, POINT_SIZE>
-{
-    type PublicKey = BoringSslEccPublicKey<COORD_SIZE>;
-
     #[inline(never)]
-    fn generate(rng: &mut BoringSslRng, _: ()) -> Result<Self, CryptoError> {
+    fn generate_with(rng: &mut impl Rng) -> Result<Self, CryptoError> {
         let mut buf = Secret([0u8; COORD_SIZE]);
         for _ in 0..256 {
             rng.fill_bytes(&mut buf.0)?;
@@ -129,6 +121,22 @@ impl<const COORD_SIZE: usize, const POINT_SIZE: usize>
             }
         }
         Err(CryptoError::Internal)
+    }
+}
+
+impl<const COORD_SIZE: usize, const POINT_SIZE: usize> PrivateKey<POINT_SIZE, COORD_SIZE, BoringSsl>
+    for BoringSslEccPrivateKey<COORD_SIZE, POINT_SIZE>
+{
+    type PublicKey = BoringSslEccPublicKey<COORD_SIZE>;
+
+    #[inline(never)]
+    fn generate(rng: &mut BoringSslRng, _: ()) -> Result<Self, CryptoError> {
+        Self::generate_with(rng)
+    }
+
+    #[inline(never)]
+    fn generate_deterministic(drbg: &mut BoringSslDrbg, _: ()) -> Result<Self, CryptoError> {
+        Self::generate_with(drbg)
     }
 
     #[inline(never)]
@@ -187,8 +195,7 @@ impl<const COORD_SIZE: usize, const POINT_SIZE: usize>
     }
 }
 
-impl<const COORD_SIZE: usize, const POINT_SIZE: usize>
-    EccCurve<COORD_SIZE, POINT_SIZE, BoringSslRng>
+impl<const COORD_SIZE: usize, const POINT_SIZE: usize> EccCurve<COORD_SIZE, POINT_SIZE, BoringSsl>
     for BoringSslEccPrivateKey<COORD_SIZE, POINT_SIZE>
 {
     #[inline(never)]
@@ -223,13 +230,12 @@ impl<const COORD_SIZE: usize, const POINT_SIZE: usize>
     #[inline(never)]
     fn sign(
         &self,
-        rng: &mut BoringSslRng,
+        _rng: &mut BoringSslRng,
         digest: &[u8],
         out_r: &mut [u8; COORD_SIZE],
         out_s: &mut [u8; COORD_SIZE],
     ) -> Result<(), CryptoError> {
         // `ECDSA_sign_p1363` uses BoringSSL's system RNG.
-        rng.check_system()?;
         let mut sig = [0u8; POINT_SIZE];
         let mut sig_len: usize = 0;
         check(unsafe {

@@ -36,7 +36,7 @@ fn short_blobs_return_size() {
     // C starts with TPM2B_DIGEST_Unmarshal(&integrity, blob) and returns its result unmodified
     // (ContextLoad.c:49-51), so a blob too short for the integrity TPM2B gives bare
     // TPM_RC_INSUFFICIENT; the later size checks return TPM_RCS_SIZE + RC_ContextLoad_context.
-    let insufficient = TpmRc::INSUFFICIENT.get();
+    let insufficient = TpmRc::INSUFFICIENT.to_rc().get();
     for (what, len, rc) in [
         ("empty blob", 0, insufficient),
         ("1 byte", 1, insufficient),
@@ -74,7 +74,7 @@ fn integrity_larger_than_largest_digest_returns_size() {
     let mut sim = Tpm::new();
     let context = save_object_context(&mut sim);
     let saved = context.context_blob.get_buffer();
-    let bare_size = TpmRc::SIZE.get();
+    let bare_size = TpmRc::SIZE.to_rc().get();
     for integrity_size in [LARGEST_DIGEST_SIZE + 1, 0xFFFF] {
         let mut blob = (integrity_size as u16).to_be_bytes().to_vec();
         // The rest of the saved blob: enough bytes for an integrity value of up to 65 bytes.
@@ -228,7 +228,7 @@ fn tampered_object_blob_returns_integrity() {
         // Strip the format-1 parameter/handle/session number (bits 6 and 8..11).
         assert_eq!(
             err & 0xBF,
-            TpmRc::INTEGRITY.get(),
+            TpmRc::INTEGRITY.to_rc().get(),
             "tampered {what}: unexpected error {err:#x}"
         );
     }

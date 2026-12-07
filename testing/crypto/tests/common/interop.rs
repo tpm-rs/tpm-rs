@@ -13,8 +13,8 @@ use tpm2::{
     TpmEccCurve, TpmiAlgHash, TpmiMldsaParms, TpmiMlkemParms, TpmiRsaKeyBits, TpmtEccScheme,
     TpmtSigScheme, TpmtSignature,
     crypto::{
-        Crypto, EccPrivateKey, EccPublicKey, MAX_ECC_COORD_BYTES, MAX_SIGNATURE_BYTES,
-        MldsaPrivateKey, MldsaPublicKey, MlkemPrivateKey, MlkemPublicKey, Rng, RsaEncryptScheme,
+        Crypto, Drbg, EccPrivateKey, EccPublicKey, MAX_ECC_COORD_BYTES, MAX_SIGNATURE_BYTES,
+        MldsaPrivateKey, MldsaPublicKey, MlkemPrivateKey, MlkemPublicKey, RsaEncryptScheme,
         RsaPrivateKey, RsaPublicKey,
     },
 };
@@ -57,9 +57,9 @@ fn ecc_public<X: Crypto, Y: Crypto>(
 
 /// Generates an RSA-2048 key in `X`, and loads its public key into `Y`.
 fn rsa_keys<X: Crypto, Y: Crypto>(seed: &[u8]) -> Option<(RsaPrivateKey<X>, RsaPublicKey<Y>)> {
-    let mut rng = X::Rng::from_seed(seed).unwrap();
-    let key = supported(RsaPrivateKey::<X>::generate(
-        &mut rng,
+    let mut drbg = X::Drbg::from_seed(seed).unwrap();
+    let key = supported(RsaPrivateKey::<X>::generate_deterministic(
+        &mut drbg,
         TpmiRsaKeyBits::Rsa2048,
         0,
     ))?;
@@ -104,7 +104,7 @@ fn rsa_encryption<E: Crypto, D: Crypto>() {
         return;
     };
     let mut rng_e = E::Rng::default();
-    let mut rng_d = D::Rng::from_seed(b"rsa_encryption D").unwrap();
+    let mut rng_d = D::Rng::default();
     let msg = b"secret payload";
     for scheme in [
         RsaEncryptScheme::Rsaes,
@@ -218,16 +218,24 @@ fn sm2_signatures_interoperate() {
 /// ECDH between keys from `X` and `Y` agrees, on every Weierstrass and
 /// Montgomery (X25519, X448) curve.
 fn ecdh<X: Crypto, Y: Crypto>() {
-    let mut rng_x = X::Rng::from_seed(b"ecdh X").unwrap();
-    let mut rng_y = Y::Rng::from_seed(b"ecdh Y").unwrap();
+    let mut drbg_x = X::Drbg::from_seed(b"ecdh X").unwrap();
+    let mut drbg_y = Y::Drbg::from_seed(b"ecdh Y").unwrap();
     let curves = WEIERSTRASS_CURVES
         .into_iter()
         .chain([TpmEccCurve::Curve25519, TpmEccCurve::Curve448]);
     for curve in curves {
-        let Some(x) = supported(EccPrivateKey::<X>::generate(&mut rng_x, curve, None)) else {
+        let Some(x) = supported(EccPrivateKey::<X>::generate_deterministic(
+            &mut drbg_x,
+            curve,
+            None,
+        )) else {
             continue;
         };
-        let Some(y) = supported(EccPrivateKey::<Y>::generate(&mut rng_y, curve, None)) else {
+        let Some(y) = supported(EccPrivateKey::<Y>::generate_deterministic(
+            &mut drbg_y,
+            curve,
+            None,
+        )) else {
             continue;
         };
         let x_public = ecc_public::<X, Y>(&x, None).unwrap();
@@ -248,7 +256,7 @@ fn ecdh_interoperates() {
 
 /// EdDSA and HashEdDSA signatures from `S` verify in `V`, on Ed25519 and Ed448.
 fn eddsa_signatures<S: Crypto, V: Crypto>() {
-    let mut rng = S::Rng::from_seed(b"eddsa_signatures").unwrap();
+    let mut rng = S::Rng::default();
     let scheme = Some(TpmtEccScheme::Eddsa);
     for curve in [TpmEccCurve::Curve25519, TpmEccCurve::Curve448] {
         let Some(key) = supported(EccPrivateKey::<S>::generate(&mut rng, curve, scheme)) else {
@@ -310,9 +318,12 @@ fn eddsa_signatures_interoperate() {
 /// shared secret.
 fn mlkem<E: Crypto, D: Crypto>() {
     let mut rng_e = E::Rng::default();
-    let mut rng_d = D::Rng::from_seed(b"mlkem D").unwrap();
+    let mut drbg_d = D::Drbg::from_seed(b"mlkem D").unwrap();
     for parms in MLKEM_PARMS {
-        let Some(key) = supported(MlkemPrivateKey::<D>::generate(&mut rng_d, parms)) else {
+        let Some(key) = supported(MlkemPrivateKey::<D>::generate_deterministic(
+            &mut drbg_d,
+            parms,
+        )) else {
             continue;
         };
         let mut pk = [0; TpmiMlkemParms::MAX_PUB_KEY_BYTES];
@@ -398,53 +409,4 @@ fn mldsa_signatures<S: Crypto, V: Crypto>() {
 fn mldsa_signatures_interoperate() {
     mldsa_signatures::<A, B>();
     mldsa_signatures::<B, A>();
-}
-
-// ---------------------------------------------------------------------------
-// Seeded RNG (SP 800-90A AES-256 CTR_DRBG)
-// ---------------------------------------------------------------------------
-
-#[test]
-fn seeded_rng_matches_across_backends() {
-    use tpm2::crypto::backend::Random;
-
-    let mut a = <A as Random>::Rng::from_seed(b"sp800-90a-ctr-drbg-interop").unwrap();
-    let mut b = <B as Random>::Rng::from_seed(b"sp800-90a-ctr-drbg-interop").unwrap();
-
-    for len in [0usize, 7, 16, 65] {
-        let mut out_a = vec![0u8; len];
-        let mut out_b = vec![0u8; len];
-        a.fill_bytes(&mut out_a).unwrap();
-        b.fill_bytes(&mut out_b).unwrap();
-        assert_eq!(out_a, out_b, "fill_bytes({len})");
-    }
-
-    a.stir_bytes(b"reseed-data").unwrap();
-    b.stir_bytes(b"reseed-data").unwrap();
-
-    // Exercise a request larger than the SP 800-90A 65536-byte chunk limit.
-    let mut big_a = vec![0u8; 65536 + 37];
-    let mut big_b = vec![0u8; 65536 + 37];
-    a.fill_bytes(&mut big_a).unwrap();
-    b.fill_bytes(&mut big_b).unwrap();
-    assert_eq!(big_a, big_b, "fill_bytes(>65536)");
-
-    let mut pa = <A as Random>::Rng::instantiate_seeded(
-        b"primary-seed",
-        b"Primary Object Creation\0",
-        b"template-name",
-        b"sensitive-data",
-    )
-    .unwrap();
-    let mut pb = <B as Random>::Rng::instantiate_seeded(
-        b"primary-seed",
-        b"Primary Object Creation\0",
-        b"template-name",
-        b"sensitive-data",
-    )
-    .unwrap();
-    let (mut out_a, mut out_b) = ([0u8; 128], [0u8; 128]);
-    pa.fill_bytes(&mut out_a).unwrap();
-    pb.fill_bytes(&mut out_b).unwrap();
-    assert_eq!(out_a, out_b, "instantiate_seeded");
 }

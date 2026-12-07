@@ -169,9 +169,9 @@ impl<'a> TpmtHa<'a> {
     fn unmarshal_digest(alg: TpmiAlgHash, src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         let (digest, rest) = src
             .split_at_checked(alg.digest_size())
-            .ok_or(UnmarshalError::INSUFFICIENT)?;
+            .ok_or(UnmarshalError::Insufficient)?;
         *src = rest;
-        Self::new(alg, digest).ok_or(UnmarshalError::INSUFFICIENT)
+        Ok(Self::new(alg, digest).unwrap())
     }
 }
 

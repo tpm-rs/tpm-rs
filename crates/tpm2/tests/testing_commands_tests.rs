@@ -10,7 +10,7 @@ where
     for<'a> &'a mut C::MaxBuffer: TryFrom<&'a mut [u8]>,
 {
     // The testing commands have no handles in their handle area.
-    assert_eq!(C::Handles::NUM_HANDLES, 0);
+    assert_eq!(C::NUM_HANDLES, 0);
     C::CMD_CODE
 }
 
@@ -43,7 +43,7 @@ fn test_self_test_command_roundtrip_and_errors() {
         assert_eq!(buf[0], u8::from(full_test));
 
         let mut slice = &buf[..len];
-        let unmarshaled = SelfTest::unmarshal_command(&[], &mut slice).unwrap();
+        let unmarshaled = SelfTest::unmarshal(&[], &mut slice).unwrap();
         assert_eq!(unmarshaled, cmd);
         assert!(slice.is_empty());
     }
@@ -51,16 +51,16 @@ fn test_self_test_command_roundtrip_and_errors() {
     // Empty buffer error
     let mut empty: &[u8] = &[];
     assert_eq!(
-        SelfTest::unmarshal_command(&[], &mut empty).unwrap_err(),
-        UnmarshalError::INSUFFICIENT.in_parameter(1)
+        SelfTest::unmarshal(&[], &mut empty).unwrap_err(),
+        UnmarshalError::Insufficient.with(tpm2::errors::Position::parameter(1))
     );
 
     // Invalid boolean value (e.g. 2)
     let invalid_bool = [2u8];
     let mut slice = &invalid_bool[..];
     assert_eq!(
-        SelfTest::unmarshal_command(&[], &mut slice).unwrap_err(),
-        UnmarshalError::VALUE.in_parameter(1)
+        SelfTest::unmarshal(&[], &mut slice).unwrap_err(),
+        UnmarshalError::Value.with(tpm2::errors::Position::parameter(1))
     );
 }
 
@@ -75,7 +75,7 @@ fn test_incremental_self_test_command_and_response_roundtrip() {
     assert_eq!(len, 4 + algs.len() * 2);
 
     let mut slice = &buf[..len];
-    let unmarshaled = IncrementalSelfTest::unmarshal_command(&[], &mut slice).unwrap();
+    let unmarshaled = IncrementalSelfTest::unmarshal(&[], &mut slice).unwrap();
     assert_eq!(unmarshaled, cmd);
     assert!(slice.is_empty());
 
@@ -87,22 +87,22 @@ fn test_incremental_self_test_command_and_response_roundtrip() {
     assert_eq!(rsp_len, 4 + 2);
 
     let mut rsp_slice = &rsp_buf[..rsp_len];
-    let unmarshaled_rsp = IncrementalSelfTestRsp::unmarshal_response((), &mut rsp_slice).unwrap();
+    let unmarshaled_rsp = IncrementalSelfTestRsp::unmarshal((), &mut rsp_slice).unwrap();
     assert_eq!(unmarshaled_rsp, rsp);
     assert!(rsp_slice.is_empty());
 
     // Command unmarshal error should be attributed to parameter 1
     let mut short_cmd: &[u8] = &[0, 0];
     assert_eq!(
-        IncrementalSelfTest::unmarshal_command(&[], &mut short_cmd).unwrap_err(),
-        UnmarshalError::INSUFFICIENT.in_parameter(1)
+        IncrementalSelfTest::unmarshal(&[], &mut short_cmd).unwrap_err(),
+        UnmarshalError::Insufficient.with(tpm2::errors::Position::parameter(1))
     );
 
     // Response unmarshal error on truncated buffer
     let mut short_rsp: &[u8] = &[0, 0, 0, 1]; // claims 1 algorithm (2 bytes), but 0 bytes follow
     assert_eq!(
-        IncrementalSelfTestRsp::unmarshal_response((), &mut short_rsp).unwrap_err(),
-        UnmarshalError::INSUFFICIENT
+        IncrementalSelfTestRsp::unmarshal((), &mut short_rsp).unwrap_err(),
+        UnmarshalError::Insufficient
     );
 }
 
@@ -113,10 +113,7 @@ fn test_get_test_result_command_and_response_roundtrip() {
     assert_eq!(cmd.marshal(&mut cmd_buf), 0);
 
     let mut cmd_slice: &[u8] = &[];
-    assert_eq!(
-        GetTestResult::unmarshal_command(&[], &mut cmd_slice).unwrap(),
-        cmd
-    );
+    assert_eq!(GetTestResult::unmarshal(&[], &mut cmd_slice).unwrap(), cmd);
 
     // Default response (empty out_data, TPM_RC_SUCCESS)
     let default_rsp = GetTestResultRsp::default();
@@ -129,7 +126,7 @@ fn test_get_test_result_command_and_response_roundtrip() {
     assert_eq!(&rsp_buf[..len], &[0, 0, 0, 0, 0, 0]);
 
     let mut slice = &rsp_buf[..len];
-    let unmarshaled = GetTestResultRsp::unmarshal_response((), &mut slice).unwrap();
+    let unmarshaled = GetTestResultRsp::unmarshal((), &mut slice).unwrap();
     assert_eq!(unmarshaled, default_rsp);
     assert!(slice.is_empty());
 
@@ -152,7 +149,7 @@ fn test_get_test_result_command_and_response_roundtrip() {
         assert_eq!(len, 2 + diag_data.len() + 4);
 
         let mut slice = &rsp_buf[..len];
-        let unmarshaled = GetTestResultRsp::unmarshal_response((), &mut slice).unwrap();
+        let unmarshaled = GetTestResultRsp::unmarshal((), &mut slice).unwrap();
         assert_eq!(unmarshaled, rsp);
         assert!(slice.is_empty());
     }
@@ -161,7 +158,7 @@ fn test_get_test_result_command_and_response_roundtrip() {
     let short_buf = [0u8; 4]; // needs at least 2 (out_data size) + 4 (test_result) = 6 bytes
     let mut short_slice = &short_buf[..];
     assert_eq!(
-        GetTestResultRsp::unmarshal_response((), &mut short_slice).unwrap_err(),
-        UnmarshalError::INSUFFICIENT
+        GetTestResultRsp::unmarshal((), &mut short_slice).unwrap_err(),
+        UnmarshalError::Insufficient
     );
 }

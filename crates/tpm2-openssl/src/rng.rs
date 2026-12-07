@@ -1,11 +1,40 @@
-//! Random number generation: OpenSSL's system RNG (`RAND_bytes`), or a
-//! deterministic NIST SP 800-90A AES-256 `CTR_DRBG` with `Block_Cipher_df`
-//! (matching `tcgtpm`).
+//! Random number generation: OpenSSL's system RNG (`RAND_bytes`), OpenSSL 3's
+//! native SP 800-90A AES-256 `CTR-DRBG` (`EVP_RAND`), and a reference
+//! `CTR_DRBG` with `Block_Cipher_df` (matching `tcgtpm`) for differential
+//! testing and [`Drbg::instantiate_seeded`].
 
+use core::{
+    ffi::{c_int, c_uint, c_void},
+    ptr,
+};
+
+use openssl::hash::{Hasher, MessageDigest};
 use openssl::symm::{Cipher, Crypter, Mode};
-use tpm2::crypto::{CryptoError, CtrDrbg, CtrDrbgCipher, Rng, backend::Random};
+use openssl_sys::OSSL_PARAM;
+use tpm2::crypto::{CryptoError, CtrDrbg, CtrDrbgCipher, Drbg, Rng, backend::Random};
 
-use crate::OpensslBackend;
+use crate::{OpensslBackend, sys};
+
+/// SP 800-90A AES-256 CTR_DRBG maximum bytes per generate request (64 KiB).
+const MAX_GENERATE_LEN: usize = 65536;
+
+/// Returns `SHA-384(input)` (48 bytes = AES-256 CTR_DRBG seedlen).
+fn sha384(input: &[u8]) -> Result<[u8; 48], CryptoError> {
+    let mut hasher = Hasher::new(MessageDigest::sha384()).map_err(|_| CryptoError::Internal)?;
+    hasher.update(input).map_err(|_| CryptoError::Internal)?;
+    let digest = hasher.finish().map_err(|_| CryptoError::Internal)?;
+    let mut out = [0u8; 48];
+    out.copy_from_slice(&digest);
+    Ok(out)
+}
+
+const END_PARAM: OSSL_PARAM = OSSL_PARAM {
+    key: ptr::null(),
+    data_type: 0,
+    data: ptr::null_mut(),
+    data_size: 0,
+    return_size: 0,
+};
 
 /// AES-256 single-block encryptor backed by OpenSSL's `AES-256-ECB`.
 struct OpensslAes256(Crypter);
@@ -155,23 +184,18 @@ impl ReferenceDrbg {
     }
 }
 
-/// OpenSSL random number generator.
-///
-/// [`Default::default`] always returns OpenSSL's system RNG (`RAND_bytes`),
-/// which ignores [`Rng::stir_bytes`]. [`Rng::from_seed`] and
-/// [`Rng::instantiate_seeded`] return a deterministic SP 800-90A AES-256
-/// `CTR_DRBG` with `Block_Cipher_df` (matching `tcgtpm`'s `CryptRand.c`).
-pub struct OpensslRng(Kind);
+/// OpenSSL non-deterministic system RNG (`RAND_bytes`), or a reference global
+/// TPM DRBG created via [`OpensslRng::new_reference`].
+pub struct OpensslRng(RngKind);
 
-enum Kind {
+enum RngKind {
     RandBytes,
-    Drbg(CtrDrbg<OpensslAes256>),
     Reference(ReferenceDrbg),
 }
 
 impl Default for OpensslRng {
     fn default() -> Self {
-        Self(Kind::RandBytes)
+        Self(RngKind::RandBytes)
     }
 }
 
@@ -182,62 +206,41 @@ impl OpensslRng {
     /// Call [`Rng::init`] and [`Rng::startup`] (or [`Rng::load_state`]) before
     /// drawing random bytes.
     pub fn new_reference(entropy: impl ReferenceEntropySource + 'static) -> Self {
-        Self(Kind::Reference(ReferenceDrbg::new(Box::new(entropy))))
+        Self(RngKind::Reference(ReferenceDrbg::new(Box::new(entropy))))
     }
-}
-
-impl Random for OpensslBackend {
-    type Rng = OpensslRng;
 }
 
 impl Rng for OpensslRng {
-    fn from_seed(seed: &[u8]) -> Result<Self, CryptoError> {
-        Ok(Self(Kind::Drbg(CtrDrbg::from_seed(seed)?)))
-    }
-
-    fn instantiate_seeded(
-        seed: &[u8],
-        purpose: &[u8],
-        name: &[u8],
-        additional: &[u8],
-    ) -> Result<Self, CryptoError> {
-        Ok(Self(Kind::Drbg(CtrDrbg::instantiate_seeded(
-            seed, purpose, name, additional,
-        )?)))
-    }
-
     fn fill_bytes(&mut self, out: &mut [u8]) -> Result<(), CryptoError> {
         match &mut self.0 {
-            Kind::RandBytes => openssl::rand::rand_bytes(out).map_err(|_| CryptoError::Internal),
-            Kind::Drbg(drbg) => drbg.fill_bytes(out),
-            Kind::Reference(drbg) => drbg.fill_bytes(out),
+            RngKind::RandBytes => openssl::rand::rand_bytes(out).map_err(|_| CryptoError::Internal),
+            RngKind::Reference(drbg) => drbg.fill_bytes(out),
         }
     }
 
     fn stir_bytes(&mut self, data: &[u8]) -> Result<(), CryptoError> {
         match &mut self.0 {
-            Kind::RandBytes => Ok(()),
-            Kind::Drbg(drbg) => drbg.stir_bytes(data),
-            Kind::Reference(drbg) => drbg.stir(data),
+            RngKind::RandBytes => Ok(()),
+            RngKind::Reference(drbg) => drbg.stir(data),
         }
     }
 
     fn init(&mut self) -> Result<(), CryptoError> {
-        if let Kind::Reference(drbg) = &mut self.0 {
+        if let RngKind::Reference(drbg) = &mut self.0 {
             drbg.init();
         }
         Ok(())
     }
 
     fn startup(&mut self) -> Result<(), CryptoError> {
-        if let Kind::Reference(drbg) = &mut self.0 {
+        if let RngKind::Reference(drbg) = &mut self.0 {
             drbg.startup()?;
         }
         Ok(())
     }
 
     fn self_test(&mut self) -> Result<bool, CryptoError> {
-        if matches!(self.0, Kind::Reference(_)) {
+        if matches!(self.0, RngKind::Reference(_)) {
             return CtrDrbg::<OpensslAes256>::self_test_kat();
         }
         Ok(true)
@@ -247,8 +250,8 @@ impl Rng for OpensslRng {
 
     fn save_state(&self, out: &mut [u8]) -> Result<(), CryptoError> {
         match &self.0 {
-            Kind::Reference(drbg) => drbg.save_state(out),
-            Kind::RandBytes | Kind::Drbg(_) => {
+            RngKind::Reference(drbg) => drbg.save_state(out),
+            RngKind::RandBytes => {
                 out.fill(0);
                 Ok(())
             }
@@ -257,8 +260,235 @@ impl Rng for OpensslRng {
 
     fn load_state(&mut self, state: &[u8]) -> Result<(), CryptoError> {
         match &mut self.0 {
-            Kind::Reference(drbg) => drbg.load_state(state),
-            Kind::RandBytes | Kind::Drbg(_) => Ok(()),
+            RngKind::Reference(drbg) => drbg.load_state(state),
+            RngKind::RandBytes => Ok(()),
         }
     }
+}
+
+/// OpenSSL 3 native `EVP_RAND` AES-256 `CTR-DRBG`.
+struct NativeDrbg {
+    ctx: *mut sys::EVP_RAND_CTX,
+    parent: *mut sys::EVP_RAND_CTX,
+}
+
+// SAFETY: `EVP_RAND_CTX` instances are owned exclusively by `NativeDrbg` and
+// all operations require `&mut self`.
+unsafe impl Send for NativeDrbg {}
+
+impl Drop for NativeDrbg {
+    fn drop(&mut self) {
+        unsafe {
+            sys::EVP_RAND_CTX_free(self.ctx);
+            sys::EVP_RAND_CTX_free(self.parent);
+        }
+    }
+}
+
+impl NativeDrbg {
+    fn from_seed(seed: &[u8]) -> Result<Self, CryptoError> {
+        let mut entropy = sha384(seed)?;
+        unsafe {
+            let test_rand =
+                sys::EVP_RAND_fetch(ptr::null_mut(), c"TEST-RAND".as_ptr(), ptr::null());
+            if test_rand.is_null() {
+                entropy.fill(0);
+                return Err(CryptoError::Internal);
+            }
+            let parent = sys::EVP_RAND_CTX_new(test_rand, ptr::null_mut());
+            sys::EVP_RAND_free(test_rand);
+            if parent.is_null() {
+                entropy.fill(0);
+                return Err(CryptoError::Internal);
+            }
+
+            let mut strength: c_uint = 256;
+            let mut max_request: usize = MAX_GENERATE_LEN;
+            let parent_params = [
+                OSSL_PARAM {
+                    key: c"strength".as_ptr(),
+                    data_type: sys::OSSL_PARAM_UNSIGNED_INTEGER,
+                    data: (&raw mut strength).cast::<c_void>(),
+                    data_size: size_of::<c_uint>(),
+                    return_size: 0,
+                },
+                OSSL_PARAM {
+                    key: c"max_request".as_ptr(),
+                    data_type: sys::OSSL_PARAM_UNSIGNED_INTEGER,
+                    data: (&raw mut max_request).cast::<c_void>(),
+                    data_size: size_of::<usize>(),
+                    return_size: 0,
+                },
+                OSSL_PARAM {
+                    key: c"test_entropy".as_ptr(),
+                    data_type: sys::OSSL_PARAM_OCTET_STRING,
+                    data: entropy.as_mut_ptr().cast::<c_void>(),
+                    data_size: entropy.len(),
+                    return_size: 0,
+                },
+                END_PARAM,
+            ];
+            let ok =
+                sys::EVP_RAND_instantiate(parent, 256, 0, ptr::null(), 0, parent_params.as_ptr());
+            if ok != 1 {
+                entropy.fill(0);
+                sys::EVP_RAND_CTX_free(parent);
+                return Err(CryptoError::Internal);
+            }
+
+            let ctr_drbg = sys::EVP_RAND_fetch(ptr::null_mut(), c"CTR-DRBG".as_ptr(), ptr::null());
+            if ctr_drbg.is_null() {
+                entropy.fill(0);
+                sys::EVP_RAND_CTX_free(parent);
+                return Err(CryptoError::Internal);
+            }
+            let ctx = sys::EVP_RAND_CTX_new(ctr_drbg, parent);
+            sys::EVP_RAND_free(ctr_drbg);
+            if ctx.is_null() {
+                entropy.fill(0);
+                sys::EVP_RAND_CTX_free(parent);
+                return Err(CryptoError::Internal);
+            }
+
+            // Disable automatic time/request-based reseeding so output is
+            // strictly deterministic.
+            let cipher = c"AES-256-CTR";
+            let mut use_df: c_int = 0;
+            let mut reseed_requests: c_uint = 0;
+            let mut reseed_time_interval: i64 = 0;
+            let drbg_params = [
+                OSSL_PARAM {
+                    key: c"cipher".as_ptr(),
+                    data_type: sys::OSSL_PARAM_UTF8_STRING,
+                    data: cipher.as_ptr().cast_mut().cast::<c_void>(),
+                    data_size: cipher.count_bytes(),
+                    return_size: 0,
+                },
+                OSSL_PARAM {
+                    key: c"use_derivation_function".as_ptr(),
+                    data_type: sys::OSSL_PARAM_INTEGER,
+                    data: (&raw mut use_df).cast::<c_void>(),
+                    data_size: size_of::<c_int>(),
+                    return_size: 0,
+                },
+                OSSL_PARAM {
+                    key: c"reseed_requests".as_ptr(),
+                    data_type: sys::OSSL_PARAM_UNSIGNED_INTEGER,
+                    data: (&raw mut reseed_requests).cast::<c_void>(),
+                    data_size: size_of::<c_uint>(),
+                    return_size: 0,
+                },
+                OSSL_PARAM {
+                    key: c"reseed_time_interval".as_ptr(),
+                    data_type: sys::OSSL_PARAM_INTEGER,
+                    data: (&raw mut reseed_time_interval).cast::<c_void>(),
+                    data_size: size_of::<i64>(),
+                    return_size: 0,
+                },
+                END_PARAM,
+            ];
+            let ok = sys::EVP_RAND_instantiate(ctx, 256, 0, ptr::null(), 0, drbg_params.as_ptr());
+            entropy.fill(0);
+            if ok != 1 {
+                sys::EVP_RAND_CTX_free(ctx);
+                sys::EVP_RAND_CTX_free(parent);
+                return Err(CryptoError::Internal);
+            }
+
+            Ok(Self { ctx, parent })
+        }
+    }
+
+    fn fill_bytes(&mut self, out: &mut [u8]) -> Result<(), CryptoError> {
+        for chunk in out.chunks_mut(MAX_GENERATE_LEN) {
+            let ok = unsafe {
+                sys::EVP_RAND_generate(
+                    self.ctx,
+                    chunk.as_mut_ptr(),
+                    chunk.len(),
+                    256,
+                    0,
+                    ptr::null(),
+                    0,
+                )
+            };
+            if ok != 1 {
+                return Err(CryptoError::Internal);
+            }
+        }
+        Ok(())
+    }
+
+    fn stir_bytes(&mut self, data: &[u8]) -> Result<(), CryptoError> {
+        let mut entropy = sha384(data)?;
+        let params = [
+            OSSL_PARAM {
+                key: c"test_entropy".as_ptr(),
+                data_type: sys::OSSL_PARAM_OCTET_STRING,
+                data: entropy.as_mut_ptr().cast::<c_void>(),
+                data_size: entropy.len(),
+                return_size: 0,
+            },
+            END_PARAM,
+        ];
+        let ok = unsafe {
+            sys::EVP_RAND_CTX_set_params(self.parent, params.as_ptr()) == 1
+                && sys::EVP_RAND_reseed(self.ctx, 0, ptr::null(), 0, ptr::null(), 0) == 1
+        };
+        entropy.fill(0);
+        if !ok {
+            return Err(CryptoError::Internal);
+        }
+        Ok(())
+    }
+}
+
+/// OpenSSL deterministic SP 800-90A AES-256 `CTR-DRBG`.
+///
+/// [`Drbg::from_seed`] uses OpenSSL 3's native `EVP_RAND` `CTR-DRBG`, while
+/// [`Drbg::instantiate_seeded`] uses [`CtrDrbg`] with `Block_Cipher_df` to
+/// match `tcgtpm`'s `DRBG_InstantiateSeeded()`.
+pub struct OpensslDrbg(DrbgKind);
+
+enum DrbgKind {
+    Native(NativeDrbg),
+    Reference(CtrDrbg<OpensslAes256>),
+}
+
+impl Rng for OpensslDrbg {
+    fn fill_bytes(&mut self, out: &mut [u8]) -> Result<(), CryptoError> {
+        match &mut self.0 {
+            DrbgKind::Native(drbg) => drbg.fill_bytes(out),
+            DrbgKind::Reference(drbg) => drbg.fill_bytes(out),
+        }
+    }
+
+    fn stir_bytes(&mut self, data: &[u8]) -> Result<(), CryptoError> {
+        match &mut self.0 {
+            DrbgKind::Native(drbg) => drbg.stir_bytes(data),
+            DrbgKind::Reference(drbg) => drbg.stir_bytes(data),
+        }
+    }
+}
+
+impl Drbg for OpensslDrbg {
+    fn from_seed(seed: &[u8]) -> Result<Self, CryptoError> {
+        Ok(Self(DrbgKind::Native(NativeDrbg::from_seed(seed)?)))
+    }
+
+    fn instantiate_seeded(
+        seed: &[u8],
+        purpose: &[u8],
+        name: &[u8],
+        additional: &[u8],
+    ) -> Result<Self, CryptoError> {
+        Ok(Self(DrbgKind::Reference(CtrDrbg::instantiate_seeded(
+            seed, purpose, name, additional,
+        )?)))
+    }
+}
+
+impl Random for OpensslBackend {
+    type Rng = OpensslRng;
+    type Drbg = OpensslDrbg;
 }

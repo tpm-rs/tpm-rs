@@ -4,8 +4,8 @@ use crate::_common::{ClientCrypto, client_rsa_verify};
 use crate::test_utils::*;
 use testing::tpm::Tpm;
 use tpm2::commands::{
-    Certify, CertifyCreation, Command, CommandHandles, CreatePrimary, NVCertify, NVDefineSpace,
-    NVReadPublic, NVWrite, UnmarshalResponse,
+    Certify, CertifyCreation, Command, CreatePrimary, NVCertify, NVDefineSpace, NVReadPublic,
+    NVWrite, UnmarshalResponse,
 };
 use tpm2::{Handle, Marshal, TpmNt, TpmSt, Unmarshal};
 use tpm2::{
@@ -40,7 +40,7 @@ where
     // Handle area: one big-endian u32 per handle. Written by hand: a generic
     // `marshal_to_slice` call here would select this fn's `MaxBuffer` bound
     // (E0271).
-    for handle in cmd.handles().as_slice() {
+    for handle in cmd.handles().as_ref() {
         cmd_buffer[written..written + 4].copy_from_slice(&handle.handle().0.to_be_bytes());
         written += 4;
     }
@@ -83,7 +83,7 @@ where
     let param_start = resp_buffer.len() - slice.len();
     let mut params: &'static [u8] =
         leak_bytes(&resp_buffer[param_start..resp_header.size as usize]);
-    let resp = <CmdT::Response<'static>>::unmarshal_response(resp_handles, &mut params).unwrap();
+    let resp = <CmdT::Response<'static>>::unmarshal(resp_handles, &mut params).unwrap();
     Ok(resp)
 }
 

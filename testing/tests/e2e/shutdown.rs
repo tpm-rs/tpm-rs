@@ -209,6 +209,6 @@ fn shutdown_trailing_bytes_before_nv_error() {
     let mut cmd = u16_param_command(0x145, SU_CLEAR);
     cmd.push(0);
     cmd[2..6].copy_from_slice(&13u32.to_be_bytes());
-    assert_eq!(raw_rc_at(&mut sim, 0, &cmd), TpmRc::SIZE.get());
+    assert_eq!(raw_rc_at(&mut sim, 0, &cmd), TpmRc::SIZE.to_rc().get());
     assert_eq!(shutdown_raw(&mut sim, SU_STATE), nv_unavailable());
 }

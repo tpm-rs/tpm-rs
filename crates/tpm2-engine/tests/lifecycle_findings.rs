@@ -155,11 +155,13 @@ struct FlakyRng {
     inner: FakeRng,
 }
 
-impl Rng for FlakyRng {
+impl tpm2::crypto::Drbg for FlakyRng {
     fn from_seed(_seed: &[u8]) -> Result<Self, CryptoError> {
         Ok(Self::default())
     }
+}
 
+impl Rng for FlakyRng {
     fn fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), CryptoError> {
         if RNG_FAILS.get() {
             return Err(CryptoError::Internal);

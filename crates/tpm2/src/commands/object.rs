@@ -2,12 +2,14 @@
 //!
 //! This module implements the "Object Commands" commands defined in
 //! **Section 12** of the TPM 2.0 Specification.
-//!
-//! These commands support creating, loading, clearing, and describing
-//! TPM cryptographic keys and objects.
-#![allow(deprecated)] // So we can define the now-deprecated `CreateLoaded`.
-use super::{Command, Response, UnmarshalCommand, UnmarshalResponse};
-use crate::{errors::UnmarshalError, marshal::marshal_helper, *};
+use super::{
+    Command, Response, UnmarshalCommand, UnmarshalResponse, unmarshal_handle, unmarshal_parameter,
+};
+use crate::{
+    errors::{TpmRc, UnmarshalError},
+    marshal::marshal_helper,
+    *,
+};
 
 /// TPM2_Create (Command)
 #[doc(alias = "TPM2_Create")]
@@ -31,13 +33,14 @@ pub struct CreateRsp<'a> {
     pub creation_ticket: TpmtTkCreation<'a>,
 }
 
-impl<'a> Command for Create<'a> {
+impl Command for Create<'_> {
     const CMD_CODE: TpmCc = TpmCc::Create;
-    type Handles = [EntityHandle<'a>; 1];
-    type Response<'r> = CreateRsp<'r>;
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [self.parent_handle.into()]
     }
+    type Response<'a> = CreateRsp<'a>;
 }
 impl Marshal for Create<'_> {
     const MAX_SIZE: usize = Tpm2bSensitiveCreate::MAX_SIZE
@@ -53,19 +56,16 @@ impl Marshal for Create<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for Create<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
+    fn unmarshal(
+        &[parent_handle]: &[EntityHandle<'a>; 1],
         src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[parent_handle] = handles else {
-            return Err(UnmarshalError::INSUFFICIENT);
-        };
+    ) -> Result<Self, TpmRc> {
         Ok(Self {
-            parent_handle: parent_handle.try_into()?,
-            in_sensitive: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(1))?,
-            in_public: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(2))?,
-            outside_info: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(3))?,
-            creation_pcr: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(4))?,
+            parent_handle: unmarshal_handle::<1, _>(parent_handle)?,
+            in_sensitive: unmarshal_parameter::<1, _>(src)?,
+            in_public: unmarshal_parameter::<2, _>(src)?,
+            outside_info: unmarshal_parameter::<3, _>(src)?,
+            creation_pcr: unmarshal_parameter::<4, _>(src)?,
         })
     }
 }
@@ -90,7 +90,7 @@ impl Marshal for CreateRsp<'_> {
     }
 }
 impl<'a> UnmarshalResponse<'a> for CreateRsp<'a> {
-    fn unmarshal_response((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+    fn unmarshal((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(Self {
             out_private: Unmarshal::unmarshal(src)?,
             out_public: Unmarshal::unmarshal(src)?,
@@ -118,13 +118,14 @@ pub struct LoadRsp<'a> {
     pub name: Name<'a>,
 }
 
-impl<'a> Command for Load<'a> {
+impl Command for Load<'_> {
     const CMD_CODE: TpmCc = TpmCc::Load;
-    type Handles = [EntityHandle<'a>; 1];
-    type Response<'r> = LoadRsp<'r>;
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [self.parent_handle.into()]
     }
+    type Response<'a> = LoadRsp<'a>;
 }
 impl Marshal for Load<'_> {
     const MAX_SIZE: usize = Tpm2bPrivate::MAX_SIZE + Tpm2bPublic::MAX_SIZE;
@@ -135,17 +136,14 @@ impl Marshal for Load<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for Load<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
+    fn unmarshal(
+        &[parent_handle]: &[EntityHandle<'a>; 1],
         src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[parent_handle] = handles else {
-            return Err(UnmarshalError::INSUFFICIENT);
-        };
+    ) -> Result<Self, TpmRc> {
         Ok(Self {
-            parent_handle: parent_handle.try_into()?,
-            in_private: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(1))?,
-            in_public: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(2))?,
+            parent_handle: unmarshal_handle::<1, _>(parent_handle)?,
+            in_private: unmarshal_parameter::<1, _>(src)?,
+            in_public: unmarshal_parameter::<2, _>(src)?,
         })
     }
 }
@@ -164,10 +162,7 @@ impl Marshal for LoadRsp<'_> {
     }
 }
 impl<'a> UnmarshalResponse<'a> for LoadRsp<'a> {
-    fn unmarshal_response(
-        object_handle: Handle,
-        src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
+    fn unmarshal(object_handle: Handle, src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(Self {
             object_handle,
             name: Unmarshal::unmarshal(src)?,
@@ -193,13 +188,14 @@ pub struct ReadPublicRsp<'a> {
     pub qualified_name: Name<'a>,
 }
 
-impl<'a> Command for ReadPublic<'a> {
+impl Command for ReadPublic<'_> {
     const CMD_CODE: TpmCc = TpmCc::ReadPublic;
-    type Handles = [EntityHandle<'a>; 1];
-    type Response<'r> = ReadPublicRsp<'r>;
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [self.object_handle.into()]
     }
+    type Response<'a> = ReadPublicRsp<'a>;
 }
 impl Marshal for ReadPublic<'_> {
     const MAX_SIZE: usize = 0;
@@ -209,15 +205,12 @@ impl Marshal for ReadPublic<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for ReadPublic<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
+    fn unmarshal(
+        &[object_handle]: &[EntityHandle<'a>; 1],
         _: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[object_handle] = handles else {
-            return Err(UnmarshalError::INSUFFICIENT);
-        };
+    ) -> Result<Self, TpmRc> {
         Ok(Self {
-            object_handle: object_handle.try_into()?,
+            object_handle: unmarshal_handle::<1, _>(object_handle)?,
         })
     }
 }
@@ -236,7 +229,7 @@ impl Marshal for ReadPublicRsp<'_> {
     }
 }
 impl<'a> UnmarshalResponse<'a> for ReadPublicRsp<'a> {
-    fn unmarshal_response((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+    fn unmarshal((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(Self {
             // The public area may have a `TPM_ALG_NULL` name algorithm.
             out_public: Tpm2bPublic::unmarshal_nullable(src)?,
@@ -263,13 +256,14 @@ pub struct ActivateCredentialRsp<'a> {
     pub cert_info: Tpm2bDigest<'a>,
 }
 
-impl<'a> Command for ActivateCredential<'a> {
+impl Command for ActivateCredential<'_> {
     const CMD_CODE: TpmCc = TpmCc::ActivateCredential;
-    type Handles = [EntityHandle<'a>; 2];
-    type Response<'r> = ActivateCredentialRsp<'r>;
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 2;
+    type HandleArray<T> = [T; 2];
+    fn handles(&self) -> [EntityHandle<'_>; 2] {
         [self.activate_handle.into(), self.key_handle.into()]
     }
+    type Response<'a> = ActivateCredentialRsp<'a>;
 }
 impl Marshal for ActivateCredential<'_> {
     const MAX_SIZE: usize = Tpm2bIdObject::MAX_SIZE + Tpm2bEncryptedSecret::MAX_SIZE;
@@ -280,18 +274,15 @@ impl Marshal for ActivateCredential<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for ActivateCredential<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
+    fn unmarshal(
+        &[activate_handle, key_handle]: &[EntityHandle<'a>; 2],
         src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[activate_handle, key_handle] = handles else {
-            return Err(UnmarshalError::INSUFFICIENT);
-        };
+    ) -> Result<Self, TpmRc> {
         Ok(Self {
-            activate_handle: activate_handle.try_into()?,
-            key_handle: key_handle.try_into()?,
-            credential_blob: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(1))?,
-            secret: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(2))?,
+            activate_handle: unmarshal_handle::<1, _>(activate_handle)?,
+            key_handle: unmarshal_handle::<2, _>(key_handle)?,
+            credential_blob: unmarshal_parameter::<1, _>(src)?,
+            secret: unmarshal_parameter::<2, _>(src)?,
         })
     }
 }
@@ -308,7 +299,7 @@ impl Marshal for ActivateCredentialRsp<'_> {
     }
 }
 impl<'a> UnmarshalResponse<'a> for ActivateCredentialRsp<'a> {
-    fn unmarshal_response((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+    fn unmarshal((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(Self {
             cert_info: Unmarshal::unmarshal(src)?,
         })
@@ -332,13 +323,14 @@ pub struct MakeCredentialRsp<'a> {
     pub secret: Tpm2bEncryptedSecret<'a>,
 }
 
-impl<'a> Command for MakeCredential<'a> {
+impl Command for MakeCredential<'_> {
     const CMD_CODE: TpmCc = TpmCc::MakeCredential;
-    type Handles = [EntityHandle<'a>; 1];
-    type Response<'r> = MakeCredentialRsp<'r>;
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [self.handle.into()]
     }
+    type Response<'a> = MakeCredentialRsp<'a>;
 }
 impl Marshal for MakeCredential<'_> {
     const MAX_SIZE: usize = Tpm2bDigest::MAX_SIZE + Name::MAX_SIZE;
@@ -349,17 +341,11 @@ impl Marshal for MakeCredential<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for MakeCredential<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
-        src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[handle] = handles else {
-            return Err(UnmarshalError::INSUFFICIENT);
-        };
+    fn unmarshal(&[handle]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            handle: handle.try_into()?,
-            credential: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(1))?,
-            object_name: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(2))?,
+            handle: unmarshal_handle::<1, _>(handle)?,
+            credential: unmarshal_parameter::<1, _>(src)?,
+            object_name: unmarshal_parameter::<2, _>(src)?,
         })
     }
 }
@@ -377,7 +363,7 @@ impl Marshal for MakeCredentialRsp<'_> {
     }
 }
 impl<'a> UnmarshalResponse<'a> for MakeCredentialRsp<'a> {
-    fn unmarshal_response((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+    fn unmarshal((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(Self {
             credential_blob: Unmarshal::unmarshal(src)?,
             secret: Unmarshal::unmarshal(src)?,
@@ -399,13 +385,14 @@ pub struct UnsealRsp<'a> {
     pub out_data: Tpm2bSensitiveData<'a>,
 }
 
-impl<'a> Command for Unseal<'a> {
+impl Command for Unseal<'_> {
     const CMD_CODE: TpmCc = TpmCc::Unseal;
-    type Handles = [EntityHandle<'a>; 1];
-    type Response<'r> = UnsealRsp<'r>;
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [self.item_handle.into()]
     }
+    type Response<'a> = UnsealRsp<'a>;
 }
 impl Marshal for Unseal<'_> {
     const MAX_SIZE: usize = 0;
@@ -415,15 +402,9 @@ impl Marshal for Unseal<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for Unseal<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
-        _: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[item_handle] = handles else {
-            return Err(UnmarshalError::INSUFFICIENT);
-        };
+    fn unmarshal(&[item_handle]: &[EntityHandle<'a>; 1], _: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            item_handle: item_handle.try_into()?,
+            item_handle: unmarshal_handle::<1, _>(item_handle)?,
         })
     }
 }
@@ -440,7 +421,7 @@ impl Marshal for UnsealRsp<'_> {
     }
 }
 impl<'a> UnmarshalResponse<'a> for UnsealRsp<'a> {
-    fn unmarshal_response((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+    fn unmarshal((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(Self {
             out_data: Unmarshal::unmarshal(src)?,
         })
@@ -463,13 +444,14 @@ pub struct ObjectChangeAuthRsp<'a> {
     pub out_private: Tpm2bPrivate<'a>,
 }
 
-impl<'a> Command for ObjectChangeAuth<'a> {
+impl Command for ObjectChangeAuth<'_> {
     const CMD_CODE: TpmCc = TpmCc::ObjectChangeAuth;
-    type Handles = [EntityHandle<'a>; 2];
-    type Response<'r> = ObjectChangeAuthRsp<'r>;
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 2;
+    type HandleArray<T> = [T; 2];
+    fn handles(&self) -> [EntityHandle<'_>; 2] {
         [self.object_handle.into(), self.parent_handle.into()]
     }
+    type Response<'a> = ObjectChangeAuthRsp<'a>;
 }
 impl Marshal for ObjectChangeAuth<'_> {
     const MAX_SIZE: usize = Tpm2bAuth::MAX_SIZE;
@@ -479,17 +461,14 @@ impl Marshal for ObjectChangeAuth<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for ObjectChangeAuth<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
+    fn unmarshal(
+        &[object_handle, parent_handle]: &[EntityHandle<'a>; 2],
         src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[object_handle, parent_handle] = handles else {
-            return Err(UnmarshalError::INSUFFICIENT);
-        };
+    ) -> Result<Self, TpmRc> {
         Ok(Self {
-            object_handle: object_handle.try_into()?,
-            parent_handle: parent_handle.try_into()?,
-            new_auth: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(1))?,
+            object_handle: unmarshal_handle::<1, _>(object_handle)?,
+            parent_handle: unmarshal_handle::<2, _>(parent_handle)?,
+            new_auth: unmarshal_parameter::<1, _>(src)?,
         })
     }
 }
@@ -506,7 +485,7 @@ impl Marshal for ObjectChangeAuthRsp<'_> {
     }
 }
 impl<'a> UnmarshalResponse<'a> for ObjectChangeAuthRsp<'a> {
-    fn unmarshal_response((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+    fn unmarshal((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(Self {
             out_private: Unmarshal::unmarshal(src)?,
         })
@@ -530,13 +509,14 @@ pub struct LoadExternalRsp<'a> {
     pub name: Name<'a>,
 }
 
-impl<'a> Command for LoadExternal<'a> {
+impl Command for LoadExternal<'_> {
     const CMD_CODE: TpmCc = TpmCc::LoadExternal;
-    type Handles = [EntityHandle<'a>; 0];
-    type Response<'r> = LoadExternalRsp<'r>;
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 0;
+    type HandleArray<T> = [T; 0];
+    fn handles(&self) -> [EntityHandle<'_>; 0] {
         []
     }
+    type Response<'a> = LoadExternalRsp<'a>;
 }
 impl Marshal for LoadExternal<'_> {
     const MAX_SIZE: usize =
@@ -549,21 +529,13 @@ impl Marshal for LoadExternal<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for LoadExternal<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
-        src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[] = handles else {
-            return Err(UnmarshalError::INSUFFICIENT);
-        };
+    fn unmarshal(&[]: &[EntityHandle<'a>; 0], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            in_private: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(1))?,
-            // `TPM2B_PUBLIC+`: the name algorithm may be `TPM_ALG_NULL`.
-            in_public: Tpm2bPublic::unmarshal_nullable(src).map_err(|e| e.in_parameter(2))?,
-            // `TPMI_RH_HIERARCHY+`: must be a hierarchy handle (or `TPM_RH_NULL`).
-            hierarchy: TpmiRhHierarchy::unmarshal(src)
-                .map_err(|e| e.in_parameter(3))?
-                .0,
+            in_private: unmarshal_parameter::<1, _>(src)?,
+            in_public: Tpm2bPublic::unmarshal_nullable(src)
+                .map_err(|e| e.with(crate::errors::Position::parameter(2)))?,
+            // `hierarchy` is a `TPMI_RH_HIERARCHY+` command parameter.
+            hierarchy: unmarshal_parameter::<3, TpmiRhHierarchy>(src)?.0,
         })
     }
 }
@@ -582,10 +554,7 @@ impl Marshal for LoadExternalRsp<'_> {
     }
 }
 impl<'a> UnmarshalResponse<'a> for LoadExternalRsp<'a> {
-    fn unmarshal_response(
-        object_handle: Handle,
-        src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
+    fn unmarshal(object_handle: Handle, src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(Self {
             object_handle,
             name: Unmarshal::unmarshal(src)?,
@@ -619,13 +588,14 @@ pub struct CreateLoadedRsp<'a> {
     pub name: Name<'a>,
 }
 
-impl<'a> Command for CreateLoaded<'a> {
+impl Command for CreateLoaded<'_> {
     const CMD_CODE: TpmCc = TpmCc::CreateLoaded;
-    type Handles = [EntityHandle<'a>; 1];
-    type Response<'r> = CreateLoadedRsp<'r>;
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [self.parent_handle]
     }
+    type Response<'a> = CreateLoadedRsp<'a>;
 }
 impl Marshal for CreateLoaded<'_> {
     const MAX_SIZE: usize = Tpm2bSensitiveCreate::MAX_SIZE + Tpm2bTemplate::MAX_SIZE;
@@ -636,17 +606,14 @@ impl Marshal for CreateLoaded<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for CreateLoaded<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
+    fn unmarshal(
+        &[parent_handle]: &[EntityHandle<'a>; 1],
         src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[parent_handle] = handles else {
-            return Err(UnmarshalError::INSUFFICIENT);
-        };
+    ) -> Result<Self, TpmRc> {
         Ok(Self {
             parent_handle,
-            in_sensitive: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(1))?,
-            in_public: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(2))?,
+            in_sensitive: unmarshal_parameter::<1, _>(src)?,
+            in_public: unmarshal_parameter::<2, _>(src)?,
         })
     }
 }
@@ -667,10 +634,7 @@ impl Marshal for CreateLoadedRsp<'_> {
     }
 }
 impl<'a> UnmarshalResponse<'a> for CreateLoadedRsp<'a> {
-    fn unmarshal_response(
-        object_handle: Self::Handle,
-        src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
+    fn unmarshal(object_handle: Self::Handle, src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(Self {
             object_handle,
             out_private: Unmarshal::unmarshal(src)?,

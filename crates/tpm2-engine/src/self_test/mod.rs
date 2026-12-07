@@ -26,7 +26,7 @@
 //! - an RSA encryption, decryption, signature or signature verification uses an untested scheme,
 //!   an ECC key is generated, an ECDSA signature is computed, or an ML-KEM or ML-DSA key is
 //!   generated or used (explicit
-//!   [`crate::engine::Engine::self_test`] calls at the counterparts of the reference's
+//!   `Engine::do_self_test` calls at the counterparts of the reference's
 //!   `CryptRsaEncrypt()`, `CryptRsaDecrypt()`, `CryptRsaSign()`, `CryptRsaValidateSignature()`,
 //!   `CryptEccGenerateKey()` and `CryptEccSign()`), and for the hashes that the reference's RSA
 //!   encodings compute;

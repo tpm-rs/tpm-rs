@@ -22,11 +22,8 @@ fn all_commands_execute() {
     assert_eq!(rsp_hdr.rc, Ok(()));
     let mut slice = &params[..];
     let inc_rsp =
-        <IncrementalSelfTestRsp as tpm2::commands::UnmarshalResponse>::unmarshal_response(
-            (),
-            &mut slice,
-        )
-        .unwrap();
+        <IncrementalSelfTestRsp as tpm2::commands::UnmarshalResponse>::unmarshal((), &mut slice)
+            .unwrap();
     assert!(slice.is_empty());
     assert!(inc_rsp.to_do_list.count() <= 32);
 
@@ -42,8 +39,7 @@ fn all_commands_execute() {
     assert_eq!(rsp_hdr.rc, Ok(()));
     let mut slice = &params[..];
     let gtr_rsp =
-        <GetTestResultRsp as tpm2::commands::UnmarshalResponse>::unmarshal_response((), &mut slice)
-            .unwrap();
+        <GetTestResultRsp as tpm2::commands::UnmarshalResponse>::unmarshal((), &mut slice).unwrap();
     assert!(slice.is_empty());
     assert_eq!(gtr_rsp.test_result, Ok(()));
 
@@ -192,7 +188,7 @@ fn incremental_reserved_alg_errors() {
         req_trailing.push(0xAA);
         assert_eq!(
             transact_rc_of(&mut sim, &req_trailing),
-            TpmRc::SIZE.get(),
+            TpmRc::SIZE.to_rc().get(),
             "IncrementalSelfTest with reserved alg {reserved_id:#06x} and trailing byte must return TPM_RC_SIZE"
         );
 
@@ -225,7 +221,7 @@ fn reserved_algorithm_error_codes() {
 
     let mut sim = Tpm::new();
 
-    let expected_size = TpmRc::SIZE.get();
+    let expected_size = TpmRc::SIZE.to_rc().get();
     let expected_val_p1 = TpmRc::VALUE.with(Position::parameter(1)).get();
     let expected_insufficient = TpmRc::INSUFFICIENT.with(Position::parameter(1)).get();
 

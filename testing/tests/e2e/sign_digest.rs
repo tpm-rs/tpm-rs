@@ -204,7 +204,7 @@ fn ecdaa_key_takes_commit_counter_from_context() {
             digest_of(b"ecdaa"),
             null_hashcheck()
         ),
-        Err(TpmRc::VALUE.get())
+        Err(TpmRc::VALUE.to_rc().get())
     );
 }
 

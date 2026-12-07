@@ -24,11 +24,11 @@ pub type MldsaSeedBuffer = [u8; 32];
 /// [crate feature](crate#algorithm-feature-flags) is enabled.
 pub enum MldsaPublicKey<M: Mldsa> {
     #[cfg(feature = "mldsa_44")]
-    Mldsa44(<M::Mldsa44 as PrivateKey<1312, 32, M::Rng>>::PublicKey),
+    Mldsa44(<M::Mldsa44 as PrivateKey<1312, 32, M>>::PublicKey),
     #[cfg(feature = "mldsa_65")]
-    Mldsa65(<M::Mldsa65 as PrivateKey<1952, 32, M::Rng>>::PublicKey),
+    Mldsa65(<M::Mldsa65 as PrivateKey<1952, 32, M>>::PublicKey),
     #[cfg(feature = "mldsa_87")]
-    Mldsa87(<M::Mldsa87 as PrivateKey<2592, 32, M::Rng>>::PublicKey),
+    Mldsa87(<M::Mldsa87 as PrivateKey<2592, 32, M>>::PublicKey),
 }
 
 impl<M: Mldsa> MldsaPublicKey<M> {
@@ -115,6 +115,19 @@ impl<M: Mldsa> MldsaPrivateKey<M> {
         match_mldsa_parms!(match parms {
             TpmiMldsaParms::$Alg => {
                 Ok(Self::$Alg(M::$Alg::generate(rng, ())?))
+            },
+        })
+    }
+
+    /// Deterministically generates a new ML-DSA keypair for `parms` from
+    /// `drbg`.
+    pub fn generate_deterministic(
+        drbg: &mut M::Drbg,
+        parms: TpmiMldsaParms,
+    ) -> Result<Self, CryptoError> {
+        match_mldsa_parms!(match parms {
+            TpmiMldsaParms::$Alg => {
+                Ok(Self::$Alg(M::$Alg::generate_deterministic(drbg, ())?))
             },
         })
     }

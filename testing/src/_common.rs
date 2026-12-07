@@ -16,8 +16,8 @@
 pub use crate::tpm::{SimulatorPlatformSignal, Tpm, sleep};
 pub use tpm2::Connection;
 use tpm2::commands::{
-    Command, CommandHandles, FlushContext, GetCapability, ReadPublic, Response, StartAuthSession,
-    UnmarshalCommand, UnmarshalResponse, responses,
+    Command, FlushContext, GetCapability, ReadPublic, Response, StartAuthSession, UnmarshalCommand,
+    UnmarshalResponse, responses,
 };
 use tpm2::{EntityHandle, Handle, Name, TpmCc, TpmEccCurve, TpmSe, TpmSt};
 use tpm2::{Marshal, Unmarshal};
@@ -279,11 +279,17 @@ pub fn client_rng() -> ClientRng {
 ///
 /// It is seeded with 32 bytes of [`client_random`], so it is reproducible like the rest of the
 /// client randomness when a run is reproduced with [`crate::seed::SEED_ENV`].
+/// Non-deterministic RNG for client-side randomized operations of `tpm2::crypto` (signing, encryption).
 pub fn client_crypto_rng() -> <ClientCrypto as tpm2::crypto::backend::Random>::Rng {
+    <ClientCrypto as tpm2::crypto::backend::Random>::Rng::default()
+}
+
+/// Deterministic DRBG for client-side key generation, seeded with 32 bytes of [`client_random`].
+pub fn client_crypto_drbg() -> <ClientCrypto as tpm2::crypto::backend::Random>::Drbg {
     let mut seed = [0u8; 32];
     client_random(&mut seed).expect("client RNG failure");
-    <<ClientCrypto as tpm2::crypto::backend::Random>::Rng as tpm2::crypto::Rng>::from_seed(&seed)
-        .expect("client crypto RNG")
+    <<ClientCrypto as tpm2::crypto::backend::Random>::Drbg as tpm2::crypto::Drbg>::from_seed(&seed)
+        .expect("client crypto DRBG")
 }
 
 impl rand::RngCore for ClientRng {
@@ -445,7 +451,7 @@ where
         code: CmdT::CMD_CODE,
     };
     let mut written = cmd_header.marshal((&mut cmd_buffer[0..10]).try_into().unwrap());
-    let handles_len = marshal_entity_handles(cmd.handles().as_slice(), &mut cmd_buffer[written..]);
+    let handles_len = marshal_entity_handles(cmd.handles().as_ref(), &mut cmd_buffer[written..]);
     written += handles_len;
 
     let mut auth_val = Tpm2bAuth::default();
@@ -534,7 +540,7 @@ where
     let (resp_handles, param_start) =
         parse_response_handles::<CmdT::Response<'a>>(resp_buffer, &resp_header);
     let mut slice = &resp_buffer[param_start..resp_header.size as usize];
-    Ok(<CmdT::Response<'a>>::unmarshal_response(resp_handles, &mut slice).unwrap())
+    Ok(<CmdT::Response<'a>>::unmarshal(resp_handles, &mut slice).unwrap())
 }
 
 /// Marshals one authorization session (`TPMS_AUTH_COMMAND`) into `buf` and
@@ -600,7 +606,7 @@ where
     let (param_start, resp_size, resp_handles) =
         execute_with_password_sessions_raw(tpm, cmd, num_sessions, auth_value, &mut resp_buffer)?;
     let mut slice: &'static [u8] = leak_bytes(&resp_buffer[param_start..resp_size]);
-    let resp = <CmdT::Response<'static>>::unmarshal_response(resp_handles, &mut slice).unwrap();
+    let resp = <CmdT::Response<'static>>::unmarshal(resp_handles, &mut slice).unwrap();
     Ok(resp)
 }
 
@@ -817,7 +823,7 @@ where
         &mut resp_buffer,
     )?;
     let mut slice: &'static [u8] = leak_bytes(&resp_buffer[param_start..resp_size]);
-    let resp = <CmdT::Response<'static>>::unmarshal_response(resp_handles, &mut slice).unwrap();
+    let resp = <CmdT::Response<'static>>::unmarshal(resp_handles, &mut slice).unwrap();
     Ok(resp)
 }
 
@@ -1166,7 +1172,7 @@ where
     };
 
     let mut written = cmd_header.marshal((&mut cmd_buffer[0..10]).try_into().unwrap());
-    let handles_len = marshal_entity_handles(cmd.handles().as_slice(), &mut cmd_buffer[written..]);
+    let handles_len = marshal_entity_handles(cmd.handles().as_ref(), &mut cmd_buffer[written..]);
     written += handles_len;
 
     let session_size_pos = written;
@@ -1554,8 +1560,7 @@ where
     let (decrypted_param_buf, resp_handles) =
         execute_with_hmac_sessions_raw(tpm, cmd, handle_names, sessions, entity_auths)?;
     let mut slice_params: &'static [u8] = leak_bytes(&decrypted_param_buf);
-    let resp =
-        <CmdT::Response<'static>>::unmarshal_response(resp_handles, &mut slice_params).unwrap();
+    let resp = <CmdT::Response<'static>>::unmarshal(resp_handles, &mut slice_params).unwrap();
     Ok(resp)
 }
 
@@ -1593,7 +1598,7 @@ where
     };
 
     let mut written = cmd_header.marshal((&mut cmd_buffer[0..10]).try_into().unwrap());
-    let handles_len = marshal_entity_handles(cmd.handles().as_slice(), &mut cmd_buffer[written..]);
+    let handles_len = marshal_entity_handles(cmd.handles().as_ref(), &mut cmd_buffer[written..]);
     written += handles_len;
 
     let session_size_pos = written;
@@ -1976,8 +1981,7 @@ where
 
     // Unmarshal final response from decrypted parameters
     let mut slice_params: &'static [u8] = leak_bytes(&decrypted_param_buf[..parameter_size]);
-    let resp =
-        <CmdT::Response<'static>>::unmarshal_response(resp_handles, &mut slice_params).unwrap();
+    let resp = <CmdT::Response<'static>>::unmarshal(resp_handles, &mut slice_params).unwrap();
 
     Ok(resp)
 }
@@ -2007,7 +2011,7 @@ where
     };
 
     let mut written = cmd_header.marshal((&mut cmd_buffer[0..10]).try_into().unwrap());
-    let handles_len = marshal_entity_handles(cmd.handles().as_slice(), &mut cmd_buffer[written..]);
+    let handles_len = marshal_entity_handles(cmd.handles().as_ref(), &mut cmd_buffer[written..]);
     written += handles_len;
 
     let session_size_pos = written;
@@ -2426,8 +2430,7 @@ where
 
     // Unmarshal final response from decrypted parameters
     let mut slice_params: &'static [u8] = leak_bytes(&decrypted_param_buf[..parameter_size]);
-    let resp =
-        <CmdT::Response<'static>>::unmarshal_response(resp_handles, &mut slice_params).unwrap();
+    let resp = <CmdT::Response<'static>>::unmarshal(resp_handles, &mut slice_params).unwrap();
 
     Ok(resp)
 }
@@ -3559,10 +3562,10 @@ pub fn build(tag: u16, cc: u32, handles: &[u32], auth: Option<&[u8]>, params: &[
 }
 
 /// The marshalled handle area of `cmd` (one big-endian `u32` per handle of
-/// [`Message::handles`]).
+/// [`Command::handles`]).
 pub fn handle_area<C: Command>(cmd: &C) -> Vec<u8> {
     cmd.handles()
-        .as_slice()
+        .as_ref()
         .iter()
         .flat_map(|h| h.handle().0.to_be_bytes())
         .collect()
@@ -3572,13 +3575,13 @@ pub fn handle_area<C: Command>(cmd: &C) -> Vec<u8> {
 /// included): the response handles, `parameterSize` (if the tag is `TPM_ST_SESSIONS`) and
 /// the response parameters, which borrow leaked memory.
 pub fn unmarshal_response<C: Command>(rsp: &[u8]) -> Result<C::Response<'static>, UnmarshalError> {
-    let mut slice: &'static [u8] = leak_bytes(rsp.get(10..).ok_or(UnmarshalError::INSUFFICIENT)?);
+    let mut slice: &'static [u8] = leak_bytes(rsp.get(10..).ok_or(UnmarshalError::Insufficient)?);
     let handle = <<C::Response<'static> as Response>::Handle>::unmarshal(&mut slice)?;
     if rsp[0..2] == [0x80, 0x02] {
         let size = u32::unmarshal(&mut slice)? as usize;
-        slice = slice.get(..size).ok_or(UnmarshalError::INSUFFICIENT)?;
+        slice = slice.get(..size).ok_or(UnmarshalError::Insufficient)?;
     }
-    <C::Response<'static>>::unmarshal_response(handle, &mut slice)
+    <C::Response<'static>>::unmarshal(handle, &mut slice)
 }
 
 /// Marshals the authorization sessions `auths` (without the `authorizationSize` prefix).
@@ -4804,21 +4807,16 @@ impl tpm2::Marshal for LocalHmacCmd {
 
 impl Command for LocalHmacCmd {
     const CMD_CODE: TpmCc = TpmCc::MAC;
-    type Handles = [EntityHandle<'static>; 1];
-    type Response<'a> = LocalMacRsp;
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [EntityHandle::Empty(self.handle)]
     }
+    type Response<'a> = LocalMacRsp;
 }
 
 impl<'a> UnmarshalCommand<'a> for LocalHmacCmd {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
-        src: &mut &'a [u8],
-    ) -> Result<Self, tpm2::errors::UnmarshalError> {
-        let &[handle] = handles else {
-            return Err(tpm2::errors::UnmarshalError::INSUFFICIENT);
-        };
+    fn unmarshal(&[handle]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         let handle = handle.handle();
         let orig_len = src.len();
         let mut leaked: &'static [u8] = std::vec::Vec::leak(src.to_vec());
@@ -4837,7 +4835,7 @@ impl<'a> UnmarshalCommand<'a> for LocalHmacCmd {
             let consumed = orig_len - leaked.len();
             *src = &src[consumed..];
         }
-        res
+        res.map_err(TpmRc::from)
     }
 }
 
@@ -4870,21 +4868,16 @@ impl tpm2::Marshal for LocalHmacCmdExplicitNullAlg {
 
 impl Command for LocalHmacCmdExplicitNullAlg {
     const CMD_CODE: TpmCc = TpmCc::MAC;
-    type Handles = [EntityHandle<'static>; 1];
-    type Response<'a> = LocalMacRsp;
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [EntityHandle::Empty(self.handle)]
     }
+    type Response<'a> = LocalMacRsp;
 }
 
 impl<'a> UnmarshalCommand<'a> for LocalHmacCmdExplicitNullAlg {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
-        src: &mut &'a [u8],
-    ) -> Result<Self, tpm2::errors::UnmarshalError> {
-        let &[handle] = handles else {
-            return Err(tpm2::errors::UnmarshalError::INSUFFICIENT);
-        };
+    fn unmarshal(&[handle]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         let handle = handle.handle();
         let orig_len = src.len();
         let mut leaked: &'static [u8] = std::vec::Vec::leak(src.to_vec());
@@ -4903,7 +4896,7 @@ impl<'a> UnmarshalCommand<'a> for LocalHmacCmdExplicitNullAlg {
             let consumed = orig_len - leaked.len();
             *src = &src[consumed..];
         }
-        res
+        res.map_err(TpmRc::from)
     }
 }
 
@@ -4945,10 +4938,7 @@ impl Response for LocalMacRsp {
 }
 
 impl<'a> UnmarshalResponse<'a> for LocalMacRsp {
-    fn unmarshal_response(
-        (): (),
-        src: &mut &'a [u8],
-    ) -> Result<Self, tpm2::errors::UnmarshalError> {
+    fn unmarshal((): (), src: &mut &'a [u8]) -> Result<Self, tpm2::errors::UnmarshalError> {
         <Self as tpm2::Unmarshal>::unmarshal(src)
     }
 }
@@ -4981,21 +4971,16 @@ impl tpm2::Marshal for LocalMacStartCmd {
 
 impl Command for LocalMacStartCmd {
     const CMD_CODE: TpmCc = TpmCc::MACStart;
-    type Handles = [EntityHandle<'static>; 1];
-    type Response<'a> = LocalMacStartRsp;
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [EntityHandle::Empty(self.handle)]
     }
+    type Response<'a> = LocalMacStartRsp;
 }
 
 impl<'a> UnmarshalCommand<'a> for LocalMacStartCmd {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
-        src: &mut &'a [u8],
-    ) -> Result<Self, tpm2::errors::UnmarshalError> {
-        let &[handle] = handles else {
-            return Err(tpm2::errors::UnmarshalError::INSUFFICIENT);
-        };
+    fn unmarshal(&[handle]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         let handle = handle.handle();
         let orig_len = src.len();
         let mut leaked: &'static [u8] = std::vec::Vec::leak(src.to_vec());
@@ -5014,7 +4999,7 @@ impl<'a> UnmarshalCommand<'a> for LocalMacStartCmd {
             let consumed = orig_len - leaked.len();
             *src = &src[consumed..];
         }
-        res
+        res.map_err(TpmRc::from)
     }
 }
 
@@ -5041,7 +5026,7 @@ impl Response for LocalMacStartRsp {
 }
 
 impl<'a> UnmarshalResponse<'a> for LocalMacStartRsp {
-    fn unmarshal_response(
+    fn unmarshal(
         sequence_handle: Self::Handle,
         _src: &mut &'a [u8],
     ) -> Result<Self, tpm2::errors::UnmarshalError> {
@@ -5086,21 +5071,16 @@ impl tpm2::Marshal for LocalRSADecryptCmd {
 
 impl tpm2::commands::Command for LocalRSADecryptCmd {
     const CMD_CODE: tpm2::TpmCc = tpm2::TpmCc::RSADecrypt;
-    type Handles = [EntityHandle<'static>; 1];
-    type Response<'a> = LocalRSADecryptRsp;
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [EntityHandle::Empty(self.key_handle)]
     }
+    type Response<'a> = LocalRSADecryptRsp;
 }
 
 impl<'a> UnmarshalCommand<'a> for LocalRSADecryptCmd {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
-        src: &mut &'a [u8],
-    ) -> Result<Self, tpm2::errors::UnmarshalError> {
-        let &[key_handle] = handles else {
-            return Err(tpm2::errors::UnmarshalError::INSUFFICIENT);
-        };
+    fn unmarshal(&[key_handle]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         let key_handle = key_handle.handle();
         let orig_len = src.len();
         let mut leaked: &'static [u8] = std::vec::Vec::leak(src.to_vec());
@@ -5121,7 +5101,7 @@ impl<'a> UnmarshalCommand<'a> for LocalRSADecryptCmd {
             let consumed = orig_len - leaked.len();
             *src = &src[consumed..];
         }
-        res
+        res.map_err(TpmRc::from)
     }
 }
 
@@ -5163,10 +5143,7 @@ impl Response for LocalRSADecryptRsp {
 }
 
 impl<'a> UnmarshalResponse<'a> for LocalRSADecryptRsp {
-    fn unmarshal_response(
-        (): (),
-        src: &mut &'a [u8],
-    ) -> Result<Self, tpm2::errors::UnmarshalError> {
+    fn unmarshal((): (), src: &mut &'a [u8]) -> Result<Self, tpm2::errors::UnmarshalError> {
         <Self as tpm2::Unmarshal>::unmarshal(src)
     }
 }
@@ -5193,7 +5170,7 @@ impl<'a> tpm2::Unmarshal<'a> for OversizedTpm2bName {
     fn unmarshal(src: &mut &'a [u8]) -> Result<Self, tpm2::errors::UnmarshalError> {
         let size = u16::unmarshal(src)?;
         if src.len() < size as usize {
-            return Err(tpm2::errors::UnmarshalError::INSUFFICIENT);
+            return Err(tpm2::errors::UnmarshalError::Insufficient);
         }
         let (sized_buffer, rest) = src.split_at(size as usize);
         *src = rest;
@@ -5238,27 +5215,25 @@ impl tpm2::Marshal for TestPolicyDuplicationSelectOversizedCmd {
 
 impl tpm2::commands::Command for TestPolicyDuplicationSelectOversizedCmd {
     const CMD_CODE: TpmCc = TpmCc::PolicyDuplicationSelect;
-    type Handles = [EntityHandle<'static>; 1];
-    type Response<'a> = ();
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [EntityHandle::Handle(self.policy_session)]
     }
+    type Response<'a> = ();
 }
 
 impl<'a> UnmarshalCommand<'a> for TestPolicyDuplicationSelectOversizedCmd {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
+    fn unmarshal(
+        &[policy_session]: &[EntityHandle<'a>; 1],
         src: &mut &'a [u8],
-    ) -> Result<Self, tpm2::errors::UnmarshalError> {
-        let &[policy_session] = handles else {
-            return Err(tpm2::errors::UnmarshalError::INSUFFICIENT);
-        };
-        let policy_session = policy_session.try_into()?;
+    ) -> Result<Self, TpmRc> {
+        let policy_session = policy_session.try_into().map_err(TpmRc::from)?;
         let orig_len = src.len();
         let mut leaked: &'static [u8] = crate::test_utils::leak_bytes(src);
-        let object_name = OversizedTpm2bName::unmarshal(&mut leaked)?;
-        let new_parent_name = Name::unmarshal(&mut leaked)?;
-        let include_object = bool::unmarshal(&mut leaked)?;
+        let object_name = OversizedTpm2bName::unmarshal(&mut leaked).map_err(TpmRc::from)?;
+        let new_parent_name = Name::unmarshal(&mut leaked).map_err(TpmRc::from)?;
+        let include_object = bool::unmarshal(&mut leaked).map_err(TpmRc::from)?;
         let consumed = orig_len - leaked.len();
         *src = &src[consumed..];
         Ok(Self {
@@ -12437,7 +12412,7 @@ where
     };
 
     let mut written = cmd_header.marshal((&mut cmd_buffer[0..10]).try_into().unwrap());
-    written += marshal_entity_handles(cmd.handles().as_slice(), &mut cmd_buffer[written..]);
+    written += marshal_entity_handles(cmd.handles().as_ref(), &mut cmd_buffer[written..]);
 
     let session_size_pos = written;
     if !sessions.is_empty() {
@@ -12653,7 +12628,7 @@ where
 
     let mut resp_unmarsh: &'static [u8] = crate::test_utils::leak_bytes(encrypted_param_buf);
     let resp_struct =
-        <CmdT::Response<'static>>::unmarshal_response(resp_handles, &mut resp_unmarsh).unwrap();
+        <CmdT::Response<'static>>::unmarshal(resp_handles, &mut resp_unmarsh).unwrap();
 
     Ok(resp_struct)
 }
@@ -12671,8 +12646,7 @@ where
 {
     let (buf, handles) = execute_with_hmac_sessions_custom_raw(tpm, cmd, sessions, entity_auths)?;
     let mut resp_unmarsh: &'static [u8] = crate::test_utils::leak_bytes(&buf);
-    let resp_struct =
-        <CmdT::Response<'static>>::unmarshal_response(handles, &mut resp_unmarsh).unwrap();
+    let resp_struct = <CmdT::Response<'static>>::unmarshal(handles, &mut resp_unmarsh).unwrap();
     Ok(resp_struct)
 }
 
@@ -12699,7 +12673,7 @@ where
     };
 
     let mut written = cmd_header.marshal((&mut cmd_buffer[0..10]).try_into().unwrap());
-    written += marshal_entity_handles(cmd.handles().as_slice(), &mut cmd_buffer[written..]);
+    written += marshal_entity_handles(cmd.handles().as_ref(), &mut cmd_buffer[written..]);
 
     let session_size_pos = written;
     if !sessions.is_empty() {
@@ -16861,8 +16835,12 @@ pub fn ecc_encrypt_reference(
 /// Generates an ECC key on the Weierstrass curve `curve` client-side (with [`client_crypto_rng`]);
 /// returns `(private scalar d, public point x || y)`, each coordinate `curve.key_bytes()` long.
 pub fn client_ecc_key(curve: TpmEccCurve) -> (Vec<u8>, Vec<u8>) {
-    let key = EccPrivateKey::<ClientCrypto>::generate(&mut client_crypto_rng(), curve, None)
-        .expect("client ECC key generation failed");
+    let key = EccPrivateKey::<ClientCrypto>::generate_deterministic(
+        &mut client_crypto_drbg(),
+        curve,
+        None,
+    )
+    .expect("client ECC key generation failed");
     let mut d = [0u8; MAX_ECC_COORD_BYTES];
     let d = key.scalar(&mut d).unwrap().get_buffer().to_vec();
     let (mut x, mut y) = ([0u8; MAX_ECC_COORD_BYTES], [0u8; MAX_ECC_COORD_BYTES]);

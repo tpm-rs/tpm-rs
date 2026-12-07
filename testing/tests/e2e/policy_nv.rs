@@ -116,7 +116,7 @@ fn operand_offset_and_read_access_checks() {
     let s = start_session_with_hash(&mut sim, TpmSe::Policy, TpmiAlgHash::Sha256).session_handle;
     assert_eq!(
         policy_authorize_nv(&mut sim, Handle::RH_OWNER, policy_index, s),
-        Err(TpmRc::HASH.get())
+        Err(TpmRc::HASH.to_rc().get())
     );
 
     // PolicyAuthorizeNV accepts a POLICYREAD index authorized by a policy session.

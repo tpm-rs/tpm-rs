@@ -212,7 +212,7 @@ fn repeated_assertion_is_value_error() {
     for (req, tpm) in [(&[][..], &[][..]), (&sha256_name(1)[..], &[][..])] {
         assert_eq!(
             policy_transport_spdm(&mut sim, s, req, tpm),
-            Err(TpmRc::VALUE.get())
+            Err(TpmRc::VALUE.to_rc().get())
         );
     }
     assert_eq!(policy_digest(&mut sim, s), expected_digest(&[], &[]));
@@ -292,7 +292,7 @@ fn assertion_survives_context_save_and_load() {
     let s = context_load(&mut sim, context).expect("TPM2_ContextLoad failed");
     assert_eq!(
         policy_transport_spdm(&mut sim, s, &[], &[]),
-        Err(TpmRc::VALUE.get())
+        Err(TpmRc::VALUE.to_rc().get())
     );
     assert_eq!(
         policy_digest(&mut sim, s),

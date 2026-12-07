@@ -55,8 +55,7 @@ where
 
     request_buf[6..10].copy_from_slice(&(C::CMD_CODE.code()).to_be_bytes());
 
-    use tpm2::commands::CommandHandles as _;
-    for handle in cmd.handles().as_slice() {
+    for handle in cmd.handles().as_ref() {
         let mut handle_buf = [0u8; Handle::MAX_SIZE];
         let handle_len = handle.handle().marshal(&mut handle_buf);
         request_buf[offset..offset + handle_len].copy_from_slice(&handle_buf[..handle_len]);

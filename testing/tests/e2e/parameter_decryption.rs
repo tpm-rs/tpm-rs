@@ -527,11 +527,12 @@ fn oversized_sensitive_size_returns_size_p1() {
     }
     impl tpm2::Command for BadCreatePrimary<'_> {
         const CMD_CODE: tpm2::TpmCc = tpm2::TpmCc::CreatePrimary;
-        type Handles = [tpm2::EntityHandle<'static>; 1];
-        type Response<'a> = tpm2::commands::responses::CreatePrimary<'a>;
-        fn handles(&self) -> Self::Handles {
+        const NUM_HANDLES: usize = 1;
+        type HandleArray<T> = [T; 1];
+        fn handles(&self) -> [tpm2::EntityHandle<'_>; 1] {
             [crate::_common::entity_handle(self.primary_handle)]
         }
+        type Response<'a> = tpm2::commands::responses::CreatePrimary<'a>;
     }
 
     let create_cmd = BadCreatePrimary {

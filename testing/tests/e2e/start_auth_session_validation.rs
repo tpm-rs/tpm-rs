@@ -197,7 +197,7 @@ fn only_cfb_symmetric_mode_accepted() {
         // Strip the format-1 parameter number (bits 6 and 8..11).
         assert_eq!(
             err & 0xBF,
-            tpm2::errors::TpmRc::MODE.get(),
+            tpm2::errors::TpmRc::MODE.to_rc().get(),
             "mode {mode:?}: unexpected error {err:#x}"
         );
     }

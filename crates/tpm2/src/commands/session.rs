@@ -2,8 +2,14 @@
 //!
 //! This module implements the "Session Commands" commands defined in
 //! **Section 11** of the TPM 2.0 Specification.
-use super::{Command, Response, UnmarshalCommand, UnmarshalResponse};
-use crate::{errors::UnmarshalError, marshal::marshal_helper, *};
+use super::{
+    Command, Response, UnmarshalCommand, UnmarshalResponse, unmarshal_handle, unmarshal_parameter,
+};
+use crate::{
+    errors::{TpmRc, UnmarshalError},
+    marshal::marshal_helper,
+    *,
+};
 
 /// TPM2_StartAuthSession (Command)
 #[doc(alias = "TPM2_StartAuthSession")]
@@ -26,13 +32,14 @@ pub struct StartAuthSessionRsp<'a> {
     pub nonce_tpm: Tpm2bNonce<'a>,
 }
 
-impl<'a> Command for StartAuthSession<'a> {
+impl Command for StartAuthSession<'_> {
     const CMD_CODE: TpmCc = TpmCc::StartAuthSession;
-    type Handles = [EntityHandle<'a>; 2];
-    type Response<'r> = StartAuthSessionRsp<'r>;
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 2;
+    type HandleArray<T> = [T; 2];
+    fn handles(&self) -> [EntityHandle<'_>; 2] {
         [self.tpm_key.into(), self.bind]
     }
+    type Response<'a> = StartAuthSessionRsp<'a>;
 }
 impl Marshal for StartAuthSession<'_> {
     const MAX_SIZE: usize = Tpm2bNonce::MAX_SIZE
@@ -50,21 +57,18 @@ impl Marshal for StartAuthSession<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for StartAuthSession<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
+    fn unmarshal(
+        &[tpm_key, bind]: &[EntityHandle<'a>; 2],
         src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[tpm_key, bind] = handles else {
-            return Err(UnmarshalError::INSUFFICIENT);
-        };
+    ) -> Result<Self, TpmRc> {
         Ok(Self {
-            tpm_key: tpm_key.try_into()?,
+            tpm_key: unmarshal_handle::<1, _>(tpm_key)?,
             bind,
-            nonce_caller: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(1))?,
-            encrypted_salt: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(2))?,
-            session_type: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(3))?,
-            symmetric: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(4))?,
-            auth_hash: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(5))?,
+            nonce_caller: unmarshal_parameter::<1, _>(src)?,
+            encrypted_salt: unmarshal_parameter::<2, _>(src)?,
+            session_type: unmarshal_parameter::<3, _>(src)?,
+            symmetric: unmarshal_parameter::<4, _>(src)?,
+            auth_hash: unmarshal_parameter::<5, _>(src)?,
         })
     }
 }
@@ -83,10 +87,7 @@ impl Marshal for StartAuthSessionRsp<'_> {
     }
 }
 impl<'a> UnmarshalResponse<'a> for StartAuthSessionRsp<'a> {
-    fn unmarshal_response(
-        session_handle: Handle,
-        src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
+    fn unmarshal(session_handle: Handle, src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(Self {
             session_handle,
             nonce_tpm: Unmarshal::unmarshal(src)?,
@@ -104,11 +105,12 @@ pub struct PolicyRestart {
 
 impl Command for PolicyRestart {
     const CMD_CODE: TpmCc = TpmCc::PolicyRestart;
-    type Handles = [EntityHandle<'static>; 1];
-    type Response<'a> = ();
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [EntityHandle::Handle(self.session_handle)]
     }
+    type Response<'a> = ();
 }
 impl Marshal for PolicyRestart {
     const MAX_SIZE: usize = 0;
@@ -118,15 +120,12 @@ impl Marshal for PolicyRestart {
     }
 }
 impl<'a> UnmarshalCommand<'a> for PolicyRestart {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
+    fn unmarshal(
+        &[session_handle]: &[EntityHandle<'a>; 1],
         _: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[session_handle] = handles else {
-            return Err(UnmarshalError::INSUFFICIENT);
-        };
+    ) -> Result<Self, TpmRc> {
         Ok(Self {
-            session_handle: session_handle.try_into()?,
+            session_handle: unmarshal_handle::<1, _>(session_handle)?,
         })
     }
 }

@@ -250,7 +250,7 @@ fn start_timeout_unmarshaling() {
     let cmd = build_pw_cmd(CC_ACT_SET_TIMEOUT, &[ACT_0], 1, &[0, 0]);
     assert_eq!(transact_rc_of(&mut sim, &cmd), rc_p(TpmRc::INSUFFICIENT, 1));
     let cmd = build_pw_cmd(CC_ACT_SET_TIMEOUT, &[ACT_0], 1, &[0, 0, 0, 5, 0]);
-    assert_eq!(transact_rc_of(&mut sim, &cmd), TpmRc::SIZE.get());
+    assert_eq!(transact_rc_of(&mut sim, &cmd), TpmRc::SIZE.to_rc().get());
     assert_eq!(act_state(&mut sim, ACT_0), (0, 0));
 }
 

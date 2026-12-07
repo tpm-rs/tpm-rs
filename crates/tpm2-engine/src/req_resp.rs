@@ -134,7 +134,7 @@ impl<'a, 'b> RequestThenResponse<'a, 'b> {
     pub fn try_unmarshal_param<T: tpm2::Unmarshal<'b>>(&mut self, index: u8) -> Result<T, TpmRc> {
         let mut slice = &self.buffers.cmd_buf[self.buffers.request_offset..];
         let original_len = slice.len();
-        let result = T::unmarshal(&mut slice).map_err(|e| e.in_parameter(index).to_rc())?;
+        let result = T::unmarshal(&mut slice).map_err(|e| e.with(Position::parameter(index)))?;
         let read = original_len - slice.len();
         self.buffers.request_offset += read;
         Ok(result)
@@ -158,20 +158,19 @@ impl<'a, 'b> RequestThenResponse<'a, 'b> {
     /// check(auth_object, Tpmi::DhObject, Position::handle(1))?;
     /// check(policy_session, Tpmi::ShPolicy, Position::handle(2))?;
     /// ```
-    pub fn try_unmarshal_handles<M: Command>(
-        &mut self,
-    ) -> Result<<M::Handles as RawCommandHandles>::Raw, TpmRc>
+    pub fn try_unmarshal_handles<M: Command>(&mut self) -> Result<M::HandleArray<Handle>, TpmRc>
     where
-        M::Handles: RawCommandHandles,
+        M::HandleArray<Handle>: Default + AsMut<[Handle]>,
     {
         let cmd_buf: &'b [u8] = self.buffers.cmd_buf;
         let mut slice = &cmd_buf[self.buffers.request_offset..];
         let original_len = slice.len();
-        let mut handles = <M::Handles as RawCommandHandles>::Raw::default();
+        let mut handles = M::HandleArray::<Handle>::default();
         for (index, handle) in handles.as_mut().iter_mut().enumerate() {
             // A handle area has at most 3 handles, so the position always fits in a `u8`.
             let position = u8::try_from(index + 1).map_err(|_| TpmRc::FAILURE)?;
-            *handle = Handle::unmarshal(&mut slice).map_err(|e| e.in_handle(position).to_rc())?;
+            *handle =
+                Handle::unmarshal(&mut slice).map_err(|e| e.with(Position::handle(position)))?;
         }
         self.buffers.request_offset += original_len - slice.len();
         Ok(handles)
@@ -180,30 +179,22 @@ impl<'a, 'b> RequestThenResponse<'a, 'b> {
     /// Unmarshals the parameter area of the command `M` and combines it with `handles`, which
     /// were read with [`Self::try_unmarshal_handles`] (or `[]` for a command without handles).
     ///
-    /// This calls [`UnmarshalCommand::unmarshal_command`] and maps the [`UnmarshalError`]
-    /// (`tpm2::errors::UnmarshalError`) to a [`TpmRc`] exactly like [`Self::try_unmarshal`]: a
-    /// parameter that fails to unmarshal yields its Format-One response code with the
-    /// parameter's 1-based position (for example `TPM_RC_SIZE + TPM_RC_P + TPM_RC_2`). On failure
-    /// nothing is consumed; on success the read position moves past the parameters `M` read.
-    ///
-    /// [`UnmarshalError`]: tpm2::errors::UnmarshalError
+    /// This calls [`UnmarshalCommand::unmarshal`]: a parameter that fails to unmarshal yields its
+    /// Format-One response code with the parameter's 1-based position (for example
+    /// `TPM_RC_SIZE + TPM_RC_P + TPM_RC_2`). On failure nothing is consumed; on success the read
+    /// position moves past the parameters `M` read.
     pub fn try_unmarshal_command<M: UnmarshalCommand<'b>>(
         &mut self,
-        handles: <M::Handles as RawCommandHandles>::Raw,
+        handles: M::HandleArray<Handle>,
     ) -> Result<M, TpmRc>
     where
-        M::Handles: RawCommandHandles,
+        M::HandleArray<Handle>: RawCommandHandles<Entities<'b> = M::HandleArray<EntityHandle<'b>>>,
     {
         let cmd_buf: &'b [u8] = self.buffers.cmd_buf;
         let mut slice = &cmd_buf[self.buffers.request_offset..];
         let original_len = slice.len();
-        let mut entity_handles = [EntityHandle::NULL; 3];
-        let raw_slice = handles.as_ref();
-        for (dst, &h) in entity_handles.iter_mut().zip(raw_slice.iter()) {
-            *dst = raw_handle_to_entity(h);
-        }
-        let result = M::unmarshal_command(&entity_handles[..raw_slice.len()], &mut slice)
-            .map_err(TpmRc::from)?;
+        let entity_handles = handles.to_entities();
+        let result = M::unmarshal(&entity_handles, &mut slice)?;
         self.buffers.request_offset += original_len - slice.len();
         Ok(result)
     }
@@ -268,24 +259,41 @@ impl Response<'_, '_> {
     }
 }
 
-use tpm2::errors::TpmRc;
+use tpm2::errors::{Position, TpmRc};
 use tpm2::{Command, EntityHandle, Handle, TpmHt, TpmtHa, Unmarshal, UnmarshalCommand};
 
-/// Maps a command's `Command::Handles` (`[EntityHandle; N]`) to its raw wire handle array (`[Handle; N]`).
+/// Maps a command's raw wire handle array (`[Handle; N]`) to `[EntityHandle; N]`.
 pub trait RawCommandHandles {
-    type Raw: Copy + Default + AsRef<[Handle]> + AsMut<[Handle]>;
+    type Entities<'a>;
+    fn to_entities<'a>(self) -> Self::Entities<'a>;
 }
-impl RawCommandHandles for [EntityHandle<'_>; 0] {
-    type Raw = [Handle; 0];
+impl RawCommandHandles for [Handle; 0] {
+    type Entities<'a> = [EntityHandle<'a>; 0];
+    fn to_entities<'a>(self) -> Self::Entities<'a> {
+        []
+    }
 }
-impl RawCommandHandles for [EntityHandle<'_>; 1] {
-    type Raw = [Handle; 1];
+impl RawCommandHandles for [Handle; 1] {
+    type Entities<'a> = [EntityHandle<'a>; 1];
+    fn to_entities<'a>(self) -> Self::Entities<'a> {
+        [raw_handle_to_entity(self[0])]
+    }
 }
-impl RawCommandHandles for [EntityHandle<'_>; 2] {
-    type Raw = [Handle; 2];
+impl RawCommandHandles for [Handle; 2] {
+    type Entities<'a> = [EntityHandle<'a>; 2];
+    fn to_entities<'a>(self) -> Self::Entities<'a> {
+        [raw_handle_to_entity(self[0]), raw_handle_to_entity(self[1])]
+    }
 }
-impl RawCommandHandles for [EntityHandle<'_>; 3] {
-    type Raw = [Handle; 3];
+impl RawCommandHandles for [Handle; 3] {
+    type Entities<'a> = [EntityHandle<'a>; 3];
+    fn to_entities<'a>(self) -> Self::Entities<'a> {
+        [
+            raw_handle_to_entity(self[0]),
+            raw_handle_to_entity(self[1]),
+            raw_handle_to_entity(self[2]),
+        ]
+    }
 }
 
 fn raw_handle_to_entity(h: Handle) -> EntityHandle<'static> {

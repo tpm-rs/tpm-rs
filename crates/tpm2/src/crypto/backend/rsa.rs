@@ -1,10 +1,7 @@
 //! [`Rsa`] and [`RsaKey`].
 
 use super::{PrivateKey, Random};
-use crate::{
-    TpmiAlgHash, TpmtHa,
-    crypto::{CryptoError, Rng},
-};
+use crate::{TpmiAlgHash, TpmtHa, crypto::CryptoError};
 
 /// RSA asymmetric cryptography, with one associated type per key size.
 ///
@@ -13,10 +10,10 @@ use crate::{
 ///
 /// See the [module documentation](super) for how to implement this trait.
 pub trait Rsa: Random {
-    type Rsa1024: RsaKey<128, 64, Self::Rng>;
-    type Rsa2048: RsaKey<256, 128, Self::Rng>;
-    type Rsa3072: RsaKey<384, 192, Self::Rng>;
-    type Rsa4096: RsaKey<512, 256, Self::Rng>;
+    type Rsa1024: RsaKey<128, 64, Self>;
+    type Rsa2048: RsaKey<256, 128, Self>;
+    type Rsa3072: RsaKey<384, 192, Self>;
+    type Rsa4096: RsaKey<512, 256, Self>;
 }
 
 /// RSA private key operations for a single modulus size (`MOD_SIZE` bytes) and
@@ -41,7 +38,7 @@ pub trait Rsa: Random {
 ///   (`n[MOD_SIZE - 1] & 1 == 1`).
 /// - Private: the big-endian first secret prime factor `p`, which must form a
 ///   valid private key with `public`.
-pub trait RsaKey<const MOD_SIZE: usize, const PRIME_SIZE: usize, R: Rng>:
+pub trait RsaKey<const MOD_SIZE: usize, const PRIME_SIZE: usize, R: Random + ?Sized>:
     PrivateKey<MOD_SIZE, PRIME_SIZE, R, u32>
 {
     /// Returns the public exponent `e` (`>= 3` and odd) of `public`.
@@ -65,7 +62,7 @@ pub trait RsaKey<const MOD_SIZE: usize, const PRIME_SIZE: usize, R: Rng>:
     /// `c >= n`.
     fn raw_decrypt(
         &self,
-        rng: &mut R,
+        rng: &mut R::Rng,
         c: &[u8; MOD_SIZE],
         out: &mut [u8; MOD_SIZE],
     ) -> Result<Option<()>, CryptoError>;
@@ -83,7 +80,7 @@ pub trait RsaKey<const MOD_SIZE: usize, const PRIME_SIZE: usize, R: Rng>:
     /// `Err(`[`CryptoError::Unsupported`]`)` if `hash` is unsupported.
     fn oaep_encrypt(
         public: &Self::PublicKey,
-        rng: &mut R,
+        rng: &mut R::Rng,
         hash: TpmiAlgHash,
         label: &[u8],
         m: &[u8],
@@ -98,7 +95,7 @@ pub trait RsaKey<const MOD_SIZE: usize, const PRIME_SIZE: usize, R: Rng>:
     /// `c >= n` or the padding is invalid.
     fn oaep_decrypt(
         &self,
-        rng: &mut R,
+        rng: &mut R::Rng,
         hash: TpmiAlgHash,
         label: &[u8],
         c: &[u8; MOD_SIZE],
@@ -111,7 +108,7 @@ pub trait RsaKey<const MOD_SIZE: usize, const PRIME_SIZE: usize, R: Rng>:
     /// Returns `Ok(None)` if `m` is too long (`m.len() > MOD_SIZE - 11`).
     fn rsaes_encrypt(
         public: &Self::PublicKey,
-        rng: &mut R,
+        rng: &mut R::Rng,
         m: &[u8],
         out: &mut [u8; MOD_SIZE],
     ) -> Result<Option<()>, CryptoError>;
@@ -128,7 +125,7 @@ pub trait RsaKey<const MOD_SIZE: usize, const PRIME_SIZE: usize, R: Rng>:
     /// (`TPM2_RSA_Decrypt`), which requires `TPM_RC_VALUE` in that case.
     fn rsaes_decrypt(
         &self,
-        rng: &mut R,
+        rng: &mut R::Rng,
         c: &[u8; MOD_SIZE],
         out: &mut [u8; MOD_SIZE],
     ) -> Result<Option<usize>, CryptoError>;
@@ -138,7 +135,7 @@ pub trait RsaKey<const MOD_SIZE: usize, const PRIME_SIZE: usize, R: Rng>:
     /// `digest.hash_alg()`, writing the `MOD_SIZE`-byte signature into `out`.
     fn rsassa_sign(
         &self,
-        rng: &mut R,
+        rng: &mut R::Rng,
         digest: TpmtHa<'_>,
         out: &mut [u8; MOD_SIZE],
     ) -> Result<(), CryptoError>;
@@ -160,7 +157,7 @@ pub trait RsaKey<const MOD_SIZE: usize, const PRIME_SIZE: usize, R: Rng>:
     /// `MOD_SIZE`-byte signature into `out`.
     fn rsapss_sign(
         &self,
-        rng: &mut R,
+        rng: &mut R::Rng,
         digest: TpmtHa<'_>,
         out: &mut [u8; MOD_SIZE],
     ) -> Result<(), CryptoError>;
@@ -193,7 +190,9 @@ pub trait RsaKey<const MOD_SIZE: usize, const PRIME_SIZE: usize, R: Rng>:
     }
 }
 
-impl<const MOD_SIZE: usize, const PRIME_SIZE: usize, R: Rng> RsaKey<MOD_SIZE, PRIME_SIZE, R> for ! {
+impl<const MOD_SIZE: usize, const PRIME_SIZE: usize, R: Random + ?Sized>
+    RsaKey<MOD_SIZE, PRIME_SIZE, R> for !
+{
     fn exponent(public: &Self::PublicKey) -> u32 {
         match *public {}
     }
@@ -206,7 +205,7 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize, R: Rng> RsaKey<MOD_SIZE, PR
     }
     fn raw_decrypt(
         &self,
-        _: &mut R,
+        _: &mut R::Rng,
         _: &[u8; MOD_SIZE],
         _: &mut [u8; MOD_SIZE],
     ) -> Result<Option<()>, CryptoError> {
@@ -214,7 +213,7 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize, R: Rng> RsaKey<MOD_SIZE, PR
     }
     fn oaep_encrypt(
         public: &Self::PublicKey,
-        _: &mut R,
+        _: &mut R::Rng,
         _: TpmiAlgHash,
         _: &[u8],
         _: &[u8],
@@ -224,7 +223,7 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize, R: Rng> RsaKey<MOD_SIZE, PR
     }
     fn oaep_decrypt(
         &self,
-        _: &mut R,
+        _: &mut R::Rng,
         _: TpmiAlgHash,
         _: &[u8],
         _: &[u8; MOD_SIZE],
@@ -234,7 +233,7 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize, R: Rng> RsaKey<MOD_SIZE, PR
     }
     fn rsaes_encrypt(
         public: &Self::PublicKey,
-        _: &mut R,
+        _: &mut R::Rng,
         _: &[u8],
         _: &mut [u8; MOD_SIZE],
     ) -> Result<Option<()>, CryptoError> {
@@ -242,7 +241,7 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize, R: Rng> RsaKey<MOD_SIZE, PR
     }
     fn rsaes_decrypt(
         &self,
-        _: &mut R,
+        _: &mut R::Rng,
         _: &[u8; MOD_SIZE],
         _: &mut [u8; MOD_SIZE],
     ) -> Result<Option<usize>, CryptoError> {
@@ -250,7 +249,7 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize, R: Rng> RsaKey<MOD_SIZE, PR
     }
     fn rsassa_sign(
         &self,
-        _: &mut R,
+        _: &mut R::Rng,
         _: TpmtHa<'_>,
         _: &mut [u8; MOD_SIZE],
     ) -> Result<(), CryptoError> {
@@ -265,7 +264,7 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize, R: Rng> RsaKey<MOD_SIZE, PR
     }
     fn rsapss_sign(
         &self,
-        _: &mut R,
+        _: &mut R::Rng,
         _: TpmtHa<'_>,
         _: &mut [u8; MOD_SIZE],
     ) -> Result<(), CryptoError> {

@@ -60,10 +60,12 @@ fn seed_of<const N: usize>(object: &TransientObject) -> Result<[u8; N], TpmRc> {
 }
 
 /// The size of the message representative `mu` of ML-DSA.
+#[cfg(feature = "mldsa")]
 const MLDSA_MU_SIZE: usize = TpmiMldsaParms::MU_BYTES;
 /// The size of the private seed of an ML-DSA key.
 const MLDSA_SEED_SIZE: usize = TpmiMldsaParms::PRIV_KEY_BYTES;
 /// The size of the signing randomness `rnd` of ML-DSA.
+#[cfg(feature = "mldsa")]
 const MLDSA_RND_SIZE: usize = 32;
 /// The size of the private seed of an ML-KEM key.
 const MLKEM_SEED_SIZE: usize = TpmiMlkemParms::PRIV_KEY_BYTES;
@@ -259,31 +261,6 @@ fn mldsa_expand_public<C: Crypto>(
     Err(crypto_rc(CryptoError::Unsupported))
 }
 
-/// Without the `mldsa` feature, ML-DSA is not supported by the crypto backend.
-#[cfg(not(feature = "mldsa"))]
-#[allow(clippy::extra_unused_type_parameters)] // The signature of the `mldsa` version.
-fn mldsa_sign_mu_with<C: Crypto>(
-    _: TpmiMldsaParms,
-    _: &[u8; MLDSA_SEED_SIZE],
-    _: &[u8; MLDSA_MU_SIZE],
-    _: &[u8; MLDSA_RND_SIZE],
-    _: &mut [u8],
-) -> Result<usize, TpmRc> {
-    Err(crypto_rc(CryptoError::Unsupported))
-}
-
-/// Without the `mldsa` feature, ML-DSA is not supported by the crypto backend.
-#[cfg(not(feature = "mldsa"))]
-#[allow(clippy::extra_unused_type_parameters)] // The signature of the `mldsa` version.
-fn mldsa_verify_mu_with<C: Crypto>(
-    _: TpmiMldsaParms,
-    _: &[u8],
-    _: &[u8; MLDSA_MU_SIZE],
-    _: &[u8],
-) -> Result<bool, TpmRc> {
-    Err(crypto_rc(CryptoError::Unsupported))
-}
-
 /// Copies `src` to the start of `out` and returns its length (`TPM_RC_FAILURE` if `out` is too
 /// small).
 fn copy_out(src: &[u8], out: &mut [u8]) -> Result<usize, TpmRc> {
@@ -445,6 +422,7 @@ impl<P: Platform> Engine<'_, P> {
     /// `CryptoMldsa_SignMu()`: tests ML-DSA if needed, draws the 32 bytes of signing randomness
     /// from the TPM's DRBG and signs the message representative `mu` with the ML-DSA key of
     /// `key`. Writes the signature to the start of `signature_out` and returns its length.
+    #[cfg(feature = "mldsa")]
     pub(crate) fn mldsa_sign_mu(
         &mut self,
         key: &TransientObject,
@@ -461,6 +439,7 @@ impl<P: Platform> Engine<'_, P> {
 
     /// `CryptoMldsa_VerifyMu()`: tests ML-DSA if needed and verifies `signature` over the
     /// message representative `mu` with the verification key of `key`.
+    #[cfg(feature = "mldsa")]
     pub(crate) fn mldsa_verify_mu(
         &mut self,
         key: &TransientObject,

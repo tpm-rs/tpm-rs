@@ -428,7 +428,10 @@ fn trailing_byte_returns_size() {
         0x00, 0x00, // TpmSu::Clear
         0xFF, // Trailing byte
     ];
-    assert_eq!(rc_of(&raw_mssim(&mut sim, &request)), TpmRc::SIZE.get());
+    assert_eq!(
+        rc_of(&raw_mssim(&mut sim, &request)),
+        TpmRc::SIZE.to_rc().get()
+    );
 }
 
 /// A truncated Startup parameter fails with `TPM_RC_INSUFFICIENT + P1`.

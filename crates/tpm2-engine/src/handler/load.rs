@@ -51,7 +51,7 @@ pub(crate) fn load<P: Platform>(
     let public_struct = cmd
         .in_public
         .to_struct()
-        .map_err(|e| e.in_parameter(2).to_rc())?;
+        .map_err(|e| e.with(tpm2::errors::Position::parameter(2)))?;
 
     // C `Load.c` order: free object slot, empty inPrivate, parent type, Name (nameAlg),
     // private-area unwrap, then `ObjectLoad` (public area validation and key checks).

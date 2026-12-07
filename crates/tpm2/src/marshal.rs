@@ -62,7 +62,7 @@ impl<'a, const N: usize> Unmarshal<'a> for &'a [u8; N] {
     fn unmarshal(src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         let (arr, rest) = src
             .split_first_chunk()
-            .ok_or(UnmarshalError::INSUFFICIENT)?;
+            .ok_or(UnmarshalError::Insufficient)?;
         *src = rest;
         Ok(arr)
     }
@@ -101,11 +101,9 @@ impl Marshal for bool {
 }
 impl<'a> Unmarshal<'a> for bool {
     fn unmarshal(src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
-        match u8::unmarshal(src)? {
-            0 => Ok(false),
-            1 => Ok(true),
-            _ => Err(UnmarshalError::VALUE),
-        }
+        u8::unmarshal(src)?
+            .try_into()
+            .map_err(|_| UnmarshalError::Value)
     }
 }
 

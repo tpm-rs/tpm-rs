@@ -388,7 +388,7 @@ fn seal_unseal_payload_size_bounds() {
         let res = Tpm2bSensitiveData::from_bytes(&data);
         assert!(res.is_err());
         let err = res.err().unwrap();
-        assert_eq!(err, tpm2::errors::UnmarshalError::SIZE);
+        assert_eq!(err, tpm2::errors::UnmarshalError::Size);
     }
 
     flush_context(&mut sim, srk_handle).unwrap();

@@ -55,11 +55,12 @@ impl Marshal for MaxSizeFakeCommand {
 }
 impl Command for MaxSizeFakeCommand {
     const CMD_CODE: TpmCc = TpmCc::NVUndefineSpaceSpecial;
-    type Handles = [EntityHandle<'static>; 0];
-    type Response<'a> = ();
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 0;
+    type HandleArray<T> = [T; 0];
+    fn handles(&self) -> [EntityHandle<'_>; 0] {
         []
     }
+    type Response<'a> = ();
 }
 
 /// Commands too large for the command buffer can no longer be built:
@@ -114,18 +115,19 @@ impl Marshal for TestCommand {
 }
 impl Command for TestCommand {
     const CMD_CODE: TpmCc = TpmCc::NVUndefineSpaceSpecial;
-    type Handles = [EntityHandle<'static>; 0];
-    type Response<'a> = TestCommand;
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 0;
+    type HandleArray<T> = [T; 0];
+    fn handles(&self) -> [EntityHandle<'_>; 0] {
         []
     }
+    type Response<'a> = TestCommand;
 }
 impl Response for TestCommand {
     type Handle = ();
     fn handle(&self) {}
 }
 impl<'a> UnmarshalResponse<'a> for TestCommand {
-    fn unmarshal_response((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+    fn unmarshal((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         let val = u32::unmarshal(src)?;
         Ok(Self(val))
     }
@@ -236,7 +238,7 @@ fn test_response_parameter_size_too_large() {
     let mut resp_buffer = [0u8; RESP_BUFFER_SIZE];
     assert_eq!(
         run_command_with_sessions(&TestCommand(2), session, &mut fake_tpm, &mut resp_buffer),
-        Err(ClientError::Unmarshal(UnmarshalError::INSUFFICIENT))
+        Err(ClientError::Unmarshal(UnmarshalError::Insufficient))
     );
 }
 
@@ -356,11 +358,12 @@ impl Marshal for TestHandlesCommand {
 }
 impl Command for TestHandlesCommand {
     const CMD_CODE: TpmCc = TpmCc::NVUndefineSpaceSpecial;
-    type Handles = [EntityHandle<'static>; 1];
-    type Response<'a> = TestHandlesRsp;
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [EntityHandle::Handle(self.handle)]
     }
+    type Response<'a> = TestHandlesRsp;
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -381,7 +384,7 @@ impl Marshal for TestHandlesRsp {
     }
 }
 impl<'a> UnmarshalResponse<'a> for TestHandlesRsp {
-    fn unmarshal_response(handle: Self::Handle, _: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+    fn unmarshal(handle: Self::Handle, _: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(Self { handle })
     }
 }
@@ -436,7 +439,7 @@ fn test_response_missing_handles() {
     let mut resp_buffer = [0u8; RESP_BUFFER_SIZE];
     assert_eq!(
         run_command(&cmd, &mut fake_tpm, &mut resp_buffer),
-        Err(ClientError::Unmarshal(UnmarshalError::INSUFFICIENT))
+        Err(ClientError::Unmarshal(UnmarshalError::Insufficient))
     );
 }
 
@@ -464,7 +467,7 @@ fn test_response_missing_sessions() {
     fake_tpm.add_to_response(&0u32); // parameterSize
     assert_eq!(
         run_command_with_sessions(&cmd, session, &mut fake_tpm, &mut resp_buffer),
-        Err(ClientError::Unmarshal(UnmarshalError::INSUFFICIENT))
+        Err(ClientError::Unmarshal(UnmarshalError::Insufficient))
     );
 }
 

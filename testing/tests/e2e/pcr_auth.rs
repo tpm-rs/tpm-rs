@@ -157,7 +157,7 @@ fn set_auth_policy_nv_and_set_auth_value_range() {
     assert_eq!(rc_of(&mut sim, &cmd), rc_h(TpmRc::VALUE, 1));
     // In-range PCR outside the auth group: bare TPM_RC_VALUE (as in the C reference).
     let cmd = build_pw_cmd(CC_PCR_SET_AUTH_VALUE, &[5], 1, &auth);
-    assert_eq!(rc_of(&mut sim, &cmd), TpmRc::VALUE.get());
+    assert_eq!(rc_of(&mut sim, &cmd), TpmRc::VALUE.to_rc().get());
 }
 
 /// PCR_SetAuthValue only works on auth-group PCRs and the new auth then controls PCR_Extend.

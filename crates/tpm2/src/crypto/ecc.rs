@@ -125,35 +125,35 @@ fn decode_point<'a>(
 /// [crate feature](crate#algorithm-feature-flags) is enabled.
 pub enum EccPublicKey<E: Ecc> {
     #[cfg(feature = "nist_p192")]
-    NistP192(<E::NistP192 as PrivateKey<48, 24, E::Rng>>::PublicKey),
+    NistP192(<E::NistP192 as PrivateKey<48, 24, E>>::PublicKey),
     #[cfg(feature = "nist_p224")]
-    NistP224(<E::NistP224 as PrivateKey<56, 28, E::Rng>>::PublicKey),
+    NistP224(<E::NistP224 as PrivateKey<56, 28, E>>::PublicKey),
     #[cfg(feature = "nist_p256")]
-    NistP256(<E::NistP256 as PrivateKey<64, 32, E::Rng>>::PublicKey),
+    NistP256(<E::NistP256 as PrivateKey<64, 32, E>>::PublicKey),
     #[cfg(feature = "nist_p384")]
-    NistP384(<E::NistP384 as PrivateKey<96, 48, E::Rng>>::PublicKey),
+    NistP384(<E::NistP384 as PrivateKey<96, 48, E>>::PublicKey),
     #[cfg(feature = "nist_p521")]
-    NistP521(<E::NistP521 as PrivateKey<132, 66, E::Rng>>::PublicKey),
+    NistP521(<E::NistP521 as PrivateKey<132, 66, E>>::PublicKey),
     #[cfg(feature = "bn_p256")]
-    BNP256(<E::BNP256 as PrivateKey<64, 32, E::Rng>>::PublicKey),
+    BNP256(<E::BNP256 as PrivateKey<64, 32, E>>::PublicKey),
     #[cfg(feature = "bn_p638")]
-    BNP638(<E::BNP638 as PrivateKey<160, 80, E::Rng>>::PublicKey),
+    BNP638(<E::BNP638 as PrivateKey<160, 80, E>>::PublicKey),
     #[cfg(feature = "sm2_p256")]
-    SM2P256(<E::SM2P256 as PrivateKey<64, 32, E::Rng>>::PublicKey),
+    SM2P256(<E::SM2P256 as PrivateKey<64, 32, E>>::PublicKey),
     #[cfg(feature = "bp_p256_r1")]
-    BpP256R1(<E::BpP256R1 as PrivateKey<64, 32, E::Rng>>::PublicKey),
+    BpP256R1(<E::BpP256R1 as PrivateKey<64, 32, E>>::PublicKey),
     #[cfg(feature = "bp_p384_r1")]
-    BpP384R1(<E::BpP384R1 as PrivateKey<96, 48, E::Rng>>::PublicKey),
+    BpP384R1(<E::BpP384R1 as PrivateKey<96, 48, E>>::PublicKey),
     #[cfg(feature = "bp_p512_r1")]
-    BpP512R1(<E::BpP512R1 as PrivateKey<128, 64, E::Rng>>::PublicKey),
+    BpP512R1(<E::BpP512R1 as PrivateKey<128, 64, E>>::PublicKey),
     #[cfg(all(feature = "curve25519", feature = "eddsa"))]
-    Ed25519(<E::Ed25519 as PrivateKey<32, 32, E::Rng>>::PublicKey),
+    Ed25519(<E::Ed25519 as PrivateKey<32, 32, E>>::PublicKey),
     #[cfg(all(feature = "curve448", feature = "eddsa"))]
-    Ed448(<E::Ed448 as PrivateKey<57, 57, E::Rng>>::PublicKey),
+    Ed448(<E::Ed448 as PrivateKey<57, 57, E>>::PublicKey),
     #[cfg(feature = "curve25519")]
-    X25519(<E::X25519 as PrivateKey<32, 32, E::Rng>>::PublicKey),
+    X25519(<E::X25519 as PrivateKey<32, 32, E>>::PublicKey),
     #[cfg(feature = "curve448")]
-    X448(<E::X448 as PrivateKey<56, 56, E::Rng>>::PublicKey),
+    X448(<E::X448 as PrivateKey<56, 56, E>>::PublicKey),
 }
 
 impl<E: Ecc> EccPublicKey<E> {
@@ -468,6 +468,51 @@ impl<E: Ecc> EccPrivateKey<E> {
                 TpmEccCurve::Curve25519 => Ok(Self::X25519(E::X25519::generate(rng, ())?)),
                 #[cfg(feature = "curve448")]
                 TpmEccCurve::Curve448 => Ok(Self::X448(E::X448::generate(rng, ())?)),
+                #[allow(unreachable_patterns)]
+                _ => Err(CryptoError::Unsupported),
+            },
+        }
+    }
+
+    /// Deterministically generates a new ECC keypair for `(curve, scheme)`
+    /// from `drbg`.
+    pub fn generate_deterministic(
+        drbg: &mut E::Drbg,
+        curve: TpmEccCurve,
+        scheme: Option<TpmtEccScheme>,
+    ) -> Result<Self, CryptoError> {
+        match EccKeyKind::select(curve, scheme)? {
+            EccKeyKind::Weierstrass => {
+                let _ = &drbg;
+                match_ecc_curve!(match curve {
+                    TpmEccCurve::$Alg => {
+                        Ok(Self::$Alg(E::$Alg::generate_deterministic(drbg, ())?))
+                    },
+                    #[allow(unreachable_patterns)]
+                    _ => Err(CryptoError::Unsupported),
+                })
+            }
+            #[cfg(feature = "eddsa")]
+            EccKeyKind::Edwards => match curve {
+                #[cfg(feature = "curve25519")]
+                TpmEccCurve::Curve25519 => {
+                    Ok(Self::Ed25519(E::Ed25519::generate_deterministic(drbg, ())?))
+                }
+                #[cfg(feature = "curve448")]
+                TpmEccCurve::Curve448 => {
+                    Ok(Self::Ed448(E::Ed448::generate_deterministic(drbg, ())?))
+                }
+                #[allow(unreachable_patterns)]
+                _ => Err(CryptoError::Unsupported),
+            },
+            #[cfg(any(feature = "curve25519", feature = "curve448"))]
+            EccKeyKind::Montgomery => match curve {
+                #[cfg(feature = "curve25519")]
+                TpmEccCurve::Curve25519 => {
+                    Ok(Self::X25519(E::X25519::generate_deterministic(drbg, ())?))
+                }
+                #[cfg(feature = "curve448")]
+                TpmEccCurve::Curve448 => Ok(Self::X448(E::X448::generate_deterministic(drbg, ())?)),
                 #[allow(unreachable_patterns)]
                 _ => Err(CryptoError::Unsupported),
             },

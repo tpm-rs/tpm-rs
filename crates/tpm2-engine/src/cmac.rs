@@ -192,12 +192,7 @@ mod tests {
 
     #[cfg(feature = "dev_crypto_openssl")]
     type Provider = tpm2_openssl::OpensslBackend;
-    #[cfg(not(feature = "dev_crypto_openssl"))]
-    use tpm2_crypto_crux::CruxCryptoProvider as Provider;
-    #[cfg(all(
-        feature = "dev_crypto_rustcrypto",
-        not(any(feature = "dev_crypto_openssl"))
-    ))]
+    #[cfg(all(feature = "dev_crypto_rustcrypto", not(feature = "dev_crypto_openssl")))]
     use tpm2_rustcrypto::RustCrypto as Provider;
 
     use crate::self_test::SelfTestState;

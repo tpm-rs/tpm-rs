@@ -21,7 +21,7 @@
 //!
 //! Each [`Tpmi`] variant accepts exactly the handles that the corresponding exp type accepted (its
 //! `TryFrom<Handle>` impl), using the same `Handle` range constants, and [`check`] returns exactly
-//! the response code exp produced (`UnmarshalError::VALUE.in_handle(n)` converted to a
+//! the response code exp produced (`UnmarshalError::Value.in_handle(n)` converted to a
 //! [`TpmRc`]). Exp's types and their variants:
 //!
 //! | exp type | variant | exp type | variant |
@@ -243,7 +243,7 @@ impl Tpmi {
 /// Returns `handle` on success, or `TPM_RC_VALUE` (the `#TPM_RC_*` response code of every handle
 /// interface type in Part 2) qualified with `pos` (the [`Position::handle`] or
 /// [`Position::parameter`] of `handle` in the command). This is the value exp returned for an
-/// out-of-range handle, `UnmarshalError::VALUE.in_handle(n)` converted to a [`TpmRc`].
+/// out-of-range handle, `UnmarshalError::Value.in_handle(n)` converted to a [`TpmRc`].
 pub(crate) fn check(handle: Handle, ty: Tpmi, pos: Position) -> Result<Handle, TpmRc> {
     if ty.contains(handle) {
         Ok(handle)
@@ -647,16 +647,16 @@ mod tests {
                         assert_eq!(check(h, ty, Position::handle(1)), Ok(h));
                     }
                     Err(e) => {
-                        assert_eq!(e, UnmarshalError::VALUE, "{ty:?} on {h:?}");
+                        assert_eq!(e, UnmarshalError::Value, "{ty:?} on {h:?}");
                         for n in 1..=3 {
                             assert_eq!(
                                 check(h, ty, Position::handle(n)),
-                                Err(e.in_handle(n).to_rc()),
+                                Err(e.with(Position::handle(n))),
                                 "{ty:?} on {h:?} as handle {n}"
                             );
                             assert_eq!(
                                 check(h, ty, Position::parameter(n)),
-                                Err(e.in_parameter(n).to_rc()),
+                                Err(e.with(tpm2::errors::Position::parameter(n))),
                                 "{ty:?} on {h:?} as parameter {n}"
                             );
                         }

@@ -28,7 +28,7 @@ fn test_unmarshal_invalid_public_type() {
 
     let mut slice: &[u8] = &buf;
     let res = Tpm2bPublic::unmarshal(&mut slice);
-    assert_eq!(res.unwrap_err(), UnmarshalError::TYPE);
+    assert_eq!(res.unwrap_err(), UnmarshalError::Type);
 }
 
 #[test]
@@ -38,7 +38,7 @@ fn test_tpm2b_public_validation() {
     let mut slice = &zero_buf[..];
     assert_eq!(
         Tpm2bPublic::unmarshal(&mut slice),
-        Err(UnmarshalError::SIZE)
+        Err(UnmarshalError::Size)
     );
 }
 
@@ -49,7 +49,7 @@ fn test_tpm2b_nv_public_validation() {
     let mut slice = &zero_buf[..];
     assert_eq!(
         Tpm2bNvPublic::unmarshal(&mut slice),
-        Err(UnmarshalError::SIZE)
+        Err(UnmarshalError::Size)
     );
 
     // Reject invalid inner TpmsNvPublic (reserved bits in TPMA_NV)
@@ -75,7 +75,7 @@ fn test_tpm2b_nv_public_validation() {
     let mut slice = &bad_attr_buf[..];
     assert_eq!(
         Tpm2bNvPublic::unmarshal(&mut slice),
-        Err(UnmarshalError::RESERVED_BITS)
+        Err(UnmarshalError::ReservedBits)
     );
 }
 
@@ -138,7 +138,7 @@ fn test_tpm2b_private_max_size_accommodates_rsa_4096() {
     let mut bad_slice = &wire_buf[..wire_len + 1];
     assert_eq!(
         Tpm2bPrivate::unmarshal(&mut bad_slice),
-        Err(UnmarshalError::SIZE)
+        Err(UnmarshalError::Size)
     );
 }
 
@@ -200,7 +200,7 @@ fn test_tpm2b_encrypted_secret_max_size_sizeof_tpmu_encrypted_secret() {
     let mut bad_slice = &wire_buf[..wire_len + 1];
     assert_eq!(
         Tpm2bEncryptedSecret::unmarshal(&mut bad_slice),
-        Err(UnmarshalError::SIZE)
+        Err(UnmarshalError::Size)
     );
 }
 
@@ -233,17 +233,17 @@ fn test_tpm2b_signature_eddsa() {
         assert!(src.is_empty());
     }
 
-    // Oversize (> CAP bytes) must fail with UnmarshalError::SIZE
+    // Oversize (> CAP bytes) must fail with UnmarshalError::Size
     assert_eq!(
         Tpm2bSignatureEddsa::from_bytes(&payload),
-        Err(UnmarshalError::SIZE)
+        Err(UnmarshalError::Size)
     );
     let mut wire = [0u8; CAP + 4];
     wire[0..2].copy_from_slice(&u16::try_from(CAP + 1).unwrap().to_be_bytes());
     let mut src = &wire[..CAP + 3];
     assert_eq!(
         Tpm2bSignatureEddsa::unmarshal(&mut src),
-        Err(UnmarshalError::SIZE)
+        Err(UnmarshalError::Size)
     );
 }
 
@@ -252,11 +252,11 @@ fn test_tpm2b_struct_and_template_unmarshal_insufficient_vs_size_precedence() {
     // 1. Tpm2b<T>::from_bytes: truncated inner structure returns INSUFFICIENT, trailing bytes return SIZE
     assert_eq!(
         Tpm2bSensitiveCreate::from_bytes(&[0x00, 0x00]),
-        Err(UnmarshalError::INSUFFICIENT)
+        Err(UnmarshalError::Insufficient)
     );
     assert_eq!(
         Tpm2bSensitiveCreate::from_bytes(&[0x00, 0x00, 0x00, 0x00, 0xFF]),
-        Err(UnmarshalError::SIZE)
+        Err(UnmarshalError::Size)
     );
 
     // 2. Tpm2b<T>::unmarshal: when len > 0 and start_len == len, a truncated inner structure
@@ -265,7 +265,7 @@ fn test_tpm2b_struct_and_template_unmarshal_insufficient_vs_size_precedence() {
     let mut s_sc = &truncated_sc[..];
     assert_eq!(
         Tpm2bSensitiveCreate::unmarshal(&mut s_sc),
-        Err(UnmarshalError::INSUFFICIENT)
+        Err(UnmarshalError::Insufficient)
     );
 
     let default_hash_bytes = Alg::from(TpmiAlgHash::DEFAULT_HASH).id().to_be_bytes();
@@ -280,7 +280,7 @@ fn test_tpm2b_struct_and_template_unmarshal_insufficient_vs_size_precedence() {
     let mut s_pub = &truncated_pub[..];
     assert_eq!(
         Tpm2bPublic::unmarshal(&mut s_pub),
-        Err(UnmarshalError::INSUFFICIENT)
+        Err(UnmarshalError::Insufficient)
     );
 
     // 3. Tpm2bPublic::unmarshal_with_flag / unmarshal_nullable: truncated inner structure returns INSUFFICIENT
@@ -288,7 +288,7 @@ fn test_tpm2b_struct_and_template_unmarshal_insufficient_vs_size_precedence() {
     let mut s_pub_null = &truncated_pub_null[..];
     assert_eq!(
         Tpm2bPublic::unmarshal_with_flag(&mut s_pub_null, true),
-        Err(UnmarshalError::INSUFFICIENT)
+        Err(UnmarshalError::Insufficient)
     );
 
     // 4. Tpm2bTemplate::to_struct: truncated inner TpmtPublic returns INSUFFICIENT (consistent with unmarshal_to_public)
@@ -296,29 +296,29 @@ fn test_tpm2b_struct_and_template_unmarshal_insufficient_vs_size_precedence() {
     let tmpl_truncated = Tpm2bTemplate::from_bytes(&tmpl_buf).unwrap();
     assert_eq!(
         tmpl_truncated.to_struct(),
-        Err(UnmarshalError::INSUFFICIENT)
+        Err(UnmarshalError::Insufficient)
     );
     assert_eq!(
         tmpl_truncated.unmarshal_to_public(false),
-        Err(UnmarshalError::INSUFFICIENT)
+        Err(UnmarshalError::Insufficient)
     );
 
     // 5. Tpm2bIdObject::to_struct: truncated integrity HMAC returns INSUFFICIENT
     let id_obj_empty = Tpm2bIdObject::from_bytes(&[]).unwrap();
-    assert_eq!(id_obj_empty.to_struct(), Err(UnmarshalError::INSUFFICIENT));
+    assert_eq!(id_obj_empty.to_struct(), Err(UnmarshalError::Insufficient));
     let id_obj_truncated_hmac = Tpm2bIdObject::from_bytes(&[0x00, 0x14, 0xAA]).unwrap();
     assert_eq!(
         id_obj_truncated_hmac.to_struct(),
-        Err(UnmarshalError::INSUFFICIENT)
+        Err(UnmarshalError::Insufficient)
     );
 
     // 6. Tpm2bContextData::to_struct: truncated integrity or encrypted field returns INSUFFICIENT
     let ctx_empty = Tpm2bContextData::from_bytes(&[]).unwrap();
-    assert_eq!(ctx_empty.to_struct(), Err(UnmarshalError::INSUFFICIENT));
+    assert_eq!(ctx_empty.to_struct(), Err(UnmarshalError::Insufficient));
     let ctx_missing_encrypted = Tpm2bContextData::from_bytes(&[0x00, 0x00]).unwrap();
     assert_eq!(
         ctx_missing_encrypted.to_struct(),
-        Err(UnmarshalError::INSUFFICIENT)
+        Err(UnmarshalError::Insufficient)
     );
 }
 
@@ -337,11 +337,11 @@ fn test_max_sym_data_and_max_nv_buffer_size_limits() {
         let mut src = &wire[..2 + bad_len];
         assert_eq!(
             Tpm2bSensitiveData::unmarshal(&mut src),
-            Err(UnmarshalError::SIZE)
+            Err(UnmarshalError::Size)
         );
         assert_eq!(
             Tpm2bSensitiveData::from_bytes(&wire[2..2 + bad_len]),
-            Err(UnmarshalError::SIZE)
+            Err(UnmarshalError::Size)
         );
     }
 
@@ -358,11 +358,11 @@ fn test_max_sym_data_and_max_nv_buffer_size_limits() {
         let mut src = &wire[..2 + bad_len];
         assert_eq!(
             Tpm2bMaxNvBuffer::unmarshal(&mut src),
-            Err(UnmarshalError::SIZE)
+            Err(UnmarshalError::Size)
         );
         assert_eq!(
             Tpm2bMaxNvBuffer::from_bytes(&wire[2..2 + bad_len]),
-            Err(UnmarshalError::SIZE)
+            Err(UnmarshalError::Size)
         );
     }
 }
@@ -402,18 +402,18 @@ fn test_tpm2b_signature_ctx_and_kem_ciphertext_max_buffer_sizes() {
         assert!(src.is_empty());
     }
 
-    // Reject larger buffers with UnmarshalError::SIZE
+    // Reject larger buffers with UnmarshalError::Size
     for bad_len in [cap + 1, 256, 257, 512] {
         let mut wire = [0x22u8; 2 + 512];
         wire[0..2].copy_from_slice(&(bad_len as u16).to_be_bytes());
         let mut src = &wire[..2 + bad_len];
         assert_eq!(
             Tpm2bSignatureCtx::unmarshal(&mut src),
-            Err(UnmarshalError::SIZE)
+            Err(UnmarshalError::Size)
         );
         assert_eq!(
             Tpm2bSignatureCtx::from_bytes(&wire[2..2 + bad_len]),
-            Err(UnmarshalError::SIZE)
+            Err(UnmarshalError::Size)
         );
     }
 
@@ -430,7 +430,7 @@ fn test_tpm2b_signature_ctx_and_kem_ciphertext_max_buffer_sizes() {
     assert!(Tpm2bSignatureHint::from_bytes(&payload[..hint_cap]).is_ok());
     assert_eq!(
         Tpm2bSignatureHint::from_bytes(&payload[..hint_cap + 1]),
-        Err(UnmarshalError::SIZE)
+        Err(UnmarshalError::Size)
     );
 
     // 2. Verify Tpm2bKemCiphertext::CAP = 1568 (sizeof(TPMU_KEM_CIPHERTEXT) per Part 2 Section 10.4.10-10.4.11)
@@ -456,18 +456,18 @@ fn test_tpm2b_signature_ctx_and_kem_ciphertext_max_buffer_sizes() {
         assert!(src.is_empty());
     }
 
-    // Reject 1569-byte..=1600-byte (and larger) buffer with UnmarshalError::SIZE
+    // Reject 1569-byte..=1600-byte (and larger) buffer with UnmarshalError::Size
     for bad_len in [1569usize, 1570, 1600, 2048] {
         let mut wire = [0x44u8; 2 + 2048];
         wire[0..2].copy_from_slice(&(bad_len as u16).to_be_bytes());
         let mut src = &wire[..2 + bad_len];
         assert_eq!(
             Tpm2bKemCiphertext::unmarshal(&mut src),
-            Err(UnmarshalError::SIZE)
+            Err(UnmarshalError::Size)
         );
         assert_eq!(
             Tpm2bKemCiphertext::from_bytes(&wire[2..2 + bad_len]),
-            Err(UnmarshalError::SIZE)
+            Err(UnmarshalError::Size)
         );
     }
 }

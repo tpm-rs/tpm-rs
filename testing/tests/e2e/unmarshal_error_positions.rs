@@ -104,7 +104,7 @@ fn context_load_and_get_random_errors() {
     // that unmarshal.
     assert_eq!(
         transact_rc_of(&mut sim, &req_ctx_load_disabled_hierarchy),
-        TpmRc::INSUFFICIENT.get(),
+        TpmRc::INSUFFICIENT.to_rc().get(),
         "ContextLoad with an empty context blob must return bare TPM_RC_INSUFFICIENT"
     );
     set_hierarchy_enabled(&mut sim, Handle::RH_OWNER, true);

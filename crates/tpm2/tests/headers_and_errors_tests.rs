@@ -52,7 +52,7 @@ fn test_response_header_invalid_tags_rejected() {
         let mut src = &bytes[..];
         assert_eq!(
             ResponseHeader::unmarshal(&mut src),
-            Err(UnmarshalError::BAD_TAG)
+            Err(UnmarshalError::Tag)
         );
     }
 }
@@ -75,7 +75,7 @@ fn test_response_header_truncated_and_precedence() {
         let mut src = &bytes[..len];
         assert_eq!(
             ResponseHeader::unmarshal(&mut src),
-            Err(UnmarshalError::INSUFFICIENT)
+            Err(UnmarshalError::Insufficient)
         );
     }
 
@@ -84,7 +84,7 @@ fn test_response_header_truncated_and_precedence() {
     let mut src = &bad_tag_short[..];
     assert_eq!(
         ResponseHeader::unmarshal(&mut src),
-        Err(UnmarshalError::BAD_TAG)
+        Err(UnmarshalError::Tag)
     );
 
     // 2..10 bytes with valid tag (0x00C4): INSUFFICIENT on size or rc
@@ -93,7 +93,7 @@ fn test_response_header_truncated_and_precedence() {
         let mut src = &valid_bytes[..len];
         assert_eq!(
             ResponseHeader::unmarshal(&mut src),
-            Err(UnmarshalError::INSUFFICIENT)
+            Err(UnmarshalError::Insufficient)
         );
     }
 }
@@ -101,41 +101,6 @@ fn test_response_header_truncated_and_precedence() {
 // =========================================================================
 // Tests from src/errors/mod.rs
 // =========================================================================
-
-#[test]
-fn test_unmarshal_error_new_normalizes_rc_and_preserves_partial_eq() {
-    let pos_p1 = Position::parameter(1);
-    let positioned_rc = TpmRc::VALUE.with(pos_p1);
-
-    let via_new = UnmarshalError::new(positioned_rc);
-    let via_from = UnmarshalError::from(positioned_rc);
-    let via_builder = UnmarshalError::VALUE.in_parameter(1);
-
-    assert_eq!(via_new.rc, TpmRc::VALUE.to_rc());
-    assert_eq!(via_new.position, Some(pos_p1));
-    assert_eq!(via_new, via_builder);
-    assert_eq!(via_from, via_builder);
-    assert_eq!(via_new.to_rc(), positioned_rc);
-
-    // Unspecified parameter (TPM_RC_P) and session (TPM_RC_S)
-    let rc_unspec_p = TpmRc::INSUFFICIENT.with(Position::unspecified_parameter());
-    let err_unspec_p = UnmarshalError::new(rc_unspec_p);
-    assert_eq!(err_unspec_p.rc, TpmRc::INSUFFICIENT.to_rc());
-    assert_eq!(
-        err_unspec_p.position,
-        Some(Position::unspecified_parameter())
-    );
-    assert_eq!(
-        err_unspec_p,
-        UnmarshalError::INSUFFICIENT.in_unspecified_parameter()
-    );
-
-    let rc_unspec_s = TpmRc::SIZE.with(Position::unspecified_session());
-    let err_unspec_s = UnmarshalError::new(rc_unspec_s);
-    assert_eq!(err_unspec_s.rc, TpmRc::SIZE.to_rc());
-    assert_eq!(err_unspec_s.position, Some(Position::unspecified_session()));
-    assert_eq!(err_unspec_s, UnmarshalError::SIZE.in_unspecified_session());
-}
 
 // =========================================================================
 // Tests from src/errors/tpm_rc.rs

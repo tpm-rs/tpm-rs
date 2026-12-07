@@ -213,7 +213,7 @@ pub(crate) fn nv_define_space<P: Platform>(
     let nv_public_struct = cmd
         .public_info
         .to_struct()
-        .map_err(|e| e.in_parameter(2).to_rc())?;
+        .map_err(|e| e.with(tpm2::errors::Position::parameter(2)))?;
 
     engine.define_nv_index(auth_handle_u32, cmd.auth.get_buffer(), &nv_public_struct)?;
 
@@ -280,7 +280,7 @@ pub(crate) fn nv_define_space2<P: Platform>(
     let nv_public_2 = cmd
         .public_info
         .to_struct()
-        .map_err(|e| e.in_parameter(2).to_rc())?;
+        .map_err(|e| e.with(tpm2::errors::Position::parameter(2)))?;
     // Only `TPM_HT_NV_INDEX` public areas are supported (see above).
     let tpm2::TpmuNvPublic2::NvIndex(nv_public_struct) = nv_public_2.public_area else {
         return Err(TpmRc::HANDLE.with(Position::parameter(2)));

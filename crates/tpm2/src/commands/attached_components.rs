@@ -16,8 +16,14 @@
 //! [`commands`](crate::commands) module docs, the command and response types in
 //! this module are therefore annotated with Rust's `#[deprecated]` attribute.
 #![allow(deprecated)] // So we can define the now-deprecated Commands / impls.
-use super::{Command, Response, UnmarshalCommand, UnmarshalResponse};
-use crate::{errors::UnmarshalError, marshal::marshal_helper, *};
+use super::{
+    Command, Response, UnmarshalCommand, UnmarshalResponse, unmarshal_handle, unmarshal_parameter,
+};
+use crate::{
+    errors::{TpmRc, UnmarshalError},
+    marshal::marshal_helper,
+    *,
+};
 
 /// [TPM2.0 1.83] 32.2 TPM2_AC_GetCapability (Command)
 #[doc(alias = "TPM2_AC_GetCapability")]
@@ -45,11 +51,12 @@ pub struct ACGetCapabilityRsp {
 
 impl Command for ACGetCapability {
     const CMD_CODE: TpmCc = TpmCc::ACGetCapability;
-    type Handles = [EntityHandle<'static>; 1];
-    type Response<'a> = ACGetCapabilityRsp;
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [EntityHandle::Handle(self.ac)]
     }
+    type Response<'a> = ACGetCapabilityRsp;
 }
 impl Marshal for ACGetCapability {
     const MAX_SIZE: usize = TpmAt::MAX_SIZE + u32::MAX_SIZE;
@@ -60,17 +67,11 @@ impl Marshal for ACGetCapability {
     }
 }
 impl<'a> UnmarshalCommand<'a> for ACGetCapability {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
-        src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[ac] = handles else {
-            return Err(UnmarshalError::INSUFFICIENT);
-        };
+    fn unmarshal(&[ac]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            ac: ac.try_into()?,
-            capability: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(1))?,
-            count: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(2))?,
+            ac: unmarshal_handle::<1, _>(ac)?,
+            capability: unmarshal_parameter::<1, _>(src)?,
+            count: unmarshal_parameter::<2, _>(src)?,
         })
     }
 }
@@ -88,7 +89,7 @@ impl Marshal for ACGetCapabilityRsp {
     }
 }
 impl<'a> UnmarshalResponse<'a> for ACGetCapabilityRsp {
-    fn unmarshal_response((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+    fn unmarshal((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(Self {
             more_data: Unmarshal::unmarshal(src)?,
             capabilities_data: Unmarshal::unmarshal(src)?,
@@ -121,17 +122,18 @@ pub struct ACSendRsp {
     pub ac_out: TpmsAcOutput,
 }
 
-impl<'a> Command for ACSend<'a> {
+impl Command for ACSend<'_> {
     const CMD_CODE: TpmCc = TpmCc::ACSend;
-    type Handles = [EntityHandle<'a>; 3];
-    type Response<'r> = ACSendRsp;
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 3;
+    type HandleArray<T> = [T; 3];
+    fn handles(&self) -> [EntityHandle<'_>; 3] {
         [
             self.send_object.into(),
             self.auth_handle,
             EntityHandle::Handle(self.ac),
         ]
     }
+    type Response<'a> = ACSendRsp;
 }
 impl Marshal for ACSend<'_> {
     const MAX_SIZE: usize = Tpm2bMaxBuffer::MAX_SIZE;
@@ -141,18 +143,15 @@ impl Marshal for ACSend<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for ACSend<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
+    fn unmarshal(
+        &[send_object, auth_handle, ac]: &[EntityHandle<'a>; 3],
         src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[send_object, auth_handle, ac] = handles else {
-            return Err(UnmarshalError::INSUFFICIENT);
-        };
+    ) -> Result<Self, TpmRc> {
         Ok(Self {
-            send_object: send_object.try_into()?,
+            send_object: unmarshal_handle::<1, _>(send_object)?,
             auth_handle,
-            ac: ac.try_into()?,
-            ac_in: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(1))?,
+            ac: unmarshal_handle::<3, _>(ac)?,
+            ac_in: unmarshal_parameter::<1, _>(src)?,
         })
     }
 }
@@ -169,7 +168,7 @@ impl Marshal for ACSendRsp {
     }
 }
 impl<'a> UnmarshalResponse<'a> for ACSendRsp {
-    fn unmarshal_response((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+    fn unmarshal((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(Self {
             ac_out: Unmarshal::unmarshal(src)?,
         })
@@ -197,11 +196,12 @@ pub struct PolicyACSendSelect<'a> {
 
 impl Command for PolicyACSendSelect<'_> {
     const CMD_CODE: TpmCc = TpmCc::PolicyACSendSelect;
-    type Handles = [EntityHandle<'static>; 1];
-    type Response<'a> = ();
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [EntityHandle::Handle(self.policy_session)]
     }
+    type Response<'a> = ();
 }
 impl Marshal for PolicyACSendSelect<'_> {
     const MAX_SIZE: usize = Name::MAX_SIZE + Name::MAX_SIZE + Name::MAX_SIZE + bool::MAX_SIZE;
@@ -214,19 +214,16 @@ impl Marshal for PolicyACSendSelect<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for PolicyACSendSelect<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
+    fn unmarshal(
+        &[policy_session]: &[EntityHandle<'a>; 1],
         src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[policy_session] = handles else {
-            return Err(UnmarshalError::INSUFFICIENT);
-        };
+    ) -> Result<Self, TpmRc> {
         Ok(Self {
-            policy_session: policy_session.try_into()?,
-            object_name: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(1))?,
-            auth_object_name: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(2))?,
-            ac_name: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(3))?,
-            include_object: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(4))?,
+            policy_session: unmarshal_handle::<1, _>(policy_session)?,
+            object_name: unmarshal_parameter::<1, _>(src)?,
+            auth_object_name: unmarshal_parameter::<2, _>(src)?,
+            ac_name: unmarshal_parameter::<3, _>(src)?,
+            include_object: unmarshal_parameter::<4, _>(src)?,
         })
     }
 }

@@ -33,7 +33,7 @@ fn clear_rejected_when_disabled() {
         disable: false,
     };
     let err2 = sim.execute(reenable_cmd).unwrap_err();
-    assert_eq!(err2.get(), TpmRc::AUTH_FAIL.get());
+    assert_eq!(err2.get(), TpmRc::AUTH_FAIL.to_rc().get());
 }
 
 /// ClearControl needs NV, and disableClear survives an unorderly power loss.

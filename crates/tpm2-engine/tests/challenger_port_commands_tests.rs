@@ -8,7 +8,7 @@ mod common;
 
 use common::FakePlatform;
 use common::{FakeStorage, FakeTimer};
-use tpm2::commands::{Command, CommandHandles, Response, UnmarshalResponse};
+use tpm2::commands::{Command, Response, UnmarshalResponse};
 use tpm2::{
     AlgSym, Name, ObjectHandle, PublicParmsAndId, Tpm2bAuth, Tpm2bData, Tpm2bDigest, Tpm2bPrivate,
     Tpm2bPublicKeyRsa, TpmaObject, TpmiAlgCipherMode, TpmiAlgHash, TpmsAuthCommand, TpmtPublic,
@@ -79,7 +79,7 @@ where
     // Command code
     request_buf[6..10].copy_from_slice(&(C::CMD_CODE.code()).to_be_bytes());
 
-    for handle in cmd.handles().as_slice() {
+    for handle in cmd.handles().as_ref() {
         let handle_slice: &mut [u8; Handle::MAX_SIZE] = (&mut request_buf
             [offset..offset + Handle::MAX_SIZE])
             .try_into()
@@ -138,7 +138,7 @@ where
         // Skip the parameter size (4).
         unmarshal_buf = &unmarshal_buf[4..];
     }
-    let resp = <C::Response<'static>>::unmarshal_response(resp_handle, &mut unmarshal_buf)
+    let resp = <C::Response<'static>>::unmarshal(resp_handle, &mut unmarshal_buf)
         .map_err(|_| TpmRc::FAILURE.get())?;
     Ok(resp)
 }

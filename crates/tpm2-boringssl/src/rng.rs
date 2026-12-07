@@ -1,107 +1,87 @@
-//! Random number generation: BoringSSL's system RNG (`RAND_bytes`), or a
-//! deterministic NIST SP 800-90A AES-256 `CTR_DRBG` with `Block_Cipher_df`
-//! (matching `tcgtpm`).
+//! Random number generation: BoringSSL's zero-sized system RNG (`RAND_bytes`),
+//! and a deterministic AES-256-CTR DRBG (`CTR_DRBG_STATE`, NIST SP 800-90A).
 
-use core::mem::MaybeUninit;
+use core::{mem::MaybeUninit, ptr};
 
-use tpm2::crypto::{CryptoError, CtrDrbg, CtrDrbgCipher, Rng, backend::Random};
+use tpm2::crypto::{CryptoError, Drbg, Rng, backend::Random};
 
 use crate::bssl_sys;
-use crate::{BoringSsl, util::Secret};
+use crate::{
+    BoringSsl,
+    util::{Owned, Secret, check},
+};
 
-/// AES-256 single-block encryptor backed by BoringSSL's `AES_KEY`.
-struct BoringSslAes256(Secret<bssl_sys::AES_KEY>);
+const ENTROPY_LEN: usize = bssl_sys::CTR_DRBG_ENTROPY_LEN as usize;
+const MAX_GENERATE_LEN: usize = bssl_sys::CTR_DRBG_MAX_GENERATE_LENGTH as usize;
 
-impl CtrDrbgCipher<32> for BoringSslAes256 {
-    fn new(key: &[u8; 32]) -> Result<Self, CryptoError> {
-        let mut schedule = Secret(MaybeUninit::<bssl_sys::AES_KEY>::zeroed());
-        let ok = unsafe {
-            bssl_sys::AES_set_encrypt_key(key.as_ptr(), 256, schedule.0.as_mut_ptr()) == 0
-        };
-        if !ok {
-            return Err(CryptoError::Internal);
-        }
-        // SAFETY: `AES_set_encrypt_key` initialized `schedule` on success.
-        let schedule = Secret(unsafe { schedule.0.assume_init() });
-        Ok(Self(schedule))
+/// Returns `SHA-384(input)`, a `CTR_DRBG_ENTROPY_LEN`-byte entropy input.
+fn sha384(input: &[u8]) -> Secret<[u8; ENTROPY_LEN]> {
+    // BoringSSL's one-shot `SHA384` is `static inline`, so it isn't exported.
+    let mut out = Secret([0u8; ENTROPY_LEN]);
+    let mut ctx = MaybeUninit::<bssl_sys::SHA512_CTX>::uninit();
+    unsafe {
+        bssl_sys::SHA384_Init(ctx.as_mut_ptr());
+        bssl_sys::SHA384_Update(ctx.as_mut_ptr(), input.as_ptr().cast(), input.len());
+        bssl_sys::SHA384_Final(out.0.as_mut_ptr(), ctx.as_mut_ptr());
+    }
+    out
+}
+
+/// BoringSSL non-deterministic system RNG (`RAND_bytes`).
+///
+/// Zero-sized; [`Rng::stir_bytes`] is a no-op.
+#[derive(Debug, Default)]
+pub struct BoringSslRng;
+
+impl Rng for BoringSslRng {
+    fn fill_bytes(&mut self, out: &mut [u8]) -> Result<(), CryptoError> {
+        unsafe { bssl_sys::RAND_bytes(out.as_mut_ptr(), out.len()) };
+        Ok(())
     }
 
-    fn encrypt_block(&mut self, block: &mut [u8; 16]) -> Result<(), CryptoError> {
-        let input = *block;
-        unsafe { bssl_sys::AES_encrypt(input.as_ptr(), block.as_mut_ptr(), &self.0.0) };
+    fn stir_bytes(&mut self, _data: &[u8]) -> Result<(), CryptoError> {
         Ok(())
     }
 }
 
-/// BoringSSL random number generator.
-///
-/// [`Default::default`] returns BoringSSL's system RNG (`RAND_bytes`), which
-/// ignores [`Rng::stir_bytes`]. [`Rng::from_seed`] and
-/// [`Rng::instantiate_seeded`] return a deterministic SP 800-90A AES-256
-/// `CTR_DRBG` with `Block_Cipher_df` (matching `tcgtpm`'s `CryptRand.c`).
-pub struct BoringSslRng(Kind);
+/// BoringSSL deterministic SP 800-90A AES-256 `CTR_DRBG` (`CTR_DRBG_STATE`),
+/// instantiated from `SHA-384(seed)` and reseeded with `SHA-384(data)` by
+/// [`Rng::stir_bytes`], for primary-key generation.
+pub struct BoringSslDrbg(Owned<bssl_sys::CTR_DRBG_STATE>);
 
-#[expect(
-    clippy::large_enum_variant,
-    reason = "`#![no_std]` without `alloc`; store `CtrDrbg` inline"
-)]
-enum Kind {
-    RandBytes,
-    Drbg(CtrDrbg<BoringSslAes256>),
-}
+impl Rng for BoringSslDrbg {
+    fn fill_bytes(&mut self, out: &mut [u8]) -> Result<(), CryptoError> {
+        for chunk in out.chunks_mut(MAX_GENERATE_LEN) {
+            check(unsafe {
+                bssl_sys::CTR_DRBG_generate(
+                    self.0.as_ptr(),
+                    chunk.as_mut_ptr(),
+                    chunk.len(),
+                    ptr::null(),
+                    0,
+                )
+            })?;
+        }
+        Ok(())
+    }
 
-impl Default for BoringSslRng {
-    fn default() -> Self {
-        Self(Kind::RandBytes)
+    fn stir_bytes(&mut self, data: &[u8]) -> Result<(), CryptoError> {
+        let entropy = sha384(data);
+        check(unsafe {
+            bssl_sys::CTR_DRBG_reseed(self.0.as_ptr(), entropy.0.as_ptr(), ptr::null(), 0)
+        })
     }
 }
 
-impl BoringSslRng {
-    /// Checks that this is the system RNG, for operations which use BoringSSL's
-    /// system RNG directly rather than drawing from `self`.
-    ///
-    /// Returns `Err(CryptoError::Internal)` for a seeded RNG, as the caller
-    /// would otherwise silently get non-deterministic output.
-    pub(crate) const fn check_system(&self) -> Result<(), CryptoError> {
-        match self.0 {
-            Kind::RandBytes => Ok(()),
-            Kind::Drbg(_) => Err(CryptoError::Internal),
-        }
+impl Drbg for BoringSslDrbg {
+    fn from_seed(seed: &[u8]) -> Result<Self, CryptoError> {
+        let entropy = sha384(seed);
+        let drbg = unsafe { bssl_sys::CTR_DRBG_new(entropy.0.as_ptr(), ptr::null(), 0) };
+        Ok(Self(Owned::new(drbg)?))
     }
 }
 
 impl Random for BoringSsl {
     type Rng = BoringSslRng;
-}
-
-impl Rng for BoringSslRng {
-    fn from_seed(seed: &[u8]) -> Result<Self, CryptoError> {
-        Ok(Self(Kind::Drbg(CtrDrbg::from_seed(seed)?)))
-    }
-
-    fn instantiate_seeded(
-        seed: &[u8],
-        purpose: &[u8],
-        name: &[u8],
-        additional: &[u8],
-    ) -> Result<Self, CryptoError> {
-        Ok(Self(Kind::Drbg(CtrDrbg::instantiate_seeded(
-            seed, purpose, name, additional,
-        )?)))
-    }
-
-    fn fill_bytes(&mut self, out: &mut [u8]) -> Result<(), CryptoError> {
-        let Kind::Drbg(drbg) = &mut self.0 else {
-            unsafe { bssl_sys::RAND_bytes(out.as_mut_ptr(), out.len()) };
-            return Ok(());
-        };
-        drbg.fill_bytes(out)
-    }
-
-    fn stir_bytes(&mut self, data: &[u8]) -> Result<(), CryptoError> {
-        let Kind::Drbg(drbg) = &mut self.0 else {
-            return Ok(());
-        };
-        drbg.stir_bytes(data)
-    }
+    type Drbg = BoringSslDrbg;
 }

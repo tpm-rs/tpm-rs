@@ -127,12 +127,14 @@ impl<'a> Unmarshal<'a> for TpmsPcrSelect {
         let sizeof_select = Unmarshal::unmarshal(src)?;
         let len = sizeof_select as usize;
         if len < TPM2_PCR_SELECT_MIN || len > TPM2_PCR_SELECT_MAX as usize {
-            return Err(UnmarshalError::VALUE);
+            return Err(UnmarshalError::Value);
         }
         if src.len() < len {
-            return Err(UnmarshalError::INSUFFICIENT);
+            return Err(UnmarshalError::Insufficient);
         }
-        let (slice, rest) = src.split_at(len);
+        let (slice, rest) = src
+            .split_at_checked(len)
+            .ok_or(UnmarshalError::Insufficient)?;
         *src = rest;
         let mut pcr_select = [0u8; TPM2_PCR_SELECT_MAX as usize];
         pcr_select[..len].copy_from_slice(slice);
@@ -221,10 +223,10 @@ impl<'a> Unmarshal<'a> for TpmsPcrSelection {
         let sizeof_select = Unmarshal::unmarshal(src)?;
         let len = sizeof_select as usize;
         if len < TPM2_PCR_SELECT_MIN || len > TPM2_PCR_SELECT_MAX as usize {
-            return Err(UnmarshalError::VALUE);
+            return Err(UnmarshalError::Value);
         }
         if src.len() < len {
-            return Err(UnmarshalError::INSUFFICIENT);
+            return Err(UnmarshalError::Insufficient);
         }
         let (slice, rest) = src.split_at(len);
         *src = rest;
@@ -557,7 +559,7 @@ impl<'a> Unmarshal<'a> for TpmsAttest<'a> {
                 | TpmSt::ATTEST_NV
                 | TpmSt::ATTEST_NV_DIGEST
         ) {
-            return Err(UnmarshalError::VALUE);
+            return Err(UnmarshalError::Value);
         }
         let qualified_signer = Unmarshal::unmarshal(src)?;
         let extra_data = Unmarshal::unmarshal(src)?;
@@ -1255,7 +1257,7 @@ impl<'a> Unmarshal<'a> for TpmsCapabilityData<'a> {
             TpmCap::ECCCurves => Ok(Self::EccCurves(TpmlEccCurve::unmarshal(src)?)),
             // `TPML_ECC_CURVE` needs the `ecc` Cargo feature.
             #[cfg(not(feature = "ecc"))]
-            TpmCap::ECCCurves => Err(UnmarshalError::SELECTOR),
+            TpmCap::ECCCurves => Err(UnmarshalError::Selector),
             TpmCap::AuthPolicies => Ok(Self::AuthPolicies(TpmlTaggedPolicy::unmarshal(src)?)),
             TpmCap::ACT => Ok(Self::ActData(TpmlActData::unmarshal(src)?)),
             TpmCap::PubKeys => Ok(Self::PubKeys(TpmlPubKey::unmarshal(src)?)),
@@ -1437,10 +1439,10 @@ impl<'a> Unmarshal<'a> for TpmsTaggedPcrSelect {
         let size_of_select = Unmarshal::unmarshal(src)?;
         let sel_len = size_of_select as usize;
         if sel_len < TPM2_PCR_SELECT_MIN || sel_len > (TPM2_PCR_SELECT_MAX as usize) {
-            return Err(UnmarshalError::VALUE);
+            return Err(UnmarshalError::Value);
         }
         if src.len() < sel_len {
-            return Err(UnmarshalError::INSUFFICIENT);
+            return Err(UnmarshalError::Insufficient);
         }
         let (slice, rest) = src.split_at(sel_len);
         *src = rest;
@@ -1572,7 +1574,7 @@ impl<'a> TpmsIdObject<'a> {
         if (integrity_hmac.get_size() as usize) > Tpm2bDigest::MAX_BUFFER_SIZE
             || enc_identity_bytes.len() > Tpm2bDigest::MAX_SIZE
         {
-            return Err(UnmarshalError::SIZE);
+            return Err(UnmarshalError::Size);
         }
         let mut enc_identity = [0u8; Tpm2bDigest::MAX_SIZE];
         enc_identity[..enc_identity_bytes.len()].copy_from_slice(enc_identity_bytes);
@@ -1625,7 +1627,7 @@ impl<'a> Unmarshal<'a> for TpmsIdObject<'a> {
     fn unmarshal(src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         let integrity_hmac = Unmarshal::unmarshal(src)?;
         if src.len() > Tpm2bDigest::MAX_SIZE {
-            return Err(UnmarshalError::SIZE);
+            return Err(UnmarshalError::Size);
         }
         let enc_identity_len = src.len();
         let mut enc_identity = [0u8; Tpm2bDigest::MAX_SIZE];
@@ -1707,7 +1709,7 @@ impl<'a> Unmarshal<'a> for TpmsNvPublic<'a> {
         let auth_policy = Unmarshal::unmarshal(src)?;
         let data_size = Unmarshal::unmarshal(src)?;
         if data_size > TPM2_MAX_NV_INDEX_SIZE {
-            return Err(UnmarshalError::SIZE);
+            return Err(UnmarshalError::Size);
         }
         Ok(Self {
             nv_index,
@@ -1768,7 +1770,7 @@ impl<'a> Unmarshal<'a> for TpmsNvPublicExpAttr<'a> {
         let auth_policy = Unmarshal::unmarshal(src)?;
         let data_size = Unmarshal::unmarshal(src)?;
         if data_size > TPM2_MAX_NV_INDEX_SIZE {
-            return Err(UnmarshalError::SIZE);
+            return Err(UnmarshalError::Size);
         }
         Ok(Self {
             nv_index,

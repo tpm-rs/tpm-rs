@@ -1,3 +1,4 @@
+extern crate alloc;
 use alloc::vec::Vec;
 
 use rsa::{
@@ -11,11 +12,11 @@ use tpm2::{
     TpmiAlgHash, TpmtHa,
     crypto::{
         CryptoError,
-        backend::{PrivateKey, RsaKey},
+        backend::{PrivateKey, Random, RsaKey},
     },
 };
 
-use crate::RustCryptoRng;
+use crate::RustCrypto;
 
 /// RSA private key with a `MOD_SIZE`-byte modulus and `PRIME_SIZE`-byte primes.
 pub struct RsaKeyPair<const MOD_SIZE: usize, const PRIME_SIZE: usize>(RsaPrivateKey);
@@ -173,14 +174,25 @@ fn pkcs1v15_sign(digest: TpmtHa<'_>) -> Pkcs1v15Sign {
 }
 
 impl<const MOD_SIZE: usize, const PRIME_SIZE: usize>
-    PrivateKey<MOD_SIZE, PRIME_SIZE, RustCryptoRng, u32> for RsaKeyPair<MOD_SIZE, PRIME_SIZE>
+    PrivateKey<MOD_SIZE, PRIME_SIZE, RustCrypto, u32> for RsaKeyPair<MOD_SIZE, PRIME_SIZE>
 {
     type PublicKey = RsaPublicKey;
 
-    fn generate(rng: &mut RustCryptoRng, exponent: u32) -> Result<Self, CryptoError> {
-        rng.with_drbg(|r| RsaPrivateKey::new_with_exp(r, MOD_SIZE * 8, BoxedUint::from(exponent)))?
-            .map(Self)
-            .map_err(|_| CryptoError::Internal)
+    fn generate(rng: &mut <RustCrypto as Random>::Rng, exponent: u32) -> Result<Self, CryptoError> {
+        match RsaPrivateKey::new_with_exp(&mut rng.0, MOD_SIZE * 8, BoxedUint::from(exponent)) {
+            Ok(key) => Ok(Self(key)),
+            Err(_) => Err(CryptoError::Internal),
+        }
+    }
+
+    fn generate_deterministic(
+        drbg: &mut <RustCrypto as Random>::Drbg,
+        exponent: u32,
+    ) -> Result<Self, CryptoError> {
+        match RsaPrivateKey::new_with_exp(&mut drbg.0, MOD_SIZE * 8, BoxedUint::from(exponent)) {
+            Ok(key) => Ok(Self(key)),
+            Err(_) => Err(CryptoError::Internal),
+        }
     }
 
     fn load_public(
@@ -230,7 +242,7 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize>
     }
 }
 
-impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> RsaKey<MOD_SIZE, PRIME_SIZE, RustCryptoRng>
+impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> RsaKey<MOD_SIZE, PRIME_SIZE, RustCrypto>
     for RsaKeyPair<MOD_SIZE, PRIME_SIZE>
 {
     fn exponent(public: &Self::PublicKey) -> u32 {
@@ -258,7 +270,7 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> RsaKey<MOD_SIZE, PRIME_SIZE
 
     fn raw_decrypt(
         &self,
-        rng: &mut RustCryptoRng,
+        rng: &mut <RustCrypto as Random>::Rng,
         c: &[u8; MOD_SIZE],
         out: &mut [u8; MOD_SIZE],
     ) -> Result<Option<()>, CryptoError> {
@@ -268,8 +280,7 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> RsaKey<MOD_SIZE, PRIME_SIZE
         if c >= self.0.n().as_ref() {
             return Ok(None);
         }
-        let m = rng
-            .with_drbg(|r| rsa_decrypt_and_check(&self.0, Some(r), &c))?
+        let m = rsa_decrypt_and_check(&self.0, Some(&mut rng.0), &c)
             .map_err(|_| CryptoError::Internal)?;
         write_be(&m, out)?;
         Ok(Some(()))
@@ -277,61 +288,61 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> RsaKey<MOD_SIZE, PRIME_SIZE
 
     fn oaep_encrypt(
         public: &Self::PublicKey,
-        rng: &mut RustCryptoRng,
+        rng: &mut <RustCrypto as Random>::Rng,
         hash: TpmiAlgHash,
         label: &[u8],
         m: &[u8],
         out: &mut [u8; MOD_SIZE],
     ) -> Result<Option<()>, CryptoError> {
-        let ct =
-            rng.with_drbg(|r| with_digest!(hash, |D| public.encrypt(r, oaep::<D>(label), m)))?;
+        let ct = with_digest!(hash, |D| public.encrypt(&mut rng.0, oaep::<D>(label), m));
         write_ct(ct, out)
     }
 
     fn oaep_decrypt(
         &self,
-        rng: &mut RustCryptoRng,
+        rng: &mut <RustCrypto as Random>::Rng,
         hash: TpmiAlgHash,
         label: &[u8],
         c: &[u8; MOD_SIZE],
         out: &mut [u8; MOD_SIZE],
     ) -> Result<Option<usize>, CryptoError> {
-        let pt = rng.with_drbg(|r| {
-            with_digest!(hash, |D| self.0.decrypt_blinded(r, oaep::<D>(label), c))
-        })?;
+        let pt = with_digest!(hash, |D| self.0.decrypt_blinded(
+            &mut rng.0,
+            oaep::<D>(label),
+            c
+        ));
         write_pt(pt, out)
     }
 
     fn rsaes_encrypt(
         public: &Self::PublicKey,
-        rng: &mut RustCryptoRng,
+        rng: &mut <RustCrypto as Random>::Rng,
         m: &[u8],
         out: &mut [u8; MOD_SIZE],
     ) -> Result<Option<()>, CryptoError> {
-        let ct = rng.with_drbg(|r| public.encrypt(r, Pkcs1v15Encrypt, m))?;
+        let ct = public.encrypt(&mut rng.0, Pkcs1v15Encrypt, m);
         write_ct(ct, out)
     }
 
     fn rsaes_decrypt(
         &self,
-        rng: &mut RustCryptoRng,
+        rng: &mut <RustCrypto as Random>::Rng,
         c: &[u8; MOD_SIZE],
         out: &mut [u8; MOD_SIZE],
     ) -> Result<Option<usize>, CryptoError> {
-        let pt = rng.with_drbg(|r| self.0.decrypt_blinded(r, Pkcs1v15Encrypt, c))?;
+        let pt = self.0.decrypt_blinded(&mut rng.0, Pkcs1v15Encrypt, c);
         write_pt(pt, out)
     }
 
     fn rsassa_sign(
         &self,
-        rng: &mut RustCryptoRng,
+        rng: &mut <RustCrypto as Random>::Rng,
         digest: TpmtHa<'_>,
         out: &mut [u8; MOD_SIZE],
     ) -> Result<(), CryptoError> {
-        let sig = rng.with_drbg(|r| {
-            self.0
-                .sign_with_rng(r, pkcs1v15_sign(digest), digest.digest())
-        })?;
+        let sig = self
+            .0
+            .sign_with_rng(&mut rng.0, pkcs1v15_sign(digest), digest.digest());
         write_sig(sig, out)
     }
 
@@ -347,7 +358,7 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> RsaKey<MOD_SIZE, PRIME_SIZE
 
     fn rsapss_sign(
         &self,
-        rng: &mut RustCryptoRng,
+        rng: &mut <RustCrypto as Random>::Rng,
         digest: TpmtHa<'_>,
         out: &mut [u8; MOD_SIZE],
     ) -> Result<(), CryptoError> {
@@ -356,12 +367,10 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> RsaKey<MOD_SIZE, PRIME_SIZE
         let em_len = (self.0.n().bit_width() as usize - 1).div_ceil(8);
         let max_salt = em_len.checked_sub(hashed.len() + 2);
         let salt_len = max_salt.ok_or(CryptoError::Unsupported)?.min(hashed.len());
-        let sig = rng.with_drbg(|r| {
-            with_digest!(digest.hash_alg(), |D| {
-                let padding = Pss::<D>::new_blinded_with_salt(salt_len);
-                self.0.sign_with_rng(r, padding, hashed)
-            })
-        })?;
+        let sig = with_digest!(digest.hash_alg(), |D| {
+            let padding = Pss::<D>::new_blinded_with_salt(salt_len);
+            self.0.sign_with_rng(&mut rng.0, padding, hashed)
+        });
         write_sig(sig, out)
     }
 
@@ -382,5 +391,30 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> RsaKey<MOD_SIZE, PRIME_SIZE
             public.verify(padding, digest.digest(), sig)
         });
         Ok(res.is_ok())
+    }
+
+    fn store_crt(&self, out: &mut [[u8; PRIME_SIZE]; 5]) -> Result<(), CryptoError> {
+        let primes = self.0.primes();
+        if primes.len() < 2 {
+            return Err(CryptoError::Internal);
+        }
+        let (p, q) = if primes[0] >= primes[1] {
+            (&primes[0], &primes[1])
+        } else {
+            (&primes[1], &primes[0])
+        };
+        let mut ordered =
+            RsaPrivateKey::from_p_q(p.as_ref().clone(), q.as_ref().clone(), self.0.e().clone())
+                .map_err(|_| CryptoError::Internal)?;
+        ordered.precompute().map_err(|_| CryptoError::Internal)?;
+        let dp = ordered.dp().ok_or(CryptoError::Internal)?;
+        let dq = ordered.dq().ok_or(CryptoError::Internal)?;
+        let qinv = ordered.qinv().ok_or(CryptoError::Internal)?.retrieve();
+        write_be(p, &mut out[0])?;
+        write_be(q, &mut out[1])?;
+        write_be(dp, &mut out[2])?;
+        write_be(dq, &mut out[3])?;
+        write_be(&qinv, &mut out[4])?;
+        Ok(())
     }
 }

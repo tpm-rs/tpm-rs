@@ -71,7 +71,7 @@ pub(crate) fn import<P: Platform>(
     let object_public_struct = cmd
         .object_public
         .to_struct()
-        .map_err(|e| e.in_parameter(2).to_rc())?;
+        .map_err(|e| e.with(tpm2::errors::Position::parameter(2)))?;
 
     // `symmetricAlg` checks of `TPMT_SYM_DEF_OBJECT+` unmarshaling (Pos5): key size and
     // block cipher mode. TPM 2.0 Part 2, TPMU_SYM_MODE: "aes | TPMI_ALG_SYM_MODE+", whose
@@ -375,8 +375,8 @@ pub(crate) fn import<P: Platform>(
         let sensitive_bytes =
             &decrypted_inner[sensitive_offset + 2..sensitive_offset + 2 + sensitive_size];
         let mut slice = sensitive_bytes;
-        let sensitive_struct =
-            TpmtSensitive::unmarshal(&mut slice).map_err(|e| e.in_parameter(3).to_rc())?;
+        let sensitive_struct = TpmtSensitive::unmarshal(&mut slice)
+            .map_err(|e| e.with(tpm2::errors::Position::parameter(3)))?;
         if !slice.is_empty() {
             return Err(TpmRc::SIZE.with(Position::parameter(3)));
         }
@@ -391,8 +391,8 @@ pub(crate) fn import<P: Platform>(
             return Err(TpmRc::SIZE.with(Position::parameter(3)));
         }
         let mut slice = &inner_blob[2..2 + sensitive_size];
-        let sensitive_struct =
-            TpmtSensitive::unmarshal(&mut slice).map_err(|e| e.in_parameter(3).to_rc())?;
+        let sensitive_struct = TpmtSensitive::unmarshal(&mut slice)
+            .map_err(|e| e.with(tpm2::errors::Position::parameter(3)))?;
         if !slice.is_empty() {
             return Err(TpmRc::SIZE.with(Position::parameter(3)));
         }

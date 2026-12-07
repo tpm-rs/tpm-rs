@@ -291,7 +291,7 @@ fn rsa_storage_primary() {
     use tpm2::commands::{Command, UnmarshalCommand};
     let cmd_bytes = marshal_to_vec(&cp_cmd);
     let mut unmarshal_slice = &cmd_bytes[..];
-    CreatePrimary::unmarshal_command(&cp_cmd.handles(), &mut unmarshal_slice).unwrap();
+    CreatePrimary::unmarshal(&cp_cmd.handles(), &mut unmarshal_slice).unwrap();
 
     exec_command(&mut sim, &cp_cmd, &[pw()]).unwrap();
 }

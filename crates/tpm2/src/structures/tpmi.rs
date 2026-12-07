@@ -26,7 +26,7 @@ impl TryFrom<Alg> for TpmiAlgKdf {
             Alg::KDF1_SP800_56A => Ok(Self::Kdf1Sp800_56a),
             Alg::KDF2 => Ok(Self::Kdf2),
             Alg::KDF1_SP800_108 => Ok(Self::Kdf1Sp800_108),
-            _ => Err(UnmarshalError::KDF),
+            _ => Err(UnmarshalError::Kdf),
         }
     }
 }
@@ -127,7 +127,7 @@ impl TryFrom<Alg> for TpmiAlgCipherMode {
             Alg::CFB => Ok(Self::Cfb),
             #[cfg(feature = "ecb")]
             Alg::ECB => Ok(Self::Ecb),
-            _ => Err(UnmarshalError::MODE),
+            _ => Err(UnmarshalError::Mode),
         }
     }
 }
@@ -147,7 +147,7 @@ impl From<TpmiAlgCipherMode> for Alg {
 
 /// Extracts the encryption mode from a [`TpmiAlgSymMode`].
 ///
-/// Fails with `TPM_RC_MODE` ([`UnmarshalError::MODE`]) for `TpmiAlgSymMode::Cmac` (with the `cmac`
+/// Fails with `TPM_RC_MODE` ([`UnmarshalError::Mode`]) for `TpmiAlgSymMode::Cmac` (with the `cmac`
 /// feature), which is not a `TPMI_ALG_CIPHER_MODE`.
 impl TryFrom<TpmiAlgSymMode> for TpmiAlgCipherMode {
     type Error = UnmarshalError;
@@ -155,7 +155,7 @@ impl TryFrom<TpmiAlgSymMode> for TpmiAlgCipherMode {
         match mode {
             TpmiAlgSymMode::Cipher(mode) => Ok(mode),
             #[cfg(feature = "cmac")]
-            TpmiAlgSymMode::Cmac => Err(UnmarshalError::MODE),
+            TpmiAlgSymMode::Cmac => Err(UnmarshalError::Mode),
         }
     }
 }
@@ -324,7 +324,7 @@ impl TpmiRsaKeyBits {
 impl TryFrom<u16> for TpmiRsaKeyBits {
     type Error = UnmarshalError;
     fn try_from(val: u16) -> Result<Self, Self::Error> {
-        Self::new(val).ok_or(UnmarshalError::VALUE)
+        Self::new(val).ok_or(UnmarshalError::Value)
     }
 }
 
@@ -412,7 +412,7 @@ impl TpmiMlkemParms {
 impl TryFrom<u16> for TpmiMlkemParms {
     type Error = UnmarshalError;
     fn try_from(val: u16) -> Result<Self, Self::Error> {
-        find_by!(Self::ALL, |p| u16::from(p) == val).ok_or(UnmarshalError::PARMS)
+        find_by!(Self::ALL, |p| u16::from(p) == val).ok_or(UnmarshalError::Parms)
     }
 }
 
@@ -500,7 +500,7 @@ impl TpmiMldsaParms {
 impl TryFrom<u16> for TpmiMldsaParms {
     type Error = UnmarshalError;
     fn try_from(val: u16) -> Result<Self, Self::Error> {
-        find_by!(Self::ALL, |p| u16::from(p) == val).ok_or(UnmarshalError::PARMS)
+        find_by!(Self::ALL, |p| u16::from(p) == val).ok_or(UnmarshalError::Parms)
     }
 }
 
@@ -541,6 +541,18 @@ pub enum TpmiStCommandTag {
 impl From<TpmiStCommandTag> for u16 {
     fn from(val: TpmiStCommandTag) -> Self {
         u16::from_be(val as u16)
+    }
+}
+
+impl TryFrom<TpmSt> for TpmiStCommandTag {
+    type Error = UnmarshalError;
+
+    fn try_from(value: TpmSt) -> Result<Self, Self::Error> {
+        Ok(match value {
+            TpmSt::NO_SESSIONS => Self::NoSessions,
+            TpmSt::SESSIONS => Self::Sessions,
+            _ => return Err(UnmarshalError::Tag),
+        })
     }
 }
 
@@ -585,7 +597,7 @@ impl<'a> Unmarshal<'a> for TpmiStCommandTag {
         match val {
             0x8001 => Ok(Self::NoSessions),
             0x8002 => Ok(Self::Sessions),
-            _ => Err(UnmarshalError::BAD_TAG),
+            _ => Err(UnmarshalError::Tag),
         }
     }
 }
@@ -753,25 +765,7 @@ impl TpmiAlgHash {
 impl TryFrom<Alg> for TpmiAlgHash {
     type Error = UnmarshalError;
     fn try_from(a: Alg) -> Result<TpmiAlgHash, Self::Error> {
-        match a {
-            #[cfg(feature = "sha1")]
-            Alg::SHA1 => Ok(Self::Sha1),
-            #[cfg(feature = "sha256")]
-            Alg::SHA256 => Ok(Self::Sha256),
-            #[cfg(feature = "sha384")]
-            Alg::SHA384 => Ok(Self::Sha384),
-            #[cfg(feature = "sha512")]
-            Alg::SHA512 => Ok(Self::Sha512),
-            #[cfg(feature = "sm3_256")]
-            Alg::SM3_256 => Ok(Self::Sm3_256),
-            #[cfg(feature = "sha3_256")]
-            Alg::SHA3_256 => Ok(Self::Sha3_256),
-            #[cfg(feature = "sha3_384")]
-            Alg::SHA3_384 => Ok(Self::Sha3_384),
-            #[cfg(feature = "sha3_512")]
-            Alg::SHA3_512 => Ok(Self::Sha3_512),
-            _ => Err(UnmarshalError::HASH),
-        }
+        find_by!(Self::ALL, |h| Alg::from(h) == a).ok_or(UnmarshalError::Hash)
     }
 }
 
@@ -906,7 +900,7 @@ impl<const ALLOW_NULL: bool> TryFrom<Handle> for TpmiDhObject<ALLOW_NULL> {
         {
             Ok(Self(handle))
         } else {
-            Err(UnmarshalError::VALUE)
+            Err(UnmarshalError::Value)
         }
     }
 }
@@ -930,7 +924,7 @@ impl TryFrom<Handle> for TpmiDhParent {
         {
             Ok(Self(handle))
         } else {
-            Err(UnmarshalError::VALUE)
+            Err(UnmarshalError::Value)
         }
     }
 }
@@ -949,7 +943,7 @@ impl TryFrom<Handle> for TpmiDhPersistent {
         if (Handle::PERSISTENT_FIRST.0..=Handle::PERSISTENT_LAST.0).contains(&handle.0) {
             Ok(Self(handle))
         } else {
-            Err(UnmarshalError::VALUE)
+            Err(UnmarshalError::Value)
         }
     }
 }
@@ -980,7 +974,7 @@ impl<const ALLOW_NULL: bool> TryFrom<Handle> for TpmiDhEntity<ALLOW_NULL> {
         {
             Ok(Self(handle))
         } else {
-            Err(UnmarshalError::VALUE)
+            Err(UnmarshalError::Value)
         }
     }
 }
@@ -1001,7 +995,7 @@ impl<const ALLOW_NULL: bool> TryFrom<Handle> for TpmiDhPcr<ALLOW_NULL> {
         {
             Ok(Self(handle))
         } else {
-            Err(UnmarshalError::VALUE)
+            Err(UnmarshalError::Value)
         }
     }
 }
@@ -1024,7 +1018,7 @@ impl<const ALLOW_RS_PW: bool> TryFrom<Handle> for TpmiShAuthSession<ALLOW_RS_PW>
         {
             Ok(Self(handle))
         } else {
-            Err(UnmarshalError::VALUE)
+            Err(UnmarshalError::Value)
         }
     }
 }
@@ -1043,7 +1037,7 @@ impl TryFrom<Handle> for TpmiShHmac {
         if (Handle::HMAC_SESSION_FIRST.0..=Handle::HMAC_SESSION_LAST.0).contains(&handle.0) {
             Ok(Self(handle))
         } else {
-            Err(UnmarshalError::VALUE)
+            Err(UnmarshalError::Value)
         }
     }
 }
@@ -1062,7 +1056,7 @@ impl TryFrom<Handle> for TpmiShPolicy {
         if (Handle::POLICY_SESSION_FIRST.0..=Handle::POLICY_SESSION_LAST.0).contains(&handle.0) {
             Ok(Self(handle))
         } else {
-            Err(UnmarshalError::VALUE)
+            Err(UnmarshalError::Value)
         }
     }
 }
@@ -1085,7 +1079,7 @@ impl TryFrom<Handle> for TpmiDhContext {
         {
             Ok(Self(handle))
         } else {
-            Err(UnmarshalError::VALUE)
+            Err(UnmarshalError::Value)
         }
     }
 }
@@ -1109,7 +1103,7 @@ impl TryFrom<Handle> for TpmiDhSaved {
         {
             Ok(Self(handle))
         } else {
-            Err(UnmarshalError::VALUE)
+            Err(UnmarshalError::Value)
         }
     }
 }
@@ -1130,7 +1124,7 @@ impl TryFrom<Handle> for TpmiRhHierarchy {
         if handle.is_hierarchy() {
             Ok(Self(handle))
         } else {
-            Err(UnmarshalError::VALUE)
+            Err(UnmarshalError::Value)
         }
     }
 }
@@ -1157,7 +1151,7 @@ impl<const ALLOW_NULL: bool> TryFrom<Handle> for TpmiRhEnables<ALLOW_NULL> {
         {
             Ok(Self(handle))
         } else {
-            Err(UnmarshalError::VALUE)
+            Err(UnmarshalError::Value)
         }
     }
 }
@@ -1181,7 +1175,7 @@ impl<const ALLOW_NULL: bool> TryFrom<Handle> for TpmiRhHierarchyAuth<ALLOW_NULL>
         {
             Ok(Self(handle))
         } else {
-            Err(UnmarshalError::VALUE)
+            Err(UnmarshalError::Value)
         }
     }
 }
@@ -1205,7 +1199,7 @@ impl TryFrom<Handle> for TpmiRhHierarchyPolicy {
         {
             Ok(Self(handle))
         } else {
-            Err(UnmarshalError::VALUE)
+            Err(UnmarshalError::Value)
         }
     }
 }
@@ -1227,7 +1221,7 @@ impl TryFrom<Handle> for TpmiRhBaseHierarchy {
         ) {
             Ok(Self(handle))
         } else {
-            Err(UnmarshalError::VALUE)
+            Err(UnmarshalError::Value)
         }
     }
 }
@@ -1246,7 +1240,7 @@ impl TryFrom<Handle> for TpmiRhPlatform {
         if handle == Handle::RH_PLATFORM {
             Ok(Self(handle))
         } else {
-            Err(UnmarshalError::VALUE)
+            Err(UnmarshalError::Value)
         }
     }
 }
@@ -1265,7 +1259,7 @@ impl<const ALLOW_NULL: bool> TryFrom<Handle> for TpmiRhOwner<ALLOW_NULL> {
         if handle == Handle::RH_OWNER || (ALLOW_NULL && handle == Handle::RH_NULL) {
             Ok(Self(handle))
         } else {
-            Err(UnmarshalError::VALUE)
+            Err(UnmarshalError::Value)
         }
     }
 }
@@ -1284,7 +1278,7 @@ impl<const ALLOW_NULL: bool> TryFrom<Handle> for TpmiRhEndorsement<ALLOW_NULL> {
         if handle == Handle::RH_ENDORSEMENT || (ALLOW_NULL && handle == Handle::RH_NULL) {
             Ok(Self(handle))
         } else {
-            Err(UnmarshalError::VALUE)
+            Err(UnmarshalError::Value)
         }
     }
 }
@@ -1303,7 +1297,7 @@ impl TryFrom<Handle> for TpmiRhProvision {
         if matches!(handle, Handle::RH_OWNER | Handle::RH_PLATFORM) {
             Ok(Self(handle))
         } else {
-            Err(UnmarshalError::VALUE)
+            Err(UnmarshalError::Value)
         }
     }
 }
@@ -1322,7 +1316,7 @@ impl TryFrom<Handle> for TpmiRhClear {
         if matches!(handle, Handle::RH_LOCKOUT | Handle::RH_PLATFORM) {
             Ok(Self(handle))
         } else {
-            Err(UnmarshalError::VALUE)
+            Err(UnmarshalError::Value)
         }
     }
 }
@@ -1344,7 +1338,7 @@ impl TryFrom<Handle> for TpmiRhNvAuth {
         {
             Ok(Self(handle))
         } else {
-            Err(UnmarshalError::VALUE)
+            Err(UnmarshalError::Value)
         }
     }
 }
@@ -1363,7 +1357,7 @@ impl TryFrom<Handle> for TpmiRhLockout {
         if handle == Handle::RH_LOCKOUT {
             Ok(Self(handle))
         } else {
-            Err(UnmarshalError::VALUE)
+            Err(UnmarshalError::Value)
         }
     }
 }
@@ -1384,7 +1378,7 @@ impl TryFrom<Handle> for TpmiRhNvIndex {
         {
             Ok(Self(handle))
         } else {
-            Err(UnmarshalError::VALUE)
+            Err(UnmarshalError::Value)
         }
     }
 }
@@ -1405,7 +1399,7 @@ impl TryFrom<Handle> for TpmiRhNvDefinedIndex {
         {
             Ok(Self(handle))
         } else {
-            Err(UnmarshalError::VALUE)
+            Err(UnmarshalError::Value)
         }
     }
 }
@@ -1424,7 +1418,7 @@ impl TryFrom<Handle> for TpmiRhNvLegacyIndex {
         if (0x0100_0000..=0x01FF_FFFF).contains(&handle.0) {
             Ok(Self(handle))
         } else {
-            Err(UnmarshalError::VALUE)
+            Err(UnmarshalError::Value)
         }
     }
 }
@@ -1443,7 +1437,7 @@ impl TryFrom<Handle> for TpmiRhNvExpIndex {
         if (0x1100_0000..=0x11FF_FFFF).contains(&handle.0) {
             Ok(Self(handle))
         } else {
-            Err(UnmarshalError::VALUE)
+            Err(UnmarshalError::Value)
         }
     }
 }
@@ -1462,7 +1456,7 @@ impl TryFrom<Handle> for TpmiRhAc {
         if (0x9000_0000..=0x9000_FFFF).contains(&handle.0) {
             Ok(Self(handle))
         } else {
-            Err(UnmarshalError::VALUE)
+            Err(UnmarshalError::Value)
         }
     }
 }
@@ -1481,7 +1475,7 @@ impl TryFrom<Handle> for TpmiRhAct {
         if (0x4000_0110..=0x4000_011F).contains(&handle.0) {
             Ok(Self(handle))
         } else {
-            Err(UnmarshalError::VALUE)
+            Err(UnmarshalError::Value)
         }
     }
 }
@@ -1537,7 +1531,7 @@ impl TryFrom<Alg> for TpmiAlgMacScheme {
             Alg::SHA3_384 => Ok(Self::Sha3_384),
             #[cfg(feature = "sha3_512")]
             Alg::SHA3_512 => Ok(Self::Sha3_512),
-            _ => Err(UnmarshalError::SYMMETRIC),
+            _ => Err(UnmarshalError::Symmetric),
         }
     }
 }
@@ -1685,7 +1679,7 @@ impl TryFrom<Alg> for TpmiAlgSigScheme {
             Alg::MLDSA => Ok(Self::Mldsa),
             #[cfg(feature = "hash_mldsa")]
             Alg::HASH_MLDSA => Ok(Self::HashMldsa),
-            _ => Err(UnmarshalError::SCHEME),
+            _ => Err(UnmarshalError::Scheme),
         }
     }
 }
@@ -1785,7 +1779,7 @@ impl TryFrom<Alg> for TpmiEccKeyExchange {
             Alg::SM2 => Ok(Self::Sm2),
             #[cfg(feature = "ecmqv")]
             Alg::ECMQV => Ok(Self::Ecmqv),
-            _ => Err(UnmarshalError::SCHEME),
+            _ => Err(UnmarshalError::Scheme),
         }
     }
 }
@@ -1864,7 +1858,7 @@ impl<'a> Unmarshal<'a> for Option<TpmiEccKeyExchange> {
 ///
 /// Selects a public object type algorithm (`RSA`, `KEYEDHASH`, `ECC`, `SYMCIPHER`, `MLKEM`,
 /// `MLDSA`, `HASH_MLDSA`).
-/// Unmarshalling an unsupported algorithm returns `TPM_RC_TYPE` (`UnmarshalError::TYPE`).
+/// Unmarshalling an unsupported algorithm returns `TPM_RC_TYPE` (`UnmarshalError::Type`).
 #[doc(alias = "TPMI_ALG_PUBLIC")]
 #[derive(Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
 #[repr(u16)]
@@ -1898,7 +1892,7 @@ impl TryFrom<Alg> for TpmiAlgPublic {
             Alg::MLDSA => Ok(Self::Mldsa),
             #[cfg(feature = "hash_mldsa")]
             Alg::HASH_MLDSA => Ok(Self::HashMldsa),
-            _ => Err(UnmarshalError::TYPE),
+            _ => Err(UnmarshalError::Type),
         }
     }
 }

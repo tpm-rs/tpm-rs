@@ -4,7 +4,10 @@ use crate::handle_checks::{Tpmi, check};
 use crate::req_resp::RequestThenResponse;
 #[allow(unused_imports)]
 use tpm2::TpmCc;
-use tpm2::commands::{PPCommands, SetAlgorithmSet};
+#[cfg(feature = "cc-pp-commands")]
+use tpm2::commands::PPCommands;
+#[cfg(feature = "cc-set-algorithm-set")]
+use tpm2::commands::SetAlgorithmSet;
 use tpm2::errors::{Position, TpmRc};
 
 /// Handles the [TpmCc::PPCommands] (`0x12D`) command.
@@ -25,6 +28,7 @@ use tpm2::errors::{Position, TpmRc};
 /// Presence (checked with its authorization, see [`crate::physical_presence`]) and cannot
 /// be cleared. The list is persistent (`NV_SYNC_PERSISTENT(ppList)`), so the command needs
 /// NV (`TPM_RC_NV_UNAVAILABLE`).
+#[cfg(feature = "cc-pp-commands")]
 pub(crate) fn pp_commands<P: Platform>(
     engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
@@ -67,6 +71,7 @@ pub(crate) fn pp_commands<P: Platform>(
 /// `TPM_PT_ALGORITHM_SET`) and changes no algorithm, so no PCR bank changes and the next
 /// `TPM2_Startup()` is not restricted (as in the TCG reference). The command needs NV
 /// (`TPM_RC_NV_UNAVAILABLE`).
+#[cfg(feature = "cc-set-algorithm-set")]
 pub(crate) fn set_algorithm_set<P: Platform>(
     engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,

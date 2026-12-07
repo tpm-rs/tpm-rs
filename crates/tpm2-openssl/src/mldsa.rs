@@ -1,4 +1,3 @@
-use crate::rng::OpensslRng;
 use openssl_sys::*;
 
 use crate::sys::{EVP_MD_CTX_get_pkey_ctx, OSSL_PARAM_INTEGER, OSSL_PARAM_OCTET_STRING};
@@ -8,6 +7,8 @@ use tpm2::TpmtHa;
 use tpm2::crypto::backend::{MldsaKey, PrivateKey};
 use tpm2::crypto::{CryptoError, Rng};
 
+use crate::OpensslBackend;
+use crate::rng::{OpensslDrbg, OpensslRng};
 pub struct EvpPkey(*mut EVP_PKEY);
 impl Drop for EvpPkey {
     fn drop(&mut self) {
@@ -82,7 +83,7 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> OpensslMldsaKey<PUB_SIZE, SIG
     }
 }
 
-impl<const PUB_SIZE: usize, const SIG_SIZE: usize> PrivateKey<PUB_SIZE, 32, OpensslRng>
+impl<const PUB_SIZE: usize, const SIG_SIZE: usize> PrivateKey<PUB_SIZE, 32, OpensslBackend>
     for OpensslMldsaKey<PUB_SIZE, SIG_SIZE>
 {
     type PublicKey = EvpPkey;
@@ -173,8 +174,8 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> PrivateKey<PUB_SIZE, 32, Open
         // The seed must expand to `public`.
         let mut expected = [0u8; PUB_SIZE];
         let mut actual = [0u8; PUB_SIZE];
-        <Self as PrivateKey<PUB_SIZE, 32, OpensslRng>>::store_public(&public, &mut expected)?;
-        <Self as PrivateKey<PUB_SIZE, 32, OpensslRng>>::store_public(&private.0, &mut actual)?;
+        <Self as PrivateKey<PUB_SIZE, 32, OpensslBackend>>::store_public(&public, &mut expected)?;
+        <Self as PrivateKey<PUB_SIZE, 32, OpensslBackend>>::store_public(&private.0, &mut actual)?;
         if expected != actual {
             return Ok(None);
         }
@@ -184,6 +185,13 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> PrivateKey<PUB_SIZE, 32, Open
     fn generate(rng: &mut OpensslRng, _: ()) -> Result<Self, CryptoError> {
         let mut seed = [0u8; 32];
         rng.fill_bytes(&mut seed)
+            .map_err(|_| CryptoError::Internal)?;
+        Self::from_seed(&seed).and_then(|opt| opt.ok_or(CryptoError::Internal))
+    }
+
+    fn generate_deterministic(drbg: &mut OpensslDrbg, _: ()) -> Result<Self, CryptoError> {
+        let mut seed = [0u8; 32];
+        drbg.fill_bytes(&mut seed)
             .map_err(|_| CryptoError::Internal)?;
         Self::from_seed(&seed).and_then(|opt| opt.ok_or(CryptoError::Internal))
     }
@@ -221,7 +229,7 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> PrivateKey<PUB_SIZE, 32, Open
     }
 }
 
-impl<const PUB_SIZE: usize, const SIG_SIZE: usize> MldsaKey<PUB_SIZE, SIG_SIZE, OpensslRng>
+impl<const PUB_SIZE: usize, const SIG_SIZE: usize> MldsaKey<PUB_SIZE, SIG_SIZE, OpensslBackend>
     for OpensslMldsaKey<PUB_SIZE, SIG_SIZE>
 {
     fn sign_message(

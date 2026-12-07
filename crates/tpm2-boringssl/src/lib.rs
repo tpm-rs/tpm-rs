@@ -9,14 +9,14 @@
 //!
 //! ## Random Number Generation
 //!
-//! [`BoringSslRng`] is either BoringSSL's system RNG (`RAND_bytes`, from
-//! [`Default::default`]) or a deterministic `CTR_DRBG` (from
-//! [`Rng::from_seed`](tpm2::crypto::Rng::from_seed)). Randomized
-//! operations whose output depends on the randomness (ECDSA, RSASSA-PSS,
-//! RSAES-OAEP / RSAES-PKCS1-v1_5 encryption, ML-DSA signing, and ML-KEM
-//! encapsulation) use BoringSSL's system RNG directly, so they return
-//! `Err(`[`CryptoError::Internal`](tpm2::crypto::CryptoError::Internal)`)` if
-//! passed a seeded RNG.
+//! [`BoringSslRng`] is a zero-sized wrapper around BoringSSL's system RNG
+//! (`RAND_bytes`). Randomized operations (ECDSA, RSASSA-PSS, RSAES-OAEP /
+//! RSAES-PKCS1-v1_5 encryption, ML-DSA signing, and ML-KEM encapsulation) take
+//! `&mut BoringSslRng` and use BoringSSL's system RNG directly.
+//!
+//! [`BoringSslDrbg`] is a deterministic SP 800-90A AES-256 `CTR_DRBG` (from
+//! [`Drbg::from_seed`](tpm2::crypto::Drbg::from_seed)), used for deterministic
+//! primary-key generation.
 //!
 //! ## Supported Algorithms
 //!
@@ -86,7 +86,7 @@ pub use {
         BoringSslMlkem768PrivateKey, BoringSslMlkem768PublicKey, BoringSslMlkem1024PrivateKey,
         BoringSslMlkem1024PublicKey,
     },
-    rng::BoringSslRng,
+    rng::{BoringSslDrbg, BoringSslRng},
     rsa::{BoringSslRsaPrivateKey, BoringSslRsaPublicKey},
     symmetric::BoringSslAesKey,
 };

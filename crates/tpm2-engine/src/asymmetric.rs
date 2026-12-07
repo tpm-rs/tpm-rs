@@ -122,7 +122,7 @@ pub fn ecschnorr_sign<C: Crypto>(
 /// primes are drawn from `rng`, including the pairwise consistency test of a key whose object
 /// has the *sign* attribute (`sign`). See `src/rsa_keygen.rs`.
 pub fn rsa_generate_key<C: Crypto>(
-    rng: &mut C::Rng,
+    rng: &mut impl Rng,
     bits: TpmiRsaKeyBits,
     exponent: u32,
     sign: bool,

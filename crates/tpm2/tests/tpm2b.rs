@@ -1,3 +1,4 @@
+use tpm2::errors::UnmarshalError;
 use tpm2::*;
 
 macro_rules! impl_test_tpm2b_simple {
@@ -28,13 +29,13 @@ macro_rules! impl_test_tpm2b_simple {
 
         // too small should fail
         let mut slice = &too_small_size_buf[..];
-        let mut result: Result<$T, tpm2::errors::UnmarshalError> = <$T>::unmarshal(&mut slice);
-        assert!(result.is_err());
+        let mut result: Result<$T, UnmarshalError> = <$T>::unmarshal(&mut slice);
+        assert_eq!(result, Err(UnmarshalError::Insufficient));
 
-        // bigger size should consume only the prefix
+        // bigger size should fail with Size
         let mut slice = &bigger_size_buf[..];
         result = <$T>::unmarshal(&mut slice);
-        assert!(result.is_err());
+        assert_eq!(result, Err(UnmarshalError::Size));
 
         // small, should be good
         let mut slice = &smaller_size_buf[..];
@@ -148,7 +149,7 @@ fn test_try_unmarshal_tpm2b_sensitive() {
     let mut slice2 = &empty_buf[..];
     assert_eq!(
         Tpm2bSensitive::unmarshal(&mut slice2),
-        Err(tpm2::errors::UnmarshalError::SIZE)
+        Err(tpm2::errors::UnmarshalError::Size)
     );
 
     // 2. Valid TpmtSensitive round-trip
@@ -164,12 +165,12 @@ fn test_try_unmarshal_tpm2b_sensitive() {
     let unmarshaled = Tpm2bSensitive::unmarshal(&mut slice).unwrap();
     assert_eq!(unmarshaled.0, sens);
 
-    // 3. Invalid inner sensitiveType (0xFFFF) fails unmarshalling with UnmarshalError::TYPE
+    // 3. Invalid inner sensitiveType (0xFFFF) fails unmarshalling with UnmarshalError::Type
     let bad_buf = [0x00u8, 0x04, 0xFF, 0xFF, 0x00, 0x00];
     let mut slice = &bad_buf[..];
     assert_eq!(
         Tpm2bSensitive::unmarshal(&mut slice),
-        Err(tpm2::errors::UnmarshalError::TYPE)
+        Err(tpm2::errors::UnmarshalError::Type)
     );
 }
 
@@ -185,12 +186,12 @@ fn test_try_unmarshal_tpm2b_timeout() {
 
 #[test]
 fn test_try_unmarshal_tpm2b_public() {
-    // 1. Empty TPM2B_PUBLIC (size = 0) must fail with UnmarshalError::SIZE
+    // 1. Empty TPM2B_PUBLIC (size = 0) must fail with UnmarshalError::Size
     let empty_buf = [0x00u8, 0x00];
     let mut slice = &empty_buf[..];
     assert_eq!(
         Tpm2bPublic::unmarshal(&mut slice),
-        Err(tpm2::errors::UnmarshalError::SIZE)
+        Err(tpm2::errors::UnmarshalError::Size)
     );
 
     // 2. Valid TpmtPublic round-trip
@@ -207,7 +208,7 @@ fn test_try_unmarshal_tpm2b_public() {
     let unmarshaled = Tpm2bPublic::unmarshal(&mut slice).unwrap();
     assert_eq!(unmarshaled.0, pub_area);
 
-    // 3. Trailing bytes inside TPM2B_PUBLIC buffer fails with UnmarshalError::SIZE
+    // 3. Trailing bytes inside TPM2B_PUBLIC buffer fails with UnmarshalError::Size
     let mut trailing_buf = [0u8; Tpm2bPublic::MAX_SIZE];
     let inner_len = len - 2;
     let new_size = (inner_len + 1) as u16;
@@ -217,10 +218,10 @@ fn test_try_unmarshal_tpm2b_public() {
     let mut slice = &trailing_buf[..3 + inner_len];
     assert_eq!(
         Tpm2bPublic::unmarshal(&mut slice),
-        Err(tpm2::errors::UnmarshalError::SIZE)
+        Err(tpm2::errors::UnmarshalError::Size)
     );
 
-    // 4. name_alg == None (TPM_ALG_NULL) fails with UnmarshalError::HASH for Tpm2bPublic,
+    // 4. name_alg == None (TPM_ALG_NULL) fails with UnmarshalError::Hash for Tpm2bPublic,
     //    but succeeds for Tpm2bPublic::unmarshal_nullable.
     let null_alg_pub = TpmtPublic {
         name_alg: None,
@@ -231,34 +232,34 @@ fn test_try_unmarshal_tpm2b_public() {
     let mut slice_std = &mbuf[..len_null];
     assert_eq!(
         Tpm2bPublic::unmarshal(&mut slice_std),
-        Err(tpm2::errors::UnmarshalError::HASH)
+        Err(tpm2::errors::UnmarshalError::Hash)
     );
     let mut slice_null = &mbuf[..len_null];
     let unmarshaled_null = Tpm2bPublic::unmarshal_nullable(&mut slice_null).unwrap();
     assert_eq!(unmarshaled_null.to_struct_nullable().unwrap(), null_alg_pub);
 
-    // 5. Empty buffer (size = 0) fails with UnmarshalError::SIZE for both Tpm2bPublic and Tpm2bPublic::unmarshal_nullable
+    // 5. Empty buffer (size = 0) fails with UnmarshalError::Size for both Tpm2bPublic and Tpm2bPublic::unmarshal_nullable
     let empty_buf = [0x00u8, 0x00];
     let mut slice_empty = &empty_buf[..];
     assert_eq!(
         Tpm2bPublic::unmarshal(&mut slice_empty),
-        Err(tpm2::errors::UnmarshalError::SIZE)
+        Err(tpm2::errors::UnmarshalError::Size)
     );
     let mut slice_empty_null = &empty_buf[..];
     assert_eq!(
         Tpm2bPublic::unmarshal_nullable(&mut slice_empty_null),
-        Err(tpm2::errors::UnmarshalError::SIZE)
+        Err(tpm2::errors::UnmarshalError::Size)
     );
 }
 
 #[test]
 fn test_try_unmarshal_tpm2b_sensitive_create() {
-    // 1. Empty TPM2B_SENSITIVE_CREATE (size = 0) must fail with UnmarshalError::SIZE
+    // 1. Empty TPM2B_SENSITIVE_CREATE (size = 0) must fail with UnmarshalError::Size
     let empty_buf = [0x00u8, 0x00];
     let mut slice = &empty_buf[..];
     assert_eq!(
         Tpm2bSensitiveCreate::unmarshal(&mut slice),
-        Err(tpm2::errors::UnmarshalError::SIZE)
+        Err(tpm2::errors::UnmarshalError::Size)
     );
 
     // 2. Default Tpm2bSensitiveCreate marshals to valid empty TpmsSensitiveCreate (size = 4)
@@ -271,24 +272,24 @@ fn test_try_unmarshal_tpm2b_sensitive_create() {
     let unmarshaled = Tpm2bSensitiveCreate::unmarshal(&mut slice).unwrap();
     assert_eq!(unmarshaled, def);
 
-    // 3. Trailing bytes inside TPM2B_SENSITIVE_CREATE fails with UnmarshalError::SIZE
+    // 3. Trailing bytes inside TPM2B_SENSITIVE_CREATE fails with UnmarshalError::Size
     let bad_buf = [0x00u8, 0x05, 0x00, 0x00, 0x00, 0x00, 0xFF];
     let mut slice = &bad_buf[..];
     assert_eq!(
         Tpm2bSensitiveCreate::unmarshal(&mut slice),
-        Err(tpm2::errors::UnmarshalError::SIZE)
+        Err(tpm2::errors::UnmarshalError::Size)
     );
 }
 
 #[test]
 #[cfg(feature = "ecc")]
 fn test_try_unmarshal_tpm2b_ecc_point() {
-    // 1. Empty TPM2B_ECC_POINT (size = 0) must fail with UnmarshalError::SIZE
+    // 1. Empty TPM2B_ECC_POINT (size = 0) must fail with UnmarshalError::Size
     let empty_buf = [0x00u8, 0x00];
     let mut slice = &empty_buf[..];
     assert_eq!(
         Tpm2bEccPoint::unmarshal(&mut slice),
-        Err(tpm2::errors::UnmarshalError::SIZE)
+        Err(tpm2::errors::UnmarshalError::Size)
     );
 
     // 2. Default Tpm2bEccPoint wraps empty TpmsEccPoint (size = 4) and round-trips via Tpm2b
@@ -309,23 +310,23 @@ fn test_try_unmarshal_tpm2b_ecc_point() {
     let unmarshaled = Tpm2bEccPoint::unmarshal(&mut slice).unwrap();
     assert_eq!(unmarshaled.0, custom_pt);
 
-    // 4. Trailing bytes inside TPM2B_ECC_POINT fails with UnmarshalError::SIZE
+    // 4. Trailing bytes inside TPM2B_ECC_POINT fails with UnmarshalError::Size
     let bad_buf = [0x00u8, 0x05, 0x00, 0x00, 0x00, 0x00, 0xFF];
     let mut slice = &bad_buf[..];
     assert_eq!(
         Tpm2bEccPoint::unmarshal(&mut slice),
-        Err(tpm2::errors::UnmarshalError::SIZE)
+        Err(tpm2::errors::UnmarshalError::Size)
     );
 }
 
 #[test]
 fn test_try_unmarshal_tpm2b_nv_public() {
-    // 1. Empty TPM2B_NV_PUBLIC (size = 0) must fail with UnmarshalError::SIZE
+    // 1. Empty TPM2B_NV_PUBLIC (size = 0) must fail with UnmarshalError::Size
     let empty_buf = [0x00u8, 0x00];
     let mut slice = &empty_buf[..];
     assert_eq!(
         Tpm2bNvPublic::unmarshal(&mut slice),
-        Err(tpm2::errors::UnmarshalError::SIZE)
+        Err(tpm2::errors::UnmarshalError::Size)
     );
 
     // 2. Valid TpmsNvPublic round-trip
@@ -343,7 +344,7 @@ fn test_try_unmarshal_tpm2b_nv_public() {
     let unmarshaled = Tpm2bNvPublic::unmarshal(&mut slice).unwrap();
     assert_eq!(unmarshaled.0, nv_pub);
 
-    // 3. Trailing bytes inside TPM2B_NV_PUBLIC fails with UnmarshalError::SIZE
+    // 3. Trailing bytes inside TPM2B_NV_PUBLIC fails with UnmarshalError::Size
     let mut trailing_buf = [0u8; Tpm2bNvPublic::MAX_SIZE];
     let inner_len = len - 2;
     let new_size = (inner_len + 1) as u16;
@@ -353,7 +354,7 @@ fn test_try_unmarshal_tpm2b_nv_public() {
     let mut slice = &trailing_buf[..3 + inner_len];
     assert_eq!(
         Tpm2bNvPublic::unmarshal(&mut slice),
-        Err(tpm2::errors::UnmarshalError::SIZE)
+        Err(tpm2::errors::UnmarshalError::Size)
     );
 }
 
@@ -376,12 +377,12 @@ fn test_tpm2b_nv_public_2_spec_structures_and_bounds() {
     assert_eq!(Tpm2bNvPublic2::MAX_BUFFER_SIZE, 83);
     assert_eq!(Tpm2bNvPublic2::MAX_SIZE, 85);
 
-    // 1. Empty TPM2B_NV_PUBLIC_2 (size = 0) must fail with UnmarshalError::SIZE
+    // 1. Empty TPM2B_NV_PUBLIC_2 (size = 0) must fail with UnmarshalError::Size
     let empty_buf = [0x00u8, 0x00];
     let mut slice = &empty_buf[..];
     assert_eq!(
         Tpm2bNvPublic2::unmarshal(&mut slice),
-        Err(tpm2::errors::UnmarshalError::SIZE)
+        Err(tpm2::errors::UnmarshalError::Size)
     );
 
     // 2. Full-capacity TPM_HT_NV_INDEX (79-byte TPMT_NV_PUBLIC_2 with 64-byte SHA-512 policy)
@@ -451,49 +452,49 @@ fn test_tpm2b_nv_public_2_spec_structures_and_bounds() {
     });
     assert_eq!(
         mismatched.to_struct(),
-        Err(tpm2::errors::UnmarshalError::SELECTOR)
+        Err(tpm2::errors::UnmarshalError::Selector)
     );
 
     // 6. Invalid handleType selectors (e.g. TpmHt::PCR = 0x00, TpmHt::Permanent = 0x40, unknown 0xFF)
-    // must fail with UnmarshalError::SELECTOR
+    // must fail with UnmarshalError::Selector
     for bad_ht in [0x00u8, 0x02, 0x40, 0x80, 0xFF] {
         let mut bad_buf = mbuf_legacy;
         bad_buf[2] = bad_ht;
         let mut s = &bad_buf[..len_legacy];
         assert_eq!(
             Tpm2bNvPublic2::unmarshal(&mut s),
-            Err(tpm2::errors::UnmarshalError::SELECTOR)
+            Err(tpm2::errors::UnmarshalError::Selector)
         );
     }
 
     // 7. Invalid nvIndex handle in TpmsNvPublicExpAttr (e.g. 0x0100_0001 instead of 0x1100_xxxx)
-    // must fail with UnmarshalError::VALUE
+    // must fail with UnmarshalError::Value
     let mut bad_exp_handle = mbuf_exp;
     bad_exp_handle[3..7].copy_from_slice(&0x0100_0001u32.to_be_bytes());
     let mut s = &bad_exp_handle[..len_exp];
     assert_eq!(
         Tpm2bNvPublic2::unmarshal(&mut s),
-        Err(tpm2::errors::UnmarshalError::VALUE)
+        Err(tpm2::errors::UnmarshalError::Value)
     );
 
-    // 8. Reserved bits in TpmaNvExp (bit 35 = 1 << 35) must fail with UnmarshalError::RESERVED_BITS
+    // 8. Reserved bits in TpmaNvExp (bit 35 = 1 << 35) must fail with UnmarshalError::ReservedBits
     let mut bad_exp_attr = mbuf_exp;
     let reserved_attr: u64 = 1u64 << 35;
     bad_exp_attr[9..17].copy_from_slice(&reserved_attr.to_be_bytes());
     let mut s = &bad_exp_attr[..len_exp];
     assert_eq!(
         Tpm2bNvPublic2::unmarshal(&mut s),
-        Err(tpm2::errors::UnmarshalError::RESERVED_BITS)
+        Err(tpm2::errors::UnmarshalError::ReservedBits)
     );
 
-    // 9. Oversized dataSize (> TPM2_MAX_NV_INDEX_SIZE) in TpmsNvPublicExpAttr fails with UnmarshalError::SIZE
+    // 9. Oversized dataSize (> TPM2_MAX_NV_INDEX_SIZE) in TpmsNvPublicExpAttr fails with UnmarshalError::Size
     let mut bad_exp_datasize = mbuf_exp;
     let over_data_size: u16 = TPM2_MAX_NV_INDEX_SIZE + 1;
     bad_exp_datasize[len_exp - 2..len_exp].copy_from_slice(&over_data_size.to_be_bytes());
     let mut s = &bad_exp_datasize[..len_exp];
     assert_eq!(
         Tpm2bNvPublic2::unmarshal(&mut s),
-        Err(tpm2::errors::UnmarshalError::SIZE)
+        Err(tpm2::errors::UnmarshalError::Size)
     );
 
     // 10. NVDefineSpace2 command and NVReadPublic2Rsp response round-trip and parameter error tagging
@@ -505,19 +506,18 @@ fn test_tpm2b_nv_public_2_spec_structures_and_bounds() {
     let mut cmd_buf = [0u8; NVDefineSpace2::MAX_SIZE];
     let cmd_len = cmd.marshal(&mut cmd_buf);
     let mut cmd_slice = &cmd_buf[..cmd_len];
-    let unmarshaled_cmd =
-        NVDefineSpace2::unmarshal_command(&cmd.handles(), &mut cmd_slice).unwrap();
+    let unmarshaled_cmd = NVDefineSpace2::unmarshal(&cmd.handles(), &mut cmd_slice).unwrap();
     assert!(cmd_slice.is_empty());
     assert_eq!(unmarshaled_cmd, cmd);
 
-    // Corrupt handleType in parameter 2 of NVDefineSpace2 -> UnmarshalError::SELECTOR.in_parameter(2)
+    // Corrupt handleType in parameter 2 of NVDefineSpace2 -> UnmarshalError::Selector.with(tpm2::errors::Position::parameter(2))
     let mut bad_cmd_buf = cmd_buf;
     // auth is 2 + 4 = 6 bytes, public_info size is 2 bytes at 6..8, handleType is at index 8
     bad_cmd_buf[8] = 0xFF;
     let mut bad_cmd_slice = &bad_cmd_buf[..cmd_len];
     assert_eq!(
-        NVDefineSpace2::unmarshal_command(&cmd.handles(), &mut bad_cmd_slice),
-        Err(tpm2::errors::UnmarshalError::SELECTOR.in_parameter(2))
+        NVDefineSpace2::unmarshal(&cmd.handles(), &mut bad_cmd_slice),
+        Err(tpm2::errors::UnmarshalError::Selector.with(tpm2::errors::Position::parameter(2)))
     );
 
     let rsp = responses::NVReadPublic2 {
@@ -527,7 +527,7 @@ fn test_tpm2b_nv_public_2_spec_structures_and_bounds() {
     let mut rsp_buf = [0u8; responses::NVReadPublic2::MAX_SIZE];
     let rsp_len = rsp.marshal(&mut rsp_buf);
     let mut rsp_slice = &rsp_buf[..rsp_len];
-    let unmarshaled_rsp = responses::NVReadPublic2::unmarshal_response((), &mut rsp_slice).unwrap();
+    let unmarshaled_rsp = responses::NVReadPublic2::unmarshal((), &mut rsp_slice).unwrap();
     assert!(rsp_slice.is_empty());
     assert_eq!(unmarshaled_rsp, rsp);
 }
@@ -616,6 +616,15 @@ macro_rules! impl_test_tpm2b_exact_size {
             let mut slice = &buf[..];
             assert_eq!(<$T>::unmarshal(&mut slice).is_ok(), ok);
         }
+
+        // Truncated wrong-size input (0 < len < N with src.len() < len) fails in
+        // `Tpm2b<T>` with Insufficient before `<&[u8; N]>::unmarshal` runs (the
+        // reference `TPM2B_MarshalUnmarshalExpectedSize` returns Size instead).
+        let mut truncated: &[u8] = &[0, 10, 1, 2, 3];
+        assert_eq!(
+            <$T>::unmarshal(&mut truncated),
+            Err(UnmarshalError::Insufficient)
+        );
     };
 }
 
@@ -644,7 +653,7 @@ fn test_unmarshal_invalid_public_type() {
 
     let mut slice: &[u8] = &buf;
     let res = Tpm2bPublic::unmarshal(&mut slice);
-    assert_eq!(res.unwrap_err(), tpm2::errors::UnmarshalError::TYPE);
+    assert_eq!(res.unwrap_err(), tpm2::errors::UnmarshalError::Type);
 }
 
 #[test]
@@ -655,7 +664,7 @@ fn test_tpm2b_trailing_bytes_rejected() {
     let mut slice: &[u8] = &[0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0xFF];
     assert_eq!(
         Tpm2bEccPoint::unmarshal(&mut slice),
-        Err(tpm2::errors::UnmarshalError::SIZE)
+        Err(tpm2::errors::UnmarshalError::Size)
     );
 }
 
@@ -687,9 +696,12 @@ fn test_option_tpm2b_sensitive() {
     assert_eq!(unmarshaled, some);
     assert!(slice.is_empty());
 
-    // Direct Tpm2bSensitive unmarshal rejects empty size
+    // Direct Tpm2bSensitive unmarshal rejects empty size with Size
     let mut empty_slice: &[u8] = &[0, 0];
-    assert!(Tpm2bSensitive::unmarshal(&mut empty_slice).is_err());
+    assert_eq!(
+        Tpm2bSensitive::unmarshal(&mut empty_slice),
+        Err(UnmarshalError::Size)
+    );
 }
 
 #[test]
@@ -713,7 +725,7 @@ fn test_tpm2b_private_key_rsa_spec_max_buffer_size() {
     assert_eq!(unmarshaled, key);
     assert!(slice.is_empty());
 
-    // Oversized buffers (e.g. 1281 and 1536) must fail with UnmarshalError::SIZE
+    // Oversized buffers (e.g. 1281 and 1536) must fail with UnmarshalError::Size
     for oversized_len in [1281usize, 1400, 1536] {
         let oversized_buf = vec![0xBBu8; oversized_len];
         assert!(Tpm2bPrivateKeyRsa::new(&oversized_buf).is_none());
@@ -724,7 +736,7 @@ fn test_tpm2b_private_key_rsa_spec_max_buffer_size() {
         let mut slice = &wire_bytes[..];
         assert_eq!(
             Tpm2bPrivateKeyRsa::unmarshal(&mut slice),
-            Err(errors::UnmarshalError::SIZE)
+            Err(errors::UnmarshalError::Size)
         );
     }
 }
@@ -780,7 +792,7 @@ fn test_tpm2b_private_spec_max_buffer_size_rsa_4096() {
     assert_eq!(unmarshaled, tpm2b_priv);
     assert!(slice.is_empty());
 
-    // Oversized buffer (1551 bytes) must fail with UnmarshalError::SIZE
+    // Oversized buffer (1551 bytes) must fail with UnmarshalError::Size
     let oversized_len = expected_max_private + 1;
     let oversized_buf = vec![0xFFu8; oversized_len];
     assert!(Tpm2bPrivate::new(&oversized_buf).is_none());
@@ -791,7 +803,7 @@ fn test_tpm2b_private_spec_max_buffer_size_rsa_4096() {
     let mut slice = &wire_bytes[..];
     assert_eq!(
         Tpm2bPrivate::unmarshal(&mut slice),
-        Err(errors::UnmarshalError::SIZE)
+        Err(errors::UnmarshalError::Size)
     );
 }
 
@@ -882,7 +894,7 @@ fn test_tpm2b_encrypted_secret_spec_max_buffer_size() {
     let mut bad_slice = &bad_wire_buf[..];
     assert_eq!(
         Tpm2bEncryptedSecret::unmarshal(&mut bad_slice),
-        Err(errors::UnmarshalError::SIZE)
+        Err(errors::UnmarshalError::Size)
     );
 }
 
@@ -938,7 +950,7 @@ fn test_tpms_id_object_and_tpm2b_id_object_encrypted_ciphertext() {
     let oversized_ciphertext = [0x99u8; Tpm2bDigest::MAX_SIZE + 1];
     assert_eq!(
         TpmsIdObject::new(integrity_hmac, &oversized_ciphertext),
-        Err(errors::UnmarshalError::SIZE)
+        Err(errors::UnmarshalError::Size)
     );
 
     // 7. Test oversized enc_identity_len in Tpm2bIdObject::from_struct_in
@@ -947,7 +959,7 @@ fn test_tpms_id_object_and_tpm2b_id_object_encrypted_ciphertext() {
     let mut bad_buf = [0u8; TpmsIdObject::MAX_SIZE];
     assert_eq!(
         Tpm2bIdObject::from_struct_in(&bad_id_obj, &mut bad_buf),
-        Err(errors::UnmarshalError::SIZE)
+        Err(errors::UnmarshalError::Size)
     );
 
     // 8. Test PartialEq sensitivity to enc_identity_len
@@ -965,12 +977,12 @@ fn test_tpms_id_object_and_tpm2b_id_object_encrypted_ciphertext() {
     let mut slice = &oversized_enc_buf[..];
     assert_eq!(
         TpmsIdObject::unmarshal(&mut slice),
-        Err(errors::UnmarshalError::SIZE)
+        Err(errors::UnmarshalError::Size)
     );
 
     // Tpm2bIdObject::new accepts raw buffer <= 132 bytes, but to_struct rejects oversized enc_identity
     let raw_2b = Tpm2bIdObject::new(&oversized_enc_buf).unwrap();
-    assert_eq!(raw_2b.to_struct(), Err(errors::UnmarshalError::SIZE));
+    assert_eq!(raw_2b.to_struct(), Err(errors::UnmarshalError::Size));
 }
 
 /// Test MAC buffer creation with too large input.

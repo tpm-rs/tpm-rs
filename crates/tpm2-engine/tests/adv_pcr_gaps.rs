@@ -7,7 +7,7 @@ use common::{
 };
 use hex_literal::hex;
 use tpm2::Handle;
-use tpm2::commands::{Command, CommandHandles, PCRExtend, PCRRead, Response, UnmarshalResponse};
+use tpm2::commands::{Command, PCRExtend, PCRRead, Response, UnmarshalResponse};
 use tpm2::{TpmlDigestValues, TpmlPcrSelection, TpmsAuthCommand, TpmtHa};
 use tpm2_engine::{Engine, MAX_RESPONSE_SIZE, State};
 
@@ -59,7 +59,7 @@ where
 
     request_buf[6..10].copy_from_slice(&(C::CMD_CODE.code()).to_be_bytes());
 
-    for handle in cmd.handles().as_slice() {
+    for handle in cmd.handles().as_ref() {
         let handle_slice: &mut <tpm2::Handle as Marshal>::MaxBuffer = (&mut request_buf
             [offset..offset + tpm2::Handle::MAX_SIZE])
             .try_into()
@@ -122,11 +122,9 @@ where
 
     let mut params_slice: &'static [u8] =
         std::vec::Vec::leak(response_buf[resp_offset..resp_size].to_vec());
-    let resp_params = <C::Response<'static> as UnmarshalResponse>::unmarshal_response(
-        resp_handle,
-        &mut params_slice,
-    )
-    .map_err(|_| TpmRc::FAILURE.get())?;
+    let resp_params =
+        <C::Response<'static> as UnmarshalResponse>::unmarshal(resp_handle, &mut params_slice)
+            .map_err(|_| TpmRc::FAILURE.get())?;
 
     Ok(resp_params)
 }

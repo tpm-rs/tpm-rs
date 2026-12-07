@@ -128,7 +128,7 @@ pub struct State<P: Platform> {
     /// execution state": see [`crate::self_test`].
     pub self_test: crate::self_test::SelfTestState,
     /// Non-deterministic TPM RNG (not the deterministic `TPM2_CreatePrimary`
-    /// DRBG, which is created per command via [`Rng::from_seed`](tpm2::crypto::Rng::from_seed)).
+    /// DRBG, which is created per command via [`Drbg::from_seed`](tpm2::crypto::Drbg::from_seed)).
     pub rng: <P::Crypto as tpm2::crypto::backend::Random>::Rng,
 }
 

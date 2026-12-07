@@ -69,7 +69,7 @@ pub(crate) fn create_loaded<P: Platform>(
     // and validate template properties and attributes.
     let (raw_in_public_struct, template_derive) = in_public_template
         .unmarshal_to_public(parent_info.is_derivation_parent)
-        .map_err(|e| e.in_parameter(2).to_rc())?;
+        .map_err(|e| e.with(tpm2::errors::Position::parameter(2)))?;
     let mut in_public_struct = crate::owned::OwnedPublic::from(raw_in_public_struct);
     let (is_primary, is_derived) = engine.validate_create_loaded_parameters(
         &in_public_struct.as_tpmt(),
@@ -239,7 +239,7 @@ impl<P: Platform> Engine<'_, P> {
         let in_sensitive_struct = cmd
             .in_sensitive
             .to_struct()
-            .map_err(|e| e.in_parameter(1).to_rc())?;
+            .map_err(|e| e.with(tpm2::errors::Position::parameter(1)))?;
 
         Ok((parent_handle, in_sensitive_struct, cmd.in_public))
     }

@@ -8,7 +8,7 @@ use common::{
     TestCryptoProvider,
 };
 use hex_literal::hex;
-use tpm2::commands::{Command, CommandHandles, Response, UnmarshalResponse};
+use tpm2::commands::{Command, Response, UnmarshalResponse};
 use tpm2::crypto::backend::Random;
 use tpm2::crypto::{
     EccCoordBuffer, EccPrivateKey, MAX_ECC_COORD_BYTES, RsaModulusBuffer, RsaPrimeBuffer,
@@ -114,7 +114,7 @@ where
     match C::CMD_CODE {
         TpmCc::Duplicate => {
             // The policy session's hash must be the object's nameAlg (objectHandle comes first).
-            let object_handle = cmd.handles().as_slice()[0].handle().0;
+            let object_handle = cmd.handles().as_ref()[0].handle().0;
             let auth_hash = tpm
                 .state()
                 .transient_objects
@@ -153,7 +153,7 @@ where
 
     request_buf[6..10].copy_from_slice(&(C::CMD_CODE.code()).to_be_bytes());
 
-    for handle in cmd.handles().as_slice() {
+    for handle in cmd.handles().as_ref() {
         request_buf[offset..offset + 4].copy_from_slice(&handle.handle().0.to_be_bytes());
         offset += 4;
     }
@@ -210,7 +210,7 @@ where
     }
 
     let mut params_slice = leak_bytes(&response_buf[resp_offset..resp_size]);
-    let resp = <C::Response<'static>>::unmarshal_response(resp_handle, &mut params_slice)
+    let resp = <C::Response<'static>>::unmarshal(resp_handle, &mut params_slice)
         .map_err(|_| TpmRc::FAILURE.get())?;
 
     Ok(resp)
@@ -384,7 +384,10 @@ fn test_duplicate_unsupported_curve() {
     };
 
     let res = execute_tpm_command(&mut tpm, &dup_cmd, &[]);
-    assert_eq!(res.as_ref().err().copied(), Some(TpmRc::VALUE.get()));
+    assert_eq!(
+        res.as_ref().err().copied(),
+        Some(TpmRc::VALUE.to_rc().get())
+    );
     println!("Duplicate with unsupported curve result: {:?}", res);
 }
 
@@ -434,7 +437,7 @@ fn test_make_credential_panic_vulnerability_oversized_ecc_point() {
     // This should NOT panic. C CryptSecretEncrypt returns a bare TPM_RC_KEY when the ECDH point
     // multiplication with the (invalid) protector public key fails (CryptUtil.c).
     let res = execute_tpm_command(&mut tpm, &mc_cmd, &[]);
-    assert_eq!(res.err(), Some(TpmRc::KEY.get()));
+    assert_eq!(res.err(), Some(TpmRc::KEY.to_rc().get()));
 }
 
 #[test]

@@ -19,7 +19,7 @@ impl<'a, Tag: limits::Tag> Tpm2bSimple<'a> for Tpm2bSized<'a, Tag> {
         self.as_slice()
     }
     fn from_bytes(bytes: &'a [u8]) -> Result<Self, UnmarshalError> {
-        Self::new(bytes).ok_or(UnmarshalError::SIZE)
+        Self::new(bytes).ok_or(UnmarshalError::Size)
     }
 }
 
@@ -56,7 +56,7 @@ impl Validate2bStruct for TpmsNvPublicExpAttr<'_> {}
 impl Validate2bStruct for TpmtNvPublic2<'_> {
     fn validate_to_struct(&self) -> Result<(), UnmarshalError> {
         if self.handle_type != self.public_area.handle_type() {
-            return Err(UnmarshalError::SELECTOR);
+            return Err(UnmarshalError::Selector);
         }
         Ok(())
     }
@@ -65,7 +65,7 @@ impl Validate2bStruct for TpmsSetCapabilityData<'_> {}
 impl Validate2bStruct for TpmtPublic<'_> {
     fn validate_to_struct(&self) -> Result<(), UnmarshalError> {
         if self.name_alg.is_none() {
-            return Err(UnmarshalError::HASH);
+            return Err(UnmarshalError::Hash);
         }
         Ok(())
     }
@@ -127,11 +127,11 @@ impl<const N: usize, T: Marshal<MaxBuffer = [u8; N]>> Tpm2b<T> {
 impl<'a, const N: usize, T: Marshal<MaxBuffer = [u8; N]> + Unmarshal<'a>> Tpm2b<T> {
     pub fn from_bytes(mut bytes: &'a [u8]) -> Result<Self, UnmarshalError> {
         if bytes.len() > Self::CAP {
-            return Err(UnmarshalError::SIZE);
+            return Err(UnmarshalError::Size);
         }
         let t = T::unmarshal(&mut bytes)?;
         if !bytes.is_empty() {
-            return Err(UnmarshalError::SIZE);
+            return Err(UnmarshalError::Size);
         }
         Ok(Self(t))
     }
@@ -143,13 +143,13 @@ impl<'a, const N: usize, T: Marshal<MaxBuffer = [u8; N]> + Unmarshal<'a>> Unmars
     fn unmarshal(src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         let len: usize = u16::unmarshal(src)?.into();
         if len == 0 {
-            return Err(UnmarshalError::SIZE);
+            return Err(UnmarshalError::Size);
         }
         let start_len = src.len();
         let t = T::unmarshal(src)?;
         let consumed = start_len - src.len();
         if consumed != len || consumed > Self::CAP {
-            return Err(UnmarshalError::SIZE);
+            return Err(UnmarshalError::Size);
         }
         Ok(Self(t))
     }
@@ -222,7 +222,7 @@ impl<'a, Tag: limits::Tag> Tpm2bSized<'a, Tag> {
     }
 
     pub fn from_bytes(buf: &'a [u8]) -> Result<Self, UnmarshalError> {
-        Self::new(buf).ok_or(UnmarshalError::SIZE)
+        Self::new(buf).ok_or(UnmarshalError::Size)
     }
 
     pub const fn as_slice(self) -> &'a [u8] {
@@ -266,10 +266,10 @@ impl<'a, Tag: limits::Tag> Unmarshal<'a> for Tpm2bSized<'a, Tag> {
     fn unmarshal(src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         let len: usize = u16::unmarshal(src)?.into();
         if len > Self::UNMARSHAL_CAP {
-            return Err(UnmarshalError::SIZE);
+            return Err(UnmarshalError::Size);
         }
         let Some((buf, rest)) = src.split_at_checked(len) else {
-            return Err(UnmarshalError::INSUFFICIENT);
+            return Err(UnmarshalError::Insufficient);
         };
         *src = rest;
         Ok(Self {
@@ -641,13 +641,13 @@ impl<'a> Tpm2bPublic<'a> {
     ) -> Result<Self, UnmarshalError> {
         let len: usize = u16::unmarshal(src)?.into();
         if len == 0 {
-            return Err(UnmarshalError::SIZE);
+            return Err(UnmarshalError::Size);
         }
         let start_len = src.len();
         let t = TpmtPublic::unmarshal_with_flag(src, allow_null_name_alg)?;
         let consumed = start_len - src.len();
         if consumed != len || consumed > Self::CAP {
-            return Err(UnmarshalError::SIZE);
+            return Err(UnmarshalError::Size);
         }
         Ok(Self(t))
     }
@@ -710,7 +710,7 @@ impl<'a> Tpm2bTemplate<'a> {
         let mut src = self.as_slice();
         let res = TpmtPublic::unmarshal_for_template(&mut src, derivation)?;
         if !src.is_empty() {
-            return Err(UnmarshalError::SIZE);
+            return Err(UnmarshalError::Size);
         }
         Ok(res)
     }
@@ -720,7 +720,7 @@ impl<'a> Tpm2bTemplate<'a> {
         let mut src = self.as_slice();
         let res = TpmtPublic::unmarshal(&mut src)?;
         if !src.is_empty() {
-            return Err(UnmarshalError::SIZE);
+            return Err(UnmarshalError::Size);
         }
         Ok(res)
     }
@@ -808,7 +808,7 @@ impl<'a> Tpm2bIdObject<'a> {
         let mut src = self.as_slice();
         let res = TpmsIdObject::unmarshal(&mut src)?;
         if !src.is_empty() {
-            return Err(UnmarshalError::SIZE);
+            return Err(UnmarshalError::Size);
         }
         Ok(res)
     }
@@ -818,7 +818,7 @@ impl<'a> Tpm2bIdObject<'a> {
         buf: &'a mut [u8; TpmsIdObject::MAX_SIZE],
     ) -> Result<Self, UnmarshalError> {
         if val.enc_identity_len > Tpm2bDigest::MAX_SIZE {
-            return Err(UnmarshalError::SIZE);
+            return Err(UnmarshalError::Size);
         }
         let len = val.marshal(buf);
         Self::from_bytes(&buf[..len])
@@ -881,7 +881,7 @@ impl<'a> Tpm2bContextData<'a> {
         let mut src = self.as_slice();
         let res = TpmsContextData::unmarshal(&mut src)?;
         if !src.is_empty() {
-            return Err(UnmarshalError::SIZE);
+            return Err(UnmarshalError::Size);
         }
         Ok(res)
     }

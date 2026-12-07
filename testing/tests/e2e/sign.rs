@@ -68,7 +68,7 @@ fn ecdaa_without_commit_rejected() {
     assert_eq!(
         rc,
         // C TPM2_Sign returns CryptSign()'s bare TPM_RC_VALUE (TpmEcc_SignEcdaa/CryptGenerateR).
-        TpmRc::VALUE.get(),
+        TpmRc::VALUE.to_rc().get(),
         "Expected TPM_RC_VALUE for ECDAA sign with invalid commit status, got {:08x}",
         rc
     );

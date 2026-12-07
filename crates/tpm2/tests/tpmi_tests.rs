@@ -47,13 +47,13 @@ fn test_tpmi_rsa_key_bits_unmarshal_valid() {
     }
 
     #[cfg(not(feature = "rsa1024"))]
-    assert_eq!(TpmiRsaKeyBits::try_from(1024), Err(UnmarshalError::VALUE));
+    assert_eq!(TpmiRsaKeyBits::try_from(1024), Err(UnmarshalError::Value));
     #[cfg(not(feature = "rsa2048"))]
-    assert_eq!(TpmiRsaKeyBits::try_from(2048), Err(UnmarshalError::VALUE));
+    assert_eq!(TpmiRsaKeyBits::try_from(2048), Err(UnmarshalError::Value));
     #[cfg(not(feature = "rsa3072"))]
-    assert_eq!(TpmiRsaKeyBits::try_from(3072), Err(UnmarshalError::VALUE));
+    assert_eq!(TpmiRsaKeyBits::try_from(3072), Err(UnmarshalError::Value));
     #[cfg(not(feature = "rsa4096"))]
-    assert_eq!(TpmiRsaKeyBits::try_from(4096), Err(UnmarshalError::VALUE));
+    assert_eq!(TpmiRsaKeyBits::try_from(4096), Err(UnmarshalError::Value));
 }
 
 #[test]
@@ -92,47 +92,47 @@ fn test_feature_dependent_max_sizes_and_selectors() {
 
     #[cfg(not(feature = "rsa"))]
     {
-        assert_eq!(TpmiAlgPublic::try_from(Alg::RSA), Err(UnmarshalError::TYPE));
+        assert_eq!(TpmiAlgPublic::try_from(Alg::RSA), Err(UnmarshalError::Type));
         let mut src = &Alg::RSA.id().to_be_bytes()[..];
         assert_eq!(
             TpmtPublicParms::unmarshal(&mut src),
-            Err(UnmarshalError::TYPE)
+            Err(UnmarshalError::Type)
         );
         let mut empty = &[][..];
         assert_eq!(
             PublicParmsAndId::unmarshal_variant(Alg::RSA, &mut empty),
-            Err(UnmarshalError::SELECTOR)
+            Err(UnmarshalError::Selector)
         );
         assert_eq!(
             TpmuPublicId::unmarshal_variant(Alg::RSA, &mut empty),
-            Err(UnmarshalError::SELECTOR)
+            Err(UnmarshalError::Selector)
         );
         assert_eq!(
             TpmuSensitiveComposite::unmarshal_variant(Alg::RSA, &mut empty),
-            Err(UnmarshalError::SELECTOR)
+            Err(UnmarshalError::Selector)
         );
     }
 
     #[cfg(not(feature = "ecc"))]
     {
-        assert_eq!(TpmiAlgPublic::try_from(Alg::ECC), Err(UnmarshalError::TYPE));
+        assert_eq!(TpmiAlgPublic::try_from(Alg::ECC), Err(UnmarshalError::Type));
         let mut src = &Alg::ECC.id().to_be_bytes()[..];
         assert_eq!(
             TpmtPublicParms::unmarshal(&mut src),
-            Err(UnmarshalError::TYPE)
+            Err(UnmarshalError::Type)
         );
         let mut empty = &[][..];
         assert_eq!(
             PublicParmsAndId::unmarshal_variant(Alg::ECC, &mut empty),
-            Err(UnmarshalError::SELECTOR)
+            Err(UnmarshalError::Selector)
         );
         assert_eq!(
             TpmuPublicId::unmarshal_variant(Alg::ECC, &mut empty),
-            Err(UnmarshalError::SELECTOR)
+            Err(UnmarshalError::Selector)
         );
         assert_eq!(
             TpmuSensitiveComposite::unmarshal_variant(Alg::ECC, &mut empty),
-            Err(UnmarshalError::SELECTOR)
+            Err(UnmarshalError::Selector)
         );
     }
 }
@@ -159,7 +159,7 @@ fn test_tpmi_rsa_key_bits_unmarshal_invalid() {
 
         let mut slice: &[u8] = &buf;
         let res = TpmiRsaKeyBits::unmarshal(&mut slice);
-        assert_eq!(res, Err(UnmarshalError::VALUE));
+        assert_eq!(res, Err(UnmarshalError::Value));
     }
 }
 
@@ -168,7 +168,7 @@ fn test_tpmi_rsa_key_bits_unmarshal_insufficient() {
     let buf = [0x08u8];
     let mut slice: &[u8] = &buf;
     let res = TpmiRsaKeyBits::unmarshal(&mut slice);
-    assert_eq!(res, Err(UnmarshalError::INSUFFICIENT));
+    assert_eq!(res, Err(UnmarshalError::Insufficient));
 }
 
 #[test]
@@ -189,7 +189,7 @@ fn test_tpms_rsa_parms_unmarshal_invalid_key_bits() {
 
         let mut slice: &[u8] = &buf;
         let res = TpmsRsaParms::unmarshal(&mut slice);
-        assert_eq!(res, Err(UnmarshalError::VALUE));
+        assert_eq!(res, Err(UnmarshalError::Value));
     }
 }
 
@@ -244,13 +244,13 @@ fn test_tpmi_alg_cipher_mode_rejects_cmac() {
     let mut slice: &[u8] = &buf;
     assert_eq!(
         TpmiAlgCipherMode::unmarshal(&mut slice),
-        Err(UnmarshalError::MODE)
+        Err(UnmarshalError::Mode)
     );
 
     let mut slice_opt: &[u8] = &buf;
     assert_eq!(
         Option::<TpmiAlgCipherMode>::unmarshal(&mut slice_opt),
-        Err(UnmarshalError::MODE)
+        Err(UnmarshalError::Mode)
     );
 }
 
@@ -272,9 +272,11 @@ fn test_encrypt_decrypt_unmarshal_rejects_cmac_mode() {
     buf[21..23].copy_from_slice(&0u16.to_be_bytes()); // in_data size = 0
 
     let mut slice: &[u8] = &buf;
-    let res =
-        EncryptDecrypt::unmarshal_command(&[EntityHandle::Empty(Handle(0x8000_0001))], &mut slice);
-    assert_eq!(res, Err(UnmarshalError::MODE.in_parameter(2)));
+    let res = EncryptDecrypt::unmarshal(&[EntityHandle::Empty(Handle(0x8000_0001))], &mut slice);
+    assert_eq!(
+        res,
+        Err(UnmarshalError::Mode.with(tpm2::errors::Position::parameter(2)))
+    );
 
     // EncryptDecrypt2 parameters:
     // in_data: TPM2B_MAX_BUFFER (size = 0)
@@ -288,11 +290,11 @@ fn test_encrypt_decrypt_unmarshal_rejects_cmac_mode() {
     buf2[5..7].copy_from_slice(&16u16.to_be_bytes()); // iv_in size = 16
 
     let mut slice2: &[u8] = &buf2;
-    let res2 = EncryptDecrypt2::unmarshal_command(
-        &[EntityHandle::Empty(Handle(0x8000_0001))],
-        &mut slice2,
+    let res2 = EncryptDecrypt2::unmarshal(&[EntityHandle::Empty(Handle(0x8000_0001))], &mut slice2);
+    assert_eq!(
+        res2,
+        Err(UnmarshalError::Mode.with(tpm2::errors::Position::parameter(3)))
     );
-    assert_eq!(res2, Err(UnmarshalError::MODE.in_parameter(3)));
 }
 
 #[test]
@@ -301,58 +303,58 @@ fn test_tpmi_alg_reserved_ids_return_specific_errors() {
         let bytes = reserved_id.to_be_bytes();
 
         let mut s1 = &bytes[..];
-        assert_eq!(TpmiAlgKdf::unmarshal(&mut s1), Err(UnmarshalError::KDF));
+        assert_eq!(TpmiAlgKdf::unmarshal(&mut s1), Err(UnmarshalError::Kdf));
         let mut s1_opt = &bytes[..];
         assert_eq!(
             Option::<TpmiAlgKdf>::unmarshal(&mut s1_opt),
-            Err(UnmarshalError::KDF)
+            Err(UnmarshalError::Kdf)
         );
 
         let mut s2 = &bytes[..];
         assert_eq!(
             Option::<TpmiAlgSymMode>::unmarshal(&mut s2),
-            Err(UnmarshalError::MODE)
+            Err(UnmarshalError::Mode)
         );
 
         let mut s3 = &bytes[..];
         assert_eq!(
             TpmiAlgCipherMode::unmarshal(&mut s3),
-            Err(UnmarshalError::MODE)
+            Err(UnmarshalError::Mode)
         );
         let mut s3_opt = &bytes[..];
         assert_eq!(
             Option::<TpmiAlgCipherMode>::unmarshal(&mut s3_opt),
-            Err(UnmarshalError::MODE)
+            Err(UnmarshalError::Mode)
         );
 
         let mut s4 = &bytes[..];
-        assert_eq!(TpmiAlgHash::unmarshal(&mut s4), Err(UnmarshalError::HASH));
+        assert_eq!(TpmiAlgHash::unmarshal(&mut s4), Err(UnmarshalError::Hash));
         let mut s4_opt = &bytes[..];
         assert_eq!(
             Option::<TpmiAlgHash>::unmarshal(&mut s4_opt),
-            Err(UnmarshalError::HASH)
+            Err(UnmarshalError::Hash)
         );
 
         let mut s5 = &bytes[..];
         assert_eq!(
             TpmiAlgMacScheme::unmarshal(&mut s5),
-            Err(UnmarshalError::SYMMETRIC)
+            Err(UnmarshalError::Symmetric)
         );
         let mut s5_opt = &bytes[..];
         assert_eq!(
             Option::<TpmiAlgMacScheme>::unmarshal(&mut s5_opt),
-            Err(UnmarshalError::SYMMETRIC)
+            Err(UnmarshalError::Symmetric)
         );
 
         let mut s6 = &bytes[..];
         assert_eq!(
             TpmiEccKeyExchange::unmarshal(&mut s6),
-            Err(UnmarshalError::SCHEME)
+            Err(UnmarshalError::Scheme)
         );
         let mut s6_opt = &bytes[..];
         assert_eq!(
             Option::<TpmiEccKeyExchange>::unmarshal(&mut s6_opt),
-            Err(UnmarshalError::SCHEME)
+            Err(UnmarshalError::Scheme)
         );
     }
 }
@@ -395,7 +397,7 @@ fn test_tpmi_dh_object_validation() {
     );
     assert_eq!(
         TpmiDhObject::<false>::try_from(Handle::RH_NULL),
-        Err(UnmarshalError::VALUE)
+        Err(UnmarshalError::Value)
     );
     assert_eq!(
         TpmiDhObject::<true>::try_from(Handle::RH_NULL),
@@ -403,7 +405,7 @@ fn test_tpmi_dh_object_validation() {
     );
     assert_eq!(
         TpmiDhObject::<true>::try_from(Handle(0x01000001)),
-        Err(UnmarshalError::VALUE)
+        Err(UnmarshalError::Value)
     );
 }
 
@@ -435,17 +437,17 @@ fn test_tpmi_ecc_key_exchange_valid() {
     #[cfg(not(feature = "ecc"))]
     assert_eq!(
         TpmiEccKeyExchange::try_from(Alg::ECDH),
-        Err(UnmarshalError::SCHEME)
+        Err(UnmarshalError::Scheme)
     );
     #[cfg(not(feature = "sm2"))]
     assert_eq!(
         TpmiEccKeyExchange::try_from(Alg::SM2),
-        Err(UnmarshalError::SCHEME)
+        Err(UnmarshalError::Scheme)
     );
     #[cfg(not(feature = "ecmqv"))]
     assert_eq!(
         TpmiEccKeyExchange::try_from(Alg::ECMQV),
-        Err(UnmarshalError::SCHEME)
+        Err(UnmarshalError::Scheme)
     );
 
     // TPM_ALG_NULL unmarshals to None
@@ -466,13 +468,13 @@ fn test_tpmi_dh_parent_and_persistent() {
     assert!(TpmiDhParent::try_from(Handle::RH_NULL).is_ok());
     assert_eq!(
         TpmiDhParent::try_from(Handle(0x01000001)),
-        Err(UnmarshalError::VALUE)
+        Err(UnmarshalError::Value)
     );
 
     assert!(TpmiDhPersistent::try_from(Handle(0x81000001)).is_ok());
     assert_eq!(
         TpmiDhPersistent::try_from(Handle(0x80000001)),
-        Err(UnmarshalError::VALUE)
+        Err(UnmarshalError::Value)
     );
 }
 
@@ -482,11 +484,11 @@ fn test_tpmi_dh_pcr_and_entity() {
     assert!(TpmiDhPcr::<false>::try_from(Handle(23)).is_ok());
     assert_eq!(
         TpmiDhPcr::<false>::try_from(Handle(24)),
-        Err(UnmarshalError::VALUE)
+        Err(UnmarshalError::Value)
     );
     assert_eq!(
         TpmiDhPcr::<false>::try_from(Handle::RH_NULL),
-        Err(UnmarshalError::VALUE)
+        Err(UnmarshalError::Value)
     );
     assert!(TpmiDhPcr::<true>::try_from(Handle::RH_NULL).is_ok());
 
@@ -496,7 +498,7 @@ fn test_tpmi_dh_pcr_and_entity() {
     assert!(TpmiDhEntity::<false>::try_from(Handle(0)).is_ok());
     assert_eq!(
         TpmiDhEntity::<false>::try_from(Handle::RH_NULL),
-        Err(UnmarshalError::VALUE)
+        Err(UnmarshalError::Value)
     );
     assert!(TpmiDhEntity::<true>::try_from(Handle::RH_NULL).is_ok());
 }
@@ -507,20 +509,20 @@ fn test_tpmi_sh_and_context_handles() {
     assert!(TpmiShAuthSession::<false>::try_from(Handle(0x03000000)).is_ok());
     assert_eq!(
         TpmiShAuthSession::<false>::try_from(Handle::RS_PW),
-        Err(UnmarshalError::VALUE)
+        Err(UnmarshalError::Value)
     );
     assert!(TpmiShAuthSession::<true>::try_from(Handle::RS_PW).is_ok());
 
     assert!(TpmiShHmac::try_from(Handle(0x02000000)).is_ok());
     assert_eq!(
         TpmiShHmac::try_from(Handle(0x03000000)),
-        Err(UnmarshalError::VALUE)
+        Err(UnmarshalError::Value)
     );
 
     assert!(TpmiShPolicy::try_from(Handle(0x03000000)).is_ok());
     assert_eq!(
         TpmiShPolicy::try_from(Handle(0x02000000)),
-        Err(UnmarshalError::VALUE)
+        Err(UnmarshalError::Value)
     );
 
     assert!(TpmiDhContext::try_from(Handle(0x02000000)).is_ok());
@@ -528,13 +530,13 @@ fn test_tpmi_sh_and_context_handles() {
     assert!(TpmiDhContext::try_from(Handle(0x80000002)).is_ok());
     assert_eq!(
         TpmiDhContext::try_from(Handle(0x81000000)),
-        Err(UnmarshalError::VALUE)
+        Err(UnmarshalError::Value)
     );
 
     assert!(TpmiDhSaved::try_from(Handle(0x80000002)).is_ok());
     assert_eq!(
         TpmiDhSaved::try_from(Handle(0x80000003)),
-        Err(UnmarshalError::VALUE)
+        Err(UnmarshalError::Value)
     );
 }
 
@@ -544,14 +546,14 @@ fn test_tpmi_rh_handles() {
     assert!(TpmiRhEnables::<false>::try_from(Handle::RH_PLATFORM_NV).is_ok());
     assert_eq!(
         TpmiRhEnables::<false>::try_from(Handle::RH_LOCKOUT),
-        Err(UnmarshalError::VALUE)
+        Err(UnmarshalError::Value)
     );
     assert!(TpmiRhEnables::<true>::try_from(Handle::RH_NULL).is_ok());
 
     assert!(TpmiRhHierarchyAuth::<false>::try_from(Handle::RH_LOCKOUT).is_ok());
     assert_eq!(
         TpmiRhHierarchyAuth::<false>::try_from(Handle::RH_PLATFORM_NV),
-        Err(UnmarshalError::VALUE)
+        Err(UnmarshalError::Value)
     );
 
     assert!(TpmiRhHierarchyPolicy::try_from(Handle::RH_OWNER).is_ok());
@@ -562,22 +564,22 @@ fn test_tpmi_rh_handles() {
     assert!(TpmiRhHierarchyPolicy::try_from(Handle(0x4000011F)).is_ok());
     assert_eq!(
         TpmiRhHierarchyPolicy::try_from(Handle::RH_NULL),
-        Err(UnmarshalError::VALUE)
+        Err(UnmarshalError::Value)
     );
     assert_eq!(
         TpmiRhHierarchyPolicy::try_from(Handle(0x40000120)),
-        Err(UnmarshalError::VALUE)
+        Err(UnmarshalError::Value)
     );
     assert!(TpmiRhBaseHierarchy::try_from(Handle::RH_ENDORSEMENT).is_ok());
     assert_eq!(
         TpmiRhBaseHierarchy::try_from(Handle::RH_LOCKOUT),
-        Err(UnmarshalError::VALUE)
+        Err(UnmarshalError::Value)
     );
 
     assert!(TpmiRhPlatform::try_from(Handle::RH_PLATFORM).is_ok());
     assert_eq!(
         TpmiRhPlatform::try_from(Handle::RH_OWNER),
-        Err(UnmarshalError::VALUE)
+        Err(UnmarshalError::Value)
     );
 
     assert!(TpmiRhOwner::<false>::try_from(Handle::RH_OWNER).is_ok());
@@ -587,21 +589,21 @@ fn test_tpmi_rh_handles() {
     assert!(TpmiRhProvision::try_from(Handle::RH_PLATFORM).is_ok());
     assert_eq!(
         TpmiRhProvision::try_from(Handle::RH_ENDORSEMENT),
-        Err(UnmarshalError::VALUE)
+        Err(UnmarshalError::Value)
     );
 
     assert!(TpmiRhClear::try_from(Handle::RH_LOCKOUT).is_ok());
     assert!(TpmiRhClear::try_from(Handle::RH_PLATFORM).is_ok());
     assert_eq!(
         TpmiRhClear::try_from(Handle::RH_OWNER),
-        Err(UnmarshalError::VALUE)
+        Err(UnmarshalError::Value)
     );
 
     assert!(TpmiRhNvAuth::try_from(Handle::RH_OWNER).is_ok());
     assert!(TpmiRhNvAuth::try_from(Handle(0x01000001)).is_ok());
     assert_eq!(
         TpmiRhNvAuth::try_from(Handle::RH_ENDORSEMENT),
-        Err(UnmarshalError::VALUE)
+        Err(UnmarshalError::Value)
     );
 
     assert!(TpmiRhLockout::try_from(Handle::RH_LOCKOUT).is_ok());
@@ -667,38 +669,38 @@ fn test_tpmi_alg_sig_scheme() {
     #[cfg(not(feature = "rsassa"))]
     assert_eq!(
         TpmiAlgSigScheme::try_from(Alg::RSASSA),
-        Err(UnmarshalError::SCHEME)
+        Err(UnmarshalError::Scheme)
     );
     #[cfg(not(feature = "rsapss"))]
     assert_eq!(
         TpmiAlgSigScheme::try_from(Alg::RSAPSS),
-        Err(UnmarshalError::SCHEME)
+        Err(UnmarshalError::Scheme)
     );
     #[cfg(not(feature = "ecdsa"))]
     assert_eq!(
         TpmiAlgSigScheme::try_from(Alg::ECDSA),
-        Err(UnmarshalError::SCHEME)
+        Err(UnmarshalError::Scheme)
     );
     #[cfg(not(feature = "ecdaa"))]
     assert_eq!(
         TpmiAlgSigScheme::try_from(Alg::ECDAA),
-        Err(UnmarshalError::SCHEME)
+        Err(UnmarshalError::Scheme)
     );
     #[cfg(not(feature = "sm2"))]
     assert_eq!(
         TpmiAlgSigScheme::try_from(Alg::SM2),
-        Err(UnmarshalError::SCHEME)
+        Err(UnmarshalError::Scheme)
     );
     #[cfg(not(feature = "ecschnorr"))]
     assert_eq!(
         TpmiAlgSigScheme::try_from(Alg::ECSCHNORR),
-        Err(UnmarshalError::SCHEME)
+        Err(UnmarshalError::Scheme)
     );
 
     // TPM_ALG_NULL is rejected for non-optional TpmiAlgSigScheme, accepted for Option<TpmiAlgSigScheme>
     assert_eq!(
         TpmiAlgSigScheme::try_from(Alg::NULL),
-        Err(UnmarshalError::SCHEME)
+        Err(UnmarshalError::Scheme)
     );
     assert_eq!(Option::<TpmiAlgSigScheme>::try_from(Alg::NULL), Ok(None));
     assert_eq!(Alg::from(None::<TpmiAlgSigScheme>), Alg::NULL);
@@ -711,7 +713,7 @@ fn test_tpmi_alg_sig_scheme() {
         Ok(None)
     );
 
-    // Non-signature schemes return UnmarshalError::SCHEME
+    // Non-signature schemes return UnmarshalError::Scheme
     for invalid in [
         Alg::AES,
         Alg::RSA,
@@ -724,11 +726,11 @@ fn test_tpmi_alg_sig_scheme() {
     ] {
         assert_eq!(
             TpmiAlgSigScheme::try_from(invalid),
-            Err(UnmarshalError::SCHEME)
+            Err(UnmarshalError::Scheme)
         );
         assert_eq!(
             Option::<TpmiAlgSigScheme>::try_from(invalid),
-            Err(UnmarshalError::SCHEME)
+            Err(UnmarshalError::Scheme)
         );
     }
 }
@@ -751,22 +753,22 @@ fn test_tpmi_dh_sh_handle_range_upper_bounds() {
     assert!(TpmiDhObject::<false>::try_from(transient_last).is_ok());
     assert_eq!(
         TpmiDhObject::<false>::try_from(transient_over),
-        Err(UnmarshalError::VALUE)
+        Err(UnmarshalError::Value)
     );
     assert_eq!(
         TpmiDhObject::<false>::try_from(transient_max_mso),
-        Err(UnmarshalError::VALUE)
+        Err(UnmarshalError::Value)
     );
 
     // TPMI_DH_PARENT
     assert!(TpmiDhParent::try_from(transient_last).is_ok());
     assert_eq!(
         TpmiDhParent::try_from(transient_over),
-        Err(UnmarshalError::VALUE)
+        Err(UnmarshalError::Value)
     );
     assert_eq!(
         TpmiDhParent::try_from(transient_max_mso),
-        Err(UnmarshalError::VALUE)
+        Err(UnmarshalError::Value)
     );
 
     // TPMI_DH_ENTITY
@@ -781,7 +783,7 @@ fn test_tpmi_dh_sh_handle_range_upper_bounds() {
     ] {
         assert_eq!(
             TpmiDhEntity::<false>::try_from(invalid),
-            Err(UnmarshalError::VALUE)
+            Err(UnmarshalError::Value)
         );
     }
 
@@ -791,27 +793,27 @@ fn test_tpmi_dh_sh_handle_range_upper_bounds() {
     for invalid in [hmac_over, hmac_max_mso, policy_over, policy_max_mso] {
         assert_eq!(
             TpmiShAuthSession::<false>::try_from(invalid),
-            Err(UnmarshalError::VALUE)
+            Err(UnmarshalError::Value)
         );
     }
 
     // TPMI_SH_HMAC
     assert!(TpmiShHmac::try_from(hmac_last).is_ok());
-    assert_eq!(TpmiShHmac::try_from(hmac_over), Err(UnmarshalError::VALUE));
+    assert_eq!(TpmiShHmac::try_from(hmac_over), Err(UnmarshalError::Value));
     assert_eq!(
         TpmiShHmac::try_from(hmac_max_mso),
-        Err(UnmarshalError::VALUE)
+        Err(UnmarshalError::Value)
     );
 
     // TPMI_SH_POLICY
     assert!(TpmiShPolicy::try_from(policy_last).is_ok());
     assert_eq!(
         TpmiShPolicy::try_from(policy_over),
-        Err(UnmarshalError::VALUE)
+        Err(UnmarshalError::Value)
     );
     assert_eq!(
         TpmiShPolicy::try_from(policy_max_mso),
-        Err(UnmarshalError::VALUE)
+        Err(UnmarshalError::Value)
     );
 
     // TPMI_DH_CONTEXT
@@ -826,7 +828,7 @@ fn test_tpmi_dh_sh_handle_range_upper_bounds() {
         policy_over,
         policy_max_mso,
     ] {
-        assert_eq!(TpmiDhContext::try_from(invalid), Err(UnmarshalError::VALUE));
+        assert_eq!(TpmiDhContext::try_from(invalid), Err(UnmarshalError::Value));
     }
 
     // TPMI_DH_SAVED
@@ -842,7 +844,7 @@ fn test_tpmi_dh_sh_handle_range_upper_bounds() {
         policy_over,
         policy_max_mso,
     ] {
-        assert_eq!(TpmiDhSaved::try_from(invalid), Err(UnmarshalError::VALUE));
+        assert_eq!(TpmiDhSaved::try_from(invalid), Err(UnmarshalError::Value));
     }
 }
 

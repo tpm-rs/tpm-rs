@@ -1,5 +1,5 @@
 use tpm2::commands::{HMACStart, responses};
-use tpm2::errors::UnmarshalError;
+use tpm2::errors::{Position, TpmRc, UnmarshalError};
 use tpm2::*;
 
 /// Unmarshals the `TPM2_HMAC_Start` handle area (one `TPMI_DH_OBJECT` handle).
@@ -8,10 +8,10 @@ use tpm2::*;
 /// check that the handle-area unmarshalling used to perform (now done by the
 /// TPM implementation before it unmarshals the parameters) is done here with
 /// the same interface type, attributing failures to handle 1.
-fn unmarshal_command_handle(src: &mut &[u8]) -> Result<Handle, UnmarshalError> {
+fn unmarshal_command_handle(src: &mut &[u8]) -> Result<Handle, TpmRc> {
     TpmiDhObject::<false>::unmarshal(src)
         .map(Handle::from)
-        .map_err(|e| e.in_handle(1))
+        .map_err(|e| e.with(Position::handle(1)))
 }
 
 /// Unmarshals the `TPM2_HMAC_Start` response handle area (one `TPMI_DH_OBJECT`
@@ -61,7 +61,7 @@ fn test_hmac_start_handles_errors() {
         let mut slice = &buf[..];
         assert_eq!(
             unmarshal_command_handle(&mut slice).unwrap_err(),
-            tpm2::errors::UnmarshalError::INSUFFICIENT.in_handle(1)
+            tpm2::errors::UnmarshalError::Insufficient.with(tpm2::errors::Position::handle(1))
         );
     }
 
@@ -77,7 +77,7 @@ fn test_hmac_start_handles_errors() {
         let mut slice = &buf[..];
         assert_eq!(
             unmarshal_command_handle(&mut slice).unwrap_err(),
-            tpm2::errors::UnmarshalError::VALUE.in_handle(1)
+            tpm2::errors::UnmarshalError::Value.with(tpm2::errors::Position::handle(1))
         );
     }
 }
@@ -130,7 +130,7 @@ fn test_hmac_start_cmd_roundtrip() {
             );
 
             let mut slice = &buf[..len];
-            let unmarshaled = HMACStart::unmarshal_command(&cmd.handles(), &mut slice).unwrap();
+            let unmarshaled = HMACStart::unmarshal(&cmd.handles(), &mut slice).unwrap();
             assert_eq!(unmarshaled, cmd);
             assert!(slice.is_empty());
         }
@@ -149,8 +149,8 @@ fn test_hmac_start_cmd_errors() {
         let buf = vec![0u8; size];
         let mut slice = &buf[..];
         assert_eq!(
-            HMACStart::unmarshal_command(&handles, &mut slice).unwrap_err(),
-            tpm2::errors::UnmarshalError::INSUFFICIENT.in_parameter(1)
+            HMACStart::unmarshal(&handles, &mut slice).unwrap_err(),
+            tpm2::errors::UnmarshalError::Insufficient.with(tpm2::errors::Position::parameter(1))
         );
     }
 
@@ -160,8 +160,8 @@ fn test_hmac_start_cmd_errors() {
         buf[0..2].copy_from_slice(&20u16.to_be_bytes()); // declared 20, buffer total 10
         let mut slice = &buf[..];
         assert_eq!(
-            HMACStart::unmarshal_command(&handles, &mut slice).unwrap_err(),
-            tpm2::errors::UnmarshalError::INSUFFICIENT.in_parameter(1)
+            HMACStart::unmarshal(&handles, &mut slice).unwrap_err(),
+            tpm2::errors::UnmarshalError::Insufficient.with(tpm2::errors::Position::parameter(1))
         );
     }
 
@@ -171,8 +171,8 @@ fn test_hmac_start_cmd_errors() {
         buf[0..2].copy_from_slice(&32u16.to_be_bytes()); // declared 32, buffer total 34 (leaving 0 bytes for hash_alg)
         let mut slice = &buf[..];
         assert_eq!(
-            HMACStart::unmarshal_command(&handles, &mut slice).unwrap_err(),
-            tpm2::errors::UnmarshalError::INSUFFICIENT.in_parameter(2)
+            HMACStart::unmarshal(&handles, &mut slice).unwrap_err(),
+            tpm2::errors::UnmarshalError::Insufficient.with(tpm2::errors::Position::parameter(2))
         );
     }
 
@@ -182,8 +182,8 @@ fn test_hmac_start_cmd_errors() {
         buf[0..2].copy_from_slice(&65u16.to_be_bytes()); // declared 65 (max is 64)
         let mut slice = &buf[..];
         assert_eq!(
-            HMACStart::unmarshal_command(&handles, &mut slice).unwrap_err(),
-            tpm2::errors::UnmarshalError::SIZE.in_parameter(1)
+            HMACStart::unmarshal(&handles, &mut slice).unwrap_err(),
+            tpm2::errors::UnmarshalError::Size.with(tpm2::errors::Position::parameter(1))
         );
     }
 }
@@ -216,7 +216,7 @@ fn test_hmac_start_resp_handles_roundtrip() {
         // The response has no parameters: the handle area alone rebuilds it.
         let mut params: &[u8] = &[];
         assert_eq!(
-            responses::HMACStart::unmarshal_response(unmarshaled, &mut params),
+            responses::HMACStart::unmarshal(unmarshaled, &mut params),
             Ok(rsp)
         );
     }
@@ -230,7 +230,7 @@ fn test_hmac_start_resp_handles_errors() {
         let mut slice = &buf[..];
         assert_eq!(
             unmarshal_response_handle(&mut slice).unwrap_err(),
-            tpm2::errors::UnmarshalError::INSUFFICIENT
+            tpm2::errors::UnmarshalError::Insufficient
         );
     }
 
@@ -240,7 +240,7 @@ fn test_hmac_start_resp_handles_errors() {
         let mut slice = &buf[..];
         assert_eq!(
             unmarshal_response_handle(&mut slice).unwrap_err(),
-            tpm2::errors::UnmarshalError::VALUE
+            tpm2::errors::UnmarshalError::Value
         );
     }
 }
@@ -265,7 +265,7 @@ fn test_hmac_start_cmd_trailing_data() {
     buf.extend_from_slice(&[0x99, 0x99]); // trailing
 
     let mut slice = &buf[..];
-    let unmarshaled = HMACStart::unmarshal_command(&cmd.handles(), &mut slice).unwrap();
+    let unmarshaled = HMACStart::unmarshal(&cmd.handles(), &mut slice).unwrap();
     assert_eq!(unmarshaled, cmd);
     assert_eq!(slice, &[0x99, 0x99]);
 }

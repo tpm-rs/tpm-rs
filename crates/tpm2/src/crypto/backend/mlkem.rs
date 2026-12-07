@@ -1,7 +1,7 @@
 //! [`Mlkem`] and [`MlkemKey`].
 
 use super::{PrivateKey, Random};
-use crate::crypto::{CryptoError, Rng};
+use crate::crypto::CryptoError;
 
 /// Module-Lattice-Based Key-Encapsulation Mechanism (FIPS 203 ML-KEM), with one
 /// associated type per parameter set.
@@ -12,9 +12,9 @@ use crate::crypto::{CryptoError, Rng};
 ///
 /// See the [module documentation](super) for how to implement this trait.
 pub trait Mlkem: Random {
-    type Mlkem512: MlkemKey<800, 768, Self::Rng>;
-    type Mlkem768: MlkemKey<1184, 1088, Self::Rng>;
-    type Mlkem1024: MlkemKey<1568, 1568, Self::Rng>;
+    type Mlkem512: MlkemKey<800, 768, Self>;
+    type Mlkem768: MlkemKey<1184, 1088, Self>;
+    type Mlkem1024: MlkemKey<1568, 1568, Self>;
 }
 
 /// ML-KEM private key operations for a single FIPS 203 parameter set, with
@@ -29,7 +29,7 @@ pub trait Mlkem: Random {
 ///   the FIPS 203 modulus check (all coefficients `< q = 3329`).
 /// - Private: the 64-byte FIPS 203 `(d || z)` seed (`TPM2B_PRIVATE_KEY_MLKEM`),
 ///   which must expand to `public`.
-pub trait MlkemKey<const PUB_SIZE: usize, const CT_SIZE: usize, R: Rng>:
+pub trait MlkemKey<const PUB_SIZE: usize, const CT_SIZE: usize, R: Random + ?Sized>:
     PrivateKey<PUB_SIZE, 64, R>
 {
     /// Encapsulates a fresh 32-byte shared secret to `public` using randomness
@@ -37,7 +37,7 @@ pub trait MlkemKey<const PUB_SIZE: usize, const CT_SIZE: usize, R: Rng>:
     /// and the 32-byte shared secret into `out_ss`.
     fn encapsulate(
         public: &Self::PublicKey,
-        rng: &mut R,
+        rng: &mut R::Rng,
         out_ct: &mut [u8; CT_SIZE],
         out_ss: &mut [u8; 32],
     ) -> Result<(), CryptoError>;
@@ -78,10 +78,10 @@ pub trait MlkemKey<const PUB_SIZE: usize, const CT_SIZE: usize, R: Rng>:
     }
 }
 
-impl<const PUB_SIZE: usize, const CT_SIZE: usize, R: Rng> MlkemKey<PUB_SIZE, CT_SIZE, R> for ! {
+impl<const PUB_SIZE: usize, const CT_SIZE: usize, R: Random + ?Sized> MlkemKey<PUB_SIZE, CT_SIZE, R> for ! {
     fn encapsulate(
         public: &Self::PublicKey,
-        _: &mut R,
+        _: &mut R::Rng,
         _: &mut [u8; CT_SIZE],
         _: &mut [u8; 32],
     ) -> Result<(), CryptoError> {

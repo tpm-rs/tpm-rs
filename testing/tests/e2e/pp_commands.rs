@@ -168,7 +168,7 @@ fn listed_command_requires_physical_presence_for_platform_auth() {
     // `disable = NO` with lockout authorization is `TPM_RC_AUTH_FAIL` (not a PP error).
     assert_eq!(
         clear_control_rc(&mut tpm, Handle::RH_LOCKOUT, &[]),
-        Err(TpmRc::AUTH_FAIL.get())
+        Err(TpmRc::AUTH_FAIL.to_rc().get())
     );
 
     tpm.signal_platform(SimulatorPlatformSignal::PhysicalPresenceOn)

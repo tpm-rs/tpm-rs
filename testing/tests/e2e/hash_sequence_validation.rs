@@ -79,7 +79,7 @@ fn complete_rejects_trailing_bytes() {
     };
 
     let res = execute_tpm_command_with_extra_bytes(&mut sim, &complete_cmd, &[pw()]);
-    assert_eq!(res.err(), Some(TpmRc::SIZE.get()));
+    assert_eq!(res.err(), Some(TpmRc::SIZE.to_rc().get()));
 }
 
 /// SequenceUpdate/Complete with invalid sequence handles or an invalid hierarchy fail with the right codes.
@@ -365,7 +365,7 @@ fn start_rejects_trailing_bytes() {
     };
 
     let res = execute_tpm_command_with_extra_bytes(&mut sim, &cmd, &[]);
-    assert_eq!(res.err(), Some(TpmRc::SIZE.get()));
+    assert_eq!(res.err(), Some(TpmRc::SIZE.to_rc().get()));
 }
 
 /// Hash sequences work for SHA-1/256/384/512 and an invalid hashAlg fails with TPM_RC_HASH + P2.
@@ -424,7 +424,7 @@ fn trailing_bytes_return_size() {
         hierarchy: Handle::RH_NULL,
     };
     let res = execute_tpm_command_with_trailing(&mut sim, &hash_cmd, &[]);
-    assert_eq!(res, Err(TpmRc::SIZE.get()));
+    assert_eq!(res, Err(TpmRc::SIZE.to_rc().get()));
 
     // 2. HashSequenceStart command with trailing bytes
     let start_cmd = HashSequenceStart {
@@ -432,7 +432,7 @@ fn trailing_bytes_return_size() {
         hash_alg: Some(TpmiAlgHash::Sha256),
     };
     let res2 = execute_tpm_command_with_trailing(&mut sim, &start_cmd, &[]);
-    assert_eq!(res2, Err(TpmRc::SIZE.get()));
+    assert_eq!(res2, Err(TpmRc::SIZE.to_rc().get()));
 
     // 3. SequenceUpdate command with trailing bytes
     let seq_handle = start_sequence(&mut sim, Some(TpmiAlgHash::Sha256));
@@ -442,7 +442,7 @@ fn trailing_bytes_return_size() {
         buffer: Tpm2bMaxBuffer::from_bytes(b"data").unwrap(),
     };
     let res3 = execute_tpm_command_with_trailing(&mut sim, &update_cmd, &[pw()]);
-    assert_eq!(res3, Err(TpmRc::SIZE.get()));
+    assert_eq!(res3, Err(TpmRc::SIZE.to_rc().get()));
 
     // 4. SequenceComplete command with trailing bytes
     let complete_cmd = SequenceComplete {
@@ -451,7 +451,7 @@ fn trailing_bytes_return_size() {
         hierarchy: Handle::RH_NULL,
     };
     let res4 = execute_tpm_command_with_trailing(&mut sim, &complete_cmd, &[pw()]);
-    assert_eq!(res4, Err(TpmRc::SIZE.get()));
+    assert_eq!(res4, Err(TpmRc::SIZE.to_rc().get()));
 
     // 5. EventSequenceComplete command with trailing bytes
     let event_seq_handle = start_sequence(&mut sim, None);
@@ -462,7 +462,7 @@ fn trailing_bytes_return_size() {
         buffer: Tpm2bMaxBuffer::default(),
     };
     let res5 = execute_tpm_command_with_trailing(&mut sim, &event_complete_cmd, &[pw(), pw()]);
-    assert_eq!(res5, Err(TpmRc::SIZE.get()));
+    assert_eq!(res5, Err(TpmRc::SIZE.to_rc().get()));
 }
 
 /// TPM2_SequenceUpdate with trailing bytes fails with TPM_RC_SIZE
@@ -482,5 +482,5 @@ fn update_rejects_trailing_bytes() {
     };
 
     let res = execute_tpm_command_with_extra_bytes(&mut sim, &update_cmd, &[pw()]);
-    assert_eq!(res.err(), Some(TpmRc::SIZE.get()));
+    assert_eq!(res.err(), Some(TpmRc::SIZE.to_rc().get()));
 }

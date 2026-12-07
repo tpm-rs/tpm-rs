@@ -14,7 +14,7 @@ use crate::*;
 
 /// Implementation-defined maximum bytes in a [`Tpm2bMaxBuffer`].
 ///
-/// Implementations expose this via the [`TpmPt::InputBuffer`] capability,
+/// Implementations expose this via the [`TpmPt::INPUT_BUFFER`] capability,
 /// which must be at least `1024`, but implementations may use a larger value.
 ///
 /// Defaults to the minimum of `1024` bytes.
@@ -23,7 +23,7 @@ use crate::*;
 pub const MAX_2B_BUFFER_SIZE: usize = 1024;
 /// Implementation-defined maximum bytes that can be used with NV data commands.
 ///
-/// Implementations expose this via the [`TpmPt::NVBufferMax`] capability.
+/// Implementations expose this via the [`TpmPt::NV_BUFFER_MAX`] capability.
 /// Note that this is not the maximum size of an NV Index, but rather the
 /// maximum buffer size that can be used with commands like `TPM2_NV_Read`.
 ///
@@ -33,7 +33,7 @@ pub const MAX_2B_BUFFER_SIZE: usize = 1024;
 pub const MAX_NV_BUFFER_SIZE: usize = 1024;
 /// Implementation-defined maximum marshaled size of [`TpmsCapabilityData`].
 ///
-/// Implementations expose this via the [`TpmPt::MaxCapBuffer`] capability.
+/// Implementations expose this via the [`TpmPt::MAX_CAP_BUFFER`] capability.
 /// This controls the maximum length of the relevant `Tpml*` types used to
 /// report capabilities like [`TpmlTaggedPolicy`].
 ///
@@ -48,7 +48,7 @@ pub const MAX_CAP_BUFFER: usize = if cfg!(feature = "max-cap-buffer-3072") {
 /// Implementation-defined maximum context size.
 ///
 /// Implementations expose this via the maximum of the
-/// [`TpmPt::MaxObjectContext`] and [`TpmPt::MaxSessionContext`] capabilities.
+/// [`TpmPt::MAX_OBJECT_CONTEXT`] and [`TpmPt::MAX_SESSION_CONTEXT`] capabilities.
 /// This is less than [`Tpm2bContextData::MAX_SIZE`] as a [`Tpm2bContextData`]
 /// must also store integrity information and buffer lengths.
 ///

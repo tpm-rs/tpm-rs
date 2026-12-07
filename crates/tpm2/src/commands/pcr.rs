@@ -2,8 +2,14 @@
 //!
 //! This module implements the "Integrity Collection (PCR)" commands defined in
 //! **Section 22** of the TPM 2.0 Specification.
-use super::{Command, Response, UnmarshalCommand, UnmarshalResponse};
-use crate::{errors::UnmarshalError, marshal::marshal_helper, *};
+use super::{
+    Command, Response, UnmarshalCommand, UnmarshalResponse, unmarshal_handle, unmarshal_parameter,
+};
+use crate::{
+    errors::{TpmRc, UnmarshalError},
+    marshal::marshal_helper,
+    *,
+};
 
 /// TPM2_PCR_Extend (Command)
 #[doc(alias = "TPM2_PCR_Extend")]
@@ -14,13 +20,14 @@ pub struct PCRExtend<'a> {
     pub digests: TpmlDigestValues<'a>,
 }
 
-impl<'a> Command for PCRExtend<'a> {
+impl Command for PCRExtend<'_> {
     const CMD_CODE: TpmCc = TpmCc::PCRExtend;
-    type Handles = [EntityHandle<'a>; 1];
-    type Response<'r> = ();
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [EntityHandle::Handle(self.pcr_handle)]
     }
+    type Response<'a> = ();
 }
 impl Marshal for PCRExtend<'_> {
     const MAX_SIZE: usize = TpmlDigestValues::MAX_SIZE;
@@ -30,16 +37,10 @@ impl Marshal for PCRExtend<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for PCRExtend<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
-        src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[pcr_handle] = handles else {
-            return Err(UnmarshalError::INSUFFICIENT);
-        };
+    fn unmarshal(&[pcr_handle]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            pcr_handle: pcr_handle.try_into()?,
-            digests: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(1))?,
+            pcr_handle: unmarshal_handle::<1, _>(pcr_handle)?,
+            digests: unmarshal_parameter::<1, _>(src)?,
         })
     }
 }
@@ -59,13 +60,14 @@ pub struct PCREventRsp<'a> {
     pub digests: TpmlDigestValues<'a>,
 }
 
-impl<'a> Command for PCREvent<'a> {
+impl Command for PCREvent<'_> {
     const CMD_CODE: TpmCc = TpmCc::PCREvent;
-    type Handles = [EntityHandle<'a>; 1];
-    type Response<'r> = PCREventRsp<'r>;
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [EntityHandle::Handle(self.pcr_handle)]
     }
+    type Response<'a> = PCREventRsp<'a>;
 }
 impl Marshal for PCREvent<'_> {
     const MAX_SIZE: usize = Tpm2bEvent::MAX_SIZE;
@@ -75,16 +77,10 @@ impl Marshal for PCREvent<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for PCREvent<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
-        src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[pcr_handle] = handles else {
-            return Err(UnmarshalError::INSUFFICIENT);
-        };
+    fn unmarshal(&[pcr_handle]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            pcr_handle: pcr_handle.try_into()?,
-            event_data: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(1))?,
+            pcr_handle: unmarshal_handle::<1, _>(pcr_handle)?,
+            event_data: unmarshal_parameter::<1, _>(src)?,
         })
     }
 }
@@ -101,7 +97,7 @@ impl Marshal for PCREventRsp<'_> {
     }
 }
 impl<'a> UnmarshalResponse<'a> for PCREventRsp<'a> {
-    fn unmarshal_response((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+    fn unmarshal((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(Self {
             digests: Unmarshal::unmarshal(src)?,
         })
@@ -126,11 +122,12 @@ pub struct PCRReadRsp<'a> {
 
 impl Command for PCRRead {
     const CMD_CODE: TpmCc = TpmCc::PCRRead;
-    type Handles = [EntityHandle<'static>; 0];
-    type Response<'a> = PCRReadRsp<'a>;
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 0;
+    type HandleArray<T> = [T; 0];
+    fn handles(&self) -> [EntityHandle<'_>; 0] {
         []
     }
+    type Response<'a> = PCRReadRsp<'a>;
 }
 impl Marshal for PCRRead {
     const MAX_SIZE: usize = TpmlPcrSelection::MAX_SIZE;
@@ -140,15 +137,9 @@ impl Marshal for PCRRead {
     }
 }
 impl<'a> UnmarshalCommand<'a> for PCRRead {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
-        src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[] = handles else {
-            return Err(UnmarshalError::INSUFFICIENT);
-        };
+    fn unmarshal(&[]: &[EntityHandle<'a>; 0], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            pcr_selection_in: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(1))?,
+            pcr_selection_in: unmarshal_parameter::<1, _>(src)?,
         })
     }
 }
@@ -167,7 +158,7 @@ impl Marshal for PCRReadRsp<'_> {
     }
 }
 impl<'a> UnmarshalResponse<'a> for PCRReadRsp<'a> {
-    fn unmarshal_response((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+    fn unmarshal((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(Self {
             pcr_update_counter: Unmarshal::unmarshal(src)?,
             pcr_selection_out: Unmarshal::unmarshal(src)?,
@@ -196,11 +187,12 @@ pub struct PCRAllocateRsp {
 
 impl Command for PCRAllocate {
     const CMD_CODE: TpmCc = TpmCc::PCRAllocate;
-    type Handles = [EntityHandle<'static>; 1];
-    type Response<'a> = PCRAllocateRsp;
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [EntityHandle::Handle(self.auth_handle)]
     }
+    type Response<'a> = PCRAllocateRsp;
 }
 impl Marshal for PCRAllocate {
     const MAX_SIZE: usize = TpmlPcrSelection::MAX_SIZE;
@@ -210,16 +202,13 @@ impl Marshal for PCRAllocate {
     }
 }
 impl<'a> UnmarshalCommand<'a> for PCRAllocate {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
+    fn unmarshal(
+        &[auth_handle]: &[EntityHandle<'a>; 1],
         src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[auth_handle] = handles else {
-            return Err(UnmarshalError::INSUFFICIENT);
-        };
+    ) -> Result<Self, TpmRc> {
         Ok(Self {
-            auth_handle: auth_handle.try_into()?,
-            pcr_allocation: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(1))?,
+            auth_handle: unmarshal_handle::<1, _>(auth_handle)?,
+            pcr_allocation: unmarshal_parameter::<1, _>(src)?,
         })
     }
 }
@@ -239,7 +228,7 @@ impl Marshal for PCRAllocateRsp {
     }
 }
 impl<'a> UnmarshalResponse<'a> for PCRAllocateRsp {
-    fn unmarshal_response((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+    fn unmarshal((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(Self {
             allocation_success: Unmarshal::unmarshal(src)?,
             max_pcr: Unmarshal::unmarshal(src)?,
@@ -260,13 +249,14 @@ pub struct PCRSetAuthPolicy<'a> {
     pub pcr_num: Handle,
 }
 
-impl<'a> Command for PCRSetAuthPolicy<'a> {
+impl Command for PCRSetAuthPolicy<'_> {
     const CMD_CODE: TpmCc = TpmCc::PCRSetAuthPolicy;
-    type Handles = [EntityHandle<'a>; 1];
-    type Response<'r> = ();
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [EntityHandle::Handle(self.auth_handle)]
     }
+    type Response<'a> = ();
 }
 impl Marshal for PCRSetAuthPolicy<'_> {
     const MAX_SIZE: usize =
@@ -279,22 +269,17 @@ impl Marshal for PCRSetAuthPolicy<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for PCRSetAuthPolicy<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
+    fn unmarshal(
+        &[auth_handle]: &[EntityHandle<'a>; 1],
         src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[auth_handle] = handles else {
-            return Err(UnmarshalError::INSUFFICIENT);
-        };
+    ) -> Result<Self, TpmRc> {
         Ok(Self {
-            auth_handle: auth_handle.try_into()?,
-            auth_policy: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(1))?,
-            hash_alg: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(2))?,
+            auth_handle: unmarshal_handle::<1, _>(auth_handle)?,
+            auth_policy: unmarshal_parameter::<1, _>(src)?,
+            hash_alg: unmarshal_parameter::<2, _>(src)?,
             // `pcrNum` is a `TPMI_DH_PCR` command parameter (not a handle), so its
             // range is validated here.
-            pcr_num: TpmiDhPcr::<false>::unmarshal(src)
-                .map_err(|e| e.in_parameter(3))?
-                .0,
+            pcr_num: unmarshal_parameter::<3, TpmiDhPcr<false>>(src)?.0,
         })
     }
 }
@@ -308,13 +293,14 @@ pub struct PCRSetAuthValue<'a> {
     pub auth: Tpm2bDigest<'a>,
 }
 
-impl<'a> Command for PCRSetAuthValue<'a> {
+impl Command for PCRSetAuthValue<'_> {
     const CMD_CODE: TpmCc = TpmCc::PCRSetAuthValue;
-    type Handles = [EntityHandle<'a>; 1];
-    type Response<'r> = ();
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [EntityHandle::Handle(self.pcr_handle)]
     }
+    type Response<'a> = ();
 }
 impl Marshal for PCRSetAuthValue<'_> {
     const MAX_SIZE: usize = Tpm2bDigest::MAX_SIZE;
@@ -324,16 +310,10 @@ impl Marshal for PCRSetAuthValue<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for PCRSetAuthValue<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
-        src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[pcr_handle] = handles else {
-            return Err(UnmarshalError::INSUFFICIENT);
-        };
+    fn unmarshal(&[pcr_handle]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            pcr_handle: pcr_handle.try_into()?,
-            auth: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(1))?,
+            pcr_handle: unmarshal_handle::<1, _>(pcr_handle)?,
+            auth: unmarshal_parameter::<1, _>(src)?,
         })
     }
 }
@@ -348,11 +328,12 @@ pub struct PCRReset {
 
 impl Command for PCRReset {
     const CMD_CODE: TpmCc = TpmCc::PCRReset;
-    type Handles = [EntityHandle<'static>; 1];
-    type Response<'a> = ();
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [EntityHandle::Handle(self.pcr_handle)]
     }
+    type Response<'a> = ();
 }
 impl Marshal for PCRReset {
     const MAX_SIZE: usize = 0;
@@ -362,15 +343,9 @@ impl Marshal for PCRReset {
     }
 }
 impl<'a> UnmarshalCommand<'a> for PCRReset {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
-        _: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[pcr_handle] = handles else {
-            return Err(UnmarshalError::INSUFFICIENT);
-        };
+    fn unmarshal(&[pcr_handle]: &[EntityHandle<'a>; 1], _: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            pcr_handle: pcr_handle.try_into()?,
+            pcr_handle: unmarshal_handle::<1, _>(pcr_handle)?,
         })
     }
 }

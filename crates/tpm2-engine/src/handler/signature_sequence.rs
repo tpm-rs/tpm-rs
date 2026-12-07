@@ -65,6 +65,7 @@ enum SequenceKind {
 ///   TPM\_ALG\_ECDAA), then *context* shall contain the counter value from `TPM2_Commit()`");
 ///   for any other key but SM2 (whose *context* is `ID_A`), a non-empty *context*.
 /// - `TPM_RC_OBJECT_MEMORY`: no free sequence slot.
+#[cfg_attr(not(feature = "cc-sign-sequence-start"), allow(dead_code))]
 pub(crate) fn sign_sequence_start<P: Platform>(
     engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
@@ -135,6 +136,7 @@ pub(crate) fn sign_sequence_start<P: Platform>(
 /// - The error of the hierarchy proof of the ticket (`TPM_RC_FW_LIMITED`,
 ///   `TPM_RC_SVN_LIMITED`).
 /// - `TPM_RC_OBJECT_MEMORY`: no free sequence slot.
+#[cfg_attr(not(feature = "cc-verify-sequence-start"), allow(dead_code))]
 pub(crate) fn verify_sequence_start<P: Platform>(
     engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
@@ -222,6 +224,7 @@ pub(crate) fn verify_sequence_start<P: Platform>(
 ///
 /// After these checks the sequence is consumed (flushed) whether or not a signature is
 /// produced, as in the TCG reference.
+#[cfg_attr(not(feature = "cc-sign-sequence-complete"), allow(dead_code))]
 pub(crate) fn sign_sequence_complete<P: Platform>(
     engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
@@ -273,30 +276,37 @@ pub(crate) fn sign_sequence_complete<P: Platform>(
 
     let mut bufs = SignatureBuffers::new();
     let hmac;
+    #[cfg(feature = "mldsa")]
     let mut mldsa_signature = [0u8; tpm2::TPM2_MAX_MLDSA_SIG_SIZE];
     let signature = match sequence.scheme {
         TpmtSigScheme::Mldsa | TpmtSigScheme::HashMldsa => {
-            let mut mu = mu_state.ok_or(TpmRc::FAILURE)?;
-            if let Some(pre_hash) = sequence.pre_hash {
-                #[cfg(feature = "mldsa")]
-                mu.update(crate::mldsa::pre_hash_oid(pre_hash).ok_or(TpmRc::FAILURE)?);
-                let (digest, len) = state.finalize();
-                mu.update(&digest[..len]);
-                let _ = pre_hash;
-            } else {
-                mu.update(buffer);
+            #[cfg(feature = "mldsa")]
+            {
+                let mut mu = mu_state.ok_or(TpmRc::FAILURE)?;
+                if let Some(pre_hash) = sequence.pre_hash {
+                    mu.update(crate::mldsa::pre_hash_oid(pre_hash).ok_or(TpmRc::FAILURE)?);
+                    let (digest, len) = state.finalize();
+                    mu.update(&digest[..len]);
+                } else {
+                    mu.update(buffer);
+                }
+                let mut mu_bytes = [0u8; tpm2::TpmiMldsaParms::MU_BYTES];
+                mu.finalize_into(&mut mu_bytes);
+                let len = engine.mldsa_sign_mu(&obj, &mu_bytes, &mut mldsa_signature)?;
+                let sig = tpm2::Tpm2bSignatureMldsa::from_bytes(&mldsa_signature[..len])
+                    .map_err(|_| TpmRc::FAILURE)?;
+                match sequence.pre_hash {
+                    Some(hash) => TpmtSignature::HashMldsa(tpm2::TpmsSignatureHashMldsa {
+                        hash,
+                        signature: sig,
+                    }),
+                    None => TpmtSignature::Mldsa(sig),
+                }
             }
-            let mut mu_bytes = [0u8; tpm2::TpmiMldsaParms::MU_BYTES];
-            mu.finalize_into(&mut mu_bytes);
-            let len = engine.mldsa_sign_mu(&obj, &mu_bytes, &mut mldsa_signature)?;
-            let sig = tpm2::Tpm2bSignatureMldsa::from_bytes(&mldsa_signature[..len])
-                .map_err(|_| TpmRc::FAILURE)?;
-            match sequence.pre_hash {
-                Some(hash) => TpmtSignature::HashMldsa(tpm2::TpmsSignatureHashMldsa {
-                    hash,
-                    signature: sig,
-                }),
-                None => TpmtSignature::Mldsa(sig),
+            #[cfg(not(feature = "mldsa"))]
+            {
+                let _ = mu_state;
+                return Err(TpmRc::FAILURE);
             }
         }
         TpmtSigScheme::Hmac(hash_alg) => {
@@ -358,6 +368,7 @@ pub(crate) fn sign_sequence_complete<P: Platform>(
 /// - `TPM_RC_SIGN_CONTEXT_KEY` (`keyHandle`): not the key (Name) that started the sequence.
 /// - `TPM_RC_SCHEME` (`signature`): *signature* is not of the sequence's scheme and hash.
 /// - `TPM_RC_SIGNATURE` (`signature`): the signature is not genuine.
+#[cfg_attr(not(feature = "cc-verify-sequence-complete"), allow(dead_code))]
 pub(crate) fn verify_sequence_complete<P: Platform>(
     engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
@@ -397,23 +408,29 @@ pub(crate) fn verify_sequence_complete<P: Platform>(
     }
     match sequence.scheme {
         TpmtSigScheme::Mldsa | TpmtSigScheme::HashMldsa => {
-            let mut mu = mu_state.ok_or(TpmRc::FAILURE)?;
-            if let Some(pre_hash) = sequence.pre_hash {
-                #[cfg(feature = "mldsa")]
-                mu.update(crate::mldsa::pre_hash_oid(pre_hash).ok_or(TpmRc::FAILURE)?);
-                let (digest, len) = message_state.finalize();
-                mu.update(&digest[..len]);
-                let _ = pre_hash;
+            #[cfg(feature = "mldsa")]
+            {
+                let mut mu = mu_state.ok_or(TpmRc::FAILURE)?;
+                if let Some(pre_hash) = sequence.pre_hash {
+                    mu.update(crate::mldsa::pre_hash_oid(pre_hash).ok_or(TpmRc::FAILURE)?);
+                    let (digest, len) = message_state.finalize();
+                    mu.update(&digest[..len]);
+                }
+                let mut mu_bytes = [0u8; tpm2::TpmiMldsaParms::MU_BYTES];
+                mu.finalize_into(&mut mu_bytes);
+                let sig = match &cmd.signature {
+                    TpmtSignature::Mldsa(sig) => sig.get_buffer(),
+                    TpmtSignature::HashMldsa(sig) => sig.signature.get_buffer(),
+                    _ => return Err(TpmRc::SCHEME.with(Position::parameter(1))),
+                };
+                if !engine.mldsa_verify_mu(&obj, &mu_bytes, sig)? {
+                    return Err(TpmRc::SIGNATURE.with(Position::parameter(1)));
+                }
             }
-            let mut mu_bytes = [0u8; tpm2::TpmiMldsaParms::MU_BYTES];
-            mu.finalize_into(&mut mu_bytes);
-            let sig = match &cmd.signature {
-                TpmtSignature::Mldsa(sig) => sig.get_buffer(),
-                TpmtSignature::HashMldsa(sig) => sig.signature.get_buffer(),
-                _ => return Err(TpmRc::SCHEME.with(Position::parameter(1))),
-            };
-            if !engine.mldsa_verify_mu(&obj, &mu_bytes, sig)? {
-                return Err(TpmRc::SIGNATURE.with(Position::parameter(1)));
+            #[cfg(not(feature = "mldsa"))]
+            {
+                let _ = mu_state;
+                return Err(TpmRc::FAILURE);
             }
         }
         TpmtSigScheme::Hmac(hash_alg) => {

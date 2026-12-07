@@ -160,7 +160,7 @@ fn auth_object_and_persistent_handle_matrix() {
                     // Evict Persistent checks
                     let mut expected_err = 0;
                     if obj != pers {
-                        expected_err = TpmRc::HANDLE.get();
+                        expected_err = TpmRc::HANDLE.to_rc().get();
                     } else {
                         if (auth == Handle::RH_OWNER && (obj.0 < 0x81000000 || obj.0 > 0x817FFFFF))
                             || (auth == Handle::RH_PLATFORM
@@ -175,7 +175,7 @@ fn auth_object_and_persistent_handle_matrix() {
                     if expected_err != 0 {
                         let err = res.unwrap_err();
                         if err != expected_err
-                            && err != TpmRc::HANDLE.get()
+                            && err != TpmRc::HANDLE.to_rc().get()
                             && err != TpmRc::REFERENCE_H1.get()
                         {
                             panic!("actual: {:x?}, expected: {:x?}", err, expected_err);

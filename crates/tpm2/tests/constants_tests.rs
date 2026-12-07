@@ -72,11 +72,11 @@ fn test_alg_debug_formatting() {
 
 #[test]
 fn test_tpm_ecc_curve_conversions() {
-    assert_eq!(TpmEccCurve::try_from(0x0000), Err(UnmarshalError::CURVE));
+    assert_eq!(TpmEccCurve::try_from(0x0000), Err(UnmarshalError::Curve));
     let mut none_slice: &[u8] = &[0x00, 0x00];
     assert_eq!(
         TpmEccCurve::unmarshal(&mut none_slice),
-        Err(UnmarshalError::CURVE)
+        Err(UnmarshalError::Curve)
     );
     let mut opt_slice: &[u8] = &[0x00, 0x00];
     assert_eq!(Option::<TpmEccCurve>::unmarshal(&mut opt_slice), Ok(None));
@@ -282,7 +282,7 @@ fn test_alg_try_from_and_unmarshal_validation() {
     let mut slice = &short[..];
     assert_eq!(
         Alg::unmarshal(&mut slice),
-        Err(UnmarshalError::INSUFFICIENT)
+        Err(UnmarshalError::Insufficient)
     );
     assert_eq!(slice, &short[..]);
 }
@@ -302,8 +302,8 @@ fn test_tpm_ht_and_handle_rh_constants() {
 
     assert_eq!(TpmHt::try_from(0x11), Ok(TpmHt::ExternalNv));
     assert_eq!(TpmHt::try_from(0x12), Ok(TpmHt::PermanentNv));
-    assert_eq!(TpmHt::try_from(0x10), Err(UnmarshalError::VALUE));
-    assert_eq!(TpmHt::try_from(0x13), Err(UnmarshalError::VALUE));
+    assert_eq!(TpmHt::try_from(0x10), Err(UnmarshalError::Value));
+    assert_eq!(TpmHt::try_from(0x13), Err(UnmarshalError::Value));
 
     assert_eq!(Handle(0x11000000).handle_type(), Some(TpmHt::ExternalNv));
     assert_eq!(Handle(0x11ABCDEF).handle_type(), Some(TpmHt::ExternalNv));
@@ -549,7 +549,7 @@ fn test_tpm_ps_tpm_pub_key_and_tpm_ae_constants_and_marshalling() {
     let mut short_slice = &short[..];
     assert_eq!(
         TpmPs::unmarshal(&mut short_slice),
-        Err(UnmarshalError::INSUFFICIENT)
+        Err(UnmarshalError::Insufficient)
     );
 
     assert_eq!(core::mem::size_of::<TpmPubKey>(), 4);
@@ -584,7 +584,7 @@ fn test_tpm_ps_tpm_pub_key_and_tpm_ae_constants_and_marshalling() {
     let mut short_slice = &short[..];
     assert_eq!(
         TpmPubKey::unmarshal(&mut short_slice),
-        Err(UnmarshalError::INSUFFICIENT)
+        Err(UnmarshalError::Insufficient)
     );
 
     assert_eq!(core::mem::size_of::<TpmAe>(), 4);
@@ -608,7 +608,7 @@ fn test_tpm_ps_tpm_pub_key_and_tpm_ae_constants_and_marshalling() {
     let mut short_slice = &short[..];
     assert_eq!(
         TpmAe::unmarshal(&mut short_slice),
-        Err(UnmarshalError::INSUFFICIENT)
+        Err(UnmarshalError::Insufficient)
     );
 
     assert_eq!(core::mem::size_of::<TpmHc>(), 4);

@@ -224,6 +224,7 @@ fn test_kdfa_and_kdfe_high_order_bit_masking() {
 struct CtEqOnly;
 impl tpm2::crypto::backend::Random for CtEqOnly {
     type Rng = FakeRng;
+    type Drbg = FakeRng;
 }
 impl Hash for CtEqOnly {
     type Sha1 = !;
@@ -384,9 +385,12 @@ struct FakeP256;
 #[derive(Clone, Copy)]
 struct FakePoint([u8; 64]);
 
-impl PrivateKey<64, 32, FakeRng> for FakeP256 {
+impl PrivateKey<64, 32, DummyEcc> for FakeP256 {
     type PublicKey = FakePoint;
     fn generate(_: &mut FakeRng, _: ()) -> Result<Self, CryptoError> {
+        Err(CryptoError::Unsupported)
+    }
+    fn generate_deterministic(_: &mut FakeRng, _: ()) -> Result<Self, CryptoError> {
         Err(CryptoError::Unsupported)
     }
     fn load(_: FakePoint, _: &[u8; 32]) -> Result<Option<Self>, CryptoError> {
@@ -407,7 +411,7 @@ impl PrivateKey<64, 32, FakeRng> for FakeP256 {
     }
 }
 
-impl EccCurve<32, 64, FakeRng> for FakeP256 {
+impl EccCurve<32, 64, DummyEcc> for FakeP256 {
     fn ecdh(
         &self,
         _: &FakePoint,
@@ -457,9 +461,6 @@ impl EccCurve<32, 64, FakeRng> for FakeP256 {
 #[derive(Default)]
 struct FakeRng;
 impl Rng for FakeRng {
-    fn from_seed(_: &[u8]) -> Result<Self, CryptoError> {
-        Ok(FakeRng)
-    }
     fn fill_bytes(&mut self, out: &mut [u8]) -> Result<(), CryptoError> {
         out.fill(0x42);
         Ok(())
@@ -468,10 +469,16 @@ impl Rng for FakeRng {
         Ok(())
     }
 }
+impl tpm2::crypto::Drbg for FakeRng {
+    fn from_seed(_: &[u8]) -> Result<Self, CryptoError> {
+        Ok(FakeRng)
+    }
+}
 
 struct DummyEcc;
 impl tpm2::crypto::backend::Random for DummyEcc {
     type Rng = FakeRng;
+    type Drbg = FakeRng;
 }
 impl Ecc for DummyEcc {
     type NistP192 = !;

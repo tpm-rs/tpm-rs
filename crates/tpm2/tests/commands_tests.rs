@@ -34,14 +34,14 @@ macro_rules! command_handle_area {
 
         impl $name {
             #[allow(deprecated)] // Some of the commands are deprecated.
-            fn unmarshal(src: &mut &[u8]) -> Result<Self, UnmarshalError> {
+            fn unmarshal(src: &mut &[u8]) -> Result<Self, tpm2::errors::TpmRc> {
                 let mut position = 0u8;
                 $(
                     position += 1;
                     let $field: Handle =
-                        <$tpmi>::unmarshal(src).map_err(|e| e.in_handle(position))?.into();
+                        <$tpmi>::unmarshal(src).map_err(|e| e.with(Position::handle(position)))?.into();
                 )+
-                let _: <$cmd as Command>::Handles = [$(EntityHandle::Handle($field)),+];
+                let _: <$cmd as Command>::HandleArray<EntityHandle<'_>> = [$(EntityHandle::Handle($field)),+];
                 Ok(Self { $($field),+ })
             }
         }
@@ -199,7 +199,7 @@ fn test_command_handles_validate_tpmi_interface_types() {
     );
     assert_eq!(
         HMACHandles::unmarshal(&mut &rh_null[..]).unwrap_err(),
-        UnmarshalError::VALUE.in_handle(1)
+        UnmarshalError::Value.with(tpm2::errors::Position::handle(1))
     );
 
     assert_eq!(
@@ -210,7 +210,7 @@ fn test_command_handles_validate_tpmi_interface_types() {
     );
     assert_eq!(
         ZGen2PhaseHandles::unmarshal(&mut &rh_null[..]).unwrap_err(),
-        UnmarshalError::VALUE.in_handle(1)
+        UnmarshalError::Value.with(tpm2::errors::Position::handle(1))
     );
 
     assert_eq!(
@@ -221,7 +221,7 @@ fn test_command_handles_validate_tpmi_interface_types() {
     );
     assert_eq!(
         ECCEncryptHandles::unmarshal(&mut &rh_owner[..]).unwrap_err(),
-        UnmarshalError::VALUE.in_handle(1)
+        UnmarshalError::Value.with(tpm2::errors::Position::handle(1))
     );
 
     assert_eq!(
@@ -232,7 +232,7 @@ fn test_command_handles_validate_tpmi_interface_types() {
     );
     assert_eq!(
         ECCDecryptHandles::unmarshal(&mut &rh_null[..]).unwrap_err(),
-        UnmarshalError::VALUE.in_handle(1)
+        UnmarshalError::Value.with(tpm2::errors::Position::handle(1))
     );
 
     assert_eq!(
@@ -243,7 +243,7 @@ fn test_command_handles_validate_tpmi_interface_types() {
     );
     assert_eq!(
         EncapsulateHandles::unmarshal(&mut &rh_null[..]).unwrap_err(),
-        UnmarshalError::VALUE.in_handle(1)
+        UnmarshalError::Value.with(tpm2::errors::Position::handle(1))
     );
 
     assert_eq!(
@@ -254,7 +254,7 @@ fn test_command_handles_validate_tpmi_interface_types() {
     );
     assert_eq!(
         DecapsulateHandles::unmarshal(&mut &rh_null[..]).unwrap_err(),
-        UnmarshalError::VALUE.in_handle(1)
+        UnmarshalError::Value.with(tpm2::errors::Position::handle(1))
     );
 
     assert_eq!(
@@ -265,7 +265,7 @@ fn test_command_handles_validate_tpmi_interface_types() {
     );
     assert_eq!(
         HMACStartHandles::unmarshal(&mut &rh_null[..]).unwrap_err(),
-        UnmarshalError::VALUE.in_handle(1)
+        UnmarshalError::Value.with(tpm2::errors::Position::handle(1))
     );
 
     assert_eq!(
@@ -276,7 +276,7 @@ fn test_command_handles_validate_tpmi_interface_types() {
     );
     assert_eq!(
         SignSequenceStartHandles::unmarshal(&mut &rh_null[..]).unwrap_err(),
-        UnmarshalError::VALUE.in_handle(1)
+        UnmarshalError::Value.with(tpm2::errors::Position::handle(1))
     );
 
     assert_eq!(
@@ -287,7 +287,7 @@ fn test_command_handles_validate_tpmi_interface_types() {
     );
     assert_eq!(
         VerifySequenceStartHandles::unmarshal(&mut &rh_null[..]).unwrap_err(),
-        UnmarshalError::VALUE.in_handle(1)
+        UnmarshalError::Value.with(tpm2::errors::Position::handle(1))
     );
 
     assert_eq!(
@@ -298,7 +298,7 @@ fn test_command_handles_validate_tpmi_interface_types() {
     );
     assert_eq!(
         VerifyDigestSignatureHandles::unmarshal(&mut &rh_null[..]).unwrap_err(),
-        UnmarshalError::VALUE.in_handle(1)
+        UnmarshalError::Value.with(tpm2::errors::Position::handle(1))
     );
 
     assert_eq!(
@@ -309,7 +309,7 @@ fn test_command_handles_validate_tpmi_interface_types() {
     );
     assert_eq!(
         SignDigestHandles::unmarshal(&mut &rh_null[..]).unwrap_err(),
-        UnmarshalError::VALUE.in_handle(1)
+        UnmarshalError::Value.with(tpm2::errors::Position::handle(1))
     );
 
     // 2. Two-handle object commands (VerifySequenceComplete, SignSequenceComplete, CertifyX509)
@@ -325,31 +325,31 @@ fn test_command_handles_validate_tpmi_interface_types() {
     assert!(VerifySequenceCompleteHandles::unmarshal(&mut &two_objs[..]).is_ok());
     assert_eq!(
         VerifySequenceCompleteHandles::unmarshal(&mut &bad_h1[..]).unwrap_err(),
-        UnmarshalError::VALUE.in_handle(1)
+        UnmarshalError::Value.with(tpm2::errors::Position::handle(1))
     );
     assert_eq!(
         VerifySequenceCompleteHandles::unmarshal(&mut &bad_h2[..]).unwrap_err(),
-        UnmarshalError::VALUE.in_handle(2)
+        UnmarshalError::Value.with(tpm2::errors::Position::handle(2))
     );
 
     assert!(SignSequenceCompleteHandles::unmarshal(&mut &two_objs[..]).is_ok());
     assert_eq!(
         SignSequenceCompleteHandles::unmarshal(&mut &bad_h1[..]).unwrap_err(),
-        UnmarshalError::VALUE.in_handle(1)
+        UnmarshalError::Value.with(tpm2::errors::Position::handle(1))
     );
     assert_eq!(
         SignSequenceCompleteHandles::unmarshal(&mut &bad_h2[..]).unwrap_err(),
-        UnmarshalError::VALUE.in_handle(2)
+        UnmarshalError::Value.with(tpm2::errors::Position::handle(2))
     );
 
     assert!(CertifyX509Handles::unmarshal(&mut &two_objs[..]).is_ok());
     assert_eq!(
         CertifyX509Handles::unmarshal(&mut &bad_h1[..]).unwrap_err(),
-        UnmarshalError::VALUE.in_handle(1)
+        UnmarshalError::Value.with(tpm2::errors::Position::handle(1))
     );
     assert_eq!(
         CertifyX509Handles::unmarshal(&mut &bad_h2[..]).unwrap_err(),
-        UnmarshalError::VALUE.in_handle(2)
+        UnmarshalError::Value.with(tpm2::errors::Position::handle(2))
     );
 
     // LoadHandles (TPMI_DH_OBJECT) and ObjectChangeAuthHandles (TPMI_DH_OBJECT, TPMI_DH_OBJECT)
@@ -375,13 +375,13 @@ fn test_command_handles_validate_tpmi_interface_types() {
     ] {
         assert_eq!(
             LoadHandles::unmarshal(&mut &bad_parent[..]).unwrap_err(),
-            UnmarshalError::VALUE.in_handle(1)
+            UnmarshalError::Value.with(tpm2::errors::Position::handle(1))
         );
         let mut oca_bad_parent = two_objs;
         oca_bad_parent[4..8].copy_from_slice(&bad_parent);
         assert_eq!(
             ObjectChangeAuthHandles::unmarshal(&mut &oca_bad_parent[..]).unwrap_err(),
-            UnmarshalError::VALUE.in_handle(2)
+            UnmarshalError::Value.with(tpm2::errors::Position::handle(2))
         );
     }
     assert_eq!(
@@ -393,26 +393,26 @@ fn test_command_handles_validate_tpmi_interface_types() {
     );
     assert_eq!(
         ObjectChangeAuthHandles::unmarshal(&mut &bad_h1[..]).unwrap_err(),
-        UnmarshalError::VALUE.in_handle(1)
+        UnmarshalError::Value.with(tpm2::errors::Position::handle(1))
     );
 
     // 3. Platform handles (ReadOnlyControl, PPCommands, SetAlgorithmSet, FieldUpgradeStart)
     assert!(ReadOnlyControlHandles::unmarshal(&mut &rh_platform[..]).is_ok());
     assert_eq!(
         ReadOnlyControlHandles::unmarshal(&mut &rh_owner[..]).unwrap_err(),
-        UnmarshalError::VALUE.in_handle(1)
+        UnmarshalError::Value.with(tpm2::errors::Position::handle(1))
     );
 
     assert!(PPCommandsHandles::unmarshal(&mut &rh_platform[..]).is_ok());
     assert_eq!(
         PPCommandsHandles::unmarshal(&mut &rh_owner[..]).unwrap_err(),
-        UnmarshalError::VALUE.in_handle(1)
+        UnmarshalError::Value.with(tpm2::errors::Position::handle(1))
     );
 
     assert!(SetAlgorithmSetHandles::unmarshal(&mut &rh_platform[..]).is_ok());
     assert_eq!(
         SetAlgorithmSetHandles::unmarshal(&mut &rh_owner[..]).unwrap_err(),
-        UnmarshalError::VALUE.in_handle(1)
+        UnmarshalError::Value.with(tpm2::errors::Position::handle(1))
     );
 
     let mut fu_handles = [0u8; 8];
@@ -425,11 +425,11 @@ fn test_command_handles_validate_tpmi_interface_types() {
     fu_bad_h2[4..8].copy_from_slice(&rh_null);
     assert_eq!(
         FieldUpgradeStartHandles::unmarshal(&mut &fu_bad_h1[..]).unwrap_err(),
-        UnmarshalError::VALUE.in_handle(1)
+        UnmarshalError::Value.with(tpm2::errors::Position::handle(1))
     );
     assert_eq!(
         FieldUpgradeStartHandles::unmarshal(&mut &fu_bad_h2[..]).unwrap_err(),
-        UnmarshalError::VALUE.in_handle(2)
+        UnmarshalError::Value.with(tpm2::errors::Position::handle(2))
     );
 
     // 4. Hierarchy / Provision / NV / ACT / AC / Policy handles
@@ -437,38 +437,38 @@ fn test_command_handles_validate_tpmi_interface_types() {
     assert!(SetCapabilityHandles::unmarshal(&mut &rh_null[..]).is_ok());
     assert_eq!(
         SetCapabilityHandles::unmarshal(&mut &transient[..]).unwrap_err(),
-        UnmarshalError::VALUE.in_handle(1)
+        UnmarshalError::Value.with(tpm2::errors::Position::handle(1))
     );
 
     assert!(SetCommandCodeAuditStatusHandles::unmarshal(&mut &rh_owner[..]).is_ok());
     assert!(SetCommandCodeAuditStatusHandles::unmarshal(&mut &rh_platform[..]).is_ok());
     assert_eq!(
         SetCommandCodeAuditStatusHandles::unmarshal(&mut &rh_lockout[..]).unwrap_err(),
-        UnmarshalError::VALUE.in_handle(1)
+        UnmarshalError::Value.with(tpm2::errors::Position::handle(1))
     );
 
     assert!(NVDefineSpace2Handles::unmarshal(&mut &rh_owner[..]).is_ok());
     assert_eq!(
         NVDefineSpace2Handles::unmarshal(&mut &rh_lockout[..]).unwrap_err(),
-        UnmarshalError::VALUE.in_handle(1)
+        UnmarshalError::Value.with(tpm2::errors::Position::handle(1))
     );
 
     assert!(NVReadPublic2Handles::unmarshal(&mut &nv_index[..]).is_ok());
     assert_eq!(
         NVReadPublic2Handles::unmarshal(&mut &transient[..]).unwrap_err(),
-        UnmarshalError::VALUE.in_handle(1)
+        UnmarshalError::Value.with(tpm2::errors::Position::handle(1))
     );
 
     assert!(ACTSetTimeoutHandles::unmarshal(&mut &act_0[..]).is_ok());
     assert_eq!(
         ACTSetTimeoutHandles::unmarshal(&mut &rh_platform[..]).unwrap_err(),
-        UnmarshalError::VALUE.in_handle(1)
+        UnmarshalError::Value.with(tpm2::errors::Position::handle(1))
     );
 
     assert!(ACGetCapabilityHandles::unmarshal(&mut &ac_0[..]).is_ok());
     assert_eq!(
         ACGetCapabilityHandles::unmarshal(&mut &transient[..]).unwrap_err(),
-        UnmarshalError::VALUE.in_handle(1)
+        UnmarshalError::Value.with(tpm2::errors::Position::handle(1))
     );
 
     let mut ac_send = [0u8; 12];
@@ -480,7 +480,7 @@ fn test_command_handles_validate_tpmi_interface_types() {
     ac_send_bad3[8..12].copy_from_slice(&transient);
     assert_eq!(
         ACSendHandles::unmarshal(&mut &ac_send_bad3[..]).unwrap_err(),
-        UnmarshalError::VALUE.in_handle(3)
+        UnmarshalError::Value.with(tpm2::errors::Position::handle(3))
     );
 
     for policy_res in [
@@ -500,7 +500,10 @@ fn test_command_handles_validate_tpmi_interface_types() {
         PolicyParametersHandles::unmarshal(&mut &hmac_sess[..]).unwrap_err(),
         PolicyTransportSPDMHandles::unmarshal(&mut &hmac_sess[..]).unwrap_err(),
     ] {
-        assert_eq!(bad_policy_err, UnmarshalError::VALUE.in_handle(1));
+        assert_eq!(
+            bad_policy_err,
+            UnmarshalError::Value.with(tpm2::errors::Position::handle(1))
+        );
     }
 
     let mut policy_secret_handles = [0u8; 8];
@@ -517,13 +520,13 @@ fn test_command_handles_validate_tpmi_interface_types() {
     policy_secret_null_auth[0..4].copy_from_slice(&rh_null);
     assert_eq!(
         PolicySecretHandles::unmarshal(&mut &policy_secret_null_auth[..]).unwrap_err(),
-        UnmarshalError::VALUE.in_handle(1)
+        UnmarshalError::Value.with(tpm2::errors::Position::handle(1))
     );
     let mut policy_secret_bad_session = policy_secret_handles;
     policy_secret_bad_session[4..8].copy_from_slice(&hmac_sess);
     assert_eq!(
         PolicySecretHandles::unmarshal(&mut &policy_secret_bad_session[..]).unwrap_err(),
-        UnmarshalError::VALUE.in_handle(2)
+        UnmarshalError::Value.with(tpm2::errors::Position::handle(2))
     );
 }
 
@@ -550,11 +553,11 @@ fn test_response_handles_validate_types_without_command_handle_modifier() {
     );
     assert_eq!(
         ContextLoadRespHandles::unmarshal(&mut &rh_null[..]).unwrap_err(),
-        UnmarshalError::VALUE
+        UnmarshalError::Value
     );
     assert_eq!(
         ContextLoadRespHandles::unmarshal(&mut &short[..]).unwrap_err(),
-        UnmarshalError::INSUFFICIENT
+        UnmarshalError::Insufficient
     );
 
     // StartAuthSessionRespHandles (TPMI_SH_AUTH_SESSION::<false>)
@@ -566,11 +569,11 @@ fn test_response_handles_validate_types_without_command_handle_modifier() {
     );
     assert_eq!(
         StartAuthSessionRespHandles::unmarshal(&mut &rs_pw[..]).unwrap_err(),
-        UnmarshalError::VALUE
+        UnmarshalError::Value
     );
     assert_eq!(
         StartAuthSessionRespHandles::unmarshal(&mut &short[..]).unwrap_err(),
-        UnmarshalError::INSUFFICIENT
+        UnmarshalError::Insufficient
     );
 
     // Object / sequence response handles (TPMI_DH_OBJECT::<false>)
@@ -582,43 +585,43 @@ fn test_response_handles_validate_types_without_command_handle_modifier() {
     );
     assert_eq!(
         HMACStartRespHandles::unmarshal(&mut &rh_null[..]).unwrap_err(),
-        UnmarshalError::VALUE
+        UnmarshalError::Value
     );
     assert_eq!(
         HMACStartRespHandles::unmarshal(&mut &rh_null[..]).unwrap_err(),
-        UnmarshalError::VALUE
+        UnmarshalError::Value
     );
     assert_eq!(
         HashSequenceStartRespHandles::unmarshal(&mut &rh_null[..]).unwrap_err(),
-        UnmarshalError::VALUE
+        UnmarshalError::Value
     );
     assert_eq!(
         SignSequenceStartRespHandles::unmarshal(&mut &rh_null[..]).unwrap_err(),
-        UnmarshalError::VALUE
+        UnmarshalError::Value
     );
     assert_eq!(
         VerifySequenceStartRespHandles::unmarshal(&mut &rh_null[..]).unwrap_err(),
-        UnmarshalError::VALUE
+        UnmarshalError::Value
     );
     assert_eq!(
         CreatePrimaryRespHandles::unmarshal(&mut &rh_null[..]).unwrap_err(),
-        UnmarshalError::VALUE
+        UnmarshalError::Value
     );
     assert_eq!(
         LoadRespHandles::unmarshal(&mut &rh_null[..]).unwrap_err(),
-        UnmarshalError::VALUE
+        UnmarshalError::Value
     );
     assert_eq!(
         LoadExternalRespHandles::unmarshal(&mut &rh_null[..]).unwrap_err(),
-        UnmarshalError::VALUE
+        UnmarshalError::Value
     );
     assert_eq!(
         CreateLoadedRespHandles::unmarshal(&mut &rh_null[..]).unwrap_err(),
-        UnmarshalError::VALUE
+        UnmarshalError::Value
     );
     assert_eq!(
         CreateLoadedRespHandles::unmarshal(&mut &short[..]).unwrap_err(),
-        UnmarshalError::INSUFFICIENT
+        UnmarshalError::Insufficient
     );
 }
 
@@ -643,7 +646,7 @@ fn test_field_upgrade_data_rsp_marshal_unmarshal_with_next_digest() {
     assert_eq!(&buf[36..68], &first_bytes);
 
     let mut src = &buf[..len];
-    let decoded = FieldUpgradeDataRsp::unmarshal_response((), &mut src).unwrap();
+    let decoded = FieldUpgradeDataRsp::unmarshal((), &mut src).unwrap();
     assert!(src.is_empty());
     assert_eq!(decoded, rsp);
 }
@@ -665,7 +668,7 @@ fn test_field_upgrade_data_rsp_marshal_unmarshal_null_next_digest() {
     assert_eq!(&buf[4..36], &first_bytes);
 
     let mut src = &buf[..len];
-    let decoded = FieldUpgradeDataRsp::unmarshal_response((), &mut src).unwrap();
+    let decoded = FieldUpgradeDataRsp::unmarshal((), &mut src).unwrap();
     assert!(src.is_empty());
     assert_eq!(decoded, rsp);
 }
@@ -678,8 +681,8 @@ fn test_field_upgrade_data_rsp_rejects_null_first_digest() {
     buf[2..4].copy_from_slice(&Alg::NULL.id().to_be_bytes());
 
     let mut src = &buf[..];
-    let err = FieldUpgradeDataRsp::unmarshal_response((), &mut src).unwrap_err();
-    assert_eq!(err, UnmarshalError::HASH);
+    let err = FieldUpgradeDataRsp::unmarshal((), &mut src).unwrap_err();
+    assert_eq!(err, UnmarshalError::Hash);
     // Verify nextDigest (first 2 bytes) was parsed as None before firstDigest failed
     assert!(src.is_empty());
 }
@@ -689,10 +692,7 @@ fn test_field_upgrade_data_rsp_rejects_null_first_digest() {
 #[test]
 fn test_flush_context_models_flush_handle_as_parameter() {
     // Verify zero command handles and zero response handles/parameters
-    assert_eq!(
-        <<FlushContext as Command>::Handles as CommandHandles>::NUM_HANDLES,
-        0
-    );
+    assert_eq!(<FlushContext as Command>::NUM_HANDLES, 0);
     let (): <<FlushContext as Command>::Response<'static> as Response>::Handle = ();
     assert_eq!(
         <<FlushContext as Command>::Response<'static> as Marshal>::MAX_SIZE,
@@ -713,7 +713,7 @@ fn test_flush_context_models_flush_handle_as_parameter() {
         let len = cmd.marshal(&mut buf);
         assert_eq!(len, 4);
         let mut slice = &buf[..];
-        let unmarshalled = FlushContext::unmarshal_command(&[], &mut slice).unwrap();
+        let unmarshalled = FlushContext::unmarshal(&[], &mut slice).unwrap();
         assert_eq!(unmarshalled, cmd);
         assert!(slice.is_empty());
     }
@@ -721,9 +721,12 @@ fn test_flush_context_models_flush_handle_as_parameter() {
     // Verify truncated buffer returns INSUFFICIENT with parameter(1) modifier (not handle(1))
     let short = [0x80u8, 0x00, 0x00];
     let mut slice = &short[..];
-    let err = FlushContext::unmarshal_command(&[], &mut slice).unwrap_err();
-    assert_eq!(err, UnmarshalError::INSUFFICIENT.in_parameter(1));
-    assert_eq!(err.position, Some(Position::parameter(1)));
+    let err = FlushContext::unmarshal(&[], &mut slice).unwrap_err();
+    assert_eq!(
+        err,
+        UnmarshalError::Insufficient.with(tpm2::errors::Position::parameter(1))
+    );
+    assert_eq!(err.to_fmt1().unwrap().1, Some(Position::parameter(1)));
 
     // Verify invalid handle types return VALUE with parameter(1) modifier (not handle(1))
     for invalid in [
@@ -737,9 +740,12 @@ fn test_flush_context_models_flush_handle_as_parameter() {
     ] {
         let bytes = invalid.to_be_bytes();
         let mut slice = &bytes[..];
-        let err = FlushContext::unmarshal_command(&[], &mut slice).unwrap_err();
-        assert_eq!(err, UnmarshalError::VALUE.in_parameter(1));
-        assert_eq!(err.position, Some(Position::parameter(1)));
+        let err = FlushContext::unmarshal(&[], &mut slice).unwrap_err();
+        assert_eq!(
+            err,
+            UnmarshalError::Value.with(tpm2::errors::Position::parameter(1))
+        );
+        assert_eq!(err.to_fmt1().unwrap().1, Some(Position::parameter(1)));
     }
 }
 
@@ -755,7 +761,7 @@ fn test_incremental_self_test_unmarshal_accepts_reserved_algs_and_preserves_trai
         buf[6] = 0xAA;
 
         let mut slice = &buf[..];
-        let cmd = IncrementalSelfTest::unmarshal_command(&[], &mut slice)
+        let cmd = IncrementalSelfTest::unmarshal(&[], &mut slice)
             .expect("IncrementalSelfTest::unmarshal should accept reserved TPM_ALG_ID values");
         assert_eq!(cmd.to_test.count(), 1);
         assert_eq!(cmd.to_test.algorithms()[0].id(), reserved_id);
@@ -775,11 +781,14 @@ fn test_incremental_self_test_unmarshal_truncated_after_reserved_alg_returns_ins
 
         let mut slice_tpml = &buf[..];
         let err_tpml = TpmlAlg::unmarshal(&mut slice_tpml).unwrap_err();
-        assert_eq!(err_tpml, UnmarshalError::INSUFFICIENT);
+        assert_eq!(err_tpml, UnmarshalError::Insufficient);
 
         let mut slice = &buf[..];
-        let err = IncrementalSelfTest::unmarshal_command(&[], &mut slice).unwrap_err();
-        assert_eq!(err, UnmarshalError::INSUFFICIENT.in_parameter(1));
+        let err = IncrementalSelfTest::unmarshal(&[], &mut slice).unwrap_err();
+        assert_eq!(
+            err,
+            UnmarshalError::Insufficient.with(tpm2::errors::Position::parameter(1))
+        );
     }
 }
 
@@ -827,7 +836,7 @@ fn test_set_capability_handles_validation() {
         let mut slice = &buf[..];
         assert_eq!(
             SetCapabilityHandles::unmarshal(&mut slice),
-            Err(UnmarshalError::VALUE.in_handle(1))
+            Err(UnmarshalError::Value.with(tpm2::errors::Position::handle(1)))
         );
     }
 }
@@ -854,8 +863,8 @@ fn test_set_capability_marshal_includes_tpm2b_size_prefix() {
     // then rejects TpmCap::Algs in TPMU_SET_CAPABILITIES with TPM_RC_SELECTOR + TPM_RC_P + 1.
     let mut slice = &buf[..written];
     assert_eq!(
-        SetCapability::unmarshal_command(&cmd.handles(), &mut slice),
-        Err(UnmarshalError::SELECTOR.in_parameter(1))
+        SetCapability::unmarshal(&cmd.handles(), &mut slice),
+        Err(UnmarshalError::Selector.with(tpm2::errors::Position::parameter(1)))
     );
 }
 
@@ -867,24 +876,24 @@ fn test_set_capability_unmarshal_rejects_zero_size_and_invalid_selectors() {
     let zero_size_wire = [0x00u8, 0x00];
     let mut slice = &zero_size_wire[..];
     assert_eq!(
-        SetCapability::unmarshal_command(&handles, &mut slice),
-        Err(UnmarshalError::SIZE.in_parameter(1))
+        SetCapability::unmarshal(&handles, &mut slice),
+        Err(UnmarshalError::Size.with(tpm2::errors::Position::parameter(1)))
     );
 
     // 2. Truncated buffer (< 2 bytes for size prefix) must fail with TPM_RC_INSUFFICIENT
     let short_wire = [0x00u8];
     let mut slice = &short_wire[..];
     assert_eq!(
-        SetCapability::unmarshal_command(&handles, &mut slice),
-        Err(UnmarshalError::INSUFFICIENT.in_parameter(1))
+        SetCapability::unmarshal(&handles, &mut slice),
+        Err(UnmarshalError::Insufficient.with(tpm2::errors::Position::parameter(1)))
     );
 
     // 3. Invalid TPM_CAP selector (e.g., 0xFFFF_FFFF) must fail with TPM_RC_VALUE + TPM_RC_P + 1
     let invalid_cap_wire = [0x00u8, 0x04, 0xFF, 0xFF, 0xFF, 0xFF];
     let mut slice = &invalid_cap_wire[..];
     assert_eq!(
-        SetCapability::unmarshal_command(&handles, &mut slice),
-        Err(UnmarshalError::VALUE.in_parameter(1))
+        SetCapability::unmarshal(&handles, &mut slice),
+        Err(UnmarshalError::Value.with(tpm2::errors::Position::parameter(1)))
     );
 
     // 4. All valid TPM_CAP selectors are not part of TPMU_SET_CAPABILITIES and must fail with TPM_RC_SELECTOR + TPM_RC_P + 1
@@ -911,8 +920,8 @@ fn test_set_capability_unmarshal_rejects_zero_size_and_invalid_selectors() {
         wire[6..10].copy_from_slice(&0u32.to_be_bytes());
         let mut slice = &wire[..];
         assert_eq!(
-            SetCapability::unmarshal_command(&handles, &mut slice),
-            Err(UnmarshalError::SELECTOR.in_parameter(1))
+            SetCapability::unmarshal(&handles, &mut slice),
+            Err(UnmarshalError::Selector.with(tpm2::errors::Position::parameter(1)))
         );
     }
 }
@@ -949,16 +958,16 @@ fn test_rsa_encrypt_and_decrypt_reject_signature_schemes_on_unmarshal() {
 
         let mut src_enc = &buf[..];
         assert_eq!(
-            RSAEncrypt::unmarshal_command(&key_handles, &mut src_enc),
-            Err(UnmarshalError::VALUE.in_parameter(2)),
+            RSAEncrypt::unmarshal(&key_handles, &mut src_enc),
+            Err(UnmarshalError::Value.with(tpm2::errors::Position::parameter(2))),
             "RSAEncrypt should reject scheme {:?} with VALUE in parameter 2",
             invalid_alg
         );
 
         let mut src_dec = &buf[..];
         assert_eq!(
-            RSADecrypt::unmarshal_command(&key_handles, &mut src_dec),
-            Err(UnmarshalError::VALUE.in_parameter(2)),
+            RSADecrypt::unmarshal(&key_handles, &mut src_dec),
+            Err(UnmarshalError::Value.with(tpm2::errors::Position::parameter(2))),
             "RSADecrypt should reject scheme {:?} with VALUE in parameter 2",
             invalid_alg
         );
@@ -974,13 +983,13 @@ fn test_rsa_encrypt_and_decrypt_reject_signature_schemes_on_unmarshal() {
 
     let mut src_enc = &buf[..];
     assert_eq!(
-        RSAEncrypt::unmarshal_command(&key_handles, &mut src_enc),
-        Err(UnmarshalError::HASH.in_parameter(2))
+        RSAEncrypt::unmarshal(&key_handles, &mut src_enc),
+        Err(UnmarshalError::Hash.with(tpm2::errors::Position::parameter(2)))
     );
     let mut src_dec = &buf[..];
     assert_eq!(
-        RSADecrypt::unmarshal_command(&key_handles, &mut src_dec),
-        Err(UnmarshalError::HASH.in_parameter(2))
+        RSADecrypt::unmarshal(&key_handles, &mut src_dec),
+        Err(UnmarshalError::Hash.with(tpm2::errors::Position::parameter(2)))
     );
 
     // Verify valid schemes roundtrip
@@ -999,10 +1008,7 @@ fn test_rsa_encrypt_and_decrypt_reject_signature_schemes_on_unmarshal() {
         let mut dst = [0u8; RSAEncrypt::MAX_SIZE];
         let len = enc.marshal(&mut dst);
         let mut src = &dst[..len];
-        assert_eq!(
-            RSAEncrypt::unmarshal_command(&enc.handles(), &mut src),
-            Ok(enc)
-        );
+        assert_eq!(RSAEncrypt::unmarshal(&enc.handles(), &mut src), Ok(enc));
         assert!(src.is_empty());
 
         let dec = RSADecrypt {
@@ -1014,10 +1020,7 @@ fn test_rsa_encrypt_and_decrypt_reject_signature_schemes_on_unmarshal() {
         let mut dst = [0u8; RSADecrypt::MAX_SIZE];
         let len = dec.marshal(&mut dst);
         let mut src = &dst[..len];
-        assert_eq!(
-            RSADecrypt::unmarshal_command(&dec.handles(), &mut src),
-            Ok(dec)
-        );
+        assert_eq!(RSADecrypt::unmarshal(&dec.handles(), &mut src), Ok(dec));
         assert!(src.is_empty());
     }
 }
@@ -1057,10 +1060,7 @@ fn test_zgen_2phase_in_scheme_rejects_null_and_roundtrips_valid_schemes() {
         let mut dst = [0u8; ZGen2Phase::MAX_SIZE];
         let len = cmd.marshal(&mut dst);
         let mut src = &dst[..len];
-        assert_eq!(
-            ZGen2Phase::unmarshal_command(&cmd.handles(), &mut src),
-            Ok(cmd)
-        );
+        assert_eq!(ZGen2Phase::unmarshal(&cmd.handles(), &mut src), Ok(cmd));
         assert!(src.is_empty());
     }
 
@@ -1089,20 +1089,19 @@ fn test_zgen_2phase_in_scheme_rejects_null_and_roundtrips_valid_schemes() {
     ] {
         dst[scheme_offset..scheme_offset + 2].copy_from_slice(&invalid_alg.id().to_be_bytes());
         let mut src = &dst[..len];
-        let err = ZGen2Phase::unmarshal_command(&base_cmd.handles(), &mut src).unwrap_err();
+        let err = ZGen2Phase::unmarshal(&base_cmd.handles(), &mut src).unwrap_err();
         assert_eq!(
             err,
-            UnmarshalError::SCHEME.in_parameter(3),
+            UnmarshalError::Scheme.with(tpm2::errors::Position::parameter(3)),
             "ZGen2Phase should reject scheme {:?} with SCHEME in parameter 3",
             invalid_alg
         );
-        let rc = tpm2::errors::TpmRc::from(err);
         assert_eq!(
-            rc,
+            err,
             tpm2::errors::TpmRc::SCHEME.with(Position::parameter(3)),
             "Expected TPM_RC_SCHEME + TPM_RC_P + TPM_RC_3"
         );
-        assert_eq!(rc.get(), 0x000003D2);
+        assert_eq!(err.get(), 0x000003D2);
     }
 }
 
@@ -1116,7 +1115,7 @@ fn test_policy_secret_handles_rejects_rh_null() {
 
     assert_eq!(
         PolicySecretHandles::unmarshal(&mut &buf[..]),
-        Err(UnmarshalError::VALUE.in_handle(1))
+        Err(UnmarshalError::Value.with(tpm2::errors::Position::handle(1)))
     );
 
     buf[0..4].copy_from_slice(&Handle::RH_OWNER.0.to_be_bytes());
@@ -1155,17 +1154,14 @@ fn test_ntc2_commands_marshal_and_unmarshal() {
     let mut buf = [0u8; Ntc2PreConfig::MAX_SIZE];
     assert_eq!(pre.marshal(&mut buf), 18);
     let mut src = &buf[..];
-    assert_eq!(
-        Ntc2PreConfig::unmarshal_command(&[], &mut src).unwrap(),
-        pre
-    );
+    assert_eq!(Ntc2PreConfig::unmarshal(&[], &mut src).unwrap(), pre);
     assert!(pre.handles().is_empty());
 
     // A truncated configuration is TPM_RC_INSUFFICIENT on parameter 1.
     let mut short = &buf[..17];
     assert_eq!(
-        Ntc2PreConfig::unmarshal_command(&[], &mut short),
-        Err(UnmarshalError::INSUFFICIENT.in_parameter(1))
+        Ntc2PreConfig::unmarshal(&[], &mut short),
+        Err(UnmarshalError::Insufficient.with(tpm2::errors::Position::parameter(1)))
     );
 
     assert_eq!(Ntc2LockPreConfig.marshal(&mut []), 0);
@@ -1175,7 +1171,7 @@ fn test_ntc2_commands_marshal_and_unmarshal() {
     assert_eq!(rsp.marshal(&mut buf), 18);
     let mut src = &buf[..];
     assert_eq!(
-        responses::Ntc2GetConfig::unmarshal_response((), &mut src).unwrap(),
+        responses::Ntc2GetConfig::unmarshal((), &mut src).unwrap(),
         rsp
     );
 }

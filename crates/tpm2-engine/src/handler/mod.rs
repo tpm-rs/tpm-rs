@@ -745,10 +745,8 @@ impl<P: Platform> Engine<'_, P> {
                 if num_sessions >= 3 {
                     return Err(TpmRc::SIZE.with(Position::session(4)));
                 }
-                let auth = OwnedAuthCommand::unmarshal(&mut auth_slice).map_err(|e| {
-                    e.with_position(Position::session((num_sessions + 1) as u8))
-                        .to_rc()
-                })?;
+                let auth = OwnedAuthCommand::unmarshal(&mut auth_slice)
+                    .map_err(|e| e.with(Position::session((num_sessions + 1) as u8)))?;
 
                 self.state_mut().parsed_auths[num_sessions] = auth;
                 self.state_mut().parsed_auths_len += 1;
@@ -872,7 +870,7 @@ impl<P: Platform> Engine<'_, P> {
         self.write_response::<HP, RP, NH, NR>(response, Some(handles), Some(rsp), session_responses)
     }
 
-    /// Formats and writes a response [`Message`](tpm2::Message) and the active session responses
+    /// Formats and writes a response [`Response`](tpm2::Response) and the active session responses
     /// to the output buffer.
     ///
     /// Writes the response handle area (`rsp.handles()`), then the parameter area (`rsp`

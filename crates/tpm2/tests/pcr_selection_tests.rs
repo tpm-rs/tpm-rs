@@ -76,7 +76,7 @@ fn test_pcr_selection_invalid_bounds() {
         buf[2] = invalid_len;
         let mut reader = &buf[..3 + invalid_len as usize];
         let err = TpmsPcrSelection::unmarshal(&mut reader).unwrap_err();
-        assert_eq!(err, tpm2::errors::UnmarshalError::VALUE);
+        assert_eq!(err, tpm2::errors::UnmarshalError::Value);
     }
 
     // Unmarshalling a buffer with sizeof_select > TPM2_PCR_SELECT_MAX must fail with VALUE.
@@ -86,7 +86,7 @@ fn test_pcr_selection_invalid_bounds() {
         buf[2] = invalid_len;
         let mut reader = &buf[..3 + invalid_len as usize];
         let err = TpmsPcrSelection::unmarshal(&mut reader).unwrap_err();
-        assert_eq!(err, tpm2::errors::UnmarshalError::VALUE);
+        assert_eq!(err, tpm2::errors::UnmarshalError::Value);
     }
 }
 
@@ -136,7 +136,7 @@ fn test_tagged_pcr_select_bounds() {
         raw[4] = invalid_len;
         let mut reader = &raw[..5 + invalid_len as usize];
         let err = TpmsTaggedPcrSelect::unmarshal(&mut reader).unwrap_err();
-        assert_eq!(err, tpm2::errors::UnmarshalError::VALUE);
+        assert_eq!(err, tpm2::errors::UnmarshalError::Value);
     }
 
     // Unmarshalling TpmsTaggedPcrSelect with size_of_select > TPM2_PCR_SELECT_MAX must fail with VALUE.
@@ -146,7 +146,7 @@ fn test_tagged_pcr_select_bounds() {
         raw[4] = invalid_len;
         let mut reader = &raw[..5 + invalid_len as usize];
         let err = TpmsTaggedPcrSelect::unmarshal(&mut reader).unwrap_err();
-        assert_eq!(err, tpm2::errors::UnmarshalError::VALUE);
+        assert_eq!(err, tpm2::errors::UnmarshalError::Value);
     }
 }
 
@@ -161,7 +161,7 @@ fn test_pcr_selection_truncated_buffers() {
     for k in 0..TPM2_PCR_SELECT_MAX as usize {
         let mut reader = &buf[..3 + k];
         let err = TpmsPcrSelection::unmarshal(&mut reader).unwrap_err();
-        assert_eq!(err, tpm2::errors::UnmarshalError::INSUFFICIENT);
+        assert_eq!(err, tpm2::errors::UnmarshalError::Insufficient);
     }
 
     // Too small buffers for header
@@ -170,7 +170,7 @@ fn test_pcr_selection_truncated_buffers() {
     for short_len in 0..3 {
         let mut reader = &buf[..short_len];
         let err = TpmsPcrSelection::unmarshal(&mut reader).unwrap_err();
-        assert_eq!(err, tpm2::errors::UnmarshalError::INSUFFICIENT);
+        assert_eq!(err, tpm2::errors::UnmarshalError::Insufficient);
     }
 }
 
@@ -237,7 +237,7 @@ fn test_tagged_property_and_pcr_select_open_tag_unmarshalling() {
     let mut buf = [0u8; GetCapabilityRsp::MAX_SIZE];
     let written = rsp.marshal(&mut buf);
     let mut reader = &buf[..written];
-    let unmarshaled_rsp = GetCapabilityRsp::unmarshal_response((), &mut reader).unwrap();
+    let unmarshaled_rsp = GetCapabilityRsp::unmarshal((), &mut reader).unwrap();
     assert!(reader.is_empty());
     assert_eq!(unmarshaled_rsp, rsp);
 
@@ -275,7 +275,7 @@ fn test_tagged_property_and_pcr_select_open_tag_unmarshalling() {
     let mut pcr_buf = [0u8; GetCapabilityRsp::MAX_SIZE];
     let pcr_written = pcr_rsp.marshal(&mut pcr_buf);
     let mut pcr_reader = &pcr_buf[..pcr_written];
-    let unmarshaled_pcr_rsp = GetCapabilityRsp::unmarshal_response((), &mut pcr_reader).unwrap();
+    let unmarshaled_pcr_rsp = GetCapabilityRsp::unmarshal((), &mut pcr_reader).unwrap();
     assert!(pcr_reader.is_empty());
     assert_eq!(unmarshaled_pcr_rsp, pcr_rsp);
     assert!(matches!(

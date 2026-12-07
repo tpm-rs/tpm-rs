@@ -15,7 +15,7 @@ use tpm2::{
     TpmiRsaKeyBits, TpmsEccPoint, TpmsSignatureEcc, TpmtEccScheme, TpmtHa, TpmtSigScheme,
     TpmtSignature,
     crypto::{
-        Block, CipherInput, CmacContext, Crypto, CryptoError, Direction, EccPrivateKey,
+        Block, CipherInput, CmacContext, Crypto, CryptoError, Direction, Drbg, EccPrivateKey,
         EccPublicKey, HashContext, HmacContext, MAX_ECC_COORD_BYTES, MAX_SIGNATURE_BYTES,
         MldsaPrivateKey, MldsaPublicKey, MlkemPrivateKey, MlkemPublicKey, Rng, RsaEncryptScheme,
         RsaPrivateKey, RsaPublicKey, SymmetricContext, SymmetricKey,
@@ -28,6 +28,7 @@ use tpm2::{
 };
 
 type CRng = <C as Random>::Rng;
+type CDrbg = <C as Random>::Drbg;
 type Rsa1024 = <C as Rsa>::Rsa1024;
 type Rsa2048 = <C as Rsa>::Rsa2048;
 type Ed25519 = <C as Ecc>::Ed25519;
@@ -99,9 +100,9 @@ fn ct_eq() {
 
 #[test]
 fn rng_from_seed_is_deterministic() {
-    let mut a = CRng::from_seed(b"seed").unwrap();
-    let mut b = CRng::from_seed(b"seed").unwrap();
-    let mut c = CRng::from_seed(b"other seed").unwrap();
+    let mut a = CDrbg::from_seed(b"seed").unwrap();
+    let mut b = CDrbg::from_seed(b"seed").unwrap();
+    let mut c = CDrbg::from_seed(b"other seed").unwrap();
     let (mut out_a, mut out_b, mut out_c) = ([0; 128], [0; 128], [0; 128]);
     a.fill_bytes(&mut out_a).unwrap();
     b.fill_bytes(&mut out_b).unwrap();
@@ -116,9 +117,9 @@ fn rng_from_seed_is_deterministic() {
 
 #[test]
 fn rng_stir_is_deterministic() {
-    let mut a = CRng::from_seed(b"seed").unwrap();
-    let mut b = CRng::from_seed(b"seed").unwrap();
-    let mut c = CRng::from_seed(b"seed").unwrap();
+    let mut a = CDrbg::from_seed(b"seed").unwrap();
+    let mut b = CDrbg::from_seed(b"seed").unwrap();
+    let mut c = CDrbg::from_seed(b"seed").unwrap();
     let (mut out_a, mut out_b, mut out_c) = ([0; 64], [0; 64], [0; 64]);
     a.fill_bytes(&mut out_a).unwrap();
     b.fill_bytes(&mut out_b).unwrap();
@@ -133,29 +134,6 @@ fn rng_stir_is_deterministic() {
     c.fill_bytes(&mut out_c).unwrap();
     assert_eq!(out_a, out_b);
     assert_ne!(out_a, out_c);
-}
-
-/// Seeded `CTR_DRBG` matches `tcgtpm`'s `DRBG_InstantiateSeeded()` + `DRBG_Generate()`
-/// (golden vector from `crates/tpm2-platforms/linux/src/reference_rng/vectors.rs`).
-#[test]
-fn rng_instantiate_seeded_matches_tcgtpm() {
-    let pattern = |n: usize, start: u8| -> Vec<u8> {
-        (0..n).map(|i| start.wrapping_add((i * 7) as u8)).collect()
-    };
-    let (seed, name, add) = (pattern(32, 1), pattern(34, 100), pattern(5, 200));
-    let mut rng =
-        CRng::instantiate_seeded(&seed, b"Primary Object Creation\0", &name, &add).unwrap();
-    let mut out = [0u8; 100];
-    rng.fill_bytes(&mut out).unwrap();
-    assert_eq!(
-        out,
-        hex_literal::hex!(
-            "0abe824fe60a933d40ec1c357a0a410a26201984ec0914c3b6cbcbb6de047540"
-            "0bf5ffd48611027de5dde15953fc50ce5678ec7130d45a535d9863b5f6ec337e"
-            "159d20c37a5d1ea8ac67896690188486cdec03b21a97d5aab039c12aed4a69fe"
-            "df48c786"
-        )
-    );
 }
 
 #[test]
@@ -784,7 +762,7 @@ fn cmac_vectors() {
 /// modulus `n`.
 fn check_rsassa_vector<K, const MOD: usize, const PRIME: usize>(n: &[u8; MOD], sig: &[u8; MOD])
 where
-    K: RsaKey<MOD, PRIME, CRng>,
+    K: RsaKey<MOD, PRIME, C>,
 {
     let Some(public) = supported(K::load_public(65537, n)) else {
         return;
@@ -815,7 +793,7 @@ fn rsa_signature_vectors() {
 #[test]
 fn rsa_decryption_vectors() {
     use vectors::rsa::*;
-    let mut rng = CRng::from_seed(b"rsa_decryption_vectors").unwrap();
+    let mut rng = CRng::default();
     let Some(public) = supported(Rsa2048::load_public(65537, &N2048)) else {
         return;
     };
@@ -858,19 +836,24 @@ fn generate_rsa1024(rng: &mut CRng) -> Option<(Rsa1024, [u8; 128], [u8; 64])> {
 
 #[test]
 fn rsa_generate_is_deterministic() {
-    let mut rng1 = CRng::from_seed(b"rsa_generate_is_deterministic").unwrap();
-    let mut rng2 = CRng::from_seed(b"rsa_generate_is_deterministic").unwrap();
-    let Some((key, n1, p1)) = generate_rsa1024(&mut rng1) else {
+    let mut drbg1 = CDrbg::from_seed(b"rsa_generate_is_deterministic").unwrap();
+    let mut drbg2 = CDrbg::from_seed(b"rsa_generate_is_deterministic").unwrap();
+    let Some(key1) = supported(Rsa1024::generate_deterministic(&mut drbg1, 65537)) else {
         return;
     };
-    let (_, n2, p2) = generate_rsa1024(&mut rng2).unwrap();
+    let key2 = Rsa1024::generate_deterministic(&mut drbg2, 65537).unwrap();
+    let (mut n1, mut p1, mut n2, mut p2) = ([0; 128], [0; 64], [0; 128], [0; 64]);
+    Rsa1024::store_public(key1.as_public(), &mut n1).unwrap();
+    key1.store(&mut p1).unwrap();
+    Rsa1024::store_public(key2.as_public(), &mut n2).unwrap();
+    key2.store(&mut p2).unwrap();
     assert_eq!((n1, p1), (n2, p2));
-    assert_eq!(Rsa1024::exponent(key.as_public()), 65537);
+    assert_eq!(Rsa1024::exponent(key1.as_public()), 65537);
 }
 
 #[test]
 fn rsa_load_validates_keys() {
-    let mut rng = CRng::from_seed(b"rsa_load_validates_keys").unwrap();
+    let mut rng = CRng::default();
     let Some((_, n, p)) = generate_rsa1024(&mut rng) else {
         return;
     };
@@ -897,7 +880,7 @@ fn rsa_load_validates_keys() {
 /// Raw RSA (`TPM_ALG_NULL`) encryption.
 #[test]
 fn rsa_raw_encryption() {
-    let mut rng = CRng::from_seed(b"rsa_raw_encryption").unwrap();
+    let mut rng = CRng::default();
     let Some((key, n, _)) = generate_rsa1024(&mut rng) else {
         return;
     };
@@ -1117,7 +1100,7 @@ fn ecdh_vectors() {
 /// scalars are rejected.
 #[test]
 fn ecc_key_round_trip() {
-    let mut rng = CRng::from_seed(b"ecc_key_round_trip").unwrap();
+    let mut rng = CRng::default();
     for curve in WEIERSTRASS_CURVES {
         let Some(key) = supported(EccPrivateKey::<C>::generate(&mut rng, curve, None)) else {
             continue;
@@ -1167,12 +1150,14 @@ fn ecc_key_round_trip() {
 #[test]
 fn ecc_generate_is_deterministic() {
     for curve in WEIERSTRASS_CURVES {
-        let mut rng1 = CRng::from_seed(b"ecc_generate_is_deterministic").unwrap();
-        let mut rng2 = CRng::from_seed(b"ecc_generate_is_deterministic").unwrap();
-        let Some(key1) = supported(EccPrivateKey::<C>::generate(&mut rng1, curve, None)) else {
+        let mut drbg1 = CDrbg::from_seed(b"ecc_generate_is_deterministic").unwrap();
+        let mut drbg2 = CDrbg::from_seed(b"ecc_generate_is_deterministic").unwrap();
+        let Some(key1) = supported(EccPrivateKey::<C>::generate_deterministic(
+            &mut drbg1, curve, None,
+        )) else {
             continue;
         };
-        let key2 = EccPrivateKey::<C>::generate(&mut rng2, curve, None).unwrap();
+        let key2 = EccPrivateKey::<C>::generate_deterministic(&mut drbg2, curve, None).unwrap();
         let (mut d1, mut d2) = ([0; MAX_ECC_COORD_BYTES], [0; MAX_ECC_COORD_BYTES]);
         let d1 = key1.scalar(&mut d1).unwrap();
         assert_eq!(key2.scalar(&mut d2).unwrap(), d1, "{curve:?}");
@@ -1230,7 +1215,7 @@ fn ecc_mul_generator_and_mul_point() {
 /// (X25519, X448) curve.
 #[test]
 fn ecdh_agreement() {
-    let mut rng = CRng::from_seed(b"ecdh_agreement").unwrap();
+    let mut rng = CRng::default();
     let curves = WEIERSTRASS_CURVES
         .into_iter()
         .chain([TpmEccCurve::Curve25519, TpmEccCurve::Curve448]);
@@ -1307,7 +1292,7 @@ fn sm2_sign_verify() {
 /// and signature `sig` of `msg`), key validation, and multi-part messages.
 fn check_eddsa_vector<K, const N: usize>(sk: &[u8; N], pk: &[u8; N], msg: &[u8], sig: &[u8])
 where
-    K: EdwardsCurve<N, CRng>,
+    K: EdwardsCurve<N, C>,
 {
     let Some(public) = supported(K::load_public((), pk)) else {
         return;
@@ -1360,7 +1345,7 @@ fn check_hash_eddsa_vector<K, const N: usize>(
     sig: &[u8],
     other_context_sig: Option<&[u8]>,
 ) where
-    K: EdwardsCurve<N, CRng>,
+    K: EdwardsCurve<N, C>,
 {
     let Some(public) = supported(K::load_public((), pk)) else {
         return;
@@ -1393,7 +1378,7 @@ fn ed25519_vectors() {
 }
 
 /// Checks that the non-canonical RFC 8032 public key encoding `pk` is rejected.
-fn check_rejects_public_key<K: EdwardsCurve<N, CRng>, const N: usize>(pk: &[u8; N]) {
+fn check_rejects_public_key<K: EdwardsCurve<N, C>, const N: usize>(pk: &[u8; N]) {
     if let Some(public) = supported(K::load_public((), pk)) {
         assert!(public.is_none());
     }
@@ -1450,7 +1435,7 @@ fn ed448ph_vectors() {
 /// EdDSA and HashEdDSA through the dispatch functions.
 #[test]
 fn eddsa_sign_verify() {
-    let mut rng = CRng::from_seed(b"eddsa_sign_verify").unwrap();
+    let mut rng = CRng::default();
     let prehash = [0x5a; 64];
     for curve in [TpmEccCurve::Curve25519, TpmEccCurve::Curve448] {
         let scheme = Some(TpmtEccScheme::Eddsa);
@@ -1485,7 +1470,7 @@ fn x25519_vectors() {
 
 /// Checks the RFC 7748 (Section 6.1) X25519 vectors, key validation, and the
 /// low-order point.
-fn check_x25519_vectors<K: MontgomeryCurve<32, CRng>>() {
+fn check_x25519_vectors<K: MontgomeryCurve<32, C>>() {
     use vectors::asym::*;
     let Some(a_public) = supported(K::load_public((), &X25519_A_PK)) else {
         return;
@@ -1633,7 +1618,7 @@ fn mldsa65_vectors() {
 /// Key generation, encoding, and validation.
 #[test]
 fn mldsa_key_lifecycle() {
-    let mut rng = CRng::from_seed(b"mldsa_key_lifecycle").unwrap();
+    let mut rng = CRng::default();
     for parms in MLDSA_PARMS {
         let Some(key) = supported(MldsaPrivateKey::<C>::generate(&mut rng, parms)) else {
             continue;

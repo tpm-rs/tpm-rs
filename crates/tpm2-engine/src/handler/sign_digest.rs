@@ -8,20 +8,53 @@
 //! take a signing *context* (which only ML-DSA uses) and, for verification, produce a
 //! `TPM_ST_DIGEST_VERIFIED` ticket that records the hash algorithm of the verified digest.
 
+#[cfg(any(feature = "cc-sign-digest", feature = "cc-verify-digest-signature"))]
 use crate::Platform;
+#[cfg(any(feature = "cc-sign-digest", feature = "cc-verify-digest-signature"))]
 use crate::handle_checks::{Tpmi, check};
-use crate::handler::crypt_ops::{SignPositions, SignatureBuffers, select_sign_scheme};
+use crate::handler::crypt_ops::select_sign_scheme;
+#[cfg(feature = "cc-sign-digest")]
+use crate::handler::crypt_ops::{SignPositions, SignatureBuffers};
 use crate::owned::OwnedPublicParmsAndId;
+#[cfg(any(feature = "cc-sign-digest", feature = "cc-verify-digest-signature"))]
 use crate::{Engine, req_resp::RequestThenResponse};
+#[cfg(any(
+    feature = "cc-verify-digest-signature",
+    feature = "cc-sign-sequence-start",
+    feature = "cc-sign-sequence-complete",
+    feature = "cc-verify-sequence-start",
+    feature = "cc-verify-sequence-complete"
+))]
+use tpm2::Handle;
 #[allow(unused_imports)]
 use tpm2::TpmCc;
+#[cfg(any(
+    all(feature = "mldsa", feature = "cc-sign-digest"),
+    feature = "cc-verify-digest-signature",
+    feature = "cc-sign-sequence-start",
+    feature = "cc-sign-sequence-complete",
+    feature = "cc-verify-sequence-start",
+    feature = "cc-verify-sequence-complete"
+))]
+use tpm2::TpmtSignature;
+#[cfg(any(feature = "cc-sign-digest", feature = "cc-verify-digest-signature"))]
 use tpm2::commands::responses;
+#[cfg(any(feature = "cc-sign-digest", feature = "cc-verify-digest-signature"))]
 use tpm2::errors::{Position, TpmRc};
-use tpm2::{Handle, Tpm2bDigest, TpmaObject, TpmtSigScheme, TpmtSignature, TpmtTkVerified};
+#[cfg(feature = "cc-verify-digest-signature")]
+use tpm2::{Tpm2bDigest, TpmtTkVerified};
+use tpm2::{TpmaObject, TpmtSigScheme};
 
 use super::TransientObject;
 
 /// `IsSigningObject()`: the object has the *sign* attribute and is not a symmetric cipher key.
+#[cfg(any(
+    feature = "cc-sign-digest",
+    feature = "cc-sign-sequence-start",
+    feature = "cc-sign-sequence-complete",
+    feature = "cc-verify-sequence-start",
+    feature = "cc-verify-sequence-complete"
+))]
 pub(crate) fn is_signing_object(obj: &TransientObject) -> bool {
     obj.public
         .object_attributes
@@ -47,6 +80,13 @@ pub(crate) fn key_sign_scheme(obj: &TransientObject) -> Option<TpmtSigScheme> {
 /// value that is used between `TPM2_Commit()` and the sign operation" (big-endian, like the
 /// `count` of a `TPMS_SCHEME_ECDAA`). `None` if the key's scheme is not ECDAA; `Some(Err(()))`
 /// if `context` is not a counter (2 octets).
+#[cfg(any(
+    feature = "cc-sign-digest",
+    feature = "cc-sign-sequence-start",
+    feature = "cc-sign-sequence-complete",
+    feature = "cc-verify-sequence-start",
+    feature = "cc-verify-sequence-complete"
+))]
 pub(crate) fn ecdaa_scheme_with_context(
     obj: &TransientObject,
     context: &[u8],
@@ -71,6 +111,13 @@ pub(crate) fn ecdaa_scheme_with_context(
 
 /// Whether `signature` was made with the scheme `scheme` (the same algorithm and the same hash
 /// algorithm).
+#[cfg(any(
+    feature = "cc-verify-digest-signature",
+    feature = "cc-sign-sequence-start",
+    feature = "cc-sign-sequence-complete",
+    feature = "cc-verify-sequence-start",
+    feature = "cc-verify-sequence-complete"
+))]
 pub(crate) fn signature_matches_scheme(
     signature: &TpmtSignature<'_>,
     scheme: &TpmtSigScheme,
@@ -87,6 +134,13 @@ pub(crate) fn signature_matches_scheme(
 /// in a firmware-limited or SVN-limited hierarchy (including their NULL hierarchies) gets a
 /// ticket of that hierarchy, with its derived proof (C `GetHierarchy()` returns the object's own
 /// hierarchy).
+#[cfg(any(
+    feature = "cc-verify-digest-signature",
+    feature = "cc-sign-sequence-start",
+    feature = "cc-sign-sequence-complete",
+    feature = "cc-verify-sequence-start",
+    feature = "cc-verify-sequence-complete"
+))]
 pub(crate) fn verified_ticket_hierarchy(obj: &TransientObject) -> Option<u32> {
     let hierarchy = obj.hierarchy;
     let real = matches!(
@@ -125,6 +179,7 @@ pub(crate) fn verified_ticket_hierarchy(obj: &TransientObject) -> Option<u32> {
 /// - Shares the signing core with [TpmCc::Sign](crypt_ops.rs) (`sign_with_scheme`).
 /// - The `validation` ticket comes from [TpmCc::Hash](sequence.rs) or
 ///   [TpmCc::SequenceComplete](sequence.rs).
+#[cfg(feature = "cc-sign-digest")]
 pub(crate) fn sign_digest<P: Platform>(
     engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
@@ -247,6 +302,7 @@ pub(crate) fn sign_digest<P: Platform>(
 /// # Relationships
 /// - Verifies like [TpmCc::VerifySignature](crypt_ops.rs) (`validate_signature`).
 /// - The ticket is accepted by [TpmCc::PolicyAuthorize](policy_authorize.rs).
+#[cfg(feature = "cc-verify-digest-signature")]
 pub(crate) fn verify_digest_signature<P: Platform>(
     engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
@@ -367,6 +423,7 @@ pub(crate) fn verify_digest_signature<P: Platform>(
     Ok(())
 }
 
+#[cfg(any(feature = "cc-sign-digest", feature = "cc-verify-digest-signature"))]
 impl<P: Platform> Engine<'_, P> {
     /// TPM2_SignDigest with an ML-DSA or HashML-DSA key `obj` (after the *sign*/*x509sign*
     /// checks). Writes the signature into `buf`.
@@ -379,7 +436,7 @@ impl<P: Platform> Engine<'_, P> {
     /// - HashML-DSA ("Signs/verifies the digest"): *digest* is `PH(M)` with the key's
     ///   *hashAlg*, *context* the context string; the hash-check ticket and the digest size are
     ///   checked as for the other digest schemes.
-    #[cfg(feature = "mldsa")]
+    #[cfg(all(feature = "mldsa", feature = "cc-sign-digest"))]
     fn sign_digest_mldsa<'s>(
         &mut self,
         obj: &TransientObject,
@@ -454,7 +511,7 @@ impl<P: Platform> Engine<'_, P> {
     ///   *hashAlg*, `TPM_RC_SCHEME` (`signature`) for another algorithm or pre-hash.
     ///
     /// A signature that is not genuine is `TPM_RC_SIGNATURE` (`signature`).
-    #[cfg(feature = "mldsa")]
+    #[cfg(all(feature = "mldsa", feature = "cc-verify-digest-signature"))]
     fn verify_digest_mldsa(
         &mut self,
         obj: &TransientObject,

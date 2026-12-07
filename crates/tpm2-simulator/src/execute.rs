@@ -1,5 +1,5 @@
 use core::fmt;
-use tpm2::commands::{Command, CommandHandles, Response, UnmarshalResponse};
+use tpm2::commands::{Command, Response, UnmarshalResponse};
 use tpm2::errors::{TpmRc, UnmarshalError};
 use tpm2::{Handle, TpmiStCommandTag};
 use tpm2::{Marshal, Unmarshal};
@@ -173,7 +173,7 @@ impl<'a> Unmarshal<'a> for RespHeader {
 /// around [`crate::Simulator`], e.g. a test harness that mirrors every command
 /// to a second TPM, can reuse it) and returns its response.
 ///
-/// The command's handles ([`Message::handles`]) are written to the handle
+/// The command's handles ([`Command::handles`]) are written to the handle
 /// area. One empty password session (`TPM_RS_PW`) is added for each handle
 /// that requires authorization, as reported by
 /// [`tpm2_engine::handle_requires_auth`]. The response handles are returned
@@ -221,7 +221,7 @@ where
     );
 
     let cmd_handles = cmd.handles();
-    let cmd_handles = cmd_handles.as_slice();
+    let cmd_handles = cmd_handles.as_ref();
     if written + cmd_handles.len() * Handle::MAX_SIZE > CMD_BUFFER_SIZE {
         return Err(ExecuteError::CommandTooLarge);
     }
@@ -290,7 +290,7 @@ where
     if resp_header.tag == TpmSt::SESSIONS {
         let _param_size = u32::unmarshal(&mut slice)?;
     }
-    let resp = <CmdT::Response<'static>>::unmarshal_response(resp_handle, &mut slice)?;
+    let resp = <CmdT::Response<'static>>::unmarshal(resp_handle, &mut slice)?;
 
     if resp_header.tag == TpmSt::SESSIONS {
         for _ in 0..num_sessions {

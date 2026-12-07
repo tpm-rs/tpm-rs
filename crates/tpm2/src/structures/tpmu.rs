@@ -76,7 +76,7 @@ impl<'a> TpmuAttest<'a> {
             TpmSt::ATTEST_TIME => Ok(Self::Time(TpmsTimeAttestInfo::unmarshal(src)?)),
             TpmSt::ATTEST_NV => Ok(Self::Nv(TpmsNvCertifyInfo::unmarshal(src)?)),
             TpmSt::ATTEST_NV_DIGEST => Ok(Self::NvDigest(TpmsNvDigestCertifyInfo::unmarshal(src)?)),
-            _ => Err(UnmarshalError::SELECTOR),
+            _ => Err(UnmarshalError::Selector),
         }
     }
 }
@@ -144,7 +144,7 @@ fn exact_seed<T: limits::Tag>(
     if seed.as_slice().len() == T::CAP {
         Ok(seed)
     } else {
-        Err(UnmarshalError::SIZE)
+        Err(UnmarshalError::Size)
     }
 }
 
@@ -171,7 +171,7 @@ impl<'a> TpmuSensitiveComposite<'a> {
             Alg::MLKEM => Ok(Self::Mlkem(exact_seed(Tpm2bPrivateKeyMlkem::unmarshal(
                 src,
             )?)?)),
-            _ => Err(UnmarshalError::SELECTOR),
+            _ => Err(UnmarshalError::Selector),
         }
     }
 }
@@ -211,7 +211,7 @@ impl<'a> TpmuPublicId<'a> {
             Alg::HASH_MLDSA => Ok(Self::HashMldsa(Unmarshal::unmarshal(src)?)),
             #[cfg(feature = "mlkem")]
             Alg::MLKEM => Ok(Self::Mlkem(Unmarshal::unmarshal(src)?)),
-            _ => Err(UnmarshalError::SELECTOR),
+            _ => Err(UnmarshalError::Selector),
         }
     }
 }
@@ -323,7 +323,7 @@ impl<'a> PublicParmsAndId<'a> {
                 Unmarshal::unmarshal(src)?,
                 Unmarshal::unmarshal(src)?,
             )),
-            _ => Err(UnmarshalError::SELECTOR),
+            _ => Err(UnmarshalError::Selector),
         }
     }
 
@@ -350,7 +350,7 @@ impl<'a> PublicParmsAndId<'a> {
             }
             #[cfg(feature = "mlkem")]
             Alg::MLKEM => Self::Mlkem(Unmarshal::unmarshal(src)?, Tpm2bPublicKeyMlkem::default()),
-            _ => return Err(UnmarshalError::SELECTOR),
+            _ => return Err(UnmarshalError::Selector),
         };
         let derive = TpmsDerive::unmarshal(src)?;
         Ok((parms_and_id, derive))
@@ -407,7 +407,7 @@ impl Marshal for PublicParmsAndId<'_> {
 ///
 /// Union of settable capability structures inside [`TpmsSetCapabilityData`], selected by a [`TpmCap`] selector.
 /// No settable capabilities are currently defined in the base TPM 2.0 specification or C reference implementation;
-/// unmarshalling any selector returns [`UnmarshalError::SELECTOR`].
+/// unmarshalling any selector returns [`UnmarshalError::Selector`].
 #[doc(alias = "TPMU_SET_CAPABILITIES")]
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct TpmuSetCapabilities<'a> {
@@ -423,7 +423,7 @@ impl<'a> TpmuSetCapabilities<'a> {
         _selector: TpmCap,
         _src: &mut &'a [u8],
     ) -> Result<Self, UnmarshalError> {
-        Err(UnmarshalError::SELECTOR)
+        Err(UnmarshalError::Selector)
     }
 }
 
@@ -487,7 +487,7 @@ impl<'a> TpmuNvPublic2<'a> {
             TpmHt::NVIndex => Ok(Self::NvIndex(TpmsNvPublic::unmarshal(src)?)),
             TpmHt::ExternalNv => Ok(Self::ExternalNv(TpmsNvPublicExpAttr::unmarshal(src)?)),
             TpmHt::PermanentNv => Ok(Self::PermanentNv(TpmsNvPublic::unmarshal(src)?)),
-            _ => Err(UnmarshalError::SELECTOR),
+            _ => Err(UnmarshalError::Selector),
         }
     }
 }
@@ -520,7 +520,7 @@ impl TpmuTkVerifiedMeta {
             TpmSt::VERIFIED => Ok(Self::Verified),
             TpmSt::MESSAGE_VERIFIED => Ok(Self::MessageVerified),
             TpmSt::DIGEST_VERIFIED => Ok(Self::DigestVerified(TpmiAlgHash::unmarshal(src)?)),
-            _ => Err(UnmarshalError::TAG),
+            _ => Err(UnmarshalError::Tag),
         }
     }
 }

@@ -12,7 +12,7 @@
 
 use crate::Platform;
 use tpm2::Marshal;
-use tpm2::crypto::{Crypto, CryptoError, EccPrivateKey, Rng, backend::Random};
+use tpm2::crypto::{Crypto, CryptoError, Drbg, EccPrivateKey, Rng, RsaPrivateKey, backend::Random};
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{Alg, TpmEccCurve, TpmaObject, TpmiAlgHash, TpmtKeyedHashScheme, TpmtPublic};
 
@@ -31,9 +31,6 @@ const RSA_DEFAULT_PUBLIC_EXPONENT: u32 = 65537;
 
 /// The largest coordinate size of the profile's curves.
 const MAX_COORD: usize = TpmEccCurve::MAX_ECC_KEY_BYTES;
-
-/// The random number generator type of the platform `P` (the TPM's DRBG, or a seeded DRBG).
-type RngOf<P> = <<P as Platform>::Crypto as Random>::Rng;
 
 /// The Primary Seed context of a Primary Object being created.
 pub(crate) struct PrimaryCreation<'p> {
@@ -174,7 +171,7 @@ impl<P: Platform> Engine<'_, P> {
             .name_alg
             .ok_or(TpmRc::HASH.with(Position::parameter(2)))?;
         let attributes = template.object_attributes;
-        let mut seeded: Option<RngOf<P>> = match &primary {
+        let mut seeded: Option<<P::Crypto as Random>::Drbg> = match &primary {
             Some(p) => {
                 let mut buf = [0u8; tpm2::TpmtPublic::MAX_SIZE];
                 let len = template.marshal(&mut buf);
@@ -189,7 +186,7 @@ impl<P: Platform> Engine<'_, P> {
                     return Err(TpmRc::SIZE.to_rc());
                 }
                 Some(
-                    <<P::Crypto as Random>::Rng as Rng>::instantiate_seeded(
+                    <<P::Crypto as Random>::Drbg as Drbg>::instantiate_seeded(
                         p.seed,
                         PRIMARY_OBJECT_CREATION,
                         template_name.get_buffer(),
@@ -223,12 +220,18 @@ impl<P: Platform> Engine<'_, P> {
                 if !is_valid_rsa_exponent(parms.exponent) {
                     return Err(TpmRc::RANGE.to_rc());
                 }
-                let rng = seeded.as_mut().unwrap_or(&mut self.state.rng);
-                let key = crate::asymmetric::generate_rsa_key::<P::Crypto>(
-                    rng,
-                    parms.key_bits,
-                    parms.exponent,
-                )
+                let key = match seeded.as_mut() {
+                    Some(drbg) => RsaPrivateKey::<P::Crypto>::generate_deterministic(
+                        drbg,
+                        parms.key_bits,
+                        parms.exponent,
+                    ),
+                    None => crate::asymmetric::generate_rsa_key::<P::Crypto>(
+                        &mut self.state.rng,
+                        parms.key_bits,
+                        parms.exponent,
+                    ),
+                }
                 .map_err(|e| match e {
                     // The backend cannot generate keys with this (valid) exponent. TPM 2.0 Part
                     // 1, RSA: "A TPM is required only to support a public exponent (*e*) of
@@ -242,25 +245,42 @@ impl<P: Platform> Engine<'_, P> {
                 })?;
                 let mut modulus = [0u8; tpm2::TpmiRsaKeyBits::MAX_PUB_KEY_BYTES];
                 let modulus = key.modulus(&mut modulus).map_err(|_| TpmRc::FAILURE)?;
-                if sign
-                    && !crate::rsa_keygen::pairwise_test::<P::Crypto>(rng, &key, modulus.as_slice())
-                        .map_err(|_| TpmRc::FAILURE)?
-                {
-                    return Err(TpmRc::FAILURE);
+                if sign {
+                    let ok = match seeded.as_mut() {
+                        Some(drbg) => crate::rsa_keygen::pairwise_test_seeded::<P::Crypto>(
+                            drbg,
+                            &mut self.state.rng,
+                            &key,
+                            modulus.as_slice(),
+                        ),
+                        None => crate::rsa_keygen::pairwise_test::<P::Crypto>(
+                            &mut self.state.rng,
+                            &key,
+                            modulus.as_slice(),
+                        ),
+                    }
+                    .map_err(|_| TpmRc::FAILURE)?;
+                    if !ok {
+                        return Err(TpmRc::FAILURE);
+                    }
                 }
                 *unique = OwnedTpm2b::from_bytes(modulus.as_slice()).map_err(|_| TpmRc::FAILURE)?;
                 crate::handler::rsa_private_prime(&key, private_key).map_err(|_| TpmRc::FAILURE)?
             }
             OwnedPublicParmsAndId::Ecc(parms, point) => {
                 let curve = parms.curve_id;
-                let rng = seeded.as_mut().unwrap_or(&mut self.state.rng);
-                let key =
-                    crate::asymmetric::generate_ecc_key::<P::Crypto>(rng, curve).map_err(|e| {
-                        match e {
-                            CryptoError::Unsupported => TpmRc::CURVE.to_rc(),
-                            CryptoError::Internal => TpmRc::FAILURE,
-                        }
-                    })?;
+                let key = match seeded.as_mut() {
+                    Some(drbg) => {
+                        EccPrivateKey::<P::Crypto>::generate_deterministic(drbg, curve, None)
+                    }
+                    None => {
+                        crate::asymmetric::generate_ecc_key::<P::Crypto>(&mut self.state.rng, curve)
+                    }
+                }
+                .map_err(|e| match e {
+                    CryptoError::Unsupported => TpmRc::CURVE.to_rc(),
+                    CryptoError::Internal => TpmRc::FAILURE,
+                })?;
                 let mut q = [0u8; 2 * MAX_COORD];
                 let len = store_ecc_key(&key, curve, private_key, &mut q)?;
                 *point = OwnedEccPoint {
@@ -274,15 +294,20 @@ impl<P: Platform> Engine<'_, P> {
             }
             OwnedPublicParmsAndId::Sym(sym_def, _) => {
                 let len = sym_def.key_bits() as usize / 8;
-                let rng = seeded.as_mut().unwrap_or(&mut self.state.rng);
-                sensitive_or_random::<P>(data, len, rng, private_key)?
+                match seeded.as_mut() {
+                    Some(drbg) => sensitive_or_random(data, len, drbg, private_key)?,
+                    None => sensitive_or_random(data, len, &mut self.state.rng, private_key)?,
+                }
             }
             // `CryptoMlkem_GenerateKey()`/`CryptoMldsa_GenerateKey()`: the seed is drawn from
             // the DRBG, and the public key derived from it.
             OwnedPublicParmsAndId::Mlkem(parms, unique) => {
                 let mut seed = [0u8; tpm2::TpmiMlkemParms::PRIV_KEY_BYTES];
-                let rng = seeded.as_mut().unwrap_or(&mut self.state.rng);
-                rng.fill_bytes(&mut seed).map_err(|_| TpmRc::FAILURE)?;
+                match seeded.as_mut() {
+                    Some(drbg) => drbg.fill_bytes(&mut seed),
+                    None => self.state.rng.fill_bytes(&mut seed),
+                }
+                .map_err(|_| TpmRc::FAILURE)?;
                 *unique = mlkem_public_key::<P::Crypto, _>(parms.parameter_set, &seed)?;
                 private_key
                     .get_mut(..seed.len())
@@ -296,8 +321,11 @@ impl<P: Platform> Engine<'_, P> {
                 unique,
             ) => {
                 let mut seed = [0u8; tpm2::TpmiMldsaParms::PRIV_KEY_BYTES];
-                let rng = seeded.as_mut().unwrap_or(&mut self.state.rng);
-                rng.fill_bytes(&mut seed).map_err(|_| TpmRc::FAILURE)?;
+                match seeded.as_mut() {
+                    Some(drbg) => drbg.fill_bytes(&mut seed),
+                    None => self.state.rng.fill_bytes(&mut seed),
+                }
+                .map_err(|_| TpmRc::FAILURE)?;
                 *unique = mldsa_public_key::<P::Crypto, _>(*parameter_set, &seed)?;
                 private_key
                     .get_mut(..seed.len())
@@ -314,8 +342,15 @@ impl<P: Platform> Engine<'_, P> {
                     })) => *h,
                     None => name_alg,
                 };
-                let rng = seeded.as_mut().unwrap_or(&mut self.state.rng);
-                sensitive_or_random::<P>(data, hash.digest_size(), rng, private_key)?
+                match seeded.as_mut() {
+                    Some(drbg) => sensitive_or_random(data, hash.digest_size(), drbg, private_key)?,
+                    None => sensitive_or_random(
+                        data,
+                        hash.digest_size(),
+                        &mut self.state.rng,
+                        private_key,
+                    )?,
+                }
             }
         };
         // `DRBG_AdditionalData()` of endorsement Primary Objects: shProof (and, by default,
@@ -339,9 +374,11 @@ impl<P: Platform> Engine<'_, P> {
             }
         }
         let seed_len = name_alg.digest_size();
-        let rng = seeded.as_mut().unwrap_or(&mut self.state.rng);
-        rng.fill_bytes(&mut seed[..seed_len])
-            .map_err(|_| TpmRc::FAILURE)?;
+        match seeded.as_mut() {
+            Some(drbg) => drbg.fill_bytes(&mut seed[..seed_len]),
+            None => self.state.rng.fill_bytes(&mut seed[..seed_len]),
+        }
+        .map_err(|_| TpmRc::FAILURE)?;
         if let OwnedPublicParmsAndId::Sym(_, unique) | OwnedPublicParmsAndId::KeyedHash(_, unique) =
             parms_and_id
         {
@@ -355,10 +392,10 @@ impl<P: Platform> Engine<'_, P> {
 
 /// The SYMCIPHER/KEYEDHASH key of `CryptGenerateKeySymmetric()`/`CryptGenerateKeyedHash()`:
 /// the caller's `data` if any, else `len` random bytes from `rng`.
-fn sensitive_or_random<P: Platform>(
+fn sensitive_or_random(
     data: &[u8],
     len: usize,
-    rng: &mut RngOf<P>,
+    rng: &mut impl Rng,
     out: &mut [u8],
 ) -> Result<usize, TpmRc> {
     if data.is_empty() {
@@ -466,10 +503,10 @@ mod tests {
         type Dev = tpm2_openssl::OpensslBackend;
         #[cfg(feature = "dev_crypto_rustcrypto")]
         type Dev = tpm2_rustcrypto::RustCrypto;
-        let mut rng = <Dev as Random>::Rng::from_seed(b"ecc_sign_on").unwrap();
+        let mut rng = <Dev as Random>::Drbg::from_seed(b"ecc_sign_on").unwrap();
         let key =
             crate::asymmetric::ecc_generate_key::<Dev>(&mut rng, TpmEccCurve::NistP256).unwrap();
-        let mut twin = <Dev as Random>::Rng::from_seed(b"ecc_sign_on").unwrap();
+        let mut twin = <Dev as Random>::Drbg::from_seed(b"ecc_sign_on").unwrap();
         let mut scalar = [0u8; MAX_COORD];
         let len =
             crate::asymmetric::ecc_private_scalar(&mut twin, TpmEccCurve::NistP256, &mut scalar)

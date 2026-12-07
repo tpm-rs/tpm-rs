@@ -8,8 +8,11 @@
 //! Each command includes its request (handles first, then parameters), its
 //! response, and the [`Command`] / [`Message`] / [`UnmarshalMessage`] trait
 //! implementations.
-use super::{Command, Response, UnmarshalCommand, UnmarshalResponse};
-use crate::{errors::UnmarshalError, *};
+use super::{Command, Response, UnmarshalCommand, UnmarshalResponse, unmarshal_parameter};
+use crate::{
+    errors::{TpmRc, UnmarshalError},
+    *,
+};
 
 /// [TPM2.0 1.83] 34.2 TPM2_Vendor_TCG_Test (Command)
 #[doc(alias = "TPM2_Vendor_TCG_Test")]
@@ -27,11 +30,12 @@ pub struct VendorTcgTestRsp<'a> {
 
 impl Command for VendorTcgTest<'_> {
     const CMD_CODE: TpmCc = TpmCc::VendorTcgTest;
-    type Handles = [EntityHandle<'static>; 0];
-    type Response<'a> = VendorTcgTestRsp<'a>;
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 0;
+    type HandleArray<T> = [T; 0];
+    fn handles(&self) -> [EntityHandle<'_>; 0] {
         []
     }
+    type Response<'a> = VendorTcgTestRsp<'a>;
 }
 impl Marshal for VendorTcgTest<'_> {
     const MAX_SIZE: usize = Tpm2bData::MAX_SIZE;
@@ -41,15 +45,9 @@ impl Marshal for VendorTcgTest<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for VendorTcgTest<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
-        src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[] = handles else {
-            return Err(UnmarshalError::INSUFFICIENT);
-        };
+    fn unmarshal(&[]: &[EntityHandle<'a>; 0], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            input_data: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(1))?,
+            input_data: unmarshal_parameter::<1, _>(src)?,
         })
     }
 }
@@ -66,7 +64,7 @@ impl Marshal for VendorTcgTestRsp<'_> {
     }
 }
 impl<'a> UnmarshalResponse<'a> for VendorTcgTestRsp<'a> {
-    fn unmarshal_response((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+    fn unmarshal((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(Self {
             output_data: Unmarshal::unmarshal(src)?,
         })
@@ -189,11 +187,12 @@ pub struct Ntc2PreConfig {
 }
 impl Command for Ntc2PreConfig {
     const CMD_CODE: TpmCc = TpmCc::NTC2PreConfig;
-    type Handles = [EntityHandle<'static>; 0];
-    type Response<'a> = ();
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 0;
+    type HandleArray<T> = [T; 0];
+    fn handles(&self) -> [EntityHandle<'_>; 0] {
         []
     }
+    type Response<'a> = ();
 }
 impl Marshal for Ntc2PreConfig {
     const MAX_SIZE: usize = Ntc2CfgStruct::MAX_SIZE;
@@ -203,15 +202,9 @@ impl Marshal for Ntc2PreConfig {
     }
 }
 impl<'a> UnmarshalCommand<'a> for Ntc2PreConfig {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
-        src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[] = handles else {
-            return Err(UnmarshalError::INSUFFICIENT);
-        };
+    fn unmarshal(&[]: &[EntityHandle<'a>; 0], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            pre_config: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(1))?,
+            pre_config: unmarshal_parameter::<1, _>(src)?,
         })
     }
 }
@@ -222,11 +215,12 @@ impl<'a> UnmarshalCommand<'a> for Ntc2PreConfig {
 pub struct Ntc2LockPreConfig;
 impl Command for Ntc2LockPreConfig {
     const CMD_CODE: TpmCc = TpmCc::NTC2LockPreConfig;
-    type Handles = [EntityHandle<'static>; 0];
-    type Response<'a> = ();
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 0;
+    type HandleArray<T> = [T; 0];
+    fn handles(&self) -> [EntityHandle<'_>; 0] {
         []
     }
+    type Response<'a> = ();
 }
 impl Marshal for Ntc2LockPreConfig {
     const MAX_SIZE: usize = 0;
@@ -236,13 +230,7 @@ impl Marshal for Ntc2LockPreConfig {
     }
 }
 impl<'a> UnmarshalCommand<'a> for Ntc2LockPreConfig {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
-        _: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[] = handles else {
-            return Err(UnmarshalError::INSUFFICIENT);
-        };
+    fn unmarshal(&[]: &[EntityHandle<'a>; 0], _: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self)
     }
 }
@@ -259,11 +247,12 @@ pub struct Ntc2GetConfigRsp {
 }
 impl Command for Ntc2GetConfig {
     const CMD_CODE: TpmCc = TpmCc::NTC2GetConfig;
-    type Handles = [EntityHandle<'static>; 0];
-    type Response<'a> = Ntc2GetConfigRsp;
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 0;
+    type HandleArray<T> = [T; 0];
+    fn handles(&self) -> [EntityHandle<'_>; 0] {
         []
     }
+    type Response<'a> = Ntc2GetConfigRsp;
 }
 impl Marshal for Ntc2GetConfig {
     const MAX_SIZE: usize = 0;
@@ -273,13 +262,7 @@ impl Marshal for Ntc2GetConfig {
     }
 }
 impl<'a> UnmarshalCommand<'a> for Ntc2GetConfig {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
-        _: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[] = handles else {
-            return Err(UnmarshalError::INSUFFICIENT);
-        };
+    fn unmarshal(&[]: &[EntityHandle<'a>; 0], _: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self)
     }
 }
@@ -295,7 +278,7 @@ impl Marshal for Ntc2GetConfigRsp {
     }
 }
 impl<'a> UnmarshalResponse<'a> for Ntc2GetConfigRsp {
-    fn unmarshal_response((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+    fn unmarshal((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(Self {
             pre_config: Unmarshal::unmarshal(src)?,
         })

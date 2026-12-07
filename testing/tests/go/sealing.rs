@@ -26,8 +26,7 @@ use crate::test_utils::{
 };
 use testing::tpm::Tpm;
 use tpm2::commands::{
-    Command, CommandHandles, Create, CreatePrimary, Load, StartAuthSession, UnmarshalResponse,
-    Unseal,
+    Command, Create, CreatePrimary, Load, StartAuthSession, UnmarshalResponse, Unseal,
 };
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{AlgSym, Handle, Marshal, TpmSe, TpmSt, Unmarshal};
@@ -572,7 +571,7 @@ where
         code: CmdT::CMD_CODE,
     };
     let mut written = 10;
-    for handle in cmd.handles().as_slice() {
+    for handle in cmd.handles().as_ref() {
         cmd_buf[written..written + 4].copy_from_slice(&handle.handle().0.to_be_bytes());
         written += 4;
     }
@@ -656,7 +655,7 @@ where
     }
 
     let mut params: &'static [u8] = leak_bytes(&rsp_params);
-    let rsp = <CmdT::Response<'static>>::unmarshal_response(rsp_handles, &mut params).unwrap();
+    let rsp = <CmdT::Response<'static>>::unmarshal(rsp_handles, &mut params).unwrap();
     Ok(rsp)
 }
 

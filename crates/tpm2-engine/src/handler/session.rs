@@ -447,10 +447,8 @@ impl<P: Platform> Engine<'_, P> {
                 if num_sessions >= 3 {
                     return Err(TpmRc::SIZE.with(Position::session(4)));
                 }
-                let auth = TpmsAuthCommand::unmarshal(&mut auth_slice).map_err(|e| {
-                    e.with_position(Position::session((num_sessions + 1) as u8))
-                        .to_rc()
-                })?;
+                let auth = TpmsAuthCommand::unmarshal(&mut auth_slice)
+                    .map_err(|e| e.with(Position::session((num_sessions + 1) as u8)))?;
 
                 let continue_bit = (auth.session_attributes.0 & 1) | 1;
                 session_responses[num_sessions] = TpmsAuthResponse {

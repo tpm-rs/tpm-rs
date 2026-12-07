@@ -180,7 +180,7 @@ fn pcr_read_selection_limits() {
             );
         }
         Err(rc) => {
-            assert_eq!(rc, TpmRc::SIZE.get());
+            assert_eq!(rc, TpmRc::SIZE.to_rc().get());
         }
     }
 }

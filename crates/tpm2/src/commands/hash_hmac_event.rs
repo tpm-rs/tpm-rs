@@ -2,8 +2,14 @@
 //!
 //! This module implements the "Hash/HMAC/Event Sequences" commands defined in
 //! **Section 17** of the TPM 2.0 Specification.
-use super::{Command, Response, UnmarshalCommand, UnmarshalResponse};
-use crate::{errors::UnmarshalError, marshal::marshal_helper, *};
+use super::{
+    Command, Response, UnmarshalCommand, UnmarshalResponse, unmarshal_handle, unmarshal_parameter,
+};
+use crate::{
+    errors::{TpmRc, UnmarshalError},
+    marshal::marshal_helper,
+    *,
+};
 
 /// TPM2_HMAC_Start (Command)
 #[doc(alias = "TPM2_HMAC_Start")]
@@ -24,13 +30,14 @@ pub struct HMACStartRsp {
     pub sequence_handle: SequenceHandle,
 }
 
-impl<'a> Command for HMACStart<'a> {
+impl Command for HMACStart<'_> {
     const CMD_CODE: TpmCc = TpmCc::HMACStart;
-    type Handles = [EntityHandle<'a>; 1];
-    type Response<'r> = HMACStartRsp;
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [self.handle.into()]
     }
+    type Response<'a> = HMACStartRsp;
 }
 impl Marshal for HMACStart<'_> {
     const MAX_SIZE: usize = Tpm2bAuth::MAX_SIZE + <Option<TpmiAlgHash>>::MAX_SIZE;
@@ -41,17 +48,11 @@ impl Marshal for HMACStart<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for HMACStart<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
-        src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[handle] = handles else {
-            return Err(UnmarshalError::INSUFFICIENT);
-        };
+    fn unmarshal(&[handle]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            handle: handle.try_into()?,
-            auth: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(1))?,
-            hash_alg: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(2))?,
+            handle: unmarshal_handle::<1, _>(handle)?,
+            auth: unmarshal_parameter::<1, _>(src)?,
+            hash_alg: unmarshal_parameter::<2, _>(src)?,
         })
     }
 }
@@ -70,10 +71,7 @@ impl Marshal for HMACStartRsp {
     }
 }
 impl<'a> UnmarshalResponse<'a> for HMACStartRsp {
-    fn unmarshal_response(
-        sequence_handle: Handle,
-        _: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
+    fn unmarshal(sequence_handle: Handle, _: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(Self {
             sequence_handle: SequenceHandle(sequence_handle),
         })
@@ -95,13 +93,14 @@ pub struct MACStart<'a> {
     pub in_scheme: Option<TpmiAlgMacScheme>,
 }
 
-impl<'a> Command for MACStart<'a> {
+impl Command for MACStart<'_> {
     const CMD_CODE: TpmCc = TpmCc::MACStart;
-    type Handles = [EntityHandle<'a>; 1];
-    type Response<'r> = HMACStartRsp;
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [self.handle.into()]
     }
+    type Response<'a> = HMACStartRsp;
 }
 impl Marshal for MACStart<'_> {
     const MAX_SIZE: usize = Tpm2bAuth::MAX_SIZE + <Option<TpmiAlgMacScheme>>::MAX_SIZE;
@@ -112,17 +111,11 @@ impl Marshal for MACStart<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for MACStart<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
-        src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[handle] = handles else {
-            return Err(UnmarshalError::INSUFFICIENT);
-        };
+    fn unmarshal(&[handle]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            handle: handle.try_into()?,
-            auth: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(1))?,
-            in_scheme: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(2))?,
+            handle: unmarshal_handle::<1, _>(handle)?,
+            auth: unmarshal_parameter::<1, _>(src)?,
+            in_scheme: unmarshal_parameter::<2, _>(src)?,
         })
     }
 }
@@ -142,13 +135,14 @@ pub struct HashSequenceStartRsp {
     pub sequence_handle: SequenceHandle,
 }
 
-impl<'a> Command for HashSequenceStart<'a> {
+impl Command for HashSequenceStart<'_> {
     const CMD_CODE: TpmCc = TpmCc::HashSequenceStart;
-    type Handles = [EntityHandle<'a>; 0];
-    type Response<'r> = HashSequenceStartRsp;
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 0;
+    type HandleArray<T> = [T; 0];
+    fn handles(&self) -> [EntityHandle<'_>; 0] {
         []
     }
+    type Response<'a> = HashSequenceStartRsp;
 }
 impl Marshal for HashSequenceStart<'_> {
     const MAX_SIZE: usize = Tpm2bAuth::MAX_SIZE + <Option<TpmiAlgHash>>::MAX_SIZE;
@@ -159,16 +153,10 @@ impl Marshal for HashSequenceStart<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for HashSequenceStart<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
-        src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[] = handles else {
-            return Err(UnmarshalError::INSUFFICIENT);
-        };
+    fn unmarshal(&[]: &[EntityHandle<'a>; 0], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            auth: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(1))?,
-            hash_alg: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(2))?,
+            auth: unmarshal_parameter::<1, _>(src)?,
+            hash_alg: unmarshal_parameter::<2, _>(src)?,
         })
     }
 }
@@ -187,10 +175,7 @@ impl Marshal for HashSequenceStartRsp {
     }
 }
 impl<'a> UnmarshalResponse<'a> for HashSequenceStartRsp {
-    fn unmarshal_response(
-        sequence_handle: Handle,
-        _: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
+    fn unmarshal(sequence_handle: Handle, _: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(Self {
             sequence_handle: SequenceHandle(sequence_handle),
         })
@@ -213,13 +198,14 @@ pub struct SignSequenceStartRsp {
     pub sequence_handle: SequenceHandle,
 }
 
-impl<'a> Command for SignSequenceStart<'a> {
+impl Command for SignSequenceStart<'_> {
     const CMD_CODE: TpmCc = TpmCc::SignSequenceStart;
-    type Handles = [EntityHandle<'a>; 1];
-    type Response<'r> = SignSequenceStartRsp;
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [self.key_handle.into()]
     }
+    type Response<'a> = SignSequenceStartRsp;
 }
 impl Marshal for SignSequenceStart<'_> {
     const MAX_SIZE: usize = Tpm2bAuth::MAX_SIZE + Tpm2bSignatureCtx::MAX_SIZE;
@@ -230,17 +216,11 @@ impl Marshal for SignSequenceStart<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for SignSequenceStart<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
-        src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[key_handle] = handles else {
-            return Err(UnmarshalError::INSUFFICIENT);
-        };
+    fn unmarshal(&[key_handle]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            key_handle: key_handle.try_into()?,
-            auth: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(1))?,
-            context: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(2))?,
+            key_handle: unmarshal_handle::<1, _>(key_handle)?,
+            auth: unmarshal_parameter::<1, _>(src)?,
+            context: unmarshal_parameter::<2, _>(src)?,
         })
     }
 }
@@ -259,10 +239,7 @@ impl Marshal for SignSequenceStartRsp {
     }
 }
 impl<'a> UnmarshalResponse<'a> for SignSequenceStartRsp {
-    fn unmarshal_response(
-        sequence_handle: Handle,
-        _: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
+    fn unmarshal(sequence_handle: Handle, _: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(Self {
             sequence_handle: SequenceHandle(sequence_handle),
         })
@@ -286,13 +263,14 @@ pub struct VerifySequenceStartRsp {
     pub sequence_handle: SequenceHandle,
 }
 
-impl<'a> Command for VerifySequenceStart<'a> {
+impl Command for VerifySequenceStart<'_> {
     const CMD_CODE: TpmCc = TpmCc::VerifySequenceStart;
-    type Handles = [EntityHandle<'a>; 1];
-    type Response<'r> = VerifySequenceStartRsp;
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [self.key_handle.into()]
     }
+    type Response<'a> = VerifySequenceStartRsp;
 }
 impl Marshal for VerifySequenceStart<'_> {
     const MAX_SIZE: usize =
@@ -305,18 +283,12 @@ impl Marshal for VerifySequenceStart<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for VerifySequenceStart<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
-        src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[key_handle] = handles else {
-            return Err(UnmarshalError::INSUFFICIENT);
-        };
+    fn unmarshal(&[key_handle]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            key_handle: key_handle.try_into()?,
-            auth: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(1))?,
-            hint: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(2))?,
-            context: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(3))?,
+            key_handle: unmarshal_handle::<1, _>(key_handle)?,
+            auth: unmarshal_parameter::<1, _>(src)?,
+            hint: unmarshal_parameter::<2, _>(src)?,
+            context: unmarshal_parameter::<3, _>(src)?,
         })
     }
 }
@@ -335,10 +307,7 @@ impl Marshal for VerifySequenceStartRsp {
     }
 }
 impl<'a> UnmarshalResponse<'a> for VerifySequenceStartRsp {
-    fn unmarshal_response(
-        sequence_handle: Handle,
-        _: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
+    fn unmarshal(sequence_handle: Handle, _: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(Self {
             sequence_handle: SequenceHandle(sequence_handle),
         })
@@ -354,13 +323,14 @@ pub struct SequenceUpdate<'a> {
     pub buffer: Tpm2bMaxBuffer<'a>,
 }
 
-impl<'a> Command for SequenceUpdate<'a> {
+impl Command for SequenceUpdate<'_> {
     const CMD_CODE: TpmCc = TpmCc::SequenceUpdate;
-    type Handles = [EntityHandle<'a>; 1];
-    type Response<'r> = ();
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [self.sequence_handle.into()]
     }
+    type Response<'a> = ();
 }
 impl Marshal for SequenceUpdate<'_> {
     const MAX_SIZE: usize = Tpm2bMaxBuffer::MAX_SIZE;
@@ -370,16 +340,13 @@ impl Marshal for SequenceUpdate<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for SequenceUpdate<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
+    fn unmarshal(
+        &[sequence_handle]: &[EntityHandle<'a>; 1],
         src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[sequence_handle] = handles else {
-            return Err(UnmarshalError::INSUFFICIENT);
-        };
+    ) -> Result<Self, TpmRc> {
         Ok(Self {
-            sequence_handle: sequence_handle.try_into()?,
-            buffer: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(1))?,
+            sequence_handle: unmarshal_handle::<1, _>(sequence_handle)?,
+            buffer: unmarshal_parameter::<1, _>(src)?,
         })
     }
 }
@@ -401,13 +368,14 @@ pub struct SequenceCompleteRsp<'a> {
     pub validation: TpmtTkHashcheck<'a>,
 }
 
-impl<'a> Command for SequenceComplete<'a> {
+impl Command for SequenceComplete<'_> {
     const CMD_CODE: TpmCc = TpmCc::SequenceComplete;
-    type Handles = [EntityHandle<'a>; 1];
-    type Response<'r> = SequenceCompleteRsp<'r>;
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 1;
+    type HandleArray<T> = [T; 1];
+    fn handles(&self) -> [EntityHandle<'_>; 1] {
         [self.sequence_handle.into()]
     }
+    type Response<'a> = SequenceCompleteRsp<'a>;
 }
 impl Marshal for SequenceComplete<'_> {
     const MAX_SIZE: usize = Tpm2bMaxBuffer::MAX_SIZE + Handle::MAX_SIZE;
@@ -418,20 +386,15 @@ impl Marshal for SequenceComplete<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for SequenceComplete<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
+    fn unmarshal(
+        &[sequence_handle]: &[EntityHandle<'a>; 1],
         src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[sequence_handle] = handles else {
-            return Err(UnmarshalError::INSUFFICIENT);
-        };
+    ) -> Result<Self, TpmRc> {
         Ok(Self {
-            sequence_handle: sequence_handle.try_into()?,
-            buffer: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(1))?,
+            sequence_handle: unmarshal_handle::<1, _>(sequence_handle)?,
+            buffer: unmarshal_parameter::<1, _>(src)?,
             // `hierarchy` is a `TPMI_RH_HIERARCHY+` parameter.
-            hierarchy: TpmiRhHierarchy::unmarshal(src)
-                .map_err(|e| e.in_parameter(2))?
-                .0,
+            hierarchy: unmarshal_parameter::<2, TpmiRhHierarchy>(src)?.0,
         })
     }
 }
@@ -449,7 +412,7 @@ impl Marshal for SequenceCompleteRsp<'_> {
     }
 }
 impl<'a> UnmarshalResponse<'a> for SequenceCompleteRsp<'a> {
-    fn unmarshal_response((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+    fn unmarshal((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(Self {
             result: Unmarshal::unmarshal(src)?,
             validation: Unmarshal::unmarshal(src)?,
@@ -473,16 +436,17 @@ pub struct EventSequenceCompleteRsp<'a> {
     pub results: TpmlDigestValues<'a>,
 }
 
-impl<'a> Command for EventSequenceComplete<'a> {
+impl Command for EventSequenceComplete<'_> {
     const CMD_CODE: TpmCc = TpmCc::EventSequenceComplete;
-    type Handles = [EntityHandle<'a>; 2];
-    type Response<'r> = EventSequenceCompleteRsp<'r>;
-    fn handles(&self) -> Self::Handles {
+    const NUM_HANDLES: usize = 2;
+    type HandleArray<T> = [T; 2];
+    fn handles(&self) -> [EntityHandle<'_>; 2] {
         [
             EntityHandle::Handle(self.pcr_handle),
             self.sequence_handle.into(),
         ]
     }
+    type Response<'a> = EventSequenceCompleteRsp<'a>;
 }
 impl Marshal for EventSequenceComplete<'_> {
     const MAX_SIZE: usize = Tpm2bMaxBuffer::MAX_SIZE;
@@ -492,17 +456,14 @@ impl Marshal for EventSequenceComplete<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for EventSequenceComplete<'a> {
-    fn unmarshal_command(
-        handles: &[EntityHandle<'a>],
+    fn unmarshal(
+        &[pcr_handle, sequence_handle]: &[EntityHandle<'a>; 2],
         src: &mut &'a [u8],
-    ) -> Result<Self, UnmarshalError> {
-        let &[pcr_handle, sequence_handle] = handles else {
-            return Err(UnmarshalError::INSUFFICIENT);
-        };
+    ) -> Result<Self, TpmRc> {
         Ok(Self {
-            pcr_handle: pcr_handle.try_into()?,
-            sequence_handle: sequence_handle.try_into()?,
-            buffer: Unmarshal::unmarshal(src).map_err(|e| e.in_parameter(1))?,
+            pcr_handle: unmarshal_handle::<1, _>(pcr_handle)?,
+            sequence_handle: unmarshal_handle::<2, _>(sequence_handle)?,
+            buffer: unmarshal_parameter::<1, _>(src)?,
         })
     }
 }
@@ -519,7 +480,7 @@ impl Marshal for EventSequenceCompleteRsp<'_> {
     }
 }
 impl<'a> UnmarshalResponse<'a> for EventSequenceCompleteRsp<'a> {
-    fn unmarshal_response((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+    fn unmarshal((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(Self {
             results: Unmarshal::unmarshal(src)?,
         })

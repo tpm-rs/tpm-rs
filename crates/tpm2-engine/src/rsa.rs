@@ -187,7 +187,7 @@ fn oaep_decrypt<C: Crypto>(
 mod tests {
     use super::*;
     use tpm2::TpmiRsaKeyBits;
-    use tpm2::crypto::Rng;
+    use tpm2::crypto::Drbg;
     use tpm2::crypto::backend::Random;
     #[cfg(feature = "dev_crypto_openssl")]
     type Dev = tpm2_openssl::OpensslBackend;
@@ -195,8 +195,10 @@ mod tests {
     use tpm2_rustcrypto::RustCrypto as Dev;
 
     fn key() -> (RsaPrivateKey<Dev>, RsaPublicKey<Dev>) {
-        let mut rng = <Dev as Random>::Rng::from_seed(b"engine OAEP test key").unwrap();
-        let private = RsaPrivateKey::<Dev>::generate(&mut rng, TpmiRsaKeyBits::Rsa2048, 0).unwrap();
+        let mut drbg = <Dev as Random>::Drbg::from_seed(b"engine OAEP test key").unwrap();
+        let private =
+            RsaPrivateKey::<Dev>::generate_deterministic(&mut drbg, TpmiRsaKeyBits::Rsa2048, 0)
+                .unwrap();
         let mut n = [0u8; MAX_MODULUS];
         let n = private.modulus(&mut n).unwrap();
         let public = RsaPublicKey::<Dev>::load(TpmiRsaKeyBits::Rsa2048, 0, n)

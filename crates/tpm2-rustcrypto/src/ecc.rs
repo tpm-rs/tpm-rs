@@ -11,10 +11,10 @@ use elliptic_curve::{
 };
 use tpm2::crypto::{
     CryptoError,
-    backend::{EccCurve, PrivateKey},
+    backend::{EccCurve, PrivateKey, Random},
 };
 
-use crate::RustCryptoRng;
+use crate::RustCrypto;
 
 /// Weierstrass curve private key, storing both the private scalar and the
 /// public point.
@@ -134,7 +134,7 @@ where
     Ok(())
 }
 
-impl<C, const SIZE: usize, const POINT_SIZE: usize> PrivateKey<POINT_SIZE, SIZE, RustCryptoRng>
+impl<C, const SIZE: usize, const POINT_SIZE: usize> PrivateKey<POINT_SIZE, SIZE, RustCrypto>
     for EccKeyPair<C>
 where
     C: CurveArithmetic,
@@ -145,8 +145,19 @@ where
 {
     type PublicKey = PublicKey<C>;
 
-    fn generate(rng: &mut RustCryptoRng, _: ()) -> Result<Self, CryptoError> {
-        let private = SecretKey::<C>::try_generate_from_rng(rng)?;
+    fn generate(rng: &mut <RustCrypto as Random>::Rng, _: ()) -> Result<Self, CryptoError> {
+        let private =
+            SecretKey::<C>::try_generate_from_rng(&mut rng.0).map_err(|_| CryptoError::Internal)?;
+        let public = private.public_key();
+        Ok(EccKeyPair { private, public })
+    }
+
+    fn generate_deterministic(
+        drbg: &mut <RustCrypto as Random>::Drbg,
+        _: (),
+    ) -> Result<Self, CryptoError> {
+        let private = SecretKey::<C>::try_generate_from_rng(&mut drbg.0)
+            .map_err(|_| CryptoError::Internal)?;
         let public = private.public_key();
         Ok(EccKeyPair { private, public })
     }
@@ -193,7 +204,7 @@ where
     }
 }
 
-impl<C, const SIZE: usize, const POINT_SIZE: usize> EccCurve<SIZE, POINT_SIZE, RustCryptoRng>
+impl<C, const SIZE: usize, const POINT_SIZE: usize> EccCurve<SIZE, POINT_SIZE, RustCrypto>
     for EccKeyPair<C>
 where
     C: Ecdsa,
@@ -218,12 +229,13 @@ where
 
     fn sign(
         &self,
-        rng: &mut RustCryptoRng,
+        rng: &mut <RustCrypto as Random>::Rng,
         digest: &[u8],
         out_r: &mut [u8; SIZE],
         out_s: &mut [u8; SIZE],
     ) -> Result<(), CryptoError> {
-        let k = NonZeroScalar::<C>::try_generate_from_rng(rng)?;
+        let k = NonZeroScalar::<C>::try_generate_from_rng(&mut rng.0)
+            .map_err(|_| CryptoError::Internal)?;
         let (r, s) = C::Impl::sign(&self.private.to_nonzero_scalar(), &k, digest)?;
         out_r.copy_from_slice(&r);
         out_s.copy_from_slice(&s);

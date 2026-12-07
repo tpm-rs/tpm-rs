@@ -131,16 +131,16 @@ pub trait Platform: Sized {
     /// The monotonic timer.
     fn timer(&self) -> &Self::Timer;
 
-    /// Creates the TPM's random number generator (its DRBG, kept as
-    /// [`Engine::crypto_rng`](crate::Engine::crypto_rng)), from which the engine draws
+    /// Creates the TPM's random number generator (its DRBG, kept in
+    /// [`State::rng`](crate::State::rng)), from which the engine draws
     /// every random value: seeds, proofs, nonces, `TPM2_GetRandom`, keys, secrets and the
-    /// randomness of the randomized key operations. The engine calls it once, in
-    /// [`Engine::new`](crate::Engine::new), and drives the generator's lifecycle through
+    /// randomness of the randomized key operations. The engine calls it during
+    /// initialization and drives the generator's lifecycle through
     /// the hooks of [`Rng`] ([`Rng::init`] at `_TPM_Init` and manufacture, [`Rng::self_test`],
     /// [`Rng::startup`] at `TPM2_Startup`, and [`Rng::save_state`]/[`Rng::load_state`] at the
     /// NV points of the references' `go.drbgState`).
     ///
-    /// Defaults to [`Random::from_entropy`] of the crypto backend. A platform overrides it to
+    /// Defaults to `<Self::Crypto as Random>::Rng::default()`. A platform overrides it to
     /// choose another generator of the backend's [`Random::Rng`] type (e.g. a deterministic
     /// one for differential testing).
     ///

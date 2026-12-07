@@ -1121,7 +1121,7 @@ fn short_context_blob_of_unavailable_hierarchy_fails_with_svn_limited() {
     for protected_len in [8, 9] {
         for (handle, rc) in unavailable {
             let cmd = context_load(handle, protected_len);
-            assert_eq!(rc_of(&tpm.send_command(&cmd)), rc.get());
+            assert_eq!(rc_of(&tpm.send_command(&cmd)), rc.to_rc().get());
         }
         for handle in [Handle::RH_OWNER, FW_OWNER, svn(Handle::RH_SVN_NULL_BASE, 0)] {
             let cmd = context_load(handle.0, protected_len);

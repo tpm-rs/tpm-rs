@@ -61,7 +61,7 @@ fn test_context_save_load_uses_hierarchy_proof_and_ignores_sp_seed() {
 
     let mut unmarshal_buf = &rsp1[10..rsp1_len];
     let rsp1_parsed =
-        <tpm2::commands::ContextSave as tpm2::commands::Command>::Response::unmarshal_response(
+        <tpm2::commands::ContextSave as tpm2::commands::Command>::Response::unmarshal(
             (),
             &mut unmarshal_buf,
         )
@@ -73,7 +73,7 @@ fn test_context_save_load_uses_hierarchy_proof_and_ignores_sp_seed() {
     let req2_cmd = tpm2::commands::ContextLoad {
         context: rsp1_parsed.context,
     };
-    let mut req2 = [0u8; 4096];
+    let mut req2 = [0u8; tpm2_engine::MAX_COMMAND_SIZE];
     marshal_to_slice(&(0x8001u16), &mut req2[0..2]);
     marshal_to_slice(&(0x161u32), &mut req2[6..10]);
     let parameters_len = marshal_to_slice(&(req2_cmd), &mut req2[10..]);

@@ -1,10 +1,11 @@
-use crate::rng::OpensslRng;
 use openssl_sys::*;
 use std::ffi::{CStr, CString};
 use std::ptr;
 use tpm2::crypto::backend::{MlkemKey, PrivateKey};
 use tpm2::crypto::{CryptoError, Rng};
 
+use crate::OpensslBackend;
+use crate::rng::{OpensslDrbg, OpensslRng};
 pub struct EvpPkey(*mut EVP_PKEY);
 impl Drop for EvpPkey {
     fn drop(&mut self) {
@@ -79,7 +80,7 @@ impl<const PUB_SIZE: usize, const CT_SIZE: usize> OpensslMlkemKey<PUB_SIZE, CT_S
     }
 }
 
-impl<const PUB_SIZE: usize, const CT_SIZE: usize> PrivateKey<PUB_SIZE, 64, OpensslRng>
+impl<const PUB_SIZE: usize, const CT_SIZE: usize> PrivateKey<PUB_SIZE, 64, OpensslBackend>
     for OpensslMlkemKey<PUB_SIZE, CT_SIZE>
 {
     type PublicKey = EvpPkey;
@@ -170,8 +171,8 @@ impl<const PUB_SIZE: usize, const CT_SIZE: usize> PrivateKey<PUB_SIZE, 64, Opens
         // The seed must expand to `public`.
         let mut expected = [0u8; PUB_SIZE];
         let mut actual = [0u8; PUB_SIZE];
-        <Self as PrivateKey<PUB_SIZE, 64, OpensslRng>>::store_public(&public, &mut expected)?;
-        <Self as PrivateKey<PUB_SIZE, 64, OpensslRng>>::store_public(&private.0, &mut actual)?;
+        <Self as PrivateKey<PUB_SIZE, 64, OpensslBackend>>::store_public(&public, &mut expected)?;
+        <Self as PrivateKey<PUB_SIZE, 64, OpensslBackend>>::store_public(&private.0, &mut actual)?;
         if expected != actual {
             return Ok(None);
         }
@@ -181,6 +182,13 @@ impl<const PUB_SIZE: usize, const CT_SIZE: usize> PrivateKey<PUB_SIZE, 64, Opens
     fn generate(rng: &mut OpensslRng, _: ()) -> Result<Self, CryptoError> {
         let mut seed = [0u8; 64];
         rng.fill_bytes(&mut seed)
+            .map_err(|_| CryptoError::Internal)?;
+        Self::from_seed(&seed).and_then(|opt| opt.ok_or(CryptoError::Internal))
+    }
+
+    fn generate_deterministic(drbg: &mut OpensslDrbg, _: ()) -> Result<Self, CryptoError> {
+        let mut seed = [0u8; 64];
+        drbg.fill_bytes(&mut seed)
             .map_err(|_| CryptoError::Internal)?;
         Self::from_seed(&seed).and_then(|opt| opt.ok_or(CryptoError::Internal))
     }
@@ -218,7 +226,7 @@ impl<const PUB_SIZE: usize, const CT_SIZE: usize> PrivateKey<PUB_SIZE, 64, Opens
     }
 }
 
-impl<const PUB_SIZE: usize, const CT_SIZE: usize> MlkemKey<PUB_SIZE, CT_SIZE, OpensslRng>
+impl<const PUB_SIZE: usize, const CT_SIZE: usize> MlkemKey<PUB_SIZE, CT_SIZE, OpensslBackend>
     for OpensslMlkemKey<PUB_SIZE, CT_SIZE>
 {
     fn encapsulate(

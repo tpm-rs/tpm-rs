@@ -16,7 +16,7 @@ use tpm2::{
 
 use crate::bssl_sys::{self, BIGNUM, BN_CTX, EVP_MD, EVP_PKEY_CTX, RSA};
 use crate::{
-    BoringSsl, BoringSslRng,
+    BoringSsl, BoringSslDrbg, BoringSslRng,
     util::{Bn, Owned, Secret, bn_ctx, check},
 };
 
@@ -250,16 +250,8 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> BoringSslRsaPrivateKey<MOD_
             }))
         }
     }
-}
-
-impl<const MOD_SIZE: usize, const PRIME_SIZE: usize>
-    PrivateKey<MOD_SIZE, PRIME_SIZE, BoringSslRng, u32>
-    for BoringSslRsaPrivateKey<MOD_SIZE, PRIME_SIZE>
-{
-    type PublicKey = BoringSslRsaPublicKey<MOD_SIZE>;
-
     #[inline(never)]
-    fn generate(rng: &mut BoringSslRng, exponent: u32) -> Result<Self, CryptoError> {
+    fn generate_with(rng: &mut impl Rng, exponent: u32) -> Result<Self, CryptoError> {
         if exponent < 3 || exponent.is_multiple_of(2) {
             return Err(CryptoError::Unsupported);
         }
@@ -275,6 +267,26 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize>
         n.to_be_padded(&mut modulus)?;
         let public = Self::load_public(exponent, &modulus)?.ok_or(CryptoError::Internal)?;
         Self::from_primes(public, &p, &q, ctx.as_ptr())?.ok_or(CryptoError::Internal)
+    }
+}
+
+impl<const MOD_SIZE: usize, const PRIME_SIZE: usize>
+    PrivateKey<MOD_SIZE, PRIME_SIZE, BoringSsl, u32>
+    for BoringSslRsaPrivateKey<MOD_SIZE, PRIME_SIZE>
+{
+    type PublicKey = BoringSslRsaPublicKey<MOD_SIZE>;
+
+    #[inline(never)]
+    fn generate(rng: &mut BoringSslRng, exponent: u32) -> Result<Self, CryptoError> {
+        Self::generate_with(rng, exponent)
+    }
+
+    #[inline(never)]
+    fn generate_deterministic(
+        drbg: &mut BoringSslDrbg,
+        exponent: u32,
+    ) -> Result<Self, CryptoError> {
+        Self::generate_with(drbg, exponent)
     }
 
     #[inline(never)]
@@ -351,7 +363,7 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize>
     }
 }
 
-impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> RsaKey<MOD_SIZE, PRIME_SIZE, BoringSslRng>
+impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> RsaKey<MOD_SIZE, PRIME_SIZE, BoringSsl>
     for BoringSslRsaPrivateKey<MOD_SIZE, PRIME_SIZE>
 {
     fn exponent(public: &Self::PublicKey) -> u32 {
@@ -390,7 +402,7 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> RsaKey<MOD_SIZE, PRIME_SIZE
     #[inline(never)]
     fn oaep_encrypt(
         public: &Self::PublicKey,
-        rng: &mut BoringSslRng,
+        _rng: &mut BoringSslRng,
         hash: TpmiAlgHash,
         label: &[u8],
         m: &[u8],
@@ -403,7 +415,6 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> RsaKey<MOD_SIZE, PRIME_SIZE
             return Ok(None);
         }
         // The OAEP seed comes from BoringSSL's system RNG.
-        rng.check_system()?;
         let ctx = oaep_ctx(&public.rsa, md, label, true)?;
         let mut out_len: usize = MOD_SIZE;
         check(unsafe {
@@ -458,7 +469,7 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> RsaKey<MOD_SIZE, PRIME_SIZE
     #[inline(never)]
     fn rsaes_encrypt(
         public: &Self::PublicKey,
-        rng: &mut BoringSslRng,
+        _rng: &mut BoringSslRng,
         m: &[u8],
         out: &mut [u8; MOD_SIZE],
     ) -> Result<Option<()>, CryptoError> {
@@ -467,7 +478,6 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> RsaKey<MOD_SIZE, PRIME_SIZE
             return Ok(None);
         }
         // The padding comes from BoringSSL's system RNG.
-        rng.check_system()?;
         public
             .encrypt(bssl_sys::RSA_PKCS1_PADDING, m, out)
             .map(Some)
@@ -536,14 +546,13 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> RsaKey<MOD_SIZE, PRIME_SIZE
     #[inline(never)]
     fn rsapss_sign(
         &self,
-        rng: &mut BoringSslRng,
+        _rng: &mut BoringSslRng,
         digest: TpmtHa<'_>,
         out: &mut [u8; MOD_SIZE],
     ) -> Result<(), CryptoError> {
         let bytes = digest.digest();
         let md = hash_alg_to_md(digest.hash_alg().into())?;
         // The salt comes from BoringSSL's system RNG.
-        rng.check_system()?;
         // TPM 2.0 `PssEncode`: the largest salt length up to the digest
         // size (`emLen - hLen - 2` for small keys).
         let salt_len = bytes.len().min(MOD_SIZE - bytes.len() - 2);

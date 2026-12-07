@@ -114,11 +114,13 @@ struct StatefulRng {
     instantiated: bool,
 }
 
-impl tpm2::crypto::Rng for StatefulRng {
+impl tpm2::crypto::Drbg for StatefulRng {
     fn from_seed(_seed: &[u8]) -> Result<Self, tpm2::crypto::CryptoError> {
         Ok(Self::default())
     }
+}
 
+impl tpm2::crypto::Rng for StatefulRng {
     fn fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), tpm2::crypto::CryptoError> {
         for b in dest {
             *b = self.counter as u8;

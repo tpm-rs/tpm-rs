@@ -30,7 +30,7 @@ pub const TPM2_MAX_ALG_LIST_SIZE: usize = 64;
 /// An element type that can be stored in a [`Tpml`] list, providing a `const` default value for uninitialized array slots.
 pub trait TpmlElement: Copy {
     const DEFAULT: Self;
-    const COUNT_OVERFLOW_ERROR: UnmarshalError = UnmarshalError::SIZE;
+    const COUNT_OVERFLOW_ERROR: UnmarshalError = UnmarshalError::Size;
 }
 
 /// A length-prefixed (`u32`) list of up to `CAP` elements of type `T` (representing `TPML_*` structures in TPM 2.0 Part 2, Section 10.5).
@@ -162,7 +162,7 @@ impl<'a, T: TpmlElement + Unmarshal<'a>, const CAP: usize> Tpml<T, CAP> {
         let count = u32::unmarshal(src)?;
         const { assert!(CAP <= 0xFFFF_FFFF) };
         if count < min_count {
-            return Err(UnmarshalError::SIZE);
+            return Err(UnmarshalError::Size);
         }
         if count > (CAP as u32) {
             return Err(T::COUNT_OVERFLOW_ERROR);
@@ -485,7 +485,7 @@ pub type TpmlVendorProperty<'a> = Tpml<Tpm2bVendorProperty<'a>, TPM2_MAX_VENDOR_
 impl_marshal!(TpmlVendorProperty<'_>);
 impl<'a> TpmlElement for Tpm2bVendorProperty<'a> {
     const DEFAULT: Self = Self::new(&[]).unwrap();
-    const COUNT_OVERFLOW_ERROR: UnmarshalError = UnmarshalError::VALUE;
+    const COUNT_OVERFLOW_ERROR: UnmarshalError = UnmarshalError::Value;
 }
 impl<'a, const CAP: usize> Tpml<Tpm2bVendorProperty<'a>, CAP> {
     pub const fn vendor_property(&self) -> &[Tpm2bVendorProperty<'a>] {

@@ -165,8 +165,8 @@ pub(crate) fn activate_credential<P: Platform>(
     // 6. Unmarshal integrity_hmac and get the remaining encrypted slice. All
     // `CredentialToSecret` errors carry `RC_ActivateCredential_credentialBlob`.
     let mut slice = cmd.credential_blob.get_buffer();
-    let integrity_hmac =
-        Tpm2bDigest::unmarshal(&mut slice).map_err(|e| e.in_parameter(1).to_rc())?;
+    let integrity_hmac = Tpm2bDigest::unmarshal(&mut slice)
+        .map_err(|e| e.with(tpm2::errors::Position::parameter(1)))?;
     let encrypted_enc_identity = slice;
 
     // 7. Verify integrity HMAC
@@ -210,7 +210,8 @@ pub(crate) fn activate_credential<P: Platform>(
         .map_err(|_| TpmRc::FAILURE)?;
 
     let mut slice = &decrypted_enc_identity[..encrypt_len];
-    let cert_info = Tpm2bDigest::unmarshal(&mut slice).map_err(|e| e.in_parameter(1).to_rc())?;
+    let cert_info = Tpm2bDigest::unmarshal(&mut slice)
+        .map_err(|e| e.with(tpm2::errors::Position::parameter(1)))?;
     // All of the decrypted data must be consumed (C `CredentialToSecret`).
     if !slice.is_empty() {
         return Err(TpmRc::SIZE.with(Position::parameter(1)));

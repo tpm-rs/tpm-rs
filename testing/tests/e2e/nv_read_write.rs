@@ -73,7 +73,7 @@ fn counter_bits_extend_index_rejected() {
     // Write to Counter index (should fail with TPM_RC_ATTRIBUTES)
     assert_eq!(
         nv_write(&mut sim, nv_index_counter, &[1, 2, 3, 4, 5, 6, 7, 8]).err(),
-        Some(TpmRc::ATTRIBUTES.get())
+        Some(TpmRc::ATTRIBUTES.to_rc().get())
     );
 
     // B. Define Bits index (NT=0x2, data_size=8)
@@ -89,7 +89,7 @@ fn counter_bits_extend_index_rejected() {
     // Write to Bits index (should fail with TPM_RC_ATTRIBUTES)
     assert_eq!(
         nv_write(&mut sim, nv_index_bits, &[1, 2, 3, 4, 5, 6, 7, 8]).err(),
-        Some(TpmRc::ATTRIBUTES.get())
+        Some(TpmRc::ATTRIBUTES.to_rc().get())
     );
 
     // C. Define Extend index (NT=0x4, data_size=32)
@@ -105,7 +105,7 @@ fn counter_bits_extend_index_rejected() {
     // Write to Extend index (should fail with TPM_RC_ATTRIBUTES)
     assert_eq!(
         nv_write(&mut sim, nv_index_extend, &[0u8; 32]).err(),
-        Some(TpmRc::ATTRIBUTES.get())
+        Some(TpmRc::ATTRIBUTES.to_rc().get())
     );
 }
 
@@ -227,7 +227,7 @@ fn non_ordinary_index_types_rejected() {
             offset: 0,
         };
         let err = execute_with_password_sessions(&mut sim, &write_cmd, 1, &[]).unwrap_err();
-        assert_eq!(err, TpmRc::ATTRIBUTES.get());
+        assert_eq!(err, TpmRc::ATTRIBUTES.to_rc().get());
     }
 
     // Test Bits index
@@ -256,7 +256,7 @@ fn non_ordinary_index_types_rejected() {
             offset: 0,
         };
         let err = execute_with_password_sessions(&mut sim, &write_cmd, 1, &[]).unwrap_err();
-        assert_eq!(err, TpmRc::ATTRIBUTES.get());
+        assert_eq!(err, TpmRc::ATTRIBUTES.to_rc().get());
     }
 
     // Test Extend index
@@ -285,7 +285,7 @@ fn non_ordinary_index_types_rejected() {
             offset: 0,
         };
         let err = execute_with_password_sessions(&mut sim, &write_cmd, 1, &[]).unwrap_err();
-        assert_eq!(err, TpmRc::ATTRIBUTES.get());
+        assert_eq!(err, TpmRc::ATTRIBUTES.to_rc().get());
     }
 }
 

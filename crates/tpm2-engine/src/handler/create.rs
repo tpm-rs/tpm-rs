@@ -60,11 +60,11 @@ pub(crate) fn create<P: Platform>(
     let in_sensitive_struct = cmd
         .in_sensitive
         .to_struct()
-        .map_err(|e| e.in_parameter(1).to_rc())?;
+        .map_err(|e| e.with(tpm2::errors::Position::parameter(1)))?;
     let raw_in_public_struct = cmd
         .in_public
         .to_struct()
-        .map_err(|e| e.in_parameter(2).to_rc())?;
+        .map_err(|e| e.with(tpm2::errors::Position::parameter(2)))?;
     let mut in_public_struct = crate::owned::OwnedPublic::from(raw_in_public_struct);
 
     // 1. Resolve parent object or hierarchy seed and parameters

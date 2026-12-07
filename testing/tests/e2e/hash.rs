@@ -166,7 +166,7 @@ fn hash_rejects_trailing_bytes() {
     };
 
     let res = execute_tpm_command_with_extra_bytes(&mut sim, &cmd, &[]);
-    assert_eq!(res.err(), Some(TpmRc::SIZE.get()));
+    assert_eq!(res.err(), Some(TpmRc::SIZE.to_rc().get()));
 }
 
 /// TPM2_Hash with an unimplemented hashAlg fails with TPM_RC_HASH

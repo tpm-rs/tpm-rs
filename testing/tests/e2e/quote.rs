@@ -27,10 +27,10 @@ fn decrypt_key_rejected() {
     assert!(res.is_err());
     let err = res.unwrap_err();
     assert!(
-        err == TpmRc::KEY.get()
-            || err == TpmRc::SCHEME.get()
-            || err == (TpmRc::KEY.get() + 0x100)
-            || err == (TpmRc::SCHEME.get() + 0x100),
+        err == TpmRc::KEY.to_rc().get()
+            || err == TpmRc::SCHEME.to_rc().get()
+            || err == (TpmRc::KEY.to_rc().get() + 0x100)
+            || err == (TpmRc::SCHEME.to_rc().get() + 0x100),
         "Expected Key or Scheme error, got 0x{:x}",
         err
     );

@@ -184,7 +184,7 @@ fn platform_allocate_reports_sizes() {
     );
 
     let mut resp_slice = &rsp[14..]; // skip the response parameterSize
-    let rsp = <responses::PCRAllocate as tpm2::commands::UnmarshalResponse>::unmarshal_response(
+    let rsp = <responses::PCRAllocate as tpm2::commands::UnmarshalResponse>::unmarshal(
         (),
         &mut resp_slice,
     )

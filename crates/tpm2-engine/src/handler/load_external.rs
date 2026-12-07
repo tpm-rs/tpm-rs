@@ -51,7 +51,7 @@ pub(crate) fn load_external<P: Platform>(
     let public_struct = cmd
         .in_public
         .to_struct_nullable()
-        .map_err(|e| e.in_parameter(2).to_rc())?;
+        .map_err(|e| e.with(tpm2::errors::Position::parameter(2)))?;
 
     // 1. Hierarchy and private key combination validation
     engine.validate_load_external_hierarchy(cmd.hierarchy.0, in_private_present, &public_struct)?;
@@ -70,7 +70,7 @@ pub(crate) fn load_external<P: Platform>(
         if let Some(ref in_private) = cmd.in_private {
             let sensitive_struct = in_private
                 .to_struct()
-                .map_err(|e| e.in_parameter(1).to_rc())?;
+                .map_err(|e| e.with(tpm2::errors::Position::parameter(1)))?;
             let digest_size = public_struct.name_alg.map_or(0, |a| a.digest_size());
             if sensitive_struct.seed_value.get_size() as usize > digest_size {
                 return Err(TpmRc::KEY_SIZE.with(Position::parameter(1)));
@@ -119,7 +119,7 @@ pub(crate) fn load_external<P: Platform>(
     let (auth_val, (seed, seed_len)) = if let Some(ref in_private) = cmd.in_private {
         let sensitive_struct = in_private
             .to_struct()
-            .map_err(|e| e.in_parameter(1).to_rc())?;
+            .map_err(|e| e.with(tpm2::errors::Position::parameter(1)))?;
         (
             crate::owned::OwnedAuth::from(sensitive_struct.auth_value),
             TransientObject::seed_from_bytes(sensitive_struct.seed_value.get_buffer()),
@@ -217,7 +217,7 @@ impl<P: Platform> Engine<'_, P> {
         if let Some(in_private) = in_private {
             let sensitive_struct = in_private
                 .to_struct()
-                .map_err(|e| e.in_parameter(1).to_rc())?;
+                .map_err(|e| e.with(tpm2::errors::Position::parameter(1)))?;
             self.validate_and_import_sensitive(
                 public_struct,
                 &sensitive_struct,

@@ -111,10 +111,6 @@ impl FakeRng {
 }
 
 impl Rng for FakeRng {
-    fn from_seed(_seed: &[u8]) -> Result<Self, CryptoError> {
-        Ok(Self::default())
-    }
-
     fn fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), CryptoError> {
         for b in dest {
             *b = self.counter;
@@ -129,15 +125,17 @@ impl Rng for FakeRng {
     }
 }
 
+impl tpm2::crypto::Drbg for FakeRng {
+    fn from_seed(_seed: &[u8]) -> Result<Self, CryptoError> {
+        Ok(Self::default())
+    }
+}
+
 /// An RNG that fills every buffer with the octet `B` (and ignores stirred data).
 #[derive(Default)]
 pub struct ConstRng<const B: u8>;
 
 impl<const B: u8> Rng for ConstRng<B> {
-    fn from_seed(_seed: &[u8]) -> Result<Self, CryptoError> {
-        Ok(Self)
-    }
-
     fn fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), CryptoError> {
         dest.fill(B);
         Ok(())
@@ -145,6 +143,12 @@ impl<const B: u8> Rng for ConstRng<B> {
 
     fn stir_bytes(&mut self, _data: &[u8]) -> Result<(), CryptoError> {
         Ok(())
+    }
+}
+
+impl<const B: u8> tpm2::crypto::Drbg for ConstRng<B> {
+    fn from_seed(_seed: &[u8]) -> Result<Self, CryptoError> {
+        Ok(Self)
     }
 }
 
@@ -368,10 +372,18 @@ fn fake_rsa_pad<const M: usize>(m: &[u8], out: &mut [u8; M]) -> Result<Option<()
     Ok(Some(()))
 }
 
-impl<const M: usize, const P: usize, R: Rng> PrivateKey<M, P, R, u32> for FakeRsaKey<M, P> {
+impl<const M: usize, const P: usize, R: tpm2::crypto::backend::Random> PrivateKey<M, P, R, u32>
+    for FakeRsaKey<M, P>
+{
     type PublicKey = FakeRsaPublic<M>;
 
-    fn generate(_rng: &mut R, e: u32) -> Result<Self, CryptoError> {
+    fn generate(_rng: &mut R::Rng, e: u32) -> Result<Self, CryptoError> {
+        Ok(Self {
+            public: FakeRsaPublic { n: [0xcc; M], e },
+            p: [0xdd; P],
+        })
+    }
+    fn generate_deterministic(_drbg: &mut R::Drbg, e: u32) -> Result<Self, CryptoError> {
         Ok(Self {
             public: FakeRsaPublic { n: [0xcc; M], e },
             p: [0xdd; P],
@@ -396,7 +408,9 @@ impl<const M: usize, const P: usize, R: Rng> PrivateKey<M, P, R, u32> for FakeRs
     }
 }
 
-impl<const M: usize, const P: usize, R: Rng> RsaKey<M, P, R> for FakeRsaKey<M, P> {
+impl<const M: usize, const P: usize, R: tpm2::crypto::backend::Random> RsaKey<M, P, R>
+    for FakeRsaKey<M, P>
+{
     fn exponent(public: &FakeRsaPublic<M>) -> u32 {
         public.e
     }
@@ -410,7 +424,7 @@ impl<const M: usize, const P: usize, R: Rng> RsaKey<M, P, R> for FakeRsaKey<M, P
     }
     fn raw_decrypt(
         &self,
-        _rng: &mut R,
+        _rng: &mut R::Rng,
         c: &[u8; M],
         out: &mut [u8; M],
     ) -> Result<Option<()>, CryptoError> {
@@ -419,7 +433,7 @@ impl<const M: usize, const P: usize, R: Rng> RsaKey<M, P, R> for FakeRsaKey<M, P
     }
     fn oaep_encrypt(
         _public: &FakeRsaPublic<M>,
-        _rng: &mut R,
+        _rng: &mut R::Rng,
         _hash: TpmiAlgHash,
         _label: &[u8],
         m: &[u8],
@@ -429,7 +443,7 @@ impl<const M: usize, const P: usize, R: Rng> RsaKey<M, P, R> for FakeRsaKey<M, P
     }
     fn oaep_decrypt(
         &self,
-        _rng: &mut R,
+        _rng: &mut R::Rng,
         hash: TpmiAlgHash,
         label: &[u8],
         c: &[u8; M],
@@ -442,7 +456,7 @@ impl<const M: usize, const P: usize, R: Rng> RsaKey<M, P, R> for FakeRsaKey<M, P
     }
     fn rsaes_encrypt(
         _public: &FakeRsaPublic<M>,
-        _rng: &mut R,
+        _rng: &mut R::Rng,
         m: &[u8],
         out: &mut [u8; M],
     ) -> Result<Option<()>, CryptoError> {
@@ -450,7 +464,7 @@ impl<const M: usize, const P: usize, R: Rng> RsaKey<M, P, R> for FakeRsaKey<M, P
     }
     fn rsaes_decrypt(
         &self,
-        _rng: &mut R,
+        _rng: &mut R::Rng,
         c: &[u8; M],
         out: &mut [u8; M],
     ) -> Result<Option<usize>, CryptoError> {
@@ -467,7 +481,7 @@ impl<const M: usize, const P: usize, R: Rng> RsaKey<M, P, R> for FakeRsaKey<M, P
     }
     fn rsassa_sign(
         &self,
-        _rng: &mut R,
+        _rng: &mut R::Rng,
         digest: tpm2::TpmtHa<'_>,
         out: &mut [u8; M],
     ) -> Result<(), CryptoError> {
@@ -485,7 +499,7 @@ impl<const M: usize, const P: usize, R: Rng> RsaKey<M, P, R> for FakeRsaKey<M, P
     }
     fn rsapss_sign(
         &self,
-        rng: &mut R,
+        rng: &mut R::Rng,
         digest: tpm2::TpmtHa<'_>,
         out: &mut [u8; M],
     ) -> Result<(), CryptoError> {
@@ -514,10 +528,18 @@ pub struct FakeEccKey<const C: usize, const P: usize> {
     pub d: [u8; C],
 }
 
-impl<const C: usize, const P: usize, R: Rng> PrivateKey<P, C, R> for FakeEccKey<C, P> {
+impl<const C: usize, const P: usize, R: tpm2::crypto::backend::Random> PrivateKey<P, C, R>
+    for FakeEccKey<C, P>
+{
     type PublicKey = FakeEccPublic<P>;
 
-    fn generate(_rng: &mut R, _params: ()) -> Result<Self, CryptoError> {
+    fn generate(_rng: &mut R::Rng, _params: ()) -> Result<Self, CryptoError> {
+        Ok(Self {
+            public: FakeEccPublic([0xcc; P]),
+            d: [0xdd; C],
+        })
+    }
+    fn generate_deterministic(_drbg: &mut R::Drbg, _params: ()) -> Result<Self, CryptoError> {
         Ok(Self {
             public: FakeEccPublic([0xcc; P]),
             d: [0xdd; C],
@@ -542,7 +564,9 @@ impl<const C: usize, const P: usize, R: Rng> PrivateKey<P, C, R> for FakeEccKey<
     }
 }
 
-impl<const C: usize, const P: usize, R: Rng> EccCurve<C, P, R> for FakeEccKey<C, P> {
+impl<const C: usize, const P: usize, R: tpm2::crypto::backend::Random> EccCurve<C, P, R>
+    for FakeEccKey<C, P>
+{
     fn ecdh(
         &self,
         _peer_public: &FakeEccPublic<P>,
@@ -553,7 +577,7 @@ impl<const C: usize, const P: usize, R: Rng> EccCurve<C, P, R> for FakeEccKey<C,
     }
     fn sign(
         &self,
-        _rng: &mut R,
+        _rng: &mut R::Rng,
         digest: &[u8],
         out_r: &mut [u8; C],
         out_s: &mut [u8; C],
@@ -674,6 +698,7 @@ macro_rules! impl_fake_crypto {
         }
         impl tpm2::crypto::backend::Random for $t {
             type Rng = $rng;
+            type Drbg = $rng;
         }
         impl tpm2::crypto::Crypto for $t {
             /// Its algorithms are fakes, which fail the known-answer self tests.
@@ -833,7 +858,7 @@ where
     for<'b> &'b mut <C as tpm2::Marshal>::MaxBuffer: TryFrom<&'b mut [u8]>,
 {
     use tpm2::Unmarshal;
-    use tpm2::commands::{CommandHandles, Response, UnmarshalResponse};
+    use tpm2::commands::{Response, UnmarshalResponse};
 
     let mut req = Vec::new();
     req.extend_from_slice(
@@ -846,7 +871,7 @@ where
     );
     req.extend_from_slice(&[0u8; 4]); // commandSize, patched below
     req.extend_from_slice(&C::CMD_CODE.code().to_be_bytes());
-    for handle in cmd.handles().as_slice() {
+    for handle in cmd.handles().as_ref() {
         req.extend_from_slice(&handle.handle().0.to_be_bytes());
     }
     if !auths.is_empty() {
@@ -874,8 +899,8 @@ where
     if rsp_slice[0..2] == 0x8002u16.to_be_bytes() {
         let _param_size = u32::unmarshal(&mut slice).expect("parameterSize");
     }
-    let resp = <C::Response<'static>>::unmarshal_response(resp_handle, &mut slice)
-        .expect("response parameters");
+    let resp =
+        <C::Response<'static>>::unmarshal(resp_handle, &mut slice).expect("response parameters");
     Ok(resp)
 }
 

@@ -773,11 +773,12 @@ fn p1_with_trailing_bytes_rejected() {
     }
     impl Command for BadCommit<'_> {
         const CMD_CODE: TpmCc = TpmCc::Commit;
-        type Handles = [tpm2::EntityHandle<'static>; 1];
-        type Response<'a> = ();
-        fn handles(&self) -> Self::Handles {
+        const NUM_HANDLES: usize = 1;
+        type HandleArray<T> = [T; 1];
+        fn handles(&self) -> [tpm2::EntityHandle<'_>; 1] {
             [crate::_common::entity_handle(self.sign_handle)]
         }
+        type Response<'a> = ();
     }
 
     let commit2 = BadCommit {
@@ -1066,11 +1067,12 @@ fn trailing_bytes_in_p1_rejected() {
     }
     impl Command for BadCommit<'_> {
         const CMD_CODE: TpmCc = TpmCc::Commit;
-        type Handles = [tpm2::EntityHandle<'static>; 1];
-        type Response<'a> = ();
-        fn handles(&self) -> Self::Handles {
+        const NUM_HANDLES: usize = 1;
+        type HandleArray<T> = [T; 1];
+        fn handles(&self) -> [tpm2::EntityHandle<'_>; 1] {
             [crate::_common::entity_handle(self.sign_handle)]
         }
+        type Response<'a> = ();
     }
 
     let commit = BadCommit {

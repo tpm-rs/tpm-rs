@@ -137,13 +137,13 @@ const fn check_scheme(scheme: RsaEncryptScheme<'_>) -> Result<(), CryptoError> {
 /// [crate feature](crate#algorithm-feature-flags) is enabled.
 pub enum RsaPublicKey<R: Rsa> {
     #[cfg(feature = "rsa1024")]
-    Rsa1024(<R::Rsa1024 as PrivateKey<128, 64, R::Rng, u32>>::PublicKey),
+    Rsa1024(<R::Rsa1024 as PrivateKey<128, 64, R, u32>>::PublicKey),
     #[cfg(feature = "rsa2048")]
-    Rsa2048(<R::Rsa2048 as PrivateKey<256, 128, R::Rng, u32>>::PublicKey),
+    Rsa2048(<R::Rsa2048 as PrivateKey<256, 128, R, u32>>::PublicKey),
     #[cfg(feature = "rsa3072")]
-    Rsa3072(<R::Rsa3072 as PrivateKey<384, 192, R::Rng, u32>>::PublicKey),
+    Rsa3072(<R::Rsa3072 as PrivateKey<384, 192, R, u32>>::PublicKey),
     #[cfg(feature = "rsa4096")]
-    Rsa4096(<R::Rsa4096 as PrivateKey<512, 256, R::Rng, u32>>::PublicKey),
+    Rsa4096(<R::Rsa4096 as PrivateKey<512, 256, R, u32>>::PublicKey),
 }
 
 impl<R: Rsa> RsaPublicKey<R> {
@@ -316,6 +316,26 @@ impl<R: Rsa> RsaPrivateKey<R> {
         match_rsa_bits!(match bits {
             TpmiRsaKeyBits::$Alg => {
                 Ok(Self::$Alg(R::$Alg::generate(rng, exponent)?))
+            },
+        })
+    }
+
+    /// Deterministically generates a new RSA keypair from `drbg`
+    /// (`exponent == 0` defaults to `65537`).
+    ///
+    /// Returns `Err(`[`CryptoError::Unsupported`]`)` if `bits` or
+    /// `exponent` is unsupported.
+    pub fn generate_deterministic(
+        drbg: &mut R::Drbg,
+        bits: TpmiRsaKeyBits,
+        exponent: u32,
+    ) -> Result<Self, CryptoError> {
+        let Some(exponent) = normalize_exponent(exponent) else {
+            return Err(CryptoError::Unsupported);
+        };
+        match_rsa_bits!(match bits {
+            TpmiRsaKeyBits::$Alg => {
+                Ok(Self::$Alg(R::$Alg::generate_deterministic(drbg, exponent)?))
             },
         })
     }

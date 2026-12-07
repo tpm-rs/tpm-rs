@@ -26,94 +26,94 @@ fn test_tpmt_unmarshal_reserved_alg_ids_return_specific_errors() {
         let mut s1 = &bytes[..];
         assert_eq!(
             Option::<TpmtKeyedHashScheme>::unmarshal(&mut s1),
-            Err(UnmarshalError::VALUE)
+            Err(UnmarshalError::Value)
         );
 
         let mut s1b = &bytes[..];
         assert_eq!(
             TpmtKeyedHashScheme::unmarshal(&mut s1b),
-            Err(UnmarshalError::VALUE)
+            Err(UnmarshalError::Value)
         );
 
         let mut s2 = &bytes[..];
         assert_eq!(
             TpmtSymDefObject::unmarshal(&mut s2),
-            Err(UnmarshalError::SYMMETRIC)
+            Err(UnmarshalError::Symmetric)
         );
 
         let mut s3 = &bytes[..];
         assert_eq!(
             Option::<TpmtSymDefObject>::unmarshal(&mut s3),
-            Err(UnmarshalError::SYMMETRIC)
+            Err(UnmarshalError::Symmetric)
         );
 
         let mut s4 = &bytes[..];
         assert_eq!(
             Option::<TpmtSymDef>::unmarshal(&mut s4),
-            Err(UnmarshalError::SYMMETRIC)
+            Err(UnmarshalError::Symmetric)
         );
 
         let mut s5 = &bytes[..];
         assert_eq!(
             TpmtSignature::unmarshal(&mut s5),
-            Err(UnmarshalError::SCHEME)
+            Err(UnmarshalError::Scheme)
         );
 
         let mut s6 = &bytes[..];
         assert_eq!(
             Option::<TpmtSignature>::unmarshal(&mut s6),
-            Err(UnmarshalError::SCHEME)
+            Err(UnmarshalError::Scheme)
         );
 
         let mut s7 = &bytes[..];
         assert_eq!(
             Option::<TpmtSigScheme>::unmarshal(&mut s7),
-            Err(UnmarshalError::SCHEME)
+            Err(UnmarshalError::Scheme)
         );
 
         let mut s8 = &bytes[..];
         assert_eq!(
             Option::<TpmtRsaScheme>::unmarshal(&mut s8),
-            Err(UnmarshalError::VALUE)
+            Err(UnmarshalError::Value)
         );
 
         let mut s8b = &bytes[..];
         assert_eq!(
             TpmtRsaScheme::unmarshal(&mut s8b),
-            Err(UnmarshalError::VALUE)
+            Err(UnmarshalError::Value)
         );
 
         let mut s9 = &bytes[..];
         assert_eq!(
             Option::<TpmtEccScheme>::unmarshal(&mut s9),
-            Err(UnmarshalError::SCHEME)
+            Err(UnmarshalError::Scheme)
         );
 
         let mut s10 = &bytes[..];
         assert_eq!(
             TpmtPublicParms::unmarshal(&mut s10),
-            Err(UnmarshalError::TYPE)
+            Err(UnmarshalError::Type)
         );
 
         let mut s11 = &bytes[..];
-        assert_eq!(TpmtPublic::unmarshal(&mut s11), Err(UnmarshalError::TYPE));
+        assert_eq!(TpmtPublic::unmarshal(&mut s11), Err(UnmarshalError::Type));
 
         let mut s12 = &bytes[..];
         assert_eq!(
             TpmtSensitive::unmarshal(&mut s12),
-            Err(UnmarshalError::TYPE)
+            Err(UnmarshalError::Type)
         );
 
         let mut s13 = &bytes[..];
         assert_eq!(
             TpmtRsaDecrypt::unmarshal(&mut s13),
-            Err(UnmarshalError::VALUE)
+            Err(UnmarshalError::Value)
         );
 
         let mut s14 = &bytes[..];
         assert_eq!(
             Option::<TpmtRsaDecrypt>::unmarshal(&mut s14),
-            Err(UnmarshalError::VALUE)
+            Err(UnmarshalError::Value)
         );
     }
 }
@@ -135,14 +135,14 @@ fn test_keyedhash_and_rsa_scheme_unmarshal_error_codes_and_feature_gates() {
         let mut src = &buf[..];
         assert_eq!(
             Option::<TpmtKeyedHashScheme>::unmarshal(&mut src),
-            Err(UnmarshalError::VALUE),
+            Err(UnmarshalError::Value),
             "Option<TpmtKeyedHashScheme> must return VALUE for {:?}",
             invalid_alg
         );
         let mut src = &buf[..];
         assert_eq!(
             TpmtKeyedHashScheme::unmarshal(&mut src),
-            Err(UnmarshalError::VALUE),
+            Err(UnmarshalError::Value),
             "TpmtKeyedHashScheme must return VALUE for {:?}",
             invalid_alg
         );
@@ -151,7 +151,7 @@ fn test_keyedhash_and_rsa_scheme_unmarshal_error_codes_and_feature_gates() {
     let mut null_src = &Alg::NULL.id().to_be_bytes()[..];
     assert_eq!(
         TpmtKeyedHashScheme::unmarshal(&mut null_src),
-        Err(UnmarshalError::VALUE)
+        Err(UnmarshalError::Value)
     );
 
     // 2. Option<TpmtRsaScheme> and TpmtRsaScheme return VALUE on invalid selectors
@@ -169,14 +169,14 @@ fn test_keyedhash_and_rsa_scheme_unmarshal_error_codes_and_feature_gates() {
         let mut src = &buf[..];
         assert_eq!(
             Option::<TpmtRsaScheme>::unmarshal(&mut src),
-            Err(UnmarshalError::VALUE),
+            Err(UnmarshalError::Value),
             "Option<TpmtRsaScheme> must return VALUE for {:?}",
             invalid_alg
         );
         let mut src = &buf[..];
         assert_eq!(
             TpmtRsaScheme::unmarshal(&mut src),
-            Err(UnmarshalError::VALUE),
+            Err(UnmarshalError::Value),
             "TpmtRsaScheme must return VALUE for {:?}",
             invalid_alg
         );
@@ -185,7 +185,7 @@ fn test_keyedhash_and_rsa_scheme_unmarshal_error_codes_and_feature_gates() {
     let mut null_src = &Alg::NULL.id().to_be_bytes()[..];
     assert_eq!(
         TpmtRsaScheme::unmarshal(&mut null_src),
-        Err(UnmarshalError::VALUE)
+        Err(UnmarshalError::Value)
     );
 
     // 3. Disabled scheme features (e.g. sm2, ecschnorr, ecmqv when not enabled) are rejected
@@ -195,17 +195,17 @@ fn test_keyedhash_and_rsa_scheme_unmarshal_error_codes_and_feature_gates() {
         let mut s1 = &buf[..];
         assert_eq!(
             Option::<TpmtSigScheme>::unmarshal(&mut s1),
-            Err(UnmarshalError::SCHEME)
+            Err(UnmarshalError::Scheme)
         );
         let mut s2 = &buf[..];
         assert_eq!(
             Option::<TpmtEccScheme>::unmarshal(&mut s2),
-            Err(UnmarshalError::SCHEME)
+            Err(UnmarshalError::Scheme)
         );
         let mut s3 = &[0x00u8, 0x1B][..];
         assert_eq!(
             TpmiEccKeyExchange::unmarshal(&mut s3),
-            Err(UnmarshalError::SCHEME)
+            Err(UnmarshalError::Scheme)
         );
     }
     #[cfg(not(feature = "ecschnorr"))]
@@ -214,12 +214,12 @@ fn test_keyedhash_and_rsa_scheme_unmarshal_error_codes_and_feature_gates() {
         let mut s1 = &buf[..];
         assert_eq!(
             Option::<TpmtSigScheme>::unmarshal(&mut s1),
-            Err(UnmarshalError::SCHEME)
+            Err(UnmarshalError::Scheme)
         );
         let mut s2 = &buf[..];
         assert_eq!(
             Option::<TpmtEccScheme>::unmarshal(&mut s2),
-            Err(UnmarshalError::SCHEME)
+            Err(UnmarshalError::Scheme)
         );
     }
     #[cfg(not(feature = "ecmqv"))]
@@ -228,12 +228,12 @@ fn test_keyedhash_and_rsa_scheme_unmarshal_error_codes_and_feature_gates() {
         let mut s1 = &buf[..];
         assert_eq!(
             Option::<TpmtEccScheme>::unmarshal(&mut s1),
-            Err(UnmarshalError::SCHEME)
+            Err(UnmarshalError::Scheme)
         );
         let mut s2 = &[0x00u8, 0x1D][..];
         assert_eq!(
             TpmiEccKeyExchange::unmarshal(&mut s2),
-            Err(UnmarshalError::SCHEME)
+            Err(UnmarshalError::Scheme)
         );
     }
 }
@@ -252,7 +252,7 @@ fn test_tpmt_rsa_decrypt_marshal_unmarshal() {
     let mut src_null = &Alg::NULL.id().to_be_bytes()[..];
     assert_eq!(
         TpmtRsaDecrypt::unmarshal(&mut src_null),
-        Err(UnmarshalError::VALUE)
+        Err(UnmarshalError::Value)
     );
 
     #[cfg(any(feature = "rsaes", feature = "rsa"))]
@@ -300,7 +300,7 @@ fn test_tpmt_rsa_decrypt_marshal_unmarshal() {
         assert!(src.is_empty());
     }
 
-    // Reject signature schemes (RSASSA, RSAPSS) and other non-decrypt schemes with UnmarshalError::VALUE
+    // Reject signature schemes (RSASSA, RSAPSS) and other non-decrypt schemes with UnmarshalError::Value
     for invalid_alg in [
         Alg::RSASSA,
         Alg::RSAPSS,
@@ -315,32 +315,32 @@ fn test_tpmt_rsa_decrypt_marshal_unmarshal() {
         let mut src = &buf[..];
         assert_eq!(
             Option::<TpmtRsaDecrypt>::unmarshal(&mut src),
-            Err(UnmarshalError::VALUE),
-            "Expected UnmarshalError::VALUE for invalid scheme {:?}",
+            Err(UnmarshalError::Value),
+            "Expected UnmarshalError::Value for invalid scheme {:?}",
             invalid_alg
         );
         let mut src = &buf[..];
         assert_eq!(
             TpmtRsaDecrypt::unmarshal(&mut src),
-            Err(UnmarshalError::VALUE)
+            Err(UnmarshalError::Value)
         );
     }
 
     #[cfg(feature = "rsa")]
     {
-        // OAEP with invalid hash alg (e.g. Alg::NULL) returns UnmarshalError::HASH
+        // OAEP with invalid hash alg (e.g. Alg::NULL) returns UnmarshalError::Hash
         let mut buf = [0u8; 4];
         buf[0..2].copy_from_slice(&Alg::OAEP.id().to_be_bytes());
         buf[2..4].copy_from_slice(&Alg::NULL.id().to_be_bytes());
         let mut src = &buf[..];
         assert_eq!(
             Option::<TpmtRsaDecrypt>::unmarshal(&mut src),
-            Err(UnmarshalError::HASH)
+            Err(UnmarshalError::Hash)
         );
         let mut src = &buf[..];
         assert_eq!(
             TpmtRsaDecrypt::unmarshal(&mut src),
-            Err(UnmarshalError::HASH)
+            Err(UnmarshalError::Hash)
         );
     }
 }
@@ -482,10 +482,7 @@ fn test_eddsa_schemes_and_signatures() {
         let mut dst = [0u8; Sign::MAX_SIZE];
         let len = sign_cmd.marshal(&mut dst);
         let mut src = &dst[..len];
-        assert_eq!(
-            Sign::unmarshal_command(&sign_cmd.handles(), &mut src),
-            Ok(sign_cmd)
-        );
+        assert_eq!(Sign::unmarshal(&sign_cmd.handles(), &mut src), Ok(sign_cmd));
         assert!(src.is_empty());
     }
 
@@ -505,7 +502,7 @@ fn test_eddsa_schemes_and_signatures() {
         let len = verify_cmd.marshal(&mut dst);
         let mut src = &dst[..len];
         assert_eq!(
-            VerifySignature::unmarshal_command(&verify_cmd.handles(), &mut src),
+            VerifySignature::unmarshal(&verify_cmd.handles(), &mut src),
             Ok(verify_cmd)
         );
         assert!(src.is_empty());
@@ -526,7 +523,7 @@ fn test_eddsa_schemes_and_signatures() {
         let len = policy_signed_cmd.marshal(&mut dst);
         let mut src = &dst[..len];
         assert_eq!(
-            PolicySigned::unmarshal_command(&policy_signed_cmd.handles(), &mut src),
+            PolicySigned::unmarshal(&policy_signed_cmd.handles(), &mut src),
             Ok(policy_signed_cmd)
         );
         assert!(src.is_empty());
@@ -559,7 +556,7 @@ fn test_pqc_tpmi_mldsa_mlkem_parms_and_alg_public() {
         let mut src = &bytes[..];
         assert_eq!(
             TpmiMlkemParms::unmarshal(&mut src),
-            Err(UnmarshalError::PARMS)
+            Err(UnmarshalError::Parms)
         );
     }
 
@@ -585,7 +582,7 @@ fn test_pqc_tpmi_mldsa_mlkem_parms_and_alg_public() {
         let mut src = &bytes[..];
         assert_eq!(
             TpmiMldsaParms::unmarshal(&mut src),
-            Err(UnmarshalError::PARMS)
+            Err(UnmarshalError::Parms)
         );
     }
 
@@ -614,7 +611,7 @@ fn test_pqc_tpmi_mldsa_mlkem_parms_and_alg_public() {
         let mut src = &bytes[..];
         assert_eq!(
             TpmiAlgPublic::unmarshal(&mut src),
-            Err(UnmarshalError::TYPE)
+            Err(UnmarshalError::Type)
         );
     }
 }
@@ -641,12 +638,12 @@ fn test_pqc_tpm2b_and_tpms_structures() {
     assert_eq!(TpmsMldsaParms::unmarshal(&mut src), Ok(mldsa_parms));
     assert!(src.is_empty());
 
-    // Invalid boolean in TpmsMldsaParms -> UnmarshalError::VALUE
+    // Invalid boolean in TpmsMldsaParms -> UnmarshalError::Value
     let bad_bool = [0x00u8, 0x01, 0x02];
     let mut src = &bad_bool[..];
     assert_eq!(
         TpmsMldsaParms::unmarshal(&mut src),
-        Err(UnmarshalError::VALUE)
+        Err(UnmarshalError::Value)
     );
 
     // TpmsHashMldsaParms roundtrip & validation
@@ -812,7 +809,7 @@ fn test_tpmt_public_unmarshal_for_template_derivation_rejects_trailing_bytes_and
 
     // 2. Trailing bytes of any form after TPMS_DERIVE must not be consumed by
     //    TpmtPublic::unmarshal_for_template, must not overwrite derive.context,
-    //    and must be rejected by Tpm2bTemplate::unmarshal_to_public(true) with UnmarshalError::SIZE.
+    //    and must be rejected by Tpm2bTemplate::unmarshal_to_public(true) with UnmarshalError::Size.
     let trailing_cases: &[&[u8]] = &[
         &[0x00],                               // 1 trailing byte
         &[0x00, 0x00],                         // empty trailing TPM2B_LABEL
@@ -845,8 +842,8 @@ fn test_tpmt_public_unmarshal_for_template_derivation_rejects_trailing_bytes_and
         let tmpl = Tpm2bTemplate::from_bytes(&buf[..total_len]).unwrap();
         assert_eq!(
             tmpl.unmarshal_to_public(true),
-            Err(UnmarshalError::SIZE),
-            "unmarshal_to_public(true) must return UnmarshalError::SIZE for trailing {:?}",
+            Err(UnmarshalError::Size),
+            "unmarshal_to_public(true) must return UnmarshalError::Size for trailing {:?}",
             trailing
         );
     }

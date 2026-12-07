@@ -33,7 +33,7 @@ fn test_tpma_object_flags_and_reserved_bits() {
         // spec)
         assert_eq!(
             TpmaObject::unmarshal(&mut &0x0000_0008u32.to_be_bytes()[..]),
-            Err(UnmarshalError::RESERVED_BITS)
+            Err(UnmarshalError::ReservedBits)
         );
     }
 
@@ -52,7 +52,7 @@ fn test_tpma_object_flags_and_reserved_bits() {
             let mut s = &bytes[..];
             assert_eq!(
                 TpmaObject::unmarshal(&mut s),
-                Err(UnmarshalError::RESERVED_BITS),
+                Err(UnmarshalError::ReservedBits),
                 "TpmaObject bit {bit} should be rejected as RESERVED_BITS"
             );
         } else {
@@ -80,7 +80,7 @@ fn test_tpma_algorithm_reserved_bits() {
         if (mask & TpmaAlgorithm::RESERVED_BITS_MASK) != 0 {
             assert_eq!(
                 TpmaAlgorithm::unmarshal(&mut s),
-                Err(UnmarshalError::RESERVED_BITS)
+                Err(UnmarshalError::ReservedBits)
             );
         } else {
             assert_eq!(TpmaAlgorithm::unmarshal(&mut s), Ok(TpmaAlgorithm(mask)));
@@ -98,7 +98,7 @@ fn test_tpma_session_reserved_bits() {
         if (mask & TpmaSession::RESERVED_BITS_MASK) != 0 {
             assert_eq!(
                 TpmaSession::unmarshal(&mut s),
-                Err(UnmarshalError::RESERVED_BITS)
+                Err(UnmarshalError::ReservedBits)
             );
         } else {
             assert_eq!(TpmaSession::unmarshal(&mut s), Ok(TpmaSession(mask)));
@@ -114,10 +114,7 @@ fn test_tpma_nv_reserved_bits() {
         let bytes = mask.to_be_bytes();
         let mut s = &bytes[..];
         if (mask & TpmaNv::RESERVED_BITS_MASK) != 0 {
-            assert_eq!(
-                TpmaNv::unmarshal(&mut s),
-                Err(UnmarshalError::RESERVED_BITS)
-            );
+            assert_eq!(TpmaNv::unmarshal(&mut s), Err(UnmarshalError::ReservedBits));
         } else {
             assert_eq!(TpmaNv::unmarshal(&mut s), Ok(TpmaNv(mask)));
         }
@@ -134,7 +131,7 @@ fn test_tpma_nv_exp_reserved_bits() {
         if (mask & TpmaNvExp::RESERVED_BITS_MASK) != 0 {
             assert_eq!(
                 TpmaNvExp::unmarshal(&mut s),
-                Err(UnmarshalError::RESERVED_BITS),
+                Err(UnmarshalError::ReservedBits),
                 "TpmaNvExp bit {bit} should be rejected as RESERVED_BITS"
             );
         } else {
@@ -165,10 +162,7 @@ fn test_tpma_cc_reserved_bits() {
         let bytes = mask.to_be_bytes();
         let mut s = &bytes[..];
         if (mask & TpmaCc::RESERVED_BITS_MASK) != 0 {
-            assert_eq!(
-                TpmaCc::unmarshal(&mut s),
-                Err(UnmarshalError::RESERVED_BITS)
-            );
+            assert_eq!(TpmaCc::unmarshal(&mut s), Err(UnmarshalError::ReservedBits));
         } else {
             assert_eq!(TpmaCc::unmarshal(&mut s), Ok(TpmaCc(mask)));
         }
@@ -201,7 +195,7 @@ fn test_new_tpma_bitfields_reserved_bits() {
         if (mask & TpmaPermanent::RESERVED_BITS_MASK) != 0 {
             assert_eq!(
                 TpmaPermanent::unmarshal(&mut s),
-                Err(UnmarshalError::RESERVED_BITS)
+                Err(UnmarshalError::ReservedBits)
             );
         } else {
             assert_eq!(TpmaPermanent::unmarshal(&mut s), Ok(TpmaPermanent(mask)));
@@ -216,7 +210,7 @@ fn test_new_tpma_bitfields_reserved_bits() {
         if (mask & TpmaStartupClear::RESERVED_BITS_MASK) != 0 {
             assert_eq!(
                 TpmaStartupClear::unmarshal(&mut s),
-                Err(UnmarshalError::RESERVED_BITS)
+                Err(UnmarshalError::ReservedBits)
             );
         } else {
             assert_eq!(
@@ -234,7 +228,7 @@ fn test_new_tpma_bitfields_reserved_bits() {
         if (mask & TpmaMemory::RESERVED_BITS_MASK) != 0 {
             assert_eq!(
                 TpmaMemory::unmarshal(&mut s),
-                Err(UnmarshalError::RESERVED_BITS)
+                Err(UnmarshalError::ReservedBits)
             );
         } else {
             assert_eq!(TpmaMemory::unmarshal(&mut s), Ok(TpmaMemory(mask)));
@@ -249,7 +243,7 @@ fn test_new_tpma_bitfields_reserved_bits() {
         if (mask & TpmaModes::RESERVED_BITS_MASK) != 0 {
             assert_eq!(
                 TpmaModes::unmarshal(&mut s),
-                Err(UnmarshalError::RESERVED_BITS)
+                Err(UnmarshalError::ReservedBits)
             );
         } else {
             assert_eq!(TpmaModes::unmarshal(&mut s), Ok(TpmaModes(mask)));
@@ -267,7 +261,7 @@ fn test_new_tpma_bitfields_reserved_bits() {
         if (mask & TpmaX509KeyUsage::RESERVED_BITS_MASK) != 0 {
             assert_eq!(
                 TpmaX509KeyUsage::unmarshal(&mut s),
-                Err(UnmarshalError::RESERVED_BITS)
+                Err(UnmarshalError::ReservedBits)
             );
         } else {
             assert_eq!(
@@ -285,7 +279,7 @@ fn test_new_tpma_bitfields_reserved_bits() {
         if (mask & TpmaAct::RESERVED_BITS_MASK) != 0 {
             assert_eq!(
                 TpmaAct::unmarshal(&mut s),
-                Err(UnmarshalError::RESERVED_BITS)
+                Err(UnmarshalError::ReservedBits)
             );
         } else {
             assert_eq!(TpmaAct::unmarshal(&mut s), Ok(TpmaAct(mask)));
@@ -319,7 +313,7 @@ fn test_new_tpma_bitfields_reserved_bits() {
         if (mask & TpmaMlParameterSet::RESERVED_BITS_MASK) != 0 {
             assert_eq!(
                 TpmaMlParameterSet::unmarshal(&mut s),
-                Err(UnmarshalError::RESERVED_BITS),
+                Err(UnmarshalError::ReservedBits),
                 "TpmaMlParameterSet bit {bit} should be rejected as RESERVED_BITS"
             );
         } else {

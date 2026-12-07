@@ -10,7 +10,7 @@ use tpm2::crypto::backend::{
     Cmac, Ecc, Hash, Hmac, HmacState, Mldsa, Mlkem, Random, Rsa, Symmetric, SymmetricState,
     default_crypt,
 };
-use tpm2::crypto::{Block, CipherInput, Crypto, CryptoError, Direction, Rng};
+use tpm2::crypto::{Block, CipherInput, Crypto, CryptoError, Direction, Drbg, Rng};
 use tpm2::{Tpm2bNonce, TpmiAlgHash, TpmtSymDef};
 
 #[allow(clippy::too_many_arguments)]
@@ -79,12 +79,6 @@ impl FakeRng {
 }
 
 impl Rng for FakeRng {
-    /// Deterministic: the counter starts at the wrapping sum of the seed octets plus 1.
-    fn from_seed(seed: &[u8]) -> Result<Self, CryptoError> {
-        let start = seed.iter().fold(1u8, |acc, &b| acc.wrapping_add(b));
-        Ok(Self { counter: start })
-    }
-
     fn fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), CryptoError> {
         for b in dest {
             *b = self.counter;
@@ -96,6 +90,14 @@ impl Rng for FakeRng {
     /// Ignores `data`.
     fn stir_bytes(&mut self, _data: &[u8]) -> Result<(), CryptoError> {
         Ok(())
+    }
+}
+
+impl Drbg for FakeRng {
+    /// Deterministic: the counter starts at the wrapping sum of the seed octets plus 1.
+    fn from_seed(seed: &[u8]) -> Result<Self, CryptoError> {
+        let start = seed.iter().fold(1u8, |acc, &b| acc.wrapping_add(b));
+        Ok(Self { counter: start })
     }
 }
 
@@ -249,6 +251,7 @@ impl Mlkem for FakeCrypto {
 
 impl Random for FakeCrypto {
     type Rng = FakeRng;
+    type Drbg = FakeRng;
 }
 
 impl Crypto for FakeCrypto {

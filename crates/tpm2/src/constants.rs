@@ -778,7 +778,7 @@ impl TpmEccCurve {
 impl TryFrom<u16> for TpmEccCurve {
     type Error = UnmarshalError;
     fn try_from(val: u16) -> Result<Self, Self::Error> {
-        find_by!(Self::ALL, |c| u16::from(c) == val).ok_or(UnmarshalError::CURVE)
+        find_by!(Self::ALL, |c| u16::from(c) == val).ok_or(UnmarshalError::Curve)
     }
 }
 
@@ -1230,7 +1230,7 @@ impl TryFrom<u16> for TpmEo {
             0x0009 => Ok(Self::UnsignedLE),
             0x000A => Ok(Self::BitSet),
             0x000B => Ok(Self::BitClear),
-            _ => Err(UnmarshalError::VALUE),
+            _ => Err(UnmarshalError::Value),
         }
     }
 }
@@ -1376,7 +1376,7 @@ impl TryFrom<u16> for TpmSu {
         match val {
             0x0000 => Ok(Self::Clear),
             0x0001 => Ok(Self::State),
-            _ => Err(UnmarshalError::VALUE),
+            _ => Err(UnmarshalError::Value),
         }
     }
 }
@@ -1426,7 +1426,7 @@ impl TryFrom<u8> for TpmSe {
             0x00 => Ok(Self::HMAC),
             0x01 => Ok(Self::Policy),
             0x03 => Ok(Self::Trial),
-            _ => Err(UnmarshalError::VALUE),
+            _ => Err(UnmarshalError::Value),
         }
     }
 }
@@ -1519,7 +1519,7 @@ impl TryFrom<u32> for TpmCap {
             0x0000000B => Ok(Self::PubKeys),
             0x0000000C => Ok(Self::SpdmSessionInfo),
             0x00000100 => Ok(Self::VendorProperty),
-            _ => Err(UnmarshalError::VALUE),
+            _ => Err(UnmarshalError::Value),
         }
     }
 }
@@ -2750,7 +2750,7 @@ impl TryFrom<u8> for TpmNt {
             0x4 => Ok(Self::Extend),
             0x8 => Ok(Self::PinFail),
             0x9 => Ok(Self::PinPass),
-            _ => Err(UnmarshalError::VALUE),
+            _ => Err(UnmarshalError::Value),
         }
     }
 }
@@ -2815,7 +2815,7 @@ impl TryFrom<i8> for TpmClockAdjust {
             1 => Ok(Self::FineFaster),
             2 => Ok(Self::MediumFaster),
             3 => Ok(Self::CoarseFaster),
-            _ => Err(UnmarshalError::VALUE),
+            _ => Err(UnmarshalError::Value),
         }
     }
 }
@@ -2867,7 +2867,7 @@ impl<'a> Unmarshal<'a> for TpmGenerated {
     fn unmarshal(src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         match Unmarshal::unmarshal(src)? {
             Self::VALUE => Ok(Self),
-            _ => Err(UnmarshalError::VALUE),
+            _ => Err(UnmarshalError::Value),
         }
     }
 }

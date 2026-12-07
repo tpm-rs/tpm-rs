@@ -17,7 +17,7 @@ use tpm2::crypto::backend::{
     MldsaKey, Mlkem, MlkemKey, MontgomeryCurve, PrivateKey, Random, Rsa, RsaKey, Symmetric,
     SymmetricState,
 };
-use tpm2::crypto::{Block, Crypto, CryptoError, Direction, Rng};
+use tpm2::crypto::{Block, Crypto, CryptoError, Direction, Drbg, Rng};
 
 pub struct StubCrypto;
 pub struct StubRng(u8);
@@ -52,10 +52,6 @@ impl Default for StubRng {
 }
 
 impl Rng for StubRng {
-    fn from_seed(seed: &[u8]) -> Result<Self, CryptoError> {
-        Ok(Self(black_box(seed.first().copied().unwrap_or(2))))
-    }
-
     fn fill_bytes(&mut self, out: &mut [u8]) -> Result<(), CryptoError> {
         fill_opaque(self.0, out)
     }
@@ -66,8 +62,15 @@ impl Rng for StubRng {
     }
 }
 
+impl Drbg for StubRng {
+    fn from_seed(seed: &[u8]) -> Result<Self, CryptoError> {
+        Ok(Self(black_box(seed.first().copied().unwrap_or(2))))
+    }
+}
+
 impl Random for StubCrypto {
     type Rng = StubRng;
+    type Drbg = StubRng;
 }
 
 impl<const DIGEST_SIZE: usize> HashState<DIGEST_SIZE> for StubState {
@@ -198,14 +201,19 @@ impl Symmetric for StubCrypto {
     type Camellia256 = StubState;
 }
 
-impl<const PUB_SIZE: usize, const PRIV_SIZE: usize, P> PrivateKey<PUB_SIZE, PRIV_SIZE, StubRng, P>
-    for StubKey
+impl<const PUB_SIZE: usize, const PRIV_SIZE: usize, P>
+    PrivateKey<PUB_SIZE, PRIV_SIZE, StubCrypto, P> for StubKey
 {
     type PublicKey = StubPub;
 
     fn generate(rng: &mut StubRng, params: P) -> Result<Self, CryptoError> {
         let _ = black_box(&params);
         Ok(Self(black_box(rng.0 ^ (PUB_SIZE as u8))))
+    }
+
+    fn generate_deterministic(drbg: &mut StubRng, params: P) -> Result<Self, CryptoError> {
+        let _ = black_box(&params);
+        Ok(Self(black_box(drbg.0 ^ (PUB_SIZE as u8))))
     }
 
     fn load(
@@ -243,7 +251,7 @@ impl<const PUB_SIZE: usize, const PRIV_SIZE: usize, P> PrivateKey<PUB_SIZE, PRIV
     }
 }
 
-impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> RsaKey<MOD_SIZE, PRIME_SIZE, StubRng>
+impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> RsaKey<MOD_SIZE, PRIME_SIZE, StubCrypto>
     for StubKey
 {
     fn exponent(public: &StubPub) -> u32 {
@@ -361,7 +369,7 @@ impl Rsa for StubCrypto {
     type Rsa4096 = StubKey;
 }
 
-impl<const COORD_SIZE: usize, const POINT_SIZE: usize> EccCurve<COORD_SIZE, POINT_SIZE, StubRng>
+impl<const COORD_SIZE: usize, const POINT_SIZE: usize> EccCurve<COORD_SIZE, POINT_SIZE, StubCrypto>
     for StubKey
 {
     fn ecdh(
@@ -397,7 +405,7 @@ impl<const COORD_SIZE: usize, const POINT_SIZE: usize> EccCurve<COORD_SIZE, POIN
     }
 }
 
-impl<const KEY_SIZE: usize> EdwardsCurve<KEY_SIZE, StubRng> for StubKey {
+impl<const KEY_SIZE: usize> EdwardsCurve<KEY_SIZE, StubCrypto> for StubKey {
     fn sign_message(
         &self,
         msg: &[&[u8]],
@@ -441,7 +449,7 @@ impl<const KEY_SIZE: usize> EdwardsCurve<KEY_SIZE, StubRng> for StubKey {
     }
 }
 
-impl<const KEY_SIZE: usize> MontgomeryCurve<KEY_SIZE, StubRng> for StubKey {
+impl<const KEY_SIZE: usize> MontgomeryCurve<KEY_SIZE, StubCrypto> for StubKey {
     fn ecdh(
         &self,
         peer_public: &StubPub,
@@ -469,7 +477,7 @@ impl Ecc for StubCrypto {
     type X448 = StubKey;
 }
 
-impl<const PUB_SIZE: usize, const SIG_SIZE: usize> MldsaKey<PUB_SIZE, SIG_SIZE, StubRng>
+impl<const PUB_SIZE: usize, const SIG_SIZE: usize> MldsaKey<PUB_SIZE, SIG_SIZE, StubCrypto>
     for StubKey
 {
     fn sign_message(
@@ -540,7 +548,9 @@ impl Mldsa for StubCrypto {
     type Mldsa87 = StubKey;
 }
 
-impl<const PUB_SIZE: usize, const CT_SIZE: usize> MlkemKey<PUB_SIZE, CT_SIZE, StubRng> for StubKey {
+impl<const PUB_SIZE: usize, const CT_SIZE: usize> MlkemKey<PUB_SIZE, CT_SIZE, StubCrypto>
+    for StubKey
+{
     fn encapsulate(
         public: &StubPub,
         rng: &mut StubRng,

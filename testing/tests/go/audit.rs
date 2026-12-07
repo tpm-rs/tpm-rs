@@ -12,8 +12,8 @@ use testing::tpm::Tpm;
 use tpm2::Marshal;
 use tpm2::Unmarshal;
 use tpm2::commands::{
-    Certify, Command, CommandHandles, CreatePrimary, GetCapability, GetSessionAuditDigest,
-    UnmarshalCommand, UnmarshalResponse, responses,
+    Certify, Command, CreatePrimary, GetCapability, GetSessionAuditDigest, UnmarshalCommand,
+    UnmarshalResponse, responses,
 };
 use tpm2::{EntityHandle, Handle, Name, TpmCap, TpmEccCurve, TpmPt, TpmSe, TpmSt};
 use tpm2::{
@@ -154,7 +154,7 @@ where
         code: CmdT::CMD_CODE,
     };
     let mut cmd_buffer = vec![0u8; 10];
-    for handle in cmd.handles().as_slice() {
+    for handle in cmd.handles().as_ref() {
         cmd_buffer.extend_from_slice(&handle.handle().0.to_be_bytes());
     }
     if !auths.is_empty() {
@@ -243,7 +243,7 @@ where
 {
     let (params, resp_handles) = execute_with_mixed_sessions(sim, cmd, handle_names, auths)?;
     let mut slice: &'static [u8] = leak_bytes(&params);
-    let resp = <CmdT::Response<'static>>::unmarshal_response(resp_handles, &mut slice).unwrap();
+    let resp = <CmdT::Response<'static>>::unmarshal(resp_handles, &mut slice).unwrap();
     Ok(resp)
 }
 
@@ -366,6 +366,7 @@ fn parse_name_size(buf: &[u8]) -> usize {
 fn unmarshal_command<CmdT>(data: &'static [u8], num_names: usize) -> (Vec<&'static [u8]>, CmdT)
 where
     CmdT: Command + UnmarshalCommand<'static>,
+    CmdT::HandleArray<EntityHandle<'static>>: TryFrom<Vec<EntityHandle<'static>>>,
     for<'b> &'b mut CmdT::MaxBuffer: TryFrom<&'b mut [u8]>,
 {
     let (cc, mut rest) = data.split_at(4);
@@ -388,7 +389,9 @@ where
         handles.push(eh);
         rest = tail;
     }
-    let cmd = CmdT::unmarshal_command(&handles, &mut rest).unwrap();
+    let handles: CmdT::HandleArray<EntityHandle<'static>> =
+        handles.try_into().ok().expect("handle count mismatch");
+    let cmd = CmdT::unmarshal(&handles, &mut rest).unwrap();
     (names, cmd)
 }
 
@@ -405,7 +408,7 @@ where
     let (rc, rest) = data.split_at(4);
     assert_eq!(rc, [0u8; 4], "invalid response code");
     let (_cc, mut params) = rest.split_at(4);
-    <CmdT::Response<'static>>::unmarshal_response(Default::default(), &mut params).unwrap()
+    <CmdT::Response<'static>>::unmarshal(Default::default(), &mut params).unwrap()
 }
 
 // =========================================================================

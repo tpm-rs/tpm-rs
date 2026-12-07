@@ -418,7 +418,7 @@ fn rsa_prime_size_mismatch_binding_error() {
     let err = res.err().unwrap();
     // C ObjectLoad returns CryptRsaLoadPrivateExponent's TPM_RC_BINDING without
     // a parameter number (Object.c:381-383, CryptRsa.c:969).
-    assert_eq!(err.get(), TpmRc::BINDING.get());
+    assert_eq!(err.get(), TpmRc::BINDING.to_rc().get());
 }
 
 /// LoadExternal with an RSA prime of the wrong size fails with TPM_RC_KEY_SIZE.
@@ -604,7 +604,7 @@ fn symcipher_unique_binding_mismatch() {
         .expect_err("expected LoadExternal to fail");
     // C `CryptValidateKeys()` returns a bare TPM_RC_BINDING for a SYMCIPHER/KEYEDHASH binding
     // mismatch (no parameter position).
-    assert_eq!(rc, TpmRc::BINDING.get());
+    assert_eq!(rc, TpmRc::BINDING.to_rc().get());
 }
 
 /// LoadExternal of a KEYEDHASH object with a sensitive area checks the `seedValue` size

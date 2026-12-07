@@ -194,7 +194,7 @@ impl<'a> Unmarshal<'a> for TpmaNv {
     fn unmarshal(src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         let val: u32 = Unmarshal::unmarshal(src)?;
         if (val & Self::RESERVED_BITS_MASK) != 0 {
-            return Err(UnmarshalError::RESERVED_BITS);
+            return Err(UnmarshalError::ReservedBits);
         }
         Ok(Self(val))
     }
@@ -277,7 +277,7 @@ impl<'a> Unmarshal<'a> for TpmaNvExp {
     fn unmarshal(src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         let val: u64 = Unmarshal::unmarshal(src)?;
         if (val & Self::RESERVED_BITS_MASK) != 0 {
-            return Err(UnmarshalError::RESERVED_BITS);
+            return Err(UnmarshalError::ReservedBits);
         }
         Ok(Self(val))
     }
@@ -331,7 +331,7 @@ impl<'a> Unmarshal<'a> for TpmaAlgorithm {
     fn unmarshal(src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         let val: u32 = Unmarshal::unmarshal(src)?;
         if (val & Self::RESERVED_BITS_MASK) != 0 {
-            return Err(UnmarshalError::RESERVED_BITS);
+            return Err(UnmarshalError::ReservedBits);
         }
         Ok(Self(val))
     }
@@ -383,7 +383,7 @@ impl<'a> Unmarshal<'a> for TpmaSession {
     fn unmarshal(src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         let val: u8 = Unmarshal::unmarshal(src)?;
         if (val & Self::RESERVED_BITS_MASK) != 0 {
-            return Err(UnmarshalError::RESERVED_BITS);
+            return Err(UnmarshalError::ReservedBits);
         }
         Ok(Self(val))
     }
@@ -434,7 +434,7 @@ impl<'a> Unmarshal<'a> for TpmaPermanent {
     fn unmarshal(src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         let val: u32 = Unmarshal::unmarshal(src)?;
         if (val & Self::RESERVED_BITS_MASK) != 0 {
-            return Err(UnmarshalError::RESERVED_BITS);
+            return Err(UnmarshalError::ReservedBits);
         }
         Ok(Self(val))
     }
@@ -485,7 +485,7 @@ impl<'a> Unmarshal<'a> for TpmaStartupClear {
     fn unmarshal(src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         let val: u32 = Unmarshal::unmarshal(src)?;
         if (val & Self::RESERVED_BITS_MASK) != 0 {
-            return Err(UnmarshalError::RESERVED_BITS);
+            return Err(UnmarshalError::ReservedBits);
         }
         Ok(Self(val))
     }
@@ -530,7 +530,7 @@ impl<'a> Unmarshal<'a> for TpmaMemory {
     fn unmarshal(src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         let val: u32 = Unmarshal::unmarshal(src)?;
         if (val & Self::RESERVED_BITS_MASK) != 0 {
-            return Err(UnmarshalError::RESERVED_BITS);
+            return Err(UnmarshalError::ReservedBits);
         }
         Ok(Self(val))
     }
@@ -635,7 +635,7 @@ impl<'a> Unmarshal<'a> for TpmaCc {
     fn unmarshal(src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         let val: u32 = Unmarshal::unmarshal(src)?;
         if (val & Self::RESERVED_BITS_MASK) != 0 {
-            return Err(UnmarshalError::RESERVED_BITS);
+            return Err(UnmarshalError::ReservedBits);
         }
         Ok(Self(val))
     }
@@ -703,7 +703,7 @@ impl<'a> Unmarshal<'a> for TpmaModes {
     fn unmarshal(src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         let val: u32 = Unmarshal::unmarshal(src)?;
         if (val & Self::RESERVED_BITS_MASK) != 0 {
-            return Err(UnmarshalError::RESERVED_BITS);
+            return Err(UnmarshalError::ReservedBits);
         }
         Ok(Self(val))
     }
@@ -761,7 +761,7 @@ impl<'a> Unmarshal<'a> for TpmaX509KeyUsage {
     fn unmarshal(src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         let val: u32 = Unmarshal::unmarshal(src)?;
         if (val & Self::RESERVED_BITS_MASK) != 0 {
-            return Err(UnmarshalError::RESERVED_BITS);
+            return Err(UnmarshalError::ReservedBits);
         }
         Ok(Self(val))
     }
@@ -803,7 +803,7 @@ impl<'a> Unmarshal<'a> for TpmaAct {
     fn unmarshal(src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         let val: u32 = Unmarshal::unmarshal(src)?;
         if (val & Self::RESERVED_BITS_MASK) != 0 {
-            return Err(UnmarshalError::RESERVED_BITS);
+            return Err(UnmarshalError::ReservedBits);
         }
         Ok(Self(val))
     }
@@ -812,7 +812,7 @@ impl<'a> Unmarshal<'a> for TpmaAct {
 /// `TPMA_ML_PARAMETER_SET` attribute structure defined in TPM 2.0 Part 2: Structures
 ///
 /// Reports the supported ML-KEM and ML-DSA parameter sets, and support for `allowExternalMu`, in
-/// `TPM2_GetCapability(TPM_CAP_TPM_PROPERTIES)` for [`TpmPt::MLParameterSets`].
+/// `TPM2_GetCapability(TPM_CAP_TPM_PROPERTIES)` for [`TpmPt::ML_PARAMETER_SETS`].
 #[doc(alias = "TPMA_ML_PARAMETER_SET")]
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 #[repr(transparent)]
@@ -856,7 +856,7 @@ impl<'a> Unmarshal<'a> for TpmaMlParameterSet {
     fn unmarshal(src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         let val: u32 = Unmarshal::unmarshal(src)?;
         if (val & Self::RESERVED_BITS_MASK) != 0 {
-            return Err(UnmarshalError::RESERVED_BITS);
+            return Err(UnmarshalError::ReservedBits);
         }
         Ok(Self(val))
     }
@@ -935,7 +935,7 @@ impl<'a> Unmarshal<'a> for TpmaObject {
     fn unmarshal(src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         let val: u32 = Unmarshal::unmarshal(src)?;
         if (val & Self::RESERVED_BITS_MASK) != 0 {
-            return Err(UnmarshalError::RESERVED_BITS);
+            return Err(UnmarshalError::ReservedBits);
         }
         Ok(Self(val))
     }

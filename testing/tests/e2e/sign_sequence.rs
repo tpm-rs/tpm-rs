@@ -389,7 +389,7 @@ fn ecdaa_key_takes_commit_counter_from_context() {
     let seq = sign_sequence_start(&mut sim, key, &[], context).unwrap();
     assert_eq!(
         sign_sequence_complete(&mut sim, seq, &[], key, &[], b"again"),
-        Err(TpmRc::VALUE.get())
+        Err(TpmRc::VALUE.to_rc().get())
     );
 }
 

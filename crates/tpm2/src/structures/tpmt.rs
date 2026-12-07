@@ -24,7 +24,7 @@ impl<'a> Unmarshal<'a> for TpmtKeyedHashScheme {
     fn unmarshal(src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         match Option::<TpmtKeyedHashScheme>::unmarshal(src)? {
             Some(scheme) => Ok(scheme),
-            None => Err(UnmarshalError::VALUE),
+            None => Err(UnmarshalError::Value),
         }
     }
 }
@@ -57,7 +57,7 @@ impl<'a> Unmarshal<'a> for Option<TpmtKeyedHashScheme> {
             Alg::XOR => Ok(Some(TpmtKeyedHashScheme::ExclusiveOr(
                 Unmarshal::unmarshal(src)?,
             ))),
-            _ => Err(UnmarshalError::VALUE),
+            _ => Err(UnmarshalError::Value),
         }
     }
 }
@@ -160,9 +160,9 @@ impl AlgSym {
     ///
     /// # Errors
     ///
-    /// - [`UnmarshalError::SYMMETRIC`] (`TPM_RC_SYMMETRIC`) if `algorithm` is not an enabled
+    /// - [`UnmarshalError::Symmetric`] (`TPM_RC_SYMMETRIC`) if `algorithm` is not an enabled
     ///   symmetric block cipher (`TPMI_ALG_SYM_OBJECT`).
-    /// - [`UnmarshalError::VALUE`] (`TPM_RC_VALUE`) if `key_bits` is not an enabled key size for
+    /// - [`UnmarshalError::Value`] (`TPM_RC_VALUE`) if `key_bits` is not an enabled key size for
     ///   `algorithm`.
     pub const fn from_parts(algorithm: Alg, key_bits: u16) -> Result<Self, UnmarshalError> {
         match (algorithm, key_bits) {
@@ -181,16 +181,16 @@ impl AlgSym {
             #[cfg(feature = "camellia256")]
             (Alg::CAMELLIA, 256) => Ok(Self::Camellia256),
             #[cfg(any(feature = "aes128", feature = "aes192", feature = "aes256"))]
-            (Alg::AES, _) => Err(UnmarshalError::VALUE),
+            (Alg::AES, _) => Err(UnmarshalError::Value),
             #[cfg(feature = "sm4_128")]
-            (Alg::SM4, _) => Err(UnmarshalError::VALUE),
+            (Alg::SM4, _) => Err(UnmarshalError::Value),
             #[cfg(any(
                 feature = "camellia128",
                 feature = "camellia192",
                 feature = "camellia256"
             ))]
-            (Alg::CAMELLIA, _) => Err(UnmarshalError::VALUE),
-            _ => Err(UnmarshalError::SYMMETRIC),
+            (Alg::CAMELLIA, _) => Err(UnmarshalError::Value),
+            _ => Err(UnmarshalError::Symmetric),
         }
     }
 
@@ -218,7 +218,7 @@ impl AlgSym {
     /// is then validated for that algorithm (`TPM_RC_VALUE`).
     fn unmarshal_with_algorithm(algorithm: Alg, src: &mut &[u8]) -> Result<Self, UnmarshalError> {
         if !Self::is_enabled_algorithm(algorithm) {
-            return Err(UnmarshalError::SYMMETRIC);
+            return Err(UnmarshalError::Symmetric);
         }
         let key_bits = u16::unmarshal(src)?;
         Self::from_parts(algorithm, key_bits)
@@ -298,8 +298,8 @@ impl TpmtSymDefObject {
     ///
     /// # Errors
     ///
-    /// Same as [`AlgSym::from_parts`]: [`UnmarshalError::SYMMETRIC`] if `algorithm` is not an
-    /// enabled symmetric block cipher, or [`UnmarshalError::VALUE`] if `key_bits` is not an
+    /// Same as [`AlgSym::from_parts`]: [`UnmarshalError::Symmetric`] if `algorithm` is not an
+    /// enabled symmetric block cipher, or [`UnmarshalError::Value`] if `key_bits` is not an
     /// enabled key size for `algorithm`.
     pub const fn from_parts(
         algorithm: Alg,
@@ -954,7 +954,7 @@ impl<'a> Unmarshal<'a> for TpmtRsaScheme {
     fn unmarshal(src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         match Option::<TpmtRsaScheme>::unmarshal(src)? {
             Some(scheme) => Ok(scheme),
-            None => Err(UnmarshalError::VALUE),
+            None => Err(UnmarshalError::Value),
         }
     }
 }
@@ -984,7 +984,7 @@ impl<'a> Unmarshal<'a> for Option<TpmtRsaScheme> {
             Alg::OAEP => Ok(Some(TpmtRsaScheme::Oaep(Unmarshal::unmarshal(src)?))),
             #[cfg(feature = "rsaes")]
             Alg::RSAES => Ok(Some(TpmtRsaScheme::Rsaes)),
-            _ => Err(UnmarshalError::VALUE),
+            _ => Err(UnmarshalError::Value),
         }
     }
 }
@@ -1048,7 +1048,7 @@ impl<'a> Unmarshal<'a> for TpmtRsaDecrypt {
             Alg::OAEP => Ok(Self::Oaep(Unmarshal::unmarshal(src)?)),
             #[cfg(feature = "rsaes")]
             Alg::RSAES => Ok(Self::Rsaes),
-            _ => Err(UnmarshalError::VALUE),
+            _ => Err(UnmarshalError::Value),
         }
     }
 }
@@ -1074,7 +1074,7 @@ impl<'a> Unmarshal<'a> for Option<TpmtRsaDecrypt> {
             Alg::OAEP => Ok(Some(TpmtRsaDecrypt::Oaep(Unmarshal::unmarshal(src)?))),
             #[cfg(feature = "rsaes")]
             Alg::RSAES => Ok(Some(TpmtRsaDecrypt::Rsaes)),
-            _ => Err(UnmarshalError::VALUE),
+            _ => Err(UnmarshalError::Value),
         }
     }
 }
@@ -1155,7 +1155,7 @@ impl<'a> Unmarshal<'a> for TpmtEccScheme {
     fn unmarshal(src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         match Option::<TpmtEccScheme>::unmarshal(src)? {
             Some(scheme) => Ok(scheme),
-            None => Err(UnmarshalError::SCHEME),
+            None => Err(UnmarshalError::Scheme),
         }
     }
 }
@@ -1224,7 +1224,7 @@ impl<'a> Unmarshal<'a> for Option<TpmtEccScheme> {
             Alg::ECDH => Ok(Some(TpmtEccScheme::Ecdh(Unmarshal::unmarshal(src)?))),
             #[cfg(feature = "ecmqv")]
             Alg::ECMQV => Ok(Some(TpmtEccScheme::Ecmqv(Unmarshal::unmarshal(src)?))),
-            _ => Err(UnmarshalError::SCHEME),
+            _ => Err(UnmarshalError::Scheme),
         }
     }
 }
@@ -1320,7 +1320,7 @@ impl<'a> Unmarshal<'a> for TpmtKdfScheme {
     fn unmarshal(src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         match Option::<TpmtKdfScheme>::unmarshal(src)? {
             Some(scheme) => Ok(scheme),
-            None => Err(UnmarshalError::KDF),
+            None => Err(UnmarshalError::Kdf),
         }
     }
 }
@@ -1484,7 +1484,7 @@ impl<'a> Unmarshal<'a> for TpmtPublicParms {
             Alg::HASH_MLDSA => Ok(Self::HashMldsa(Unmarshal::unmarshal(src)?)),
             #[cfg(feature = "mlkem")]
             Alg::MLKEM => Ok(Self::Mlkem(Unmarshal::unmarshal(src)?)),
-            _ => Err(UnmarshalError::TYPE),
+            _ => Err(UnmarshalError::Type),
         }
     }
 }
@@ -1496,12 +1496,12 @@ pub trait Ticket {
     fn digest(&self) -> Tpm2bDigest<'_>;
 }
 
-/// Unmarshals the `tag` of a `TPMT_TK_*` ticket: [`UnmarshalError::TAG`] unless it is one of
+/// Unmarshals the `tag` of a `TPMT_TK_*` ticket: [`UnmarshalError::Tag`] unless it is one of
 /// `allowed`.
 fn unmarshal_ticket_tag(src: &mut &[u8], allowed: &[TpmSt]) -> Result<u16, UnmarshalError> {
     let tag = u16::unmarshal(src)?;
     if !allowed.iter().any(|st| st.id() == tag) {
-        return Err(UnmarshalError::TAG);
+        return Err(UnmarshalError::Tag);
     }
     Ok(tag)
 }
@@ -1903,7 +1903,7 @@ impl<'a> TpmtPublic<'a> {
     /// Unmarshals a `TPMT_PUBLIC` structure, optionally allowing `name_alg == TPM_ALG_NULL` (`None`).
     ///
     /// When `allow_null_name_alg` is `false` (standard `TPMT_PUBLIC`, Table 211), `TPM_ALG_NULL` is
-    /// rejected with [`UnmarshalError::HASH`]. When `true` (`+TPMT_PUBLIC`), `TPM_ALG_NULL` is
+    /// rejected with [`UnmarshalError::Hash`]. When `true` (`+TPMT_PUBLIC`), `TPM_ALG_NULL` is
     /// unmarshalled as `None`.
     pub fn unmarshal_with_flag(
         src: &mut &'a [u8],
@@ -2070,7 +2070,7 @@ impl Marshal for TpmtNvPublic2<'_> {
 impl<'a> Unmarshal<'a> for TpmtNvPublic2<'a> {
     fn unmarshal(src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         let raw_ht = u8::unmarshal(src)?;
-        let handle_type = TpmHt::try_from(raw_ht).map_err(|_| UnmarshalError::SELECTOR)?;
+        let handle_type = TpmHt::try_from(raw_ht).map_err(|_| UnmarshalError::Selector)?;
         let public_area = TpmuNvPublic2::unmarshal_variant(handle_type, src)?;
         Ok(Self {
             handle_type,

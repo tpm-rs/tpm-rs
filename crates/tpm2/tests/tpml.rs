@@ -91,7 +91,7 @@ fn test_tpml_digest_values_count_bound_is_hash_count() {
     let parsed = TpmlDigestValues::unmarshal(&mut reader).unwrap();
     assert_eq!(parsed.count(), max_count);
 
-    // Unmarshalling counts exceeding HASH_COUNT (including HASH_COUNT + 1 and 16) must fail with UnmarshalError::SIZE.
+    // Unmarshalling counts exceeding HASH_COUNT (including HASH_COUNT + 1 and 16) must fail with UnmarshalError::Size.
     for invalid_count in [max_count as u32 + 1, 16] {
         let mut invalid_buf = [0u8; 2048];
         invalid_buf[0..4].copy_from_slice(&invalid_count.to_be_bytes());
@@ -103,7 +103,7 @@ fn test_tpml_digest_values_count_bound_is_hash_count() {
         let mut reader = &invalid_buf[..offset];
         assert_eq!(
             TpmlDigestValues::unmarshal(&mut reader),
-            Err(UnmarshalError::SIZE)
+            Err(UnmarshalError::Size)
         );
     }
 }
@@ -132,7 +132,7 @@ fn test_tpml_pcr_selection_count_bound_is_hash_count() {
     let parsed = TpmlPcrSelection::unmarshal(&mut reader).unwrap();
     assert_eq!(parsed.count(), max_count);
 
-    // Unmarshalling counts exceeding HASH_COUNT (including HASH_COUNT + 1 and 16) must fail with UnmarshalError::SIZE.
+    // Unmarshalling counts exceeding HASH_COUNT (including HASH_COUNT + 1 and 16) must fail with UnmarshalError::Size.
     for invalid_count in [max_count as u32 + 1, 16] {
         let mut invalid_buf = [0u8; 512];
         invalid_buf[0..4].copy_from_slice(&invalid_count.to_be_bytes());
@@ -145,7 +145,7 @@ fn test_tpml_pcr_selection_count_bound_is_hash_count() {
         let mut reader = &invalid_buf[..offset];
         assert_eq!(
             TpmlPcrSelection::unmarshal(&mut reader),
-            Err(UnmarshalError::SIZE)
+            Err(UnmarshalError::Size)
         );
     }
 }
@@ -168,15 +168,15 @@ fn test_tpml_vendor_property_count_overflow_returns_value() {
     assert_eq!(parsed.count(), max_count);
 
     // Per TPM 2.0 Part 2 Table 126 and C TPM TPML_VENDOR_PROPERTY_Unmarshal,
-    // count > MAX_VENDOR_PROPERTY must return TPM_RC_VALUE (UnmarshalError::VALUE), not TPM_RC_SIZE.
+    // count > MAX_VENDOR_PROPERTY must return TPM_RC_VALUE (UnmarshalError::Value), not TPM_RC_SIZE.
     for invalid_count in [max_count as u32 + 1, max_count as u32 + 10, u32::MAX] {
         let buf = invalid_count.to_be_bytes();
         let mut reader = &buf[..];
         assert_eq!(
             TpmlVendorProperty::unmarshal(&mut reader),
-            Err(UnmarshalError::VALUE)
+            Err(UnmarshalError::Value)
         );
         let mut target = TpmlVendorProperty::default();
-        assert_eq!(target.unmarshal_ref(&buf), Err(UnmarshalError::VALUE));
+        assert_eq!(target.unmarshal_ref(&buf), Err(UnmarshalError::Value));
     }
 }

@@ -126,7 +126,7 @@ const fn seed_values() -> [u8; 105] {
 /// [`CryptoError::Internal`] if drawing fails or no key is found within the reference's
 /// iterations.
 pub(crate) fn generate_key<C: Crypto>(
-    rng: &mut C::Rng,
+    rng: &mut impl Rng,
     bits: TpmiRsaKeyBits,
     exponent: u32,
     sign: bool,
@@ -196,7 +196,7 @@ pub(crate) fn generate_key<C: Crypto>(
         let key = build_key::<C>(bits, e, modulus, prime);
         prime.fill(0);
         let key = key?;
-        if sign && !pairwise_test::<C>(rng, &key, modulus)? {
+        if sign && !pairwise_test_seeded::<C>(rng, &mut C::Rng::default(), &key, modulus)? {
             // A failed test discards the smaller prime (and so, at the next prime, both).
             slots[qi] = zero;
             continue;
@@ -223,14 +223,12 @@ fn build_key<C: Crypto>(
 /// The pairwise consistency test of a signing key (`CryptRsaGenerateKey()`): a value
 /// `1 <= m < n` drawn from `rng` (`TpmMath_GetRandomInRange()`) must decrypt to itself after
 /// encryption with the backend's raw RSA. Returns whether it does.
-pub(crate) fn pairwise_test<C: Crypto>(
+fn check_pairwise<C: Crypto>(
     rng: &mut C::Rng,
     key: &RsaPrivateKey<C>,
     modulus: &[u8],
+    m: &[u8],
 ) -> Result<bool, CryptoError> {
-    let mut m = [0u8; TpmiRsaKeyBits::MAX_PUB_KEY_BYTES];
-    let m = &mut m[..modulus.len()];
-    random_below(rng, modulus, m)?;
     let n = Tpm2bPublicKeyRsa::new(modulus).ok_or(CryptoError::Internal)?;
     let public =
         RsaPublicKey::<C>::load(key.bits(), key.exponent(), n)?.ok_or(CryptoError::Internal)?;
@@ -242,7 +240,34 @@ pub(crate) fn pairwise_test<C: Crypto>(
     let Some(back) = key.decrypt(rng, RsaEncryptScheme::Raw, c.as_slice(), &mut back)? else {
         return Ok(false);
     };
-    Ok(back.as_slice() == &m[..])
+    Ok(back.as_slice() == m)
+}
+
+/// Pairwise consistency test of `key`: draws a random value `m` below `modulus` from `rng` and
+/// checks that decrypting its encryption gives `m`.
+pub(crate) fn pairwise_test<C: Crypto>(
+    rng: &mut C::Rng,
+    key: &RsaPrivateKey<C>,
+    modulus: &[u8],
+) -> Result<bool, CryptoError> {
+    let mut m = [0u8; TpmiRsaKeyBits::MAX_PUB_KEY_BYTES];
+    let m = &mut m[..modulus.len()];
+    random_below(rng, modulus, m)?;
+    check_pairwise(rng, key, modulus, m)
+}
+
+/// Pairwise consistency test drawing `m` from `sample_rng` (e.g. a primary object's seeded DRBG)
+/// and using `blind_rng` for raw RSA blinding.
+pub(crate) fn pairwise_test_seeded<C: Crypto>(
+    sample_rng: &mut impl Rng,
+    blind_rng: &mut C::Rng,
+    key: &RsaPrivateKey<C>,
+    modulus: &[u8],
+) -> Result<bool, CryptoError> {
+    let mut m = [0u8; TpmiRsaKeyBits::MAX_PUB_KEY_BYTES];
+    let m = &mut m[..modulus.len()];
+    random_below(sample_rng, modulus, m)?;
+    check_pairwise(blind_rng, key, modulus, m)
 }
 
 /// `TpmMath_GetRandomInRange()` for the big-endian `limit` whose most significant bit is set
@@ -627,10 +652,10 @@ mod tests {
     /// Miller-Rabin accepts primes and rejects composites, including Carmichael numbers.
     #[test]
     fn miller_rabin_separates_primes_and_composites() {
-        use tpm2::crypto::Rng;
+        use tpm2::crypto::Drbg;
         use tpm2::crypto::backend::Random;
         let mut rng =
-            <tpm2_rustcrypto::RustCrypto as Random>::Rng::from_seed(b"miller-rabin").unwrap();
+            <tpm2_rustcrypto::RustCrypto as Random>::Drbg::from_seed(b"miller-rabin").unwrap();
         // 2^127 - 1 and 2^61 - 1 are prime; (2^61 - 1)^2 and 561 * 1105 * ... are not.
         let n = |v: u128| {
             let mut bytes = [0u8; 16];
