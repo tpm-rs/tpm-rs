@@ -40,7 +40,7 @@ impl<'a, P: Platform> Engine<'a, P> {
     #[doc(alias = "_TPM_Init")]
     pub fn init(platform: &'a mut P, state: &'a mut State<P>) -> Self {
         state.failure = None;
-        state.is_started = false;
+        state.startup_locality = None;
         state.rng = Default::default();
         Self { platform, state }
     }
@@ -109,7 +109,7 @@ impl<'a, P: Platform> Engine<'a, P> {
         }
         let handler = dispatch::handler(hdr.code).ok_or(TpmRc::COMMAND_CODE)?;
 
-        if self.state.is_started == (hdr.code == TpmCc::Startup) {
+        if self.state.startup_locality.is_some() == (hdr.code == TpmCc::Startup) {
             return Err(TpmRc::INITIALIZE);
         }
 
