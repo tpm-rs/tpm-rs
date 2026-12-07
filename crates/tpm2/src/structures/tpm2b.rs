@@ -30,15 +30,18 @@ impl<const N: usize, T: Marshal<MaxBuffer = [u8; N]>> Tpm2b<T> {
     }
 }
 
-impl<'a, T: Unmarshal<'a>> Unmarshal<'a> for Tpm2b<T> {
-    fn unmarshal(src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+impl<'a, T> Tpm2b<T> {
+    fn unmarshal_with(
+        src: &mut &'a [u8],
+        f: impl FnOnce(&mut &'a [u8]) -> Result<T, UnmarshalError>,
+    ) -> Result<Self, UnmarshalError> {
         let len: usize = u16::unmarshal(src)?.into();
         let mut buf: &'a [u8];
         (buf, *src) = src
             .split_at_checked(len)
             .ok_or(UnmarshalError::Insufficient)?;
 
-        let t = T::unmarshal(&mut buf).map_err(|e| match e {
+        let t = f(&mut buf).map_err(|e| match e {
             UnmarshalError::Insufficient => UnmarshalError::Size,
             other => other,
         })?;
@@ -46,6 +49,12 @@ impl<'a, T: Unmarshal<'a>> Unmarshal<'a> for Tpm2b<T> {
             0 => Ok(Self(t)),
             _ => Err(UnmarshalError::Size),
         }
+    }
+}
+
+impl<'a, T: Unmarshal<'a>> Unmarshal<'a> for Tpm2b<T> {
+    fn unmarshal(src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+        Self::unmarshal_with(src, T::unmarshal)
     }
 }
 
@@ -503,6 +512,23 @@ impl_marshal!(Tpm2bSignatureHint<'_>);
 #[doc(alias = "TPM2B_PUBLIC")]
 pub type Tpm2bPublic<'a> = Tpm2b<TpmtPublic<'a>>;
 impl_marshal!(Tpm2bPublic<'_>);
+
+impl<'a> Tpm2bPublic<'a> {
+    /// Unmarshals a `TPM2B_PUBLIC` structure, optionally allowing `name_alg == TPM_ALG_NULL` (`None`).
+    pub fn unmarshal_with_flag(
+        src: &mut &'a [u8],
+        allow_null_name_alg: bool,
+    ) -> Result<Self, UnmarshalError> {
+        Self::unmarshal_with(src, |buf| {
+            TpmtPublic::unmarshal_with_flag(buf, allow_null_name_alg)
+        })
+    }
+
+    /// Unmarshals a `TPM2B_PUBLIC+` structure, permitting `name_alg == TPM_ALG_NULL` (`None`).
+    pub fn unmarshal_nullable(src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+        Self::unmarshal_with_flag(src, true)
+    }
+}
 
 // ---------------------------------------------------------------------------
 // Tpm2bSensitive

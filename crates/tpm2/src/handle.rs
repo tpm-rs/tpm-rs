@@ -1,5 +1,5 @@
 //! TPM 2.0 handle types for command/response handle areas and `cpHash` calculation.
-use crate::{Marshal, Name, TpmtHa, Unmarshal, errors::UnmarshalError};
+use crate::{Marshal, Name, TpmsPcrSelect, TpmtHa, Unmarshal, errors::UnmarshalError};
 
 /// `TPM_HT` (Handle Types) defined in TPM 2.0 Part 2: Structures, Section 7.2 (Table 13).
 ///
@@ -98,6 +98,37 @@ impl Handle {
                 | Self::RH_FW_PLATFORM
                 | Self::RH_FW_NULL
         ) || (Self::RH_SVN_OWNER_BASE.0..=Self::RH_SVN_NULL_BASE.0 + 0xFFFF).contains(&self.0)
+    }
+
+    /// Whether this handle is a value of `TPMI_DH_CONTEXT`, defined in TPM 2.0 Part 2:
+    /// Structures (v185), Section 9.11 (Table 57): an HMAC session, policy session, or
+    /// transient object handle.
+    pub(crate) fn is_context(self) -> bool {
+        matches!(
+            self.handle_type(),
+            Some(TpmHt::HMACSession | TpmHt::PolicySession | TpmHt::Transient)
+        )
+    }
+
+    /// Whether this handle is a value of `TPMI_DH_PERSISTENT`, defined in TPM 2.0 Part 2:
+    /// Structures (v185), Section 9.5 (Table 51): a persistent object handle.
+    pub(crate) fn is_persistent(self) -> bool {
+        self.handle_type() == Some(TpmHt::Persistent)
+    }
+
+    /// Whether this handle is a value of `TPMI_DH_PCR` (without `TPM_RH_NULL`), defined in
+    /// TPM 2.0 Part 2: Structures (v185), Section 9.7 (Table 53).
+    pub(crate) fn is_pcr(self) -> bool {
+        self.0 < TpmsPcrSelect::MAX_PCRS as u32
+    }
+
+    /// Whether this handle is a value of `TPMI_RH_ENABLES` (without `TPM_RH_NULL`), defined in
+    /// TPM 2.0 Part 2: Structures (v185), Section 9.14 (Table 60).
+    pub(crate) fn is_enable(self) -> bool {
+        matches!(
+            self,
+            Self::RH_OWNER | Self::RH_PLATFORM | Self::RH_ENDORSEMENT | Self::RH_PLATFORM_NV
+        )
     }
 
     pub const NV_INDEX_FIRST: Handle = Handle(0x01000000);

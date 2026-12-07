@@ -3,7 +3,8 @@
 //! This module implements the "Symmetric Primitives" commands defined in
 //! **Section 15** of the TPM 2.0 Specification.
 use super::{
-    Command, Response, UnmarshalCommand, UnmarshalResponse, unmarshal_handle, unmarshal_parameter,
+    Command, Response, UnmarshalCommand, UnmarshalResponse, unmarshal_handle,
+    unmarshal_handle_parameter, unmarshal_parameter,
 };
 use crate::{
     errors::{TpmRc, UnmarshalError},
@@ -201,7 +202,9 @@ impl<'a> UnmarshalCommand<'a> for Hash<'a> {
         Ok(Self {
             data: unmarshal_parameter::<1, _>(src)?,
             hash_alg: unmarshal_parameter::<2, _>(src)?,
-            hierarchy: unmarshal_parameter::<3, _>(src)?,
+            // `hierarchy` is a `TPMI_RH_HIERARCHY+` command parameter (not a
+            // handle), so its range is validated here.
+            hierarchy: unmarshal_handle_parameter::<3>(src, Handle::is_hierarchy)?,
         })
     }
 }

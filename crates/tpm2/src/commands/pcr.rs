@@ -3,7 +3,8 @@
 //! This module implements the "Integrity Collection (PCR)" commands defined in
 //! **Section 22** of the TPM 2.0 Specification.
 use super::{
-    Command, Response, UnmarshalCommand, UnmarshalResponse, unmarshal_handle, unmarshal_parameter,
+    Command, Response, UnmarshalCommand, UnmarshalResponse, unmarshal_handle,
+    unmarshal_handle_parameter, unmarshal_parameter,
 };
 use crate::{
     errors::{TpmRc, UnmarshalError},
@@ -277,7 +278,9 @@ impl<'a> UnmarshalCommand<'a> for PCRSetAuthPolicy<'a> {
             auth_handle: unmarshal_handle::<1, _>(auth_handle)?,
             auth_policy: unmarshal_parameter::<1, _>(src)?,
             hash_alg: unmarshal_parameter::<2, _>(src)?,
-            pcr_num: unmarshal_parameter::<3, _>(src)?,
+            // `pcrNum` is a `TPMI_DH_PCR` command parameter (not a handle), so its
+            // range is validated here.
+            pcr_num: unmarshal_handle_parameter::<3>(src, Handle::is_pcr)?,
         })
     }
 }

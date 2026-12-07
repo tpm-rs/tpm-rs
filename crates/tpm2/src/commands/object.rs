@@ -3,10 +3,11 @@
 //! This module implements the "Object Commands" commands defined in
 //! **Section 12** of the TPM 2.0 Specification.
 use super::{
-    Command, Response, UnmarshalCommand, UnmarshalResponse, unmarshal_handle, unmarshal_parameter,
+    Command, Response, UnmarshalCommand, UnmarshalResponse, unmarshal_handle,
+    unmarshal_handle_parameter, unmarshal_parameter,
 };
 use crate::{
-    errors::{TpmRc, UnmarshalError},
+    errors::{Position, TpmRc, UnmarshalError},
     marshal::marshal_helper,
     *,
 };
@@ -231,7 +232,8 @@ impl Marshal for ReadPublicRsp<'_> {
 impl<'a> UnmarshalResponse<'a> for ReadPublicRsp<'a> {
     fn unmarshal((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(Self {
-            out_public: Unmarshal::unmarshal(src)?,
+            // The public area may have a `TPM_ALG_NULL` name algorithm.
+            out_public: Tpm2bPublic::unmarshal_nullable(src)?,
             name: Unmarshal::unmarshal(src)?,
             qualified_name: Unmarshal::unmarshal(src)?,
         })
@@ -531,8 +533,11 @@ impl<'a> UnmarshalCommand<'a> for LoadExternal<'a> {
     fn unmarshal(&[]: &[EntityHandle<'a>; 0], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
             in_private: unmarshal_parameter::<1, _>(src)?,
-            in_public: unmarshal_parameter::<2, _>(src)?,
-            hierarchy: unmarshal_parameter::<3, _>(src)?,
+            // The public area may have a `TPM_ALG_NULL` name algorithm.
+            in_public: Tpm2bPublic::unmarshal_nullable(src)
+                .map_err(|e| e.with(Position::parameter(2)))?,
+            // `hierarchy` is a `TPMI_RH_HIERARCHY+` command parameter.
+            hierarchy: unmarshal_handle_parameter::<3>(src, Handle::is_hierarchy)?,
         })
     }
 }

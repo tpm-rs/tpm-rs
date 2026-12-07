@@ -257,14 +257,10 @@ impl<'a> UnmarshalCommand<'a> for PolicyOR<'a> {
         &[policy_session]: &[EntityHandle<'a>; 1],
         src: &mut &'a [u8],
     ) -> Result<Self, TpmRc> {
-        let policy_session = unmarshal_handle::<1, _>(policy_session)?;
-        let p_hash_list: TpmlDigest<'a> = unmarshal_parameter::<1, _>(src)?;
-        if p_hash_list.as_slice().len() < 2 {
-            return Err(TpmRc::SIZE.with(Position::parameter(1)));
-        }
         Ok(Self {
-            policy_session,
-            p_hash_list,
+            policy_session: unmarshal_handle::<1, _>(policy_session)?,
+            p_hash_list: TpmlDigest::unmarshal_with_min_count(src, 2)
+                .map_err(|e| e.with(Position::parameter(1)))?,
         })
     }
 }
