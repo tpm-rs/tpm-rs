@@ -59,6 +59,9 @@ cargo xtask size --base HEAD --head WORKDIR
 
 # Fail with exit code 1 if any row grows by more than 4096 bytes
 cargo xtask size --base main --head HEAD --fail-on-bytes 4096
+
+# Also emit schema-v1 raw-integer JSON for CI check publication
+cargo xtask size --base HEAD^1 --head HEAD --json-out /tmp/size-report.json
 ```
 
 When `GITHUB_STEP_SUMMARY` is set in the environment, `cargo xtask size`
@@ -66,3 +69,30 @@ appends the rendered Markdown report directly to the GitHub Actions job
 summary. Rows growing by more than `4 KiB` or `5%` are highlighted with `⚠️`
 and automatically expand their per-symbol breakdown; missing or incompatible
 `base` rows degrade gracefully to `Base: N/A (new)`.
+
+### GitHub PR Check Architecture
+
+Pull-request reporting is split across two SHA-pinned workflows so external fork
+PRs can surface a native GitHub Check Run without repository secrets or write
+permissions on untrusted code:
+
+1. **`.github/workflows/size-analyze.yml` (`pull_request` / `push`, `contents: read`):**
+   Builds the bare-metal matrix, appends the full report (including collapsible
+   per-symbol `<details>` diffs) to `$GITHUB_STEP_SUMMARY`, and on pull requests
+   uploads a raw-integer `size-report.json` artifact (`retention-days: 1`).
+2. **`.github/workflows/size-publish.yml` (`workflow_run` on `main`, `actions: read` + `checks: write` + `contents: read`):**
+   Runs only when `.github/workflows/size-analyze.yml` succeeds on a
+   `pull_request` event. Sparse-checks out only
+   `.github/scripts/size-publish.js` from the default-branch commit matching the
+   workflow (never the PR head, with `persist-credentials: false` and no Rust
+   toolchain), verifies a single regular file (`<= 64 KiB`), validates
+   `schema_version === 1` (lowercase ASCII `[a-z0-9_-]{1,64}` matrix tokens,
+   optional hex `base_sha`, non-negative safe-integer byte totals, and zero
+   freeform strings), recomputes deltas and warning thresholds on `main`, and
+   posts the `Binary Size Report` Check Run (`neutral` on warnings, `success`
+   otherwise) with a link to the workflow summary for per-symbol diffs.
+
+**Trust boundary:** The `Binary Size Report` check is advisory (`isRequired: false`).
+Because `size-analyze` runs `cargo build` on PR code, a contributor can alter
+reported byte totals within their own PR; integrity of self-reported metrics
+relies on human PR code review.
