@@ -97,7 +97,43 @@ impl Handle {
                 | Self::RH_FW_ENDORSEMENT
                 | Self::RH_FW_PLATFORM
                 | Self::RH_FW_NULL
-        ) || (Self::RH_SVN_OWNER_BASE.0..=Self::RH_SVN_NULL_BASE.0 + 0xFFFF).contains(&self.0)
+        ) || (Self::RH_SVN_OWNER_BASE.0..=Self::RH_SVN_NULL_BASE.0 + Self::SVN_MAX)
+            .contains(&self.0)
+    }
+
+    /// Normalizes a firmware-limited or SVN-limited hierarchy handle to its base
+    /// hierarchy handle (`RH_OWNER`, `RH_ENDORSEMENT`, `RH_PLATFORM`, or
+    /// `RH_NULL`).
+    ///
+    /// Returns `self` unchanged for all other handles.
+    pub const fn normalize_hierarchy(self) -> Self {
+        match self {
+            Self::RH_FW_OWNER => Self::RH_OWNER,
+            Self::RH_FW_ENDORSEMENT => Self::RH_ENDORSEMENT,
+            Self::RH_FW_PLATFORM => Self::RH_PLATFORM,
+            Self::RH_FW_NULL => Self::RH_NULL,
+            _ if self.0 >= Self::RH_SVN_OWNER_BASE.0
+                && self.0 <= Self::RH_SVN_OWNER_BASE.0 + Self::SVN_MAX =>
+            {
+                Self::RH_OWNER
+            }
+            _ if self.0 >= Self::RH_SVN_ENDORSEMENT_BASE.0
+                && self.0 <= Self::RH_SVN_ENDORSEMENT_BASE.0 + Self::SVN_MAX =>
+            {
+                Self::RH_ENDORSEMENT
+            }
+            _ if self.0 >= Self::RH_SVN_PLATFORM_BASE.0
+                && self.0 <= Self::RH_SVN_PLATFORM_BASE.0 + Self::SVN_MAX =>
+            {
+                Self::RH_PLATFORM
+            }
+            _ if self.0 >= Self::RH_SVN_NULL_BASE.0
+                && self.0 <= Self::RH_SVN_NULL_BASE.0 + Self::SVN_MAX =>
+            {
+                Self::RH_NULL
+            }
+            _ => self,
+        }
     }
 
     /// Validates `TPMI_RH_HIERARCHY+`, returning [`UnmarshalError::Value`] if invalid.
@@ -144,6 +180,10 @@ impl Handle {
         .then_some(())
         .ok_or(UnmarshalError::Value)
     }
+
+    /// Maximum 16-bit Security Version Number (SVN) offset for SVN-limited
+    /// hierarchy handles (`0xFFFF`).
+    pub const SVN_MAX: u32 = 0xFFFF;
 
     pub const NV_INDEX_FIRST: Handle = Handle(0x01000000);
     pub const NV_INDEX_LAST: Handle = Handle(0x01FFFFFF);

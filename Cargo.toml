@@ -45,6 +45,7 @@ categories = ["cryptography", "no-std"]
 # Common third-party dependencies used across crates.
 # Dependencies only used by a single crate are in that crate's Cargo.toml.
 bitflags = "2.13"
+zeroize = { version = "1.9", default-features = false }
 
 # Workspace crates used by other workspace crates.
 tpm2 = { path = "crates/tpm2", version = "0.2.0" }

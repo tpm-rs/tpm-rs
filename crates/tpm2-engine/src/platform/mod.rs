@@ -1,8 +1,11 @@
 //! Platform abstractions for [`Engine`](crate::Engine).
 
+use tpm2::TpmiAlgHash;
 use tpm2::crypto::{Crypto, CryptoError, backend::Random};
 
+use crate::object::LoadedObject;
 use crate::pcr::PcrState;
+use crate::state::Session;
 
 /// In-memory NV Index storage (placeholder until NV commands are added).
 pub trait IndexData: Default {}
@@ -10,6 +13,47 @@ pub trait IndexData: Default {}
 /// In-memory storage for persistent objects (placeholder until
 /// `TPM2_EvictControl` is added).
 pub trait EvictData: Default {}
+
+/// Backing storage for a fixed-capacity table of optional entries in
+/// [`State`](crate::state::State) (such as loaded objects or active sessions).
+pub trait SlotStorage {
+    /// Entry type stored in each slot.
+    type Item;
+
+    /// Creates an empty slot table with every slot set to `None`.
+    fn empty() -> Self;
+
+    /// Returns all slots as a shared slice.
+    fn as_slice(&self) -> &[Option<Self::Item>];
+
+    /// Returns all slots as a mutable slice.
+    fn as_mut_slice(&mut self) -> &mut [Option<Self::Item>];
+}
+
+/// Fixed-capacity array storage for `N` optional entries.
+pub struct FixedSlots<T, const N: usize>([Option<T>; N]);
+
+impl<T, const N: usize> Default for FixedSlots<T, N> {
+    fn default() -> Self {
+        Self::empty()
+    }
+}
+
+impl<T, const N: usize> SlotStorage for FixedSlots<T, N> {
+    type Item = T;
+
+    fn empty() -> Self {
+        Self([const { None }; N])
+    }
+
+    fn as_slice(&self) -> &[Option<T>] {
+        &self.0
+    }
+
+    fn as_mut_slice(&mut self) -> &mut [Option<T>] {
+        &mut self.0
+    }
+}
 
 /// Platform-specific dependencies for [`Engine`](crate::Engine).
 pub trait Platform {
@@ -22,9 +66,23 @@ pub trait Platform {
     /// Persistent object data, stored in [`Nv::evict`](crate::state::Nv::evict).
     type EvictData: EvictData;
 
+    /// Backing storage for simultaneously loaded objects in
+    /// [`State::objects`](crate::state::State::objects) (e.g.
+    /// `FixedSlots<LoadedObject<Self::Crypto>, 4>`).
+    type ObjectSlots: SlotStorage<Item = LoadedObject<Self::Crypto>>;
+
+    /// Backing storage for simultaneously active sessions in
+    /// [`State::sessions`](crate::state::State::sessions) (e.g.
+    /// `FixedSlots<Session, 4>`).
+    type SessionSlots: SlotStorage<Item = Session>;
+
     /// PCR state, attributes, and backing storage, stored in
     /// [`State::pcrs`](crate::state::State::pcrs).
     type PcrState: PcrState;
+
+    /// Hash algorithm used for context/ticket integrity HMACs and attestation
+    /// obfuscation (`CONTEXT_INTEGRITY_HASH_ALG`).
+    const CONTEXT_INTEGRITY_HASH_ALG: TpmiAlgHash = TpmiAlgHash::Sha256;
 
     /// Reseeds the engine's non-deterministic RNG during `TPM2_Startup`.
     ///
@@ -32,4 +90,10 @@ pub trait Platform {
     /// fail-closed software DRBG should seed `rng` from hardware entropy via a
     /// backend-specific method here.
     fn reseed(&mut self, rng: &mut <Self::Crypto as Random>::Rng) -> Result<(), CryptoError>;
+
+    /// Returns the 64-bit firmware version embedded in attestation structures
+    /// (`(TPM_PT_FIRMWARE_VERSION_1 << 32) | TPM_PT_FIRMWARE_VERSION_2`).
+    fn firmware_version(&self) -> u64 {
+        0
+    }
 }

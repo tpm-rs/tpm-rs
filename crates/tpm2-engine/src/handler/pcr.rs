@@ -6,12 +6,12 @@ use tpm2::crypto::hash;
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{
     Locality, Tpm2bDigest, TpmiAlgHash, TpmlDigest, TpmlDigestValues, TpmlElement,
-    TpmlPcrSelection, TpmsPcrSelect, TpmsPcrSelection, TpmtHa,
+    TpmlPcrSelection, TpmsPcrSelect, TpmsPcrSelection, TpmtHa, UnmarshalCommand,
 };
 
 use crate::Engine;
 use crate::dispatch::MAX_RESPONSE_BODY;
-use crate::handler::{marshal_response, unmarshal_command, unmarshal_handles};
+use crate::handler::{marshal_response, to_entity_handles, unmarshal_command};
 use crate::pcr::{PcrState, check_hash_supported, check_pcr_handle_or_null};
 use crate::platform::Platform;
 
@@ -102,7 +102,7 @@ pub(crate) fn pcr_extend<P: Platform>(
     mut body: &[u8],
     _rsp_body: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {
-    let handles = unmarshal_handles::<1>(&mut body)?;
+    let handles = to_entity_handles(PCRExtend::unmarshal_handles(&mut body)?);
     let pcr =
         check_pcr_handle_or_null(&engine.state.pcrs, handles[0].handle(), Position::handle(1))?;
     let cmd: PCRExtend<'_> = unmarshal_command(&handles, body)?;
@@ -140,7 +140,7 @@ pub(crate) fn pcr_event<P: Platform>(
     mut body: &[u8],
     rsp_body: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {
-    let handles = unmarshal_handles::<1>(&mut body)?;
+    let handles = to_entity_handles(PCREvent::unmarshal_handles(&mut body)?);
     let pcr =
         check_pcr_handle_or_null(&engine.state.pcrs, handles[0].handle(), Position::handle(1))?;
     let cmd: PCREvent<'_> = unmarshal_command(&handles, body)?;

@@ -1,0 +1,2468 @@
+mod common;
+
+use tpm2::commands::{
+    ActivateCredential, Certify, CertifyCreation, GetSessionAuditDigest, MakeCredential, Quote,
+    Shutdown, Startup,
+};
+use tpm2::crypto::{
+    CryptoError, EccCoordBuffer, EccPrivateKey, EccPublicKey, MAX_ECC_COORD_BYTES, MldsaPrivateKey,
+    MldsaPubKeyBuffer, MldsaPublicKey, MlkemPrivateKey, MlkemPubKeyBuffer, MlkemPublicKey,
+    RsaPrivateKey, RsaPublicKey, backend::Random, hash, hmac, kdfa,
+};
+use tpm2::errors::{Position, TpmRc};
+use tpm2::limits::{SensitiveData, Tag};
+use tpm2::{
+    AlgSym, Handle, Marshal, Name, NameBuf, ObjectHandle, Tpm2bData, Tpm2bDigest,
+    Tpm2bEncryptedSecret, Tpm2bIdObject, TpmEccCurve, TpmGenerated, TpmSu, TpmaObject,
+    TpmiAlgCipherMode, TpmiAlgHash, TpmiAlgSymMode, TpmiMldsaParms, TpmiMlkemParms, TpmiRsaKeyBits,
+    TpmlPcrSelection, TpmsAttest, TpmsEccParms, TpmsMlkemParms, TpmsPcrSelect, TpmsPcrSelection,
+    TpmsRsaParms, TpmtEccScheme, TpmtHaBuf, TpmtKeyedHashScheme, TpmtRsaScheme, TpmtSigScheme,
+    TpmtSignature, TpmtSymDefObject, TpmtTkCreation, TpmuAttest,
+};
+use tpm2_client::{ClientError, run_command};
+use tpm2_engine::object::{LoadedObject, ObjectKey, SequenceType};
+use tpm2_engine::pcr::PcClientSha256Pcrs;
+use tpm2_engine::platform::{EvictData, FixedSlots, IndexData, Platform};
+use tpm2_engine::state::{OrderlyState, PROOF_SIZE, Session, SessionKind, State};
+use tpm2_engine::{Engine, MAX_RESPONSE_SIZE};
+
+/// Self-contained deterministic fake [`tpm2::crypto::Crypto`] backend for
+/// `tpm2-engine` tests (not cryptographically secure).
+mod mock_crypto {
+    use tpm2::crypto::backend::{
+        Cmac, Ecc, EccCurve, EdwardsCurve, Hash, HashState, Hmac, HmacState, Mldsa, MldsaKey,
+        Mlkem, MlkemKey, PrivateKey, Random, Rsa, RsaKey, Symmetric, SymmetricState,
+    };
+    use tpm2::crypto::{Block, Crypto, CryptoError, Direction, Rng};
+    use tpm2::{TpmiAlgHash, TpmtHa};
+
+    use crate::common::TestRng;
+
+    pub struct MockCrypto;
+
+    impl Random for MockCrypto {
+        type Rng = TestRng;
+        type Drbg = TestRng;
+    }
+
+    /// Tiny deterministic sponge-like mixer for test digests and MACs.
+    #[derive(Clone)]
+    pub struct MockHash {
+        state: [u64; 8],
+        absorbed: u64,
+    }
+
+    impl MockHash {
+        fn new(domain: u64) -> Self {
+            let mut s = Self {
+                state: [
+                    0x243f_6a88_85a3_08d3 ^ domain,
+                    0x1319_8a2e_0370_7344,
+                    0xa409_3822_299f_31d0,
+                    0x082e_fa98_ec4e_6c89,
+                    0x4528_21e6_38d0_1377,
+                    0xbe54_66cf_34e9_0c6c,
+                    0xc0ac_29b7_c97c_50dd,
+                    0x3f84_d5b5_b547_0917,
+                ],
+                absorbed: 0,
+            };
+            s.permute();
+            s
+        }
+
+        fn permute(&mut self) {
+            for r in 0u64..4 {
+                for i in 0..8 {
+                    let mut x = self.state[i]
+                        .wrapping_add(self.state[(i + 1) % 8].rotate_left(13))
+                        .wrapping_add(r.wrapping_mul(0x9e37_79b9_7f4a_7c15))
+                        .wrapping_add(self.absorbed);
+                    x ^= x >> 30;
+                    x = x.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+                    x ^= x >> 27;
+                    x = x.wrapping_mul(0x94d0_49bb_1331_11eb);
+                    x ^= x >> 31;
+                    self.state[i] = x;
+                }
+            }
+        }
+
+        fn absorb(&mut self, data: &[u8]) {
+            for &b in data {
+                let lane = (self.absorbed as usize) % 8;
+                let shift = ((self.absorbed as usize / 8) % 8) * 8;
+                self.state[lane] ^= (b as u64) << shift;
+                self.absorbed = self.absorbed.wrapping_add(1);
+                if self.absorbed.is_multiple_of(8) {
+                    self.permute();
+                }
+            }
+        }
+
+        fn squeeze(&mut self, out: &mut [u8]) {
+            self.state[0] ^= self.absorbed.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+            self.state[7] ^= out.len() as u64;
+            self.permute();
+            let mut pos = 0;
+            while pos < out.len() {
+                for lane in self.state {
+                    for b in lane.to_le_bytes() {
+                        if pos == out.len() {
+                            return;
+                        }
+                        out[pos] = b;
+                        pos += 1;
+                    }
+                }
+                self.permute();
+            }
+        }
+
+        fn one_shot(domain: u64, parts: &[&[u8]], out: &mut [u8]) {
+            let mut h = Self::new(domain);
+            for part in parts {
+                h.absorb(&(part.len() as u64).to_le_bytes());
+                h.absorb(part);
+            }
+            h.squeeze(out);
+        }
+    }
+
+    impl<const DIGEST_SIZE: usize> HashState<DIGEST_SIZE> for MockHash {
+        fn init() -> Result<Self, CryptoError> {
+            Ok(Self::new(0x0100 | DIGEST_SIZE as u64))
+        }
+
+        fn update(&mut self, data: &[u8]) -> Result<(), CryptoError> {
+            self.absorb(data);
+            Ok(())
+        }
+
+        fn finalize(&mut self, out: &mut [u8; DIGEST_SIZE]) -> Result<(), CryptoError> {
+            self.squeeze(out);
+            Ok(())
+        }
+    }
+
+    impl Hash for MockCrypto {
+        type Sha1 = MockHash;
+        type Sha256 = MockHash;
+        type Sha384 = MockHash;
+        type Sha512 = MockHash;
+        type Sm3_256 = !;
+        type Sha3_256 = !;
+        type Sha3_384 = !;
+        type Sha3_512 = !;
+    }
+
+    impl<const DIGEST_SIZE: usize> HmacState<DIGEST_SIZE> for MockHash {
+        fn init(key: &[u8]) -> Result<Self, CryptoError> {
+            let mut h = Self::new(0x0200 | DIGEST_SIZE as u64);
+            h.absorb(&(key.len() as u64).to_le_bytes());
+            h.absorb(key);
+            h.permute();
+            Ok(h)
+        }
+
+        fn update(&mut self, data: &[u8]) -> Result<(), CryptoError> {
+            self.absorb(data);
+            Ok(())
+        }
+
+        fn finalize(&mut self, out: &mut [u8; DIGEST_SIZE]) -> Result<(), CryptoError> {
+            self.squeeze(out);
+            Ok(())
+        }
+    }
+
+    impl Hmac for MockCrypto {
+        type Sha1 = MockHash;
+        type Sha256 = MockHash;
+        type Sha384 = MockHash;
+        type Sha512 = MockHash;
+        type Sm3_256 = !;
+        type Sha3_256 = !;
+        type Sha3_384 = !;
+        type Sha3_512 = !;
+    }
+
+    impl Cmac for MockCrypto {
+        type Aes128 = !;
+        type Aes192 = !;
+        type Aes256 = !;
+        type Sm4_128 = !;
+        type Camellia128 = !;
+        type Camellia192 = !;
+        type Camellia256 = !;
+    }
+
+    pub struct MockAes<const KEY_SIZE: usize> {
+        key: [u8; KEY_SIZE],
+    }
+
+    impl<const KEY_SIZE: usize> MockAes<KEY_SIZE> {
+        fn encrypt_block(&self, block: &Block) -> Block {
+            let mut out = [0u8; 16];
+            MockHash::one_shot(0x0300 | KEY_SIZE as u64, &[&self.key, block], &mut out);
+            out
+        }
+    }
+
+    impl<const KEY_SIZE: usize> SymmetricState<KEY_SIZE> for MockAes<KEY_SIZE> {
+        fn init(key: &[u8; KEY_SIZE]) -> Result<Self, CryptoError> {
+            Ok(Self { key: *key })
+        }
+
+        fn ctr(&self, _: &mut Block, _: &mut [u8]) -> Result<(), CryptoError> {
+            Err(CryptoError::Unsupported)
+        }
+
+        fn ofb(&self, _: &mut Block, _: &mut [u8]) -> Result<(), CryptoError> {
+            Err(CryptoError::Unsupported)
+        }
+
+        fn cbc(&self, _: Direction, _: &mut Block, _: &mut [Block]) -> Result<(), CryptoError> {
+            Err(CryptoError::Unsupported)
+        }
+
+        fn cfb(&self, dir: Direction, iv: &mut Block, data: &mut [u8]) -> Result<(), CryptoError> {
+            for chunk in data.chunks_mut(16) {
+                let mask = self.encrypt_block(iv);
+                match dir {
+                    Direction::Encrypt => {
+                        for (i, b) in chunk.iter_mut().enumerate() {
+                            *b ^= mask[i];
+                            iv[i] = *b;
+                        }
+                    }
+                    Direction::Decrypt => {
+                        for (i, b) in chunk.iter_mut().enumerate() {
+                            let ct = *b;
+                            *b = ct ^ mask[i];
+                            iv[i] = ct;
+                        }
+                    }
+                }
+            }
+            Ok(())
+        }
+
+        fn ecb(&self, _: Direction, _: &mut [Block]) -> Result<(), CryptoError> {
+            Err(CryptoError::Unsupported)
+        }
+    }
+
+    impl Symmetric for MockCrypto {
+        type Aes128 = MockAes<16>;
+        type Aes192 = !;
+        type Aes256 = !;
+        type Sm4_128 = !;
+        type Camellia128 = !;
+        type Camellia192 = !;
+        type Camellia256 = !;
+    }
+
+    pub struct MockRsaPub {
+        exponent: u32,
+        modulus: [u8; 256],
+    }
+
+    pub struct MockRsaPriv {
+        public: MockRsaPub,
+        prime: [u8; 128],
+    }
+
+    fn expand_rsa_modulus(prime: &[u8; 128]) -> [u8; 256] {
+        let mut modulus = [0u8; 256];
+        MockHash::one_shot(0x0400, &[prime], &mut modulus);
+        modulus[0] |= 0x80;
+        modulus[255] |= 0x01;
+        modulus
+    }
+
+    impl PrivateKey<256, 128, MockCrypto, u32> for MockRsaPriv {
+        type PublicKey = MockRsaPub;
+
+        fn generate(rng: &mut TestRng, exponent: u32) -> Result<Self, CryptoError> {
+            let mut prime = [0u8; 128];
+            rng.fill_bytes(&mut prime)?;
+            let modulus = expand_rsa_modulus(&prime);
+            Ok(Self {
+                public: MockRsaPub { exponent, modulus },
+                prime,
+            })
+        }
+
+        fn generate_deterministic(drbg: &mut TestRng, exponent: u32) -> Result<Self, CryptoError> {
+            Self::generate(drbg, exponent)
+        }
+
+        fn load(public: MockRsaPub, prime: &[u8; 128]) -> Result<Option<Self>, CryptoError> {
+            if expand_rsa_modulus(prime) != public.modulus {
+                return Ok(None);
+            }
+            Ok(Some(Self {
+                public,
+                prime: *prime,
+            }))
+        }
+
+        fn store(&self, out: &mut [u8; 128]) -> Result<(), CryptoError> {
+            *out = self.prime;
+            Ok(())
+        }
+
+        fn as_public(&self) -> &MockRsaPub {
+            &self.public
+        }
+
+        fn load_public(
+            exponent: u32,
+            public: &[u8; 256],
+        ) -> Result<Option<MockRsaPub>, CryptoError> {
+            if public[0] & 0x80 == 0 || public[255] & 1 == 0 {
+                return Ok(None);
+            }
+            Ok(Some(MockRsaPub {
+                exponent,
+                modulus: *public,
+            }))
+        }
+
+        fn store_public(public: &MockRsaPub, out: &mut [u8; 256]) -> Result<(), CryptoError> {
+            *out = public.modulus;
+            Ok(())
+        }
+    }
+
+    impl RsaKey<256, 128, MockCrypto> for MockRsaPriv {
+        fn exponent(public: &MockRsaPub) -> u32 {
+            public.exponent
+        }
+
+        fn raw_encrypt(
+            _: &MockRsaPub,
+            _: &[u8; 256],
+            _: &mut [u8; 256],
+        ) -> Result<Option<()>, CryptoError> {
+            Err(CryptoError::Unsupported)
+        }
+
+        fn raw_decrypt(
+            &self,
+            _: &mut TestRng,
+            _: &[u8; 256],
+            _: &mut [u8; 256],
+        ) -> Result<Option<()>, CryptoError> {
+            Err(CryptoError::Unsupported)
+        }
+
+        fn oaep_encrypt(
+            public: &MockRsaPub,
+            rng: &mut TestRng,
+            hash: TpmiAlgHash,
+            label: &[u8],
+            m: &[u8],
+            out: &mut [u8; 256],
+        ) -> Result<Option<()>, CryptoError> {
+            let hlen = hash.digest_size();
+            if m.len() + 2 * hlen + 2 > 256 {
+                return Ok(None);
+            }
+            // Format: [0x00, len, tag(32), mask(m), padding...] so ciphertext < modulus (MSB = 0).
+            let mut nonce = [0u8; 16];
+            rng.fill_bytes(&mut nonce)?;
+            let mut keystream = [0u8; 256];
+            let hash_id = (hash as u16).to_be_bytes();
+            MockHash::one_shot(
+                0x0401,
+                &[&public.modulus, &hash_id, label, &nonce],
+                &mut keystream,
+            );
+            let mut tag = [0u8; 32];
+            MockHash::one_shot(
+                0x0402,
+                &[&public.modulus, &hash_id, label, &nonce, m],
+                &mut tag,
+            );
+            out.fill(0);
+            out[0] = 0x00;
+            out[1] = m.len() as u8;
+            out[2..18].copy_from_slice(&nonce);
+            out[18..50].copy_from_slice(&tag);
+            for (i, &b) in m.iter().enumerate() {
+                out[50 + i] = b ^ keystream[i];
+            }
+            Ok(Some(()))
+        }
+
+        fn oaep_decrypt(
+            &self,
+            _: &mut TestRng,
+            hash: TpmiAlgHash,
+            label: &[u8],
+            c: &[u8; 256],
+            out: &mut [u8; 256],
+        ) -> Result<Option<usize>, CryptoError> {
+            if *c >= self.public.modulus || c[0] != 0x00 {
+                return Ok(None);
+            }
+            let len = c[1] as usize;
+            if 50 + len > 256 {
+                return Ok(None);
+            }
+            let nonce = &c[2..18];
+            let tag = &c[18..50];
+            let hash_id = (hash as u16).to_be_bytes();
+            let mut keystream = [0u8; 256];
+            MockHash::one_shot(
+                0x0401,
+                &[&self.public.modulus, &hash_id, label, nonce],
+                &mut keystream,
+            );
+            for i in 0..len {
+                out[i] = c[50 + i] ^ keystream[i];
+            }
+            let mut expected_tag = [0u8; 32];
+            MockHash::one_shot(
+                0x0402,
+                &[&self.public.modulus, &hash_id, label, nonce, &out[..len]],
+                &mut expected_tag,
+            );
+            if tag != expected_tag {
+                return Ok(None);
+            }
+            Ok(Some(len))
+        }
+
+        fn rsaes_encrypt(
+            _: &MockRsaPub,
+            _: &mut TestRng,
+            _: &[u8],
+            _: &mut [u8; 256],
+        ) -> Result<Option<()>, CryptoError> {
+            Err(CryptoError::Unsupported)
+        }
+
+        fn rsaes_decrypt(
+            &self,
+            _: &mut TestRng,
+            _: &[u8; 256],
+            _: &mut [u8; 256],
+        ) -> Result<Option<usize>, CryptoError> {
+            Err(CryptoError::Unsupported)
+        }
+
+        fn rsassa_sign(
+            &self,
+            _: &mut TestRng,
+            digest: TpmtHa<'_>,
+            out: &mut [u8; 256],
+        ) -> Result<(), CryptoError> {
+            let alg = (digest.hash_alg() as u16).to_be_bytes();
+            MockHash::one_shot(0x0403, &[&self.public.modulus, &alg, digest.digest()], out);
+            out[0] &= 0x7F;
+            Ok(())
+        }
+
+        fn rsassa_verify(
+            public: &MockRsaPub,
+            digest: TpmtHa<'_>,
+            sig: &[u8; 256],
+        ) -> Result<bool, CryptoError> {
+            let mut expected = [0u8; 256];
+            let alg = (digest.hash_alg() as u16).to_be_bytes();
+            MockHash::one_shot(
+                0x0403,
+                &[&public.modulus, &alg, digest.digest()],
+                &mut expected,
+            );
+            expected[0] &= 0x7F;
+            Ok(sig == &expected)
+        }
+
+        fn rsapss_sign(
+            &self,
+            _: &mut TestRng,
+            digest: TpmtHa<'_>,
+            out: &mut [u8; 256],
+        ) -> Result<(), CryptoError> {
+            let alg = (digest.hash_alg() as u16).to_be_bytes();
+            MockHash::one_shot(0x0404, &[&self.public.modulus, &alg, digest.digest()], out);
+            out[0] &= 0x7F;
+            Ok(())
+        }
+
+        fn rsapss_verify(
+            public: &MockRsaPub,
+            digest: TpmtHa<'_>,
+            sig: &[u8; 256],
+        ) -> Result<bool, CryptoError> {
+            let mut expected = [0u8; 256];
+            let alg = (digest.hash_alg() as u16).to_be_bytes();
+            MockHash::one_shot(
+                0x0404,
+                &[&public.modulus, &alg, digest.digest()],
+                &mut expected,
+            );
+            expected[0] &= 0x7F;
+            Ok(sig == &expected)
+        }
+    }
+
+    impl Rsa for MockCrypto {
+        type Rsa1024 = !;
+        type Rsa2048 = MockRsaPriv;
+        type Rsa3072 = !;
+        type Rsa4096 = !;
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    pub struct MockP256Pub([u8; 64]);
+
+    pub struct MockP256Priv {
+        public: MockP256Pub,
+        scalar: [u8; 32],
+    }
+
+    fn p256_point_from_scalar(scalar: &[u8; 32]) -> [u8; 64] {
+        let mut pt = [0u8; 64];
+        pt[..32].copy_from_slice(scalar);
+        for i in 0..32 {
+            pt[32 + i] = scalar[i] ^ 0xA5;
+        }
+        pt
+    }
+
+    impl PrivateKey<64, 32, MockCrypto> for MockP256Priv {
+        type PublicKey = MockP256Pub;
+
+        fn generate(rng: &mut TestRng, _: ()) -> Result<Self, CryptoError> {
+            let mut scalar = [0u8; 32];
+            rng.fill_bytes(&mut scalar)?;
+            scalar[0] |= 1;
+            let public = MockP256Pub(p256_point_from_scalar(&scalar));
+            Ok(Self { public, scalar })
+        }
+
+        fn generate_deterministic(drbg: &mut TestRng, _: ()) -> Result<Self, CryptoError> {
+            Self::generate(drbg, ())
+        }
+
+        fn load(public: MockP256Pub, private: &[u8; 32]) -> Result<Option<Self>, CryptoError> {
+            if p256_point_from_scalar(private) != public.0 {
+                return Ok(None);
+            }
+            Ok(Some(Self {
+                public,
+                scalar: *private,
+            }))
+        }
+
+        fn store(&self, out: &mut [u8; 32]) -> Result<(), CryptoError> {
+            *out = self.scalar;
+            Ok(())
+        }
+
+        fn as_public(&self) -> &MockP256Pub {
+            &self.public
+        }
+
+        fn load_public(_: (), public: &[u8; 64]) -> Result<Option<MockP256Pub>, CryptoError> {
+            let scalar: &[u8; 32] = public[..32].try_into().unwrap();
+            if p256_point_from_scalar(scalar) != *public {
+                return Ok(None);
+            }
+            Ok(Some(MockP256Pub(*public)))
+        }
+
+        fn store_public(public: &MockP256Pub, out: &mut [u8; 64]) -> Result<(), CryptoError> {
+            *out = public.0;
+            Ok(())
+        }
+    }
+
+    impl EccCurve<32, 64, MockCrypto> for MockP256Priv {
+        fn ecdh(
+            &self,
+            peer_public: &MockP256Pub,
+            out_x: &mut [u8; 32],
+            out_y: &mut [u8; 32],
+        ) -> Result<Option<()>, CryptoError> {
+            // Commutative combination so eph_priv.ecdh(parent_pub) == parent_priv.ecdh(eph_pub).
+            for i in 0..32 {
+                out_x[i] = self.scalar[i].wrapping_add(peer_public.0[i]);
+                out_y[i] = out_x[i] ^ 0x5A;
+            }
+            Ok(Some(()))
+        }
+
+        fn sign(
+            &self,
+            _: &mut TestRng,
+            digest: &[u8],
+            out_r: &mut [u8; 32],
+            out_s: &mut [u8; 32],
+        ) -> Result<(), CryptoError> {
+            MockHash::one_shot(0x0501, &[&self.public.0, digest], out_r);
+            MockHash::one_shot(0x0502, &[&self.public.0, digest], out_s);
+            Ok(())
+        }
+
+        fn verify(
+            public: &MockP256Pub,
+            digest: &[u8],
+            sig_r: &[u8; 32],
+            sig_s: &[u8; 32],
+        ) -> Result<bool, CryptoError> {
+            let mut r = [0u8; 32];
+            let mut s = [0u8; 32];
+            MockHash::one_shot(0x0501, &[&public.0, digest], &mut r);
+            MockHash::one_shot(0x0502, &[&public.0, digest], &mut s);
+            Ok(sig_r == &r && sig_s == &s)
+        }
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    pub struct MockEd25519Pub([u8; 32]);
+
+    pub struct MockEd25519Priv {
+        public: MockEd25519Pub,
+        seed: [u8; 32],
+    }
+
+    fn ed25519_pub_from_seed(seed: &[u8; 32]) -> [u8; 32] {
+        let mut pub_bytes = [0u8; 32];
+        MockHash::one_shot(0x0510, &[seed], &mut pub_bytes);
+        pub_bytes
+    }
+
+    impl PrivateKey<32, 32, MockCrypto> for MockEd25519Priv {
+        type PublicKey = MockEd25519Pub;
+
+        fn generate(rng: &mut TestRng, _: ()) -> Result<Self, CryptoError> {
+            let mut seed = [0u8; 32];
+            rng.fill_bytes(&mut seed)?;
+            let public = MockEd25519Pub(ed25519_pub_from_seed(&seed));
+            Ok(Self { public, seed })
+        }
+
+        fn generate_deterministic(drbg: &mut TestRng, _: ()) -> Result<Self, CryptoError> {
+            Self::generate(drbg, ())
+        }
+
+        fn load(public: MockEd25519Pub, seed: &[u8; 32]) -> Result<Option<Self>, CryptoError> {
+            if ed25519_pub_from_seed(seed) != public.0 {
+                return Ok(None);
+            }
+            Ok(Some(Self {
+                public,
+                seed: *seed,
+            }))
+        }
+
+        fn store(&self, out: &mut [u8; 32]) -> Result<(), CryptoError> {
+            *out = self.seed;
+            Ok(())
+        }
+
+        fn as_public(&self) -> &MockEd25519Pub {
+            &self.public
+        }
+
+        fn load_public(_: (), public: &[u8; 32]) -> Result<Option<MockEd25519Pub>, CryptoError> {
+            Ok(Some(MockEd25519Pub(*public)))
+        }
+
+        fn store_public(public: &MockEd25519Pub, out: &mut [u8; 32]) -> Result<(), CryptoError> {
+            *out = public.0;
+            Ok(())
+        }
+    }
+
+    impl EdwardsCurve<32, MockCrypto> for MockEd25519Priv {
+        fn sign_message(
+            &self,
+            msg: &[&[u8]],
+            out_r: &mut [u8; 32],
+            out_s: &mut [u8; 32],
+        ) -> Result<(), CryptoError> {
+            let mut h1 = MockHash::new(0x0511);
+            h1.absorb(&self.public.0);
+            for p in msg {
+                h1.absorb(p);
+            }
+            h1.squeeze(out_r);
+            let mut h2 = MockHash::new(0x0512);
+            h2.absorb(&self.public.0);
+            for p in msg {
+                h2.absorb(p);
+            }
+            h2.squeeze(out_s);
+            Ok(())
+        }
+
+        fn sign_prehash(
+            &self,
+            prehash: &[u8; 64],
+            out_r: &mut [u8; 32],
+            out_s: &mut [u8; 32],
+        ) -> Result<(), CryptoError> {
+            MockHash::one_shot(0x0513, &[&self.public.0, prehash], out_r);
+            MockHash::one_shot(0x0514, &[&self.public.0, prehash], out_s);
+            Ok(())
+        }
+
+        fn verify_message(
+            public: &MockEd25519Pub,
+            msg: &[&[u8]],
+            sig_r: &[u8; 32],
+            sig_s: &[u8; 32],
+        ) -> Result<bool, CryptoError> {
+            let mut r = [0u8; 32];
+            let mut s = [0u8; 32];
+            let mut h1 = MockHash::new(0x0511);
+            h1.absorb(&public.0);
+            for p in msg {
+                h1.absorb(p);
+            }
+            h1.squeeze(&mut r);
+            let mut h2 = MockHash::new(0x0512);
+            h2.absorb(&public.0);
+            for p in msg {
+                h2.absorb(p);
+            }
+            h2.squeeze(&mut s);
+            Ok(sig_r == &r && sig_s == &s)
+        }
+
+        fn verify_prehash(
+            public: &MockEd25519Pub,
+            prehash: &[u8; 64],
+            sig_r: &[u8; 32],
+            sig_s: &[u8; 32],
+        ) -> Result<bool, CryptoError> {
+            let mut r = [0u8; 32];
+            let mut s = [0u8; 32];
+            MockHash::one_shot(0x0513, &[&public.0, prehash], &mut r);
+            MockHash::one_shot(0x0514, &[&public.0, prehash], &mut s);
+            Ok(sig_r == &r && sig_s == &s)
+        }
+    }
+
+    impl Ecc for MockCrypto {
+        type NistP192 = !;
+        type NistP224 = !;
+        type NistP256 = MockP256Priv;
+        type NistP384 = !;
+        type NistP521 = !;
+        type BNP256 = !;
+        type BNP638 = !;
+        type SM2P256 = !;
+        type BpP256R1 = !;
+        type BpP384R1 = !;
+        type BpP512R1 = !;
+        type Ed25519 = MockEd25519Priv;
+        type Ed448 = !;
+        type X25519 = !;
+        type X448 = !;
+    }
+
+    pub struct MockMldsa44Pub([u8; 1312]);
+
+    pub struct MockMldsa44Priv {
+        public: MockMldsa44Pub,
+        seed: [u8; 32],
+    }
+
+    fn mldsa44_pub_from_seed(seed: &[u8; 32]) -> [u8; 1312] {
+        let mut pk = [0u8; 1312];
+        MockHash::one_shot(0x0600, &[seed], &mut pk);
+        pk
+    }
+
+    impl PrivateKey<1312, 32, MockCrypto> for MockMldsa44Priv {
+        type PublicKey = MockMldsa44Pub;
+
+        fn generate(rng: &mut TestRng, _: ()) -> Result<Self, CryptoError> {
+            let mut seed = [0u8; 32];
+            rng.fill_bytes(&mut seed)?;
+            let public = MockMldsa44Pub(mldsa44_pub_from_seed(&seed));
+            Ok(Self { public, seed })
+        }
+
+        fn generate_deterministic(drbg: &mut TestRng, _: ()) -> Result<Self, CryptoError> {
+            Self::generate(drbg, ())
+        }
+
+        fn load(public: MockMldsa44Pub, seed: &[u8; 32]) -> Result<Option<Self>, CryptoError> {
+            if mldsa44_pub_from_seed(seed) != public.0 {
+                return Ok(None);
+            }
+            Ok(Some(Self {
+                public,
+                seed: *seed,
+            }))
+        }
+
+        fn store(&self, out: &mut [u8; 32]) -> Result<(), CryptoError> {
+            *out = self.seed;
+            Ok(())
+        }
+
+        fn as_public(&self) -> &MockMldsa44Pub {
+            &self.public
+        }
+
+        fn load_public(_: (), public: &[u8; 1312]) -> Result<Option<MockMldsa44Pub>, CryptoError> {
+            Ok(Some(MockMldsa44Pub(*public)))
+        }
+
+        fn store_public(public: &MockMldsa44Pub, out: &mut [u8; 1312]) -> Result<(), CryptoError> {
+            *out = public.0;
+            Ok(())
+        }
+    }
+
+    impl MldsaKey<1312, 2420, MockCrypto> for MockMldsa44Priv {
+        fn sign_message(
+            &self,
+            _: &mut TestRng,
+            context: &[u8],
+            msg: &[&[u8]],
+            out_sig: &mut [u8; 2420],
+        ) -> Result<(), CryptoError> {
+            let mut h = MockHash::new(0x0601);
+            h.absorb(&self.public.0);
+            h.absorb(&(context.len() as u64).to_le_bytes());
+            h.absorb(context);
+            for p in msg {
+                h.absorb(p);
+            }
+            h.squeeze(out_sig);
+            Ok(())
+        }
+
+        fn verify_message(
+            public: &MockMldsa44Pub,
+            context: &[u8],
+            msg: &[&[u8]],
+            sig: &[u8; 2420],
+        ) -> Result<bool, CryptoError> {
+            let mut expected = [0u8; 2420];
+            let mut h = MockHash::new(0x0601);
+            h.absorb(&public.0);
+            h.absorb(&(context.len() as u64).to_le_bytes());
+            h.absorb(context);
+            for p in msg {
+                h.absorb(p);
+            }
+            h.squeeze(&mut expected);
+            Ok(sig == &expected)
+        }
+
+        fn sign_mu(
+            &self,
+            _: &mut TestRng,
+            mu: &[u8; 64],
+            out_sig: &mut [u8; 2420],
+        ) -> Result<(), CryptoError> {
+            MockHash::one_shot(0x0602, &[&self.public.0, mu], out_sig);
+            Ok(())
+        }
+
+        fn verify_mu(
+            public: &MockMldsa44Pub,
+            mu: &[u8; 64],
+            sig: &[u8; 2420],
+        ) -> Result<bool, CryptoError> {
+            let mut expected = [0u8; 2420];
+            MockHash::one_shot(0x0602, &[&public.0, mu], &mut expected);
+            Ok(sig == &expected)
+        }
+
+        fn sign_prehash(
+            &self,
+            _: &mut TestRng,
+            context: &[u8],
+            digest: TpmtHa<'_>,
+            out_sig: &mut [u8; 2420],
+        ) -> Result<(), CryptoError> {
+            let alg = (digest.hash_alg() as u16).to_be_bytes();
+            MockHash::one_shot(
+                0x0603,
+                &[&self.public.0, context, &alg, digest.digest()],
+                out_sig,
+            );
+            Ok(())
+        }
+
+        fn verify_prehash(
+            public: &MockMldsa44Pub,
+            context: &[u8],
+            digest: TpmtHa<'_>,
+            sig: &[u8; 2420],
+        ) -> Result<bool, CryptoError> {
+            let mut expected = [0u8; 2420];
+            let alg = (digest.hash_alg() as u16).to_be_bytes();
+            MockHash::one_shot(
+                0x0603,
+                &[&public.0, context, &alg, digest.digest()],
+                &mut expected,
+            );
+            Ok(sig == &expected)
+        }
+    }
+
+    impl Mldsa for MockCrypto {
+        type Mldsa44 = MockMldsa44Priv;
+        type Mldsa65 = !;
+        type Mldsa87 = !;
+    }
+
+    pub struct MockMlkem512Pub([u8; 800]);
+
+    pub struct MockMlkem512Priv {
+        public: MockMlkem512Pub,
+        seed: [u8; 64],
+    }
+
+    fn mlkem512_pub_from_seed(seed: &[u8; 64]) -> [u8; 800] {
+        let mut pk = [0u8; 800];
+        MockHash::one_shot(0x0700, &[seed], &mut pk);
+        pk
+    }
+
+    impl PrivateKey<800, 64, MockCrypto> for MockMlkem512Priv {
+        type PublicKey = MockMlkem512Pub;
+
+        fn generate(rng: &mut TestRng, _: ()) -> Result<Self, CryptoError> {
+            let mut seed = [0u8; 64];
+            rng.fill_bytes(&mut seed)?;
+            let public = MockMlkem512Pub(mlkem512_pub_from_seed(&seed));
+            Ok(Self { public, seed })
+        }
+
+        fn generate_deterministic(drbg: &mut TestRng, _: ()) -> Result<Self, CryptoError> {
+            Self::generate(drbg, ())
+        }
+
+        fn load(public: MockMlkem512Pub, seed: &[u8; 64]) -> Result<Option<Self>, CryptoError> {
+            if mlkem512_pub_from_seed(seed) != public.0 {
+                return Ok(None);
+            }
+            Ok(Some(Self {
+                public,
+                seed: *seed,
+            }))
+        }
+
+        fn store(&self, out: &mut [u8; 64]) -> Result<(), CryptoError> {
+            *out = self.seed;
+            Ok(())
+        }
+
+        fn as_public(&self) -> &MockMlkem512Pub {
+            &self.public
+        }
+
+        fn load_public(_: (), public: &[u8; 800]) -> Result<Option<MockMlkem512Pub>, CryptoError> {
+            Ok(Some(MockMlkem512Pub(*public)))
+        }
+
+        fn store_public(public: &MockMlkem512Pub, out: &mut [u8; 800]) -> Result<(), CryptoError> {
+            *out = public.0;
+            Ok(())
+        }
+    }
+
+    impl MlkemKey<800, 768, MockCrypto> for MockMlkem512Priv {
+        fn encapsulate(
+            public: &MockMlkem512Pub,
+            rng: &mut TestRng,
+            out_ct: &mut [u8; 768],
+            out_ss: &mut [u8; 32],
+        ) -> Result<(), CryptoError> {
+            rng.fill_bytes(out_ct)?;
+            MockHash::one_shot(0x0701, &[&public.0, out_ct], out_ss);
+            Ok(())
+        }
+
+        fn decapsulate(&self, ct: &[u8; 768], out_ss: &mut [u8; 32]) -> Result<(), CryptoError> {
+            MockHash::one_shot(0x0701, &[&self.public.0, ct], out_ss);
+            Ok(())
+        }
+    }
+
+    impl Mlkem for MockCrypto {
+        type Mlkem512 = MockMlkem512Priv;
+        type Mlkem768 = !;
+        type Mlkem1024 = !;
+    }
+
+    impl Crypto for MockCrypto {
+        fn ct_eq(a: &[u8], b: &[u8]) -> bool {
+            a == b
+        }
+    }
+}
+
+use mock_crypto::MockCrypto;
+
+#[derive(Default)]
+struct DummyIndexData;
+impl IndexData for DummyIndexData {}
+
+#[derive(Default)]
+struct DummyEvictData;
+impl EvictData for DummyEvictData {}
+
+struct CryptoPlatform {
+    firmware_version: u64,
+}
+
+impl Default for CryptoPlatform {
+    fn default() -> Self {
+        Self {
+            firmware_version: 0x0001_0002_0003_0004,
+        }
+    }
+}
+
+impl Platform for CryptoPlatform {
+    type Crypto = MockCrypto;
+    type IndexData = DummyIndexData;
+    type EvictData = DummyEvictData;
+    type ObjectSlots = FixedSlots<LoadedObject<Self::Crypto>, 6>;
+    type SessionSlots = FixedSlots<Session, 4>;
+    type PcrState = PcClientSha256Pcrs;
+    const CONTEXT_INTEGRITY_HASH_ALG: TpmiAlgHash = TpmiAlgHash::Sha256;
+
+    fn reseed(&mut self, _rng: &mut <Self::Crypto as Random>::Rng) -> Result<(), CryptoError> {
+        Ok(())
+    }
+
+    fn firmware_version(&self) -> u64 {
+        self.firmware_version
+    }
+}
+
+fn start_engine<'a>(
+    platform: &'a mut CryptoPlatform,
+    state: &'a mut State<CryptoPlatform>,
+) -> Engine<'a, CryptoPlatform> {
+    let mut engine = Engine::init(platform, state);
+    let mut rsp = [0u8; MAX_RESPONSE_SIZE];
+    run_command(
+        &Startup {
+            startup_type: TpmSu::Clear,
+        },
+        &mut engine,
+        &mut rsp,
+    )
+    .unwrap();
+    engine
+}
+
+fn sha256_name(tag: &[u8]) -> NameBuf {
+    let mut digest = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
+    let ha = hash::<MockCrypto>(TpmiAlgHash::Sha256, &[tag], &mut digest).unwrap();
+    Name::Digest(ha).to_buf()
+}
+
+fn make_obj_handle(handle: Handle) -> ObjectHandle<'static> {
+    ObjectHandle {
+        handle,
+        digest: None,
+    }
+}
+
+fn make_hmac_signer(
+    handle: Handle,
+    hierarchy: Handle,
+    secret_bytes: &[u8],
+) -> LoadedObject<MockCrypto> {
+    let mut secret = [0u8; SensitiveData::CAP];
+    secret[..secret_bytes.len()].copy_from_slice(secret_bytes);
+    LoadedObject {
+        handle,
+        hierarchy,
+        object_attributes: TpmaObject::SIGN_ENCRYPT | TpmaObject::USER_WITH_AUTH,
+        name_alg: Some(TpmiAlgHash::Sha256),
+        name: sha256_name(b"hmac-signer-name"),
+        qualified_name: sha256_name(b"hmac-signer-qname"),
+        sequence: None,
+        key: ObjectKey::KeyedHash {
+            scheme: Some(TpmtKeyedHashScheme::Hmac(TpmiAlgHash::Sha256)),
+            secret,
+            secret_len: secret_bytes.len(),
+        },
+    }
+}
+
+fn make_ecc_signer(
+    handle: Handle,
+    hierarchy: Handle,
+) -> (LoadedObject<MockCrypto>, EccPublicKey<MockCrypto>) {
+    let mut rng = <MockCrypto as Random>::Rng::default();
+    let scheme = Some(TpmtEccScheme::Ecdsa(TpmiAlgHash::Sha256));
+    let priv_key =
+        EccPrivateKey::<MockCrypto>::generate(&mut rng, TpmEccCurve::NistP256, scheme).unwrap();
+    let mut x_buf: EccCoordBuffer = [0u8; MAX_ECC_COORD_BYTES];
+    let mut y_buf: EccCoordBuffer = [0u8; MAX_ECC_COORD_BYTES];
+    let point = priv_key.point(&mut x_buf, &mut y_buf).unwrap();
+
+    let pub_key = EccPublicKey::<MockCrypto>::load(TpmEccCurve::NistP256, scheme, point)
+        .unwrap()
+        .unwrap();
+    let verify_key = EccPublicKey::<MockCrypto>::load(TpmEccCurve::NistP256, scheme, point)
+        .unwrap()
+        .unwrap();
+
+    let obj = LoadedObject {
+        handle,
+        hierarchy,
+        object_attributes: TpmaObject::SIGN_ENCRYPT | TpmaObject::RESTRICTED,
+        name_alg: Some(TpmiAlgHash::Sha256),
+        name: sha256_name(b"ecc-signer-name"),
+        qualified_name: sha256_name(b"ecc-signer-qname"),
+        sequence: None,
+        key: ObjectKey::Ecc {
+            parms: TpmsEccParms {
+                symmetric: None,
+                scheme,
+                curve_id: TpmEccCurve::NistP256,
+                kdf: None,
+            },
+            public: pub_key,
+            private: Some(priv_key),
+        },
+    };
+    (obj, verify_key)
+}
+
+fn make_mldsa_signer(
+    handle: Handle,
+    hierarchy: Handle,
+) -> (LoadedObject<MockCrypto>, MldsaPublicKey<MockCrypto>) {
+    let mut rng = <MockCrypto as Random>::Rng::default();
+    let priv_key =
+        MldsaPrivateKey::<MockCrypto>::generate(&mut rng, TpmiMldsaParms::Mldsa44).unwrap();
+    let mut pk_buf: MldsaPubKeyBuffer = [0u8; TpmiMldsaParms::MAX_PUB_KEY_BYTES];
+    let pk = priv_key.public(&mut pk_buf).unwrap();
+
+    let pub_key = MldsaPublicKey::<MockCrypto>::load(TpmiMldsaParms::Mldsa44, pk)
+        .unwrap()
+        .unwrap();
+    let verify_key = MldsaPublicKey::<MockCrypto>::load(TpmiMldsaParms::Mldsa44, pk)
+        .unwrap()
+        .unwrap();
+
+    let obj = LoadedObject {
+        handle,
+        hierarchy,
+        object_attributes: TpmaObject::SIGN_ENCRYPT | TpmaObject::RESTRICTED,
+        name_alg: Some(TpmiAlgHash::Sha256),
+        name: sha256_name(b"mldsa-signer-name"),
+        qualified_name: sha256_name(b"mldsa-signer-qname"),
+        sequence: None,
+        key: ObjectKey::Mldsa {
+            parms: TpmiMldsaParms::Mldsa44,
+            public: pub_key,
+            private: Some(priv_key),
+        },
+    };
+    (obj, verify_key)
+}
+
+fn make_rsa_protector(handle: Handle) -> LoadedObject<MockCrypto> {
+    let mut rng = <MockCrypto as Random>::Rng::default();
+    let priv_key =
+        RsaPrivateKey::<MockCrypto>::generate(&mut rng, TpmiRsaKeyBits::Rsa2048, 0).unwrap();
+    let mut mod_buf = [0u8; TpmiRsaKeyBits::MAX_PUB_KEY_BYTES];
+    let modulus = priv_key.modulus(&mut mod_buf).unwrap();
+    let pub_key = RsaPublicKey::<MockCrypto>::load(TpmiRsaKeyBits::Rsa2048, 0, modulus)
+        .unwrap()
+        .unwrap();
+
+    LoadedObject {
+        handle,
+        hierarchy: Handle::RH_ENDORSEMENT,
+        object_attributes: TpmaObject::DECRYPT | TpmaObject::RESTRICTED,
+        name_alg: Some(TpmiAlgHash::Sha256),
+        name: sha256_name(b"rsa-ek-name"),
+        qualified_name: sha256_name(b"rsa-ek-qname"),
+        sequence: None,
+        key: ObjectKey::Rsa {
+            parms: TpmsRsaParms {
+                symmetric: Some(TpmtSymDefObject {
+                    alg: AlgSym::Aes128,
+                    mode: Some(TpmiAlgSymMode::Cipher(TpmiAlgCipherMode::Cfb)),
+                }),
+                scheme: Some(TpmtRsaScheme::Oaep(TpmiAlgHash::Sha256)),
+                key_bits: TpmiRsaKeyBits::Rsa2048,
+                exponent: 0,
+            },
+            public: pub_key,
+            private: Some(priv_key),
+        },
+    }
+}
+
+fn make_mlkem_protector(handle: Handle) -> LoadedObject<MockCrypto> {
+    let mut rng = <MockCrypto as Random>::Rng::default();
+    let priv_key =
+        MlkemPrivateKey::<MockCrypto>::generate(&mut rng, TpmiMlkemParms::Mlkem512).unwrap();
+    let mut pk_buf: MlkemPubKeyBuffer = [0u8; TpmiMlkemParms::MAX_PUB_KEY_BYTES];
+    let pk = priv_key.public(&mut pk_buf).unwrap();
+    let pub_key = MlkemPublicKey::<MockCrypto>::load(TpmiMlkemParms::Mlkem512, pk)
+        .unwrap()
+        .unwrap();
+
+    LoadedObject {
+        handle,
+        hierarchy: Handle::RH_ENDORSEMENT,
+        object_attributes: TpmaObject::DECRYPT | TpmaObject::RESTRICTED,
+        name_alg: Some(TpmiAlgHash::Sha256),
+        name: sha256_name(b"mlkem-ek-name"),
+        qualified_name: sha256_name(b"mlkem-ek-qname"),
+        sequence: None,
+        key: ObjectKey::Mlkem {
+            parms: TpmsMlkemParms {
+                symmetric: Some(TpmtSymDefObject {
+                    alg: AlgSym::Aes128,
+                    mode: Some(TpmiAlgSymMode::Cipher(TpmiAlgCipherMode::Cfb)),
+                }),
+                parameter_set: TpmiMlkemParms::Mlkem512,
+            },
+            public: pub_key,
+            private: Some(priv_key),
+        },
+    }
+}
+
+fn make_ecc_protector(handle: Handle) -> LoadedObject<MockCrypto> {
+    let mut rng = <MockCrypto as Random>::Rng::default();
+    let priv_key =
+        EccPrivateKey::<MockCrypto>::generate(&mut rng, TpmEccCurve::NistP256, None).unwrap();
+    let mut x_buf: EccCoordBuffer = [0u8; MAX_ECC_COORD_BYTES];
+    let mut y_buf: EccCoordBuffer = [0u8; MAX_ECC_COORD_BYTES];
+    let point = priv_key.point(&mut x_buf, &mut y_buf).unwrap();
+    let pub_key = EccPublicKey::<MockCrypto>::load(TpmEccCurve::NistP256, None, point)
+        .unwrap()
+        .unwrap();
+
+    LoadedObject {
+        handle,
+        hierarchy: Handle::RH_ENDORSEMENT,
+        object_attributes: TpmaObject::DECRYPT | TpmaObject::RESTRICTED,
+        name_alg: Some(TpmiAlgHash::Sha256),
+        name: sha256_name(b"ecc-ek-name"),
+        qualified_name: sha256_name(b"ecc-ek-qname"),
+        sequence: None,
+        key: ObjectKey::Ecc {
+            parms: TpmsEccParms {
+                symmetric: Some(TpmtSymDefObject {
+                    alg: AlgSym::Aes128,
+                    mode: Some(TpmiAlgSymMode::Cipher(TpmiAlgCipherMode::Cfb)),
+                }),
+                scheme: None,
+                curve_id: TpmEccCurve::NistP256,
+                kdf: None,
+            },
+            public: pub_key,
+            private: Some(priv_key),
+        },
+    }
+}
+
+#[test]
+fn make_and_activate_credential_rsa_mlkem_and_ecc() {
+    let mut platform = CryptoPlatform::default();
+    let mut state = State::default();
+    let mut engine = start_engine(&mut platform, &mut state);
+
+    let mlkem_ek = Handle(0x8000_0001);
+    let ecc_ek = Handle(0x8000_0002);
+    let rsa_ek = Handle(0x8000_0003);
+    let target = Handle(0x8000_0004);
+    let other_target = Handle(0x8000_0005);
+    let seq_obj = Handle(0x8000_0006);
+
+    let target_name = sha256_name(b"target-ak");
+    let other_name = sha256_name(b"other-ak");
+
+    engine
+        .state_mut()
+        .objects
+        .insert(make_mlkem_protector(mlkem_ek))
+        .unwrap();
+    engine
+        .state_mut()
+        .objects
+        .insert(make_ecc_protector(ecc_ek))
+        .unwrap();
+    engine
+        .state_mut()
+        .objects
+        .insert(make_rsa_protector(rsa_ek))
+        .unwrap();
+    engine
+        .state_mut()
+        .objects
+        .insert(LoadedObject {
+            handle: target,
+            hierarchy: Handle::RH_OWNER,
+            object_attributes: TpmaObject::SIGN_ENCRYPT,
+            name_alg: Some(TpmiAlgHash::Sha256),
+            name: target_name.clone(),
+            qualified_name: sha256_name(b"target-ak-qname"),
+            sequence: None,
+            key: ObjectKey::Sym,
+        })
+        .unwrap();
+    engine
+        .state_mut()
+        .objects
+        .insert(LoadedObject {
+            handle: other_target,
+            hierarchy: Handle::RH_OWNER,
+            object_attributes: TpmaObject::SIGN_ENCRYPT,
+            name_alg: Some(TpmiAlgHash::Sha256),
+            name: other_name,
+            qualified_name: sha256_name(b"other-ak-qname"),
+            sequence: None,
+            key: ObjectKey::Sym,
+        })
+        .unwrap();
+    engine
+        .state_mut()
+        .objects
+        .insert(LoadedObject {
+            handle: seq_obj,
+            hierarchy: Handle::RH_NULL,
+            object_attributes: TpmaObject::empty(),
+            name_alg: None,
+            name: NameBuf::Empty,
+            qualified_name: NameBuf::Empty,
+            sequence: Some(SequenceType::Hash),
+            key: ObjectKey::Sym,
+        })
+        .unwrap();
+
+    // Table is now full (6/6); inserting a 7th distinct handle returns OBJECT_MEMORY.
+    assert_eq!(
+        engine.state_mut().objects.insert(LoadedObject {
+            handle: Handle(0x8000_0007),
+            hierarchy: Handle::RH_NULL,
+            object_attributes: TpmaObject::empty(),
+            name_alg: None,
+            name: NameBuf::Empty,
+            qualified_name: NameBuf::Empty,
+            sequence: Some(SequenceType::Event),
+            key: ObjectKey::Sym,
+        }),
+        Err(TpmRc::OBJECT_MEMORY)
+    );
+
+    let secret_cred = b"secret-credential-value";
+
+    // Test ML-KEM-512, ECC NIST P-256, and RSA-2048 OAEP protectors end-to-end.
+    for ek_handle in [mlkem_ek, ecc_ek, rsa_ek] {
+        let mut make_rsp_buf = [0u8; MAX_RESPONSE_SIZE];
+        let make_rsp = run_command(
+            &MakeCredential {
+                handle: make_obj_handle(ek_handle),
+                credential: Tpm2bDigest::new(secret_cred).unwrap(),
+                object_name: target_name.as_name(),
+            },
+            &mut engine,
+            &mut make_rsp_buf,
+        )
+        .unwrap();
+
+        let blob_bytes = make_rsp.credential_blob.as_slice().to_vec();
+        let secret_bytes = make_rsp.secret.as_slice().to_vec();
+
+        // Successful activation recovers exact credential.
+        let mut act_rsp_buf = [0u8; MAX_RESPONSE_SIZE];
+        let act_rsp = run_command(
+            &ActivateCredential {
+                activate_handle: make_obj_handle(target),
+                key_handle: make_obj_handle(ek_handle),
+                credential_blob: Tpm2bIdObject::new(&blob_bytes).unwrap(),
+                secret: Tpm2bEncryptedSecret::new(&secret_bytes).unwrap(),
+            },
+            &mut engine,
+            &mut act_rsp_buf,
+        )
+        .unwrap();
+        assert_eq!(act_rsp.cert_info.as_slice(), secret_cred);
+
+        // Wrong activate_handle fails with INTEGRITY on parameter 1.
+        let mut err_buf = [0u8; MAX_RESPONSE_SIZE];
+        let err = run_command(
+            &ActivateCredential {
+                activate_handle: make_obj_handle(other_target),
+                key_handle: make_obj_handle(ek_handle),
+                credential_blob: Tpm2bIdObject::new(&blob_bytes).unwrap(),
+                secret: Tpm2bEncryptedSecret::new(&secret_bytes).unwrap(),
+            },
+            &mut engine,
+            &mut err_buf,
+        )
+        .unwrap_err();
+        assert_eq!(
+            err,
+            ClientError::Tpm(TpmRc::INTEGRITY.with(Position::parameter(1)))
+        );
+
+        // Tampered credential_blob fails with INTEGRITY on parameter 1.
+        let mut tampered_blob = blob_bytes.clone();
+        let last = tampered_blob.len() - 1;
+        tampered_blob[last] ^= 0x01;
+        let err = run_command(
+            &ActivateCredential {
+                activate_handle: make_obj_handle(target),
+                key_handle: make_obj_handle(ek_handle),
+                credential_blob: Tpm2bIdObject::new(&tampered_blob).unwrap(),
+                secret: Tpm2bEncryptedSecret::new(&secret_bytes).unwrap(),
+            },
+            &mut engine,
+            &mut err_buf,
+        )
+        .unwrap_err();
+        assert_eq!(
+            err,
+            ClientError::Tpm(TpmRc::INTEGRITY.with(Position::parameter(1)))
+        );
+    }
+
+    // Sequence object rejected as activateHandle with TYPE + handle 1.
+    let mut err_buf = [0u8; MAX_RESPONSE_SIZE];
+    let err = run_command(
+        &ActivateCredential {
+            activate_handle: make_obj_handle(seq_obj),
+            key_handle: make_obj_handle(rsa_ek),
+            credential_blob: Tpm2bIdObject::new(&[0u8; 4]).unwrap(),
+            secret: Tpm2bEncryptedSecret::new(&[0u8; 4]).unwrap(),
+        },
+        &mut engine,
+        &mut err_buf,
+    )
+    .unwrap_err();
+    assert_eq!(err, ClientError::Tpm(TpmRc::TYPE.with(Position::handle(1))));
+
+    // Wrong RSA secret length fails with SIZE + parameter 2.
+    let err = run_command(
+        &ActivateCredential {
+            activate_handle: make_obj_handle(target),
+            key_handle: make_obj_handle(rsa_ek),
+            credential_blob: Tpm2bIdObject::new(&[0u8; 4]).unwrap(),
+            secret: Tpm2bEncryptedSecret::new(&[0u8; 16]).unwrap(),
+        },
+        &mut engine,
+        &mut err_buf,
+    )
+    .unwrap_err();
+    assert_eq!(
+        err,
+        ClientError::Tpm(TpmRc::SIZE.with(Position::parameter(2)))
+    );
+
+    // Oversized credential (> SHA-256 digest size) rejected with SIZE + param 1.
+    let oversized = [0x42u8; 33];
+    let err = run_command(
+        &MakeCredential {
+            handle: make_obj_handle(mlkem_ek),
+            credential: Tpm2bDigest::new(&oversized).unwrap(),
+            object_name: target_name.as_name(),
+        },
+        &mut engine,
+        &mut err_buf,
+    )
+    .unwrap_err();
+    assert_eq!(
+        err,
+        ClientError::Tpm(TpmRc::SIZE.with(Position::parameter(1)))
+    );
+
+    // Non-restricted/non-decrypt key rejected with TYPE + handle 1 (MakeCredential).
+    let err = run_command(
+        &MakeCredential {
+            handle: make_obj_handle(target),
+            credential: Tpm2bDigest::new(secret_cred).unwrap(),
+            object_name: target_name.as_name(),
+        },
+        &mut engine,
+        &mut err_buf,
+    )
+    .unwrap_err();
+    assert_eq!(err, ClientError::Tpm(TpmRc::TYPE.with(Position::handle(1))));
+}
+
+#[test]
+fn certify_signatures_obfuscation_and_orderly_clear() {
+    let mut platform = CryptoPlatform::default();
+    let mut state = State::default();
+    state.nv.persistent.sh_proof = [0xAB; PROOF_SIZE];
+    state.nv.orderly.clock = 123_456;
+    state.nv.orderly.clock_safe = true;
+    let mut engine = start_engine(&mut platform, &mut state);
+
+    let hmac_handle = Handle(0x8000_0001);
+    let ecc_handle = Handle(0x8000_0002);
+    let mldsa_handle = Handle(0x8000_0003);
+    let cert_obj_handle = Handle(0x8000_0004);
+
+    let hmac_secret = b"attestation-hmac-key";
+    let (ecc_obj, ecc_pub) = make_ecc_signer(ecc_handle, Handle::RH_ENDORSEMENT);
+    let (mldsa_obj, mldsa_pub) = make_mldsa_signer(mldsa_handle, Handle::RH_PLATFORM);
+    let cert_name = sha256_name(b"certified-obj-name");
+    let cert_qname = sha256_name(b"certified-obj-qname");
+
+    engine
+        .state_mut()
+        .objects
+        .insert(make_hmac_signer(hmac_handle, Handle::RH_OWNER, hmac_secret))
+        .unwrap();
+    engine.state_mut().objects.insert(ecc_obj).unwrap();
+    engine.state_mut().objects.insert(mldsa_obj).unwrap();
+    engine
+        .state_mut()
+        .objects
+        .insert(LoadedObject {
+            handle: cert_obj_handle,
+            hierarchy: Handle::RH_OWNER,
+            object_attributes: TpmaObject::DECRYPT,
+            name_alg: Some(TpmiAlgHash::Sha256),
+            name: cert_name.clone(),
+            qualified_name: cert_qname.clone(),
+            sequence: None,
+            key: ObjectKey::Sym,
+        })
+        .unwrap();
+
+    // 1. Certify with ECDSA P-256 (Endorsement hierarchy -> no obfuscation).
+    let mut rsp_buf = [0u8; MAX_RESPONSE_SIZE];
+    run_command(
+        &Shutdown {
+            shutdown_type: TpmSu::Clear,
+        },
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap();
+    assert_eq!(
+        engine.state().nv.persistent.orderly_state,
+        Some(OrderlyState::Clear)
+    );
+
+    let qual = b"nonce-1234";
+    let rsp = run_command(
+        &Certify {
+            object_handle: make_obj_handle(cert_obj_handle),
+            sign_handle: Some(make_obj_handle(ecc_handle)),
+            qualifying_data: Tpm2bData::new(qual).unwrap(),
+            in_scheme: None,
+        },
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap();
+
+    // Signed attestation clears orderly_state.
+    assert_eq!(engine.state().nv.persistent.orderly_state, None);
+
+    let attest = rsp.certify_info.0;
+    assert_eq!(attest.magic, TpmGenerated);
+    assert_eq!(attest.extra_data.as_slice(), qual);
+    assert_eq!(attest.firmware_version, engine.platform().firmware_version);
+    assert_eq!(attest.clock_info.clock, 123_456);
+    assert_eq!(attest.clock_info.reset_count, 1);
+    assert!(attest.clock_info.safe);
+    match attest.attested {
+        TpmuAttest::Certify(info) => {
+            assert_eq!(info.name, cert_name.as_name());
+            assert_eq!(info.qualified_name, cert_qname.as_name());
+        }
+        other => panic!("unexpected attested variant: {other:?}"),
+    }
+
+    // Verify ECDSA signature over marshaled TpmsAttest.
+    let mut attest_wire = [0u8; TpmsAttest::MAX_SIZE];
+    let attest_len = attest.marshal(&mut attest_wire);
+    let mut digest = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
+    let ha = hash::<MockCrypto>(
+        TpmiAlgHash::Sha256,
+        &[&attest_wire[..attest_len]],
+        &mut digest,
+    )
+    .unwrap();
+    assert!(ecc_pub.verify(ha.digest(), rsp.signature.unwrap()).unwrap());
+
+    // 2. Certify with ML-DSA-44 (Platform hierarchy -> no obfuscation).
+    let mut rsp_buf = [0u8; MAX_RESPONSE_SIZE];
+    let rsp = run_command(
+        &Certify {
+            object_handle: make_obj_handle(cert_obj_handle),
+            sign_handle: Some(make_obj_handle(mldsa_handle)),
+            qualifying_data: Tpm2bData::new(qual).unwrap(),
+            in_scheme: Some(TpmtSigScheme::Mldsa),
+        },
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap();
+    let attest = rsp.certify_info.0;
+    let attest_len = attest.marshal(&mut attest_wire);
+    assert!(
+        mldsa_pub
+            .verify_message(&[], &[&attest_wire[..attest_len]], rsp.signature.unwrap())
+            .unwrap()
+    );
+
+    // 3. Certify with HMAC signer in Owner hierarchy -> firmware_version/counts obfuscated.
+    let mut rsp_buf = [0u8; MAX_RESPONSE_SIZE];
+    let rsp = run_command(
+        &Certify {
+            object_handle: make_obj_handle(cert_obj_handle),
+            sign_handle: Some(make_obj_handle(hmac_handle)),
+            qualifying_data: Tpm2bData::new(qual).unwrap(),
+            in_scheme: None,
+        },
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap();
+    let attest = rsp.certify_info.0;
+    let mut signer_name_buf = [0u8; Name::MAX_BYTES];
+    let signer_name = attest.qualified_signer.to_bytes(&mut signer_name_buf);
+    let mut obf = [0u8; 16];
+    kdfa::<MockCrypto>(
+        TpmiAlgHash::Sha256,
+        &[0xAB; PROOF_SIZE],
+        c"OBFUSCATE",
+        (signer_name, &[]),
+        &mut obf,
+    )
+    .unwrap();
+    let obf0 = u64::from_le_bytes(obf[..8].try_into().unwrap());
+    let obf1 = u64::from_le_bytes(obf[8..].try_into().unwrap());
+    assert_eq!(
+        attest.firmware_version,
+        engine.platform().firmware_version.wrapping_add(obf0)
+    );
+    assert_eq!(
+        attest.clock_info.reset_count,
+        1u32.wrapping_add((obf1 >> 32) as u32)
+    );
+    // Verify HMAC signature.
+    let attest_len = attest.marshal(&mut attest_wire);
+    let ha = hash::<MockCrypto>(
+        TpmiAlgHash::Sha256,
+        &[&attest_wire[..attest_len]],
+        &mut digest,
+    )
+    .unwrap();
+    let mut mac_buf = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
+    let expected_mac = hmac::<MockCrypto>(
+        TpmiAlgHash::Sha256,
+        hmac_secret,
+        &[ha.digest()],
+        &mut mac_buf,
+    )
+    .unwrap();
+    assert_eq!(rsp.signature, Some(TpmtSignature::Hmac(expected_mac)));
+
+    // 4. Certify with TPM_RH_NULL (unsigned) does not clear orderly_state.
+    run_command(
+        &Shutdown {
+            shutdown_type: TpmSu::Clear,
+        },
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap();
+    let rsp = run_command(
+        &Certify {
+            object_handle: make_obj_handle(cert_obj_handle),
+            sign_handle: None,
+            qualifying_data: Tpm2bData::new(qual).unwrap(),
+            in_scheme: None,
+        },
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap();
+    assert!(rsp.signature.is_none());
+    assert_eq!(
+        rsp.certify_info.0.qualified_signer,
+        Name::Handle(Handle::RH_NULL)
+    );
+    assert_eq!(
+        engine.state().nv.persistent.orderly_state,
+        Some(OrderlyState::Clear)
+    );
+
+    // 5. Non-signing key rejected with KEY + handle 2; conflicting scheme rejected with SCHEME + param 2.
+    let err = run_command(
+        &Certify {
+            object_handle: make_obj_handle(cert_obj_handle),
+            sign_handle: Some(make_obj_handle(cert_obj_handle)),
+            qualifying_data: Tpm2bData::new(qual).unwrap(),
+            in_scheme: None,
+        },
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap_err();
+    assert_eq!(err, ClientError::Tpm(TpmRc::KEY.with(Position::handle(2))));
+
+    let err = run_command(
+        &Certify {
+            object_handle: make_obj_handle(cert_obj_handle),
+            sign_handle: Some(make_obj_handle(ecc_handle)),
+            qualifying_data: Tpm2bData::new(qual).unwrap(),
+            in_scheme: Some(TpmtSigScheme::Ecdsa(TpmiAlgHash::Sha384)),
+        },
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap_err();
+    assert_eq!(
+        err,
+        ClientError::Tpm(TpmRc::SCHEME.with(Position::parameter(2)))
+    );
+}
+
+#[test]
+fn certify_creation_valid_and_invalid_tickets() {
+    let mut platform = CryptoPlatform::default();
+    let mut state = State::default();
+    state.nv.persistent.eh_proof = [0x33; PROOF_SIZE];
+    let mut engine = start_engine(&mut platform, &mut state);
+
+    let signer_handle = Handle(0x8000_0001);
+    let obj_handle = Handle(0x8000_0002);
+    let (ecc_obj, ecc_pub) = make_ecc_signer(signer_handle, Handle::RH_ENDORSEMENT);
+    let obj_name = sha256_name(b"created-obj");
+
+    engine.state_mut().objects.insert(ecc_obj).unwrap();
+    engine
+        .state_mut()
+        .objects
+        .insert(LoadedObject {
+            handle: obj_handle,
+            hierarchy: Handle::RH_ENDORSEMENT,
+            object_attributes: TpmaObject::DECRYPT,
+            name_alg: Some(TpmiAlgHash::Sha256),
+            name: obj_name.clone(),
+            qualified_name: sha256_name(b"created-obj-qname"),
+            sequence: None,
+            key: ObjectKey::Sym,
+        })
+        .unwrap();
+
+    let creation_hash = [0x77u8; 32];
+    let mut obj_name_buf = [0u8; Name::MAX_BYTES];
+    let obj_name_bytes = obj_name.as_name().to_bytes(&mut obj_name_buf);
+    let mut ticket_mac = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
+    let mac = hmac::<MockCrypto>(
+        TpmiAlgHash::Sha256,
+        &[0x33; PROOF_SIZE],
+        &[&0x8021u16.to_be_bytes(), obj_name_bytes, &creation_hash],
+        &mut ticket_mac,
+    )
+    .unwrap();
+    let ticket = TpmtTkCreation::Creation(
+        Handle::RH_ENDORSEMENT,
+        Tpm2bDigest::new(mac.digest()).unwrap(),
+    );
+
+    let mut rsp_buf = [0u8; MAX_RESPONSE_SIZE];
+    let rsp = run_command(
+        &CertifyCreation {
+            sign_handle: Some(make_obj_handle(signer_handle)),
+            object_handle: make_obj_handle(obj_handle),
+            qualifying_data: Tpm2bData::new(b"qual").unwrap(),
+            creation_hash: Tpm2bDigest::new(&creation_hash).unwrap(),
+            in_scheme: None,
+            creation_ticket: ticket,
+        },
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap();
+
+    let attest = rsp.certify_info.0;
+    match attest.attested {
+        TpmuAttest::Creation(info) => {
+            assert_eq!(info.object_name, obj_name.as_name());
+            assert_eq!(info.creation_hash.as_slice(), &creation_hash);
+        }
+        other => panic!("unexpected attested variant: {other:?}"),
+    }
+    let mut attest_wire = [0u8; TpmsAttest::MAX_SIZE];
+    let attest_len = attest.marshal(&mut attest_wire);
+    let mut digest = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
+    let ha = hash::<MockCrypto>(
+        TpmiAlgHash::Sha256,
+        &[&attest_wire[..attest_len]],
+        &mut digest,
+    )
+    .unwrap();
+    assert!(ecc_pub.verify(ha.digest(), rsp.signature.unwrap()).unwrap());
+
+    // Tampered ticket digest fails with TICKET + parameter 4.
+    let mut bad_digest = mac.digest().to_vec();
+    bad_digest[0] ^= 0xFF;
+    let bad_ticket = TpmtTkCreation::Creation(
+        Handle::RH_ENDORSEMENT,
+        Tpm2bDigest::new(&bad_digest).unwrap(),
+    );
+    let err = run_command(
+        &CertifyCreation {
+            sign_handle: Some(make_obj_handle(signer_handle)),
+            object_handle: make_obj_handle(obj_handle),
+            qualifying_data: Tpm2bData::new(b"qual").unwrap(),
+            creation_hash: Tpm2bDigest::new(&creation_hash).unwrap(),
+            in_scheme: None,
+            creation_ticket: bad_ticket,
+        },
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap_err();
+    assert_eq!(
+        err,
+        ClientError::Tpm(TpmRc::TICKET.with(Position::parameter(4)))
+    );
+
+    // Null hierarchy creation ticket uses `state.nv.reset.null_proof`.
+    engine.state_mut().nv.reset.null_proof = [0x99; PROOF_SIZE];
+    let mac_null = hmac::<MockCrypto>(
+        TpmiAlgHash::Sha256,
+        &[0x99; PROOF_SIZE],
+        &[&0x8021u16.to_be_bytes(), obj_name_bytes, &creation_hash],
+        &mut ticket_mac,
+    )
+    .unwrap();
+    let null_ticket = TpmtTkCreation::Creation(
+        Handle::RH_NULL,
+        Tpm2bDigest::new(mac_null.digest()).unwrap(),
+    );
+    run_command(
+        &CertifyCreation {
+            sign_handle: None,
+            object_handle: make_obj_handle(obj_handle),
+            qualifying_data: Tpm2bData::new(b"").unwrap(),
+            creation_hash: Tpm2bDigest::new(&creation_hash).unwrap(),
+            in_scheme: None,
+            creation_ticket: null_ticket,
+        },
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap();
+}
+
+#[test]
+fn get_session_audit_digest_exclusive_non_exclusive_and_errors() {
+    let mut platform = CryptoPlatform::default();
+    let mut state = State::default();
+    let mut engine = start_engine(&mut platform, &mut state);
+
+    let signer_handle = Handle(0x8000_0001);
+    let non_signer_handle = Handle(0x8000_0002);
+    let audit_sess = Handle(0x0200_0001);
+    let audit_sess_2 = Handle(0x0200_0003);
+    let non_audit_sess = Handle(0x0200_0002);
+    let policy_sess = Handle(0x0300_0001);
+
+    let (ecc_obj, ecc_pub) = make_ecc_signer(signer_handle, Handle::RH_ENDORSEMENT);
+    engine.state_mut().objects.insert(ecc_obj).unwrap();
+    engine
+        .state_mut()
+        .objects
+        .insert(LoadedObject {
+            handle: non_signer_handle,
+            hierarchy: Handle::RH_OWNER,
+            object_attributes: TpmaObject::DECRYPT,
+            name_alg: Some(TpmiAlgHash::Sha256),
+            name: sha256_name(b"non-signer"),
+            qualified_name: sha256_name(b"non-signer-q"),
+            sequence: None,
+            key: ObjectKey::Sym,
+        })
+        .unwrap();
+
+    let audit_digest = TpmtHaBuf::new(TpmiAlgHash::Sha256, &[0x5Au8; 32]).unwrap();
+    engine
+        .state_mut()
+        .sessions
+        .insert(Session {
+            handle: audit_sess,
+            kind: SessionKind::Audit {
+                digest: audit_digest.clone(),
+                exclusive: true,
+            },
+        })
+        .unwrap();
+    engine
+        .state_mut()
+        .sessions
+        .insert(Session {
+            handle: non_audit_sess,
+            kind: SessionKind::Hmac {
+                auth_hash: TpmiAlgHash::Sha256,
+            },
+        })
+        .unwrap();
+    engine
+        .state_mut()
+        .sessions
+        .insert(Session {
+            handle: policy_sess,
+            kind: SessionKind::Policy {
+                digest: TpmtHaBuf::zeroed(TpmiAlgHash::Sha256),
+            },
+        })
+        .unwrap();
+    engine
+        .state_mut()
+        .sessions
+        .insert(Session {
+            handle: audit_sess_2,
+            kind: SessionKind::Audit {
+                digest: TpmtHaBuf::zeroed(TpmiAlgHash::Sha384),
+                exclusive: false,
+            },
+        })
+        .unwrap();
+
+    // Session store is full (4/4); inserting a 5th fails with SESSION_MEMORY.
+    assert_eq!(
+        engine.state_mut().sessions.insert(Session {
+            handle: Handle(0x0200_0004),
+            kind: SessionKind::Trial {
+                digest: TpmtHaBuf::zeroed(TpmiAlgHash::Sha256),
+            },
+        }),
+        Err(TpmRc::SESSION_MEMORY)
+    );
+
+    // 1. Exclusive audit session.
+    let mut rsp_buf = [0u8; MAX_RESPONSE_SIZE];
+    let rsp = run_command(
+        &GetSessionAuditDigest {
+            privacy_admin_handle: Handle::RH_ENDORSEMENT,
+            sign_handle: Some(make_obj_handle(signer_handle)),
+            session_handle: audit_sess,
+            qualifying_data: Tpm2bData::new(b"audit-q").unwrap(),
+            in_scheme: None,
+        },
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap();
+    let attest = rsp.audit_info.0;
+    match attest.attested {
+        TpmuAttest::SessionAudit(info) => {
+            assert!(info.exclusive_session);
+            assert_eq!(info.session_digest.as_slice(), &[0x5Au8; 32]);
+        }
+        other => panic!("unexpected attested variant: {other:?}"),
+    }
+    let mut attest_wire = [0u8; TpmsAttest::MAX_SIZE];
+    let attest_len = attest.marshal(&mut attest_wire);
+    let mut digest = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
+    let ha = hash::<MockCrypto>(
+        TpmiAlgHash::Sha256,
+        &[&attest_wire[..attest_len]],
+        &mut digest,
+    )
+    .unwrap();
+    assert!(ecc_pub.verify(ha.digest(), rsp.signature.unwrap()).unwrap());
+
+    // Switching exclusivity transfers exclusive flag to `audit_sess_2` and clears `audit_sess`.
+    engine
+        .state_mut()
+        .sessions
+        .set_exclusive_audit(audit_sess_2)
+        .unwrap();
+    assert!(
+        !engine
+            .state()
+            .sessions
+            .get(audit_sess)
+            .unwrap()
+            .is_exclusive_audit()
+    );
+    assert!(
+        engine
+            .state()
+            .sessions
+            .get(audit_sess_2)
+            .unwrap()
+            .is_exclusive_audit()
+    );
+    assert_eq!(
+        engine
+            .state_mut()
+            .sessions
+            .set_exclusive_audit(non_audit_sess),
+        Err(TpmRc::TYPE.to_rc())
+    );
+
+    // 2. Non-exclusive audit session.
+    engine.state_mut().sessions.clear_exclusive_audit();
+    let rsp = run_command(
+        &GetSessionAuditDigest {
+            privacy_admin_handle: Handle::RH_ENDORSEMENT,
+            sign_handle: None,
+            session_handle: audit_sess,
+            qualifying_data: Tpm2bData::new(b"").unwrap(),
+            in_scheme: None,
+        },
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap();
+    match rsp.audit_info.0.attested {
+        TpmuAttest::SessionAudit(info) => assert!(!info.exclusive_session),
+        other => panic!("unexpected attested variant: {other:?}"),
+    }
+
+    // 3. Wrong privacy_admin_handle -> VALUE + handle 1.
+    let err = run_command(
+        &GetSessionAuditDigest {
+            privacy_admin_handle: Handle::RH_OWNER,
+            sign_handle: None,
+            session_handle: audit_sess,
+            qualifying_data: Tpm2bData::new(b"").unwrap(),
+            in_scheme: None,
+        },
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap_err();
+    assert_eq!(
+        err,
+        ClientError::Tpm(TpmRc::VALUE.with(Position::handle(1)))
+    );
+
+    // 4. Non-HMAC session handle -> VALUE + handle 3.
+    let err = run_command(
+        &GetSessionAuditDigest {
+            privacy_admin_handle: Handle::RH_ENDORSEMENT,
+            sign_handle: None,
+            session_handle: policy_sess,
+            qualifying_data: Tpm2bData::new(b"").unwrap(),
+            in_scheme: None,
+        },
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap_err();
+    assert_eq!(
+        err,
+        ClientError::Tpm(TpmRc::VALUE.with(Position::handle(3)))
+    );
+
+    // 5. Non-audit HMAC session -> TYPE + handle 3.
+    let err = run_command(
+        &GetSessionAuditDigest {
+            privacy_admin_handle: Handle::RH_ENDORSEMENT,
+            sign_handle: None,
+            session_handle: non_audit_sess,
+            qualifying_data: Tpm2bData::new(b"").unwrap(),
+            in_scheme: None,
+        },
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap_err();
+    assert_eq!(err, ClientError::Tpm(TpmRc::TYPE.with(Position::handle(3))));
+
+    // 6. Signer check runs before non-audit session check -> KEY + handle 2.
+    let err = run_command(
+        &GetSessionAuditDigest {
+            privacy_admin_handle: Handle::RH_ENDORSEMENT,
+            sign_handle: Some(make_obj_handle(non_signer_handle)),
+            session_handle: non_audit_sess,
+            qualifying_data: Tpm2bData::new(b"").unwrap(),
+            in_scheme: None,
+        },
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap_err();
+    assert_eq!(err, ClientError::Tpm(TpmRc::KEY.with(Position::handle(2))));
+}
+
+#[test]
+fn quote_pcr_filtering_digest_and_pqc_signing() {
+    let mut platform = CryptoPlatform::default();
+    let mut state = State::default();
+    let mut engine = start_engine(&mut platform, &mut state);
+
+    // Verify PC Client default PCR initialization (0-16, 23 = 0x00; 17-22 = 0xFF).
+    let default_pcrs = PcClientSha256Pcrs::default();
+    for (i, digest) in default_pcrs.banks.digests.iter().enumerate() {
+        let expected_byte = if (17..=22).contains(&i) { 0xFF } else { 0x00 };
+        assert_eq!(*digest, [expected_byte; 32]);
+    }
+
+    let ecc_handle = Handle(0x8000_0001);
+    let mldsa_handle = Handle(0x8000_0002);
+    let (ecc_obj, ecc_pub) = make_ecc_signer(ecc_handle, Handle::RH_ENDORSEMENT);
+    let (mldsa_obj, mldsa_pub) = make_mldsa_signer(mldsa_handle, Handle::RH_ENDORSEMENT);
+    engine.state_mut().objects.insert(ecc_obj).unwrap();
+    engine.state_mut().objects.insert(mldsa_obj).unwrap();
+
+    // Populate SHA-256 PCRs 0 and 7.
+    engine.state_mut().pcrs.banks.digests[0] = [0x11; 32];
+    engine.state_mut().pcrs.banks.digests[7] = [0x22; 32];
+
+    // Request SHA-1 (unallocated -> filtered to 0) + SHA-256 PCRs 0 and 7.
+    let pcr_select = TpmlPcrSelection::new(&[
+        TpmsPcrSelection {
+            hash: TpmiAlgHash::Sha1,
+            selection: TpmsPcrSelect::new(&[0x03, 0x00, 0x00]).unwrap(),
+        },
+        TpmsPcrSelection {
+            hash: TpmiAlgHash::Sha256,
+            selection: TpmsPcrSelect::new(&[0x81, 0x00, 0x00]).unwrap(),
+        },
+    ])
+    .unwrap();
+
+    let mut expected_pcr_digest = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
+    let expected_ha = hash::<MockCrypto>(
+        TpmiAlgHash::Sha256,
+        &[&[0x11; 32], &[0x22; 32]],
+        &mut expected_pcr_digest,
+    )
+    .unwrap();
+
+    // 1. Quote with ECDSA P-256.
+    let mut rsp_buf = [0u8; MAX_RESPONSE_SIZE];
+    let rsp = run_command(
+        &Quote {
+            sign_handle: Some(make_obj_handle(ecc_handle)),
+            qualifying_data: Tpm2bData::new(b"quote-nonce").unwrap(),
+            in_scheme: None,
+            pcr_select,
+        },
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap();
+    let attest = rsp.quoted.0;
+    match attest.attested {
+        TpmuAttest::Quote(info) => {
+            assert_eq!(info.pcr_select.as_slice().len(), 2);
+            // Unallocated SHA-1 bank was filtered to all zeros.
+            assert_eq!(info.pcr_select.as_slice()[0].selection.pcrs(), &[0, 0, 0]);
+            // Allocated SHA-256 bank kept PCRs 0 and 7 (bit 0 and bit 7 = 0x81).
+            assert_eq!(
+                info.pcr_select.as_slice()[1].selection.pcrs(),
+                &[0x81, 0, 0]
+            );
+            assert_eq!(info.pcr_digest.as_slice(), expected_ha.digest());
+        }
+        other => panic!("unexpected attested variant: {other:?}"),
+    }
+    let mut attest_wire = [0u8; TpmsAttest::MAX_SIZE];
+    let attest_len = attest.marshal(&mut attest_wire);
+    let mut digest = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
+    let ha = hash::<MockCrypto>(
+        TpmiAlgHash::Sha256,
+        &[&attest_wire[..attest_len]],
+        &mut digest,
+    )
+    .unwrap();
+    assert!(ecc_pub.verify(ha.digest(), rsp.signature.unwrap()).unwrap());
+
+    // 2. Quote with pure ML-DSA-44 (uses signer's nameAlg = SHA-256 for PCR digest).
+    let rsp = run_command(
+        &Quote {
+            sign_handle: Some(make_obj_handle(mldsa_handle)),
+            qualifying_data: Tpm2bData::new(b"pqc-quote").unwrap(),
+            in_scheme: None,
+            pcr_select,
+        },
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap();
+    let attest = rsp.quoted.0;
+    match attest.attested {
+        TpmuAttest::Quote(info) => {
+            assert_eq!(info.pcr_digest.as_slice(), expected_ha.digest());
+        }
+        other => panic!("unexpected attested variant: {other:?}"),
+    }
+    let attest_len = attest.marshal(&mut attest_wire);
+    assert!(
+        mldsa_pub
+            .verify_message(&[], &[&attest_wire[..attest_len]], rsp.signature.unwrap())
+            .unwrap()
+    );
+
+    // 3. Quote with TPM_RH_NULL and a hashed inScheme succeeds with NULL signature
+    //    (Part 3 §18.4 v185).
+    let rsp = run_command(
+        &Quote {
+            sign_handle: None,
+            qualifying_data: Tpm2bData::new(b"unsigned-quote").unwrap(),
+            in_scheme: Some(TpmtSigScheme::Ecdsa(TpmiAlgHash::Sha256)),
+            pcr_select,
+        },
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap();
+    assert!(rsp.signature.is_none());
+    assert_eq!(rsp.quoted.0.qualified_signer, Name::Handle(Handle::RH_NULL));
+    match rsp.quoted.0.attested {
+        TpmuAttest::Quote(info) => {
+            assert_eq!(info.pcr_digest.as_slice(), expected_ha.digest());
+        }
+        other => panic!("unexpected attested variant: {other:?}"),
+    }
+
+    // 4. Quote with TPM_RH_NULL and no hash in inScheme -> SCHEME + parameter 2.
+    for scheme in [None, Some(TpmtSigScheme::Eddsa)] {
+        let err = run_command(
+            &Quote {
+                sign_handle: None,
+                qualifying_data: Tpm2bData::new(b"").unwrap(),
+                in_scheme: scheme,
+                pcr_select,
+            },
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap_err();
+        assert_eq!(
+            err,
+            ClientError::Tpm(TpmRc::SCHEME.with(Position::parameter(2)))
+        );
+    }
+}
+
+#[test]
+fn certify_hash_eddsa_and_unsupported_scheme_does_not_enter_failure_mode() {
+    let mut platform = CryptoPlatform::default();
+    let mut state = State::default();
+    let mut engine = start_engine(&mut platform, &mut state);
+
+    let eddsa_handle = Handle(0x8000_0001);
+    let sm2_handle = Handle(0x8000_0002);
+    let target_handle = Handle(0x8000_0003);
+
+    // 1. Ed25519ph (HashEddsa) signer.
+    let mut rng = <MockCrypto as Random>::Rng::default();
+    let scheme = Some(TpmtEccScheme::HashEddsa);
+    let priv_key =
+        EccPrivateKey::<MockCrypto>::generate(&mut rng, TpmEccCurve::Curve25519, scheme).unwrap();
+    let mut x_buf: EccCoordBuffer = [0u8; MAX_ECC_COORD_BYTES];
+    let mut y_buf: EccCoordBuffer = [0u8; MAX_ECC_COORD_BYTES];
+    let point = priv_key.point(&mut x_buf, &mut y_buf).unwrap();
+    let pub_key = EccPublicKey::<MockCrypto>::load(TpmEccCurve::Curve25519, scheme, point)
+        .unwrap()
+        .unwrap();
+    let verify_key = EccPublicKey::<MockCrypto>::load(TpmEccCurve::Curve25519, scheme, point)
+        .unwrap()
+        .unwrap();
+
+    engine
+        .state_mut()
+        .objects
+        .insert(LoadedObject {
+            handle: eddsa_handle,
+            hierarchy: Handle::RH_ENDORSEMENT,
+            object_attributes: TpmaObject::SIGN_ENCRYPT | TpmaObject::RESTRICTED,
+            name_alg: Some(TpmiAlgHash::Sha256),
+            name: sha256_name(b"ed25519ph-signer"),
+            qualified_name: sha256_name(b"ed25519ph-signer-q"),
+            sequence: None,
+            key: ObjectKey::Ecc {
+                parms: TpmsEccParms {
+                    symmetric: None,
+                    scheme,
+                    curve_id: TpmEccCurve::Curve25519,
+                    kdf: None,
+                },
+                public: pub_key,
+                private: Some(priv_key),
+            },
+        })
+        .unwrap();
+
+    // 2. ECC P-256 key configured with SM2 scheme (unsupported by MockCrypto).
+    let sm2_scheme = Some(TpmtEccScheme::Sm2(TpmiAlgHash::Sha256));
+    let sm2_priv =
+        EccPrivateKey::<MockCrypto>::generate(&mut rng, TpmEccCurve::NistP256, sm2_scheme).unwrap();
+    let sm2_point = sm2_priv.point(&mut x_buf, &mut y_buf).unwrap();
+    let sm2_pub = EccPublicKey::<MockCrypto>::load(TpmEccCurve::NistP256, sm2_scheme, sm2_point)
+        .unwrap()
+        .unwrap();
+    engine
+        .state_mut()
+        .objects
+        .insert(LoadedObject {
+            handle: sm2_handle,
+            hierarchy: Handle::RH_ENDORSEMENT,
+            object_attributes: TpmaObject::SIGN_ENCRYPT | TpmaObject::RESTRICTED,
+            name_alg: Some(TpmiAlgHash::Sha256),
+            name: sha256_name(b"sm2-signer"),
+            qualified_name: sha256_name(b"sm2-signer-q"),
+            sequence: None,
+            key: ObjectKey::Ecc {
+                parms: TpmsEccParms {
+                    symmetric: None,
+                    scheme: sm2_scheme,
+                    curve_id: TpmEccCurve::NistP256,
+                    kdf: None,
+                },
+                public: sm2_pub,
+                private: Some(sm2_priv),
+            },
+        })
+        .unwrap();
+
+    engine
+        .state_mut()
+        .objects
+        .insert(LoadedObject {
+            handle: target_handle,
+            hierarchy: Handle::RH_OWNER,
+            object_attributes: TpmaObject::DECRYPT,
+            name_alg: Some(TpmiAlgHash::Sha256),
+            name: sha256_name(b"target"),
+            qualified_name: sha256_name(b"target-q"),
+            sequence: None,
+            key: ObjectKey::Sym,
+        })
+        .unwrap();
+
+    // Certify with HashEddsa succeeds and verifies with SHA-512 prehash.
+    let mut rsp_buf = [0u8; MAX_RESPONSE_SIZE];
+    let rsp = run_command(
+        &Certify {
+            object_handle: make_obj_handle(target_handle),
+            sign_handle: Some(make_obj_handle(eddsa_handle)),
+            qualifying_data: Tpm2bData::new(b"eddsa-nonce").unwrap(),
+            in_scheme: Some(TpmtSigScheme::HashEddsa),
+        },
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap();
+    let mut attest_wire = [0u8; TpmsAttest::MAX_SIZE];
+    let attest_len = rsp.certify_info.0.marshal(&mut attest_wire);
+    let mut digest = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
+    let ha = hash::<MockCrypto>(
+        TpmiAlgHash::Sha512,
+        &[&attest_wire[..attest_len]],
+        &mut digest,
+    )
+    .unwrap();
+    assert!(
+        verify_key
+            .verify(ha.digest(), rsp.signature.unwrap())
+            .unwrap()
+    );
+
+    // Unsupported SM2 signing returns non-fatal TPM_RC_SCHEME and does NOT enter failure mode.
+    let err = run_command(
+        &Certify {
+            object_handle: make_obj_handle(target_handle),
+            sign_handle: Some(make_obj_handle(sm2_handle)),
+            qualifying_data: Tpm2bData::new(b"").unwrap(),
+            in_scheme: None,
+        },
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap_err();
+    assert_eq!(err, ClientError::Tpm(TpmRc::SCHEME.to_rc()));
+    assert!(engine.state().failure.is_none());
+}
+
+#[test]
+fn attest_and_quote_reject_unsupported_hashes_with_position() {
+    let mut platform = common::TestPlatform::default();
+    let mut state = State::default();
+    let mut engine = Engine::init(&mut platform, &mut state);
+    let mut rsp_buf = [0u8; MAX_RESPONSE_SIZE];
+    run_command(
+        &Startup {
+            startup_type: TpmSu::Clear,
+        },
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap();
+
+    // Load a dummy target object so Certify reaches scheme validation.
+    let target_handle = Handle(0x8000_0001);
+    engine
+        .state_mut()
+        .objects
+        .insert(LoadedObject {
+            handle: target_handle,
+            hierarchy: Handle::RH_OWNER,
+            object_attributes: TpmaObject::DECRYPT,
+            name_alg: Some(TpmiAlgHash::Sha256),
+            name: sha256_name(b"target"),
+            qualified_name: sha256_name(b"target-q"),
+            sequence: None,
+            key: ObjectKey::Sym,
+        })
+        .unwrap();
+
+    // Unsupported hash in `in_scheme` (P2) is rejected with HASH + P2 even when
+    // `sign_handle` is `TPM_RH_NULL`.
+    let err = run_command(
+        &Certify {
+            object_handle: make_obj_handle(target_handle),
+            sign_handle: None,
+            qualifying_data: Tpm2bData::new(b"").unwrap(),
+            in_scheme: Some(TpmtSigScheme::Ecdsa(TpmiAlgHash::Sha256)),
+        },
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap_err();
+    assert_eq!(
+        err,
+        ClientError::Tpm(TpmRc::HASH.with(Position::parameter(2)))
+    );
+
+    // Unsupported hash in `Quote::pcr_select` (P3) is rejected with HASH + P3.
+    let pcr_select = TpmlPcrSelection::new(&[TpmsPcrSelection {
+        hash: TpmiAlgHash::Sha256,
+        selection: TpmsPcrSelect::new(&[0x01, 0x00, 0x00]).unwrap(),
+    }])
+    .unwrap();
+    let err = run_command(
+        &Quote {
+            sign_handle: None,
+            qualifying_data: Tpm2bData::new(b"").unwrap(),
+            in_scheme: None,
+            pcr_select,
+        },
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap_err();
+    assert_eq!(
+        err,
+        ClientError::Tpm(TpmRc::HASH.with(Position::parameter(3)))
+    );
+}
