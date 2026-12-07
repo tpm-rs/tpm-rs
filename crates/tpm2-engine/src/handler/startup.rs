@@ -4,9 +4,10 @@ use tpm2::{Locality, TpmSu};
 
 use crate::Engine;
 use crate::dispatch::MAX_RESPONSE_BODY;
+use crate::handler::pcr::{IMPLEMENTATION_PCR, pcr_is_state_saved};
 use crate::handler::unmarshal_command;
 use crate::platform::Platform;
-use crate::state::{ClearData, OrderlyState, ResetData};
+use crate::state::{ClearData, OrderlyState, ResetData, STATE_SAVED_PCRS};
 
 enum StartupKind {
     Reset(u64),
@@ -63,6 +64,7 @@ pub(crate) fn startup<P: Platform>(
         .reseed(&mut engine.state.rng)
         .map_err(|_| TpmRc::FAILURE)?;
 
+    let is_resume = matches!(kind, StartupKind::Resume);
     match kind {
         StartupKind::Reset(next_total_reset_count) => {
             engine.state.nv.reset = ResetData::default();
@@ -83,6 +85,25 @@ pub(crate) fn startup<P: Platform>(
         }
     }
 
+    // Reinitialize PCRs: restore state-saved PCRs 0–15 on TPM Resume, and
+    // increment `pcr_update_counter` for every non-state-saved PCR reset.
+    engine.state.pcrs.reset_values(locality);
+    if is_resume {
+        engine.state.pcrs.sha1[..STATE_SAVED_PCRS]
+            .copy_from_slice(&engine.state.nv.clear.pcr_save.sha1);
+        engine.state.pcrs.sha256[..STATE_SAVED_PCRS]
+            .copy_from_slice(&engine.state.nv.clear.pcr_save.sha256);
+        engine.state.pcrs.sha384[..STATE_SAVED_PCRS]
+            .copy_from_slice(&engine.state.nv.clear.pcr_save.sha384);
+        engine.state.pcrs.sha512[..STATE_SAVED_PCRS]
+            .copy_from_slice(&engine.state.nv.clear.pcr_save.sha512);
+    }
+    for pcr in 0..IMPLEMENTATION_PCR {
+        if !(is_resume && pcr_is_state_saved(pcr)) {
+            engine.pcr_changed(pcr)?;
+        }
+    }
+
     engine.state.nv.persistent.orderly_state = None;
     engine.state.startup_locality = Some(locality);
     Ok(0)
@@ -97,6 +118,36 @@ pub(crate) fn shutdown<P: Platform>(
 ) -> Result<usize, TpmRc> {
     let cmd: Shutdown = unmarshal_command(&[], params)?;
     let startup_locality = engine.state.startup_locality.ok_or(TpmRc::INITIALIZE)?;
+    if cmd.shutdown_type == TpmSu::State {
+        engine
+            .state
+            .nv
+            .clear
+            .pcr_save
+            .sha1
+            .copy_from_slice(&engine.state.pcrs.sha1[..STATE_SAVED_PCRS]);
+        engine
+            .state
+            .nv
+            .clear
+            .pcr_save
+            .sha256
+            .copy_from_slice(&engine.state.pcrs.sha256[..STATE_SAVED_PCRS]);
+        engine
+            .state
+            .nv
+            .clear
+            .pcr_save
+            .sha384
+            .copy_from_slice(&engine.state.pcrs.sha384[..STATE_SAVED_PCRS]);
+        engine
+            .state
+            .nv
+            .clear
+            .pcr_save
+            .sha512
+            .copy_from_slice(&engine.state.pcrs.sha512[..STATE_SAVED_PCRS]);
+    }
     engine.state.nv.persistent.orderly_state = Some(match cmd.shutdown_type {
         TpmSu::Clear => OrderlyState::Clear,
         TpmSu::State => OrderlyState::State { startup_locality },

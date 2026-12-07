@@ -42,6 +42,7 @@ impl<'a, P: Platform> Engine<'a, P> {
         state.failure = None;
         state.startup_locality = None;
         state.rng = Default::default();
+        state.pcrs.reset_values(Locality::ZERO);
         Self { platform, state }
     }
 
