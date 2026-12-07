@@ -3,7 +3,8 @@
 //! This module implements the "Hierarchy Commands" commands defined in
 //! **Section 24** of the TPM 2.0 Specification.
 use super::{
-    Command, Response, UnmarshalCommand, UnmarshalResponse, unmarshal_handle, unmarshal_parameter,
+    Command, Response, UnmarshalCommand, UnmarshalResponse, unmarshal_handle,
+    unmarshal_handle_parameter, unmarshal_parameter,
 };
 use crate::{
     errors::{TpmRc, UnmarshalError},
@@ -139,7 +140,8 @@ impl<'a> UnmarshalCommand<'a> for HierarchyControl {
     ) -> Result<Self, TpmRc> {
         Ok(Self {
             auth_handle: unmarshal_handle::<1, _>(auth_handle)?,
-            enable: unmarshal_parameter::<1, _>(src)?,
+            // `enable` is a `TPMI_RH_ENABLES` parameter (no `TPM_RH_NULL`).
+            enable: unmarshal_handle_parameter::<1>(src, Handle::is_enable)?,
             state: unmarshal_parameter::<2, _>(src)?,
         })
     }

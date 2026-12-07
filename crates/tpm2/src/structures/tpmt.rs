@@ -1415,18 +1415,38 @@ impl Marshal for TpmtPublic<'_> {
     }
 }
 
-impl<'a> Unmarshal<'a> for TpmtPublic<'a> {
-    fn unmarshal(src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+impl<'a> TpmtPublic<'a> {
+    /// Unmarshals a `TPMT_PUBLIC` structure, optionally allowing `name_alg == TPM_ALG_NULL` (`None`).
+    pub fn unmarshal_with_flag(
+        src: &mut &'a [u8],
+        allow_null_name_alg: bool,
+    ) -> Result<Self, UnmarshalError> {
         let selector = Alg::unmarshal(src)?;
         if !PublicParmsAndId::is_valid_selector(selector) {
             return Err(UnmarshalError::Type);
         }
+        let name_alg = if allow_null_name_alg {
+            Option::<TpmiAlgHash>::unmarshal(src)?
+        } else {
+            Some(TpmiAlgHash::unmarshal(src)?)
+        };
         Ok(TpmtPublic {
-            name_alg: Unmarshal::unmarshal(src)?,
+            name_alg,
             object_attributes: Unmarshal::unmarshal(src)?,
             auth_policy: Unmarshal::unmarshal(src)?,
             parms_and_id: PublicParmsAndId::unmarshal_variant(selector, src)?,
         })
+    }
+
+    /// Unmarshals a nullable `+TPMT_PUBLIC` structure, permitting `name_alg == TPM_ALG_NULL` (`None`).
+    pub fn unmarshal_nullable(src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+        Self::unmarshal_with_flag(src, true)
+    }
+}
+
+impl<'a> Unmarshal<'a> for TpmtPublic<'a> {
+    fn unmarshal(src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+        Self::unmarshal_with_flag(src, false)
     }
 }
 

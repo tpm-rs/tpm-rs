@@ -174,6 +174,18 @@ pub(crate) fn unmarshal_parameter<'a, const N: u8, T: Unmarshal<'a>>(
     T::unmarshal(src).map_err(|e| e.with(pos))
 }
 
+pub(crate) fn unmarshal_handle_parameter<const N: u8>(
+    src: &mut &[u8],
+    valid: impl FnOnce(Handle) -> bool,
+) -> Result<Handle, TpmRc> {
+    let pos = const { Position::parameter(N) };
+    let handle = Handle::unmarshal(src).map_err(|e| e.with(pos))?;
+    if !valid(handle) {
+        return Err(UnmarshalError::Value.with(pos));
+    }
+    Ok(handle)
+}
+
 /// The response to a [`Command`].
 ///
 /// The [`Marshal`] supertrait marshals only the parameter area; the handle
