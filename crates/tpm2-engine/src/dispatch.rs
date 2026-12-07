@@ -3,7 +3,10 @@
 //! Buffer sizes are computed from the headers, handle areas, and parameter
 //! areas of the implemented commands (session areas are not yet supported).
 
-use tpm2::commands::{GetRandom, Shutdown, Startup, StirRandom};
+use tpm2::commands::{
+    ActivateCredential, Certify, CertifyCreation, GetRandom, GetSessionAuditDigest, MakeCredential,
+    Quote, Shutdown, Startup, StirRandom,
+};
 use tpm2::errors::TpmRc;
 use tpm2::{Command, CommandHeader, Handle, Marshal, Response, ResponseHeader, TpmCc};
 
@@ -32,6 +35,12 @@ pub const MAX_COMMAND_SIZE: usize = max(&[
     cmd_max_size::<Shutdown>(),
     cmd_max_size::<GetRandom>(),
     cmd_max_size::<StirRandom<'_>>(),
+    cmd_max_size::<ActivateCredential<'_>>(),
+    cmd_max_size::<Certify<'_>>(),
+    cmd_max_size::<CertifyCreation<'_>>(),
+    cmd_max_size::<GetSessionAuditDigest<'_>>(),
+    cmd_max_size::<Quote<'_>>(),
+    cmd_max_size::<MakeCredential<'_>>(),
 ]);
 
 const fn rsp_max_size<C: Command>() -> usize {
@@ -46,6 +55,12 @@ pub const MAX_RESPONSE_SIZE: usize = max(&[
     rsp_max_size::<Shutdown>(),
     rsp_max_size::<GetRandom>(),
     rsp_max_size::<StirRandom<'_>>(),
+    rsp_max_size::<ActivateCredential<'_>>(),
+    rsp_max_size::<Certify<'_>>(),
+    rsp_max_size::<CertifyCreation<'_>>(),
+    rsp_max_size::<GetSessionAuditDigest<'_>>(),
+    rsp_max_size::<Quote<'_>>(),
+    rsp_max_size::<MakeCredential<'_>>(),
 ]);
 
 /// Maximum response payload size following [`ResponseHeader`].
@@ -64,6 +79,12 @@ pub(crate) fn handler<P: Platform>(code: TpmCc) -> Option<Handler<P>> {
         TpmCc::Shutdown => handler::startup::shutdown,
         TpmCc::GetRandom => handler::random::get_random,
         TpmCc::StirRandom => handler::random::stir_random,
+        TpmCc::ActivateCredential => handler::activate_credential::activate_credential,
+        TpmCc::Certify => handler::certify::certify,
+        TpmCc::CertifyCreation => handler::certify::certify_creation,
+        TpmCc::GetSessionAuditDigest => handler::get_session_audit_digest::get_session_audit_digest,
+        TpmCc::Quote => handler::quote::quote,
+        TpmCc::MakeCredential => handler::make_credential::make_credential,
         _ => return None,
     })
 }

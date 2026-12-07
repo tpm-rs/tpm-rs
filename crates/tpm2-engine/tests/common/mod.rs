@@ -11,7 +11,6 @@ use tpm2::{
     CommandHeader, Marshal, ResponseHeader, Tpm2bSensitiveData, TpmCc, TpmSt, TpmSu,
     TpmiStCommandTag, Unmarshal,
 };
-use tpm2_client::protocol::RESP_BUFFER_SIZE;
 use tpm2_client::{ClientError, run_command};
 use tpm2_engine::platform::{EvictData, IndexData, Platform};
 use tpm2_engine::state::State;
@@ -221,7 +220,7 @@ pub fn startup(
     engine: &mut Engine<'_, TestPlatform>,
     startup_type: TpmSu,
 ) -> Result<(), ClientError<ResponseBufferTooSmall>> {
-    let mut rsp = [0u8; RESP_BUFFER_SIZE];
+    let mut rsp = [0u8; MAX_RESPONSE_SIZE];
     run_command(&Startup { startup_type }, engine, &mut rsp)?;
     Ok(())
 }
@@ -230,7 +229,7 @@ pub fn shutdown(
     engine: &mut Engine<'_, TestPlatform>,
     shutdown_type: TpmSu,
 ) -> Result<(), ClientError<ResponseBufferTooSmall>> {
-    let mut rsp = [0u8; RESP_BUFFER_SIZE];
+    let mut rsp = [0u8; MAX_RESPONSE_SIZE];
     run_command(&Shutdown { shutdown_type }, engine, &mut rsp)?;
     Ok(())
 }
@@ -239,7 +238,7 @@ pub fn get_random(
     engine: &mut Engine<'_, TestPlatform>,
     bytes_requested: u16,
 ) -> Result<Vec<u8>, ClientError<ResponseBufferTooSmall>> {
-    let mut rsp = [0u8; RESP_BUFFER_SIZE];
+    let mut rsp = [0u8; MAX_RESPONSE_SIZE];
     let out = run_command(&GetRandom { bytes_requested }, engine, &mut rsp)?;
     Ok(out.random_bytes.as_slice().to_vec())
 }
@@ -248,7 +247,7 @@ pub fn stir_random(
     engine: &mut Engine<'_, TestPlatform>,
     data: &[u8],
 ) -> Result<(), ClientError<ResponseBufferTooSmall>> {
-    let mut rsp = [0u8; RESP_BUFFER_SIZE];
+    let mut rsp = [0u8; MAX_RESPONSE_SIZE];
     let in_data = Tpm2bSensitiveData::new(data).unwrap();
     run_command(&StirRandom { in_data }, engine, &mut rsp)?;
     Ok(())
