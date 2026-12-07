@@ -3,7 +3,8 @@ mod common;
 use common::{NO_SESSIONS, SESSIONS, TestPlatform, exec_rc, raw_cmd, startup};
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{
-    CommandHeader, Connection, Marshal, ResponseHeader, Tpm2bSensitiveData, TpmCc, TpmSt, TpmSu,
+    CommandHeader, Connection, Locality, Marshal, ResponseHeader, Tpm2bSensitiveData, TpmCc, TpmSt,
+    TpmSu,
 };
 use tpm2_engine::state::State;
 use tpm2_engine::{Engine, MAX_COMMAND_SIZE, MAX_RESPONSE_SIZE, ResponseBufferTooSmall};
@@ -176,14 +177,17 @@ fn transact_rejects_too_small_response_buffers() {
     startup(&mut engine, TpmSu::Clear).unwrap();
 
     let req = raw_cmd(NO_SESSIONS, 12, TpmCc::GetRandom, &4u16.to_be_bytes());
-    assert_eq!(engine.transact(&req, &mut []), Err(ResponseBufferTooSmall));
     assert_eq!(
-        engine.transact(&req, &mut [0u8; MAX_RESPONSE_SIZE - 1]),
+        engine.transact(Locality::ZERO, &req, &mut []),
+        Err(ResponseBufferTooSmall)
+    );
+    assert_eq!(
+        engine.transact(Locality::ZERO, &req, &mut [0u8; MAX_RESPONSE_SIZE - 1]),
         Err(ResponseBufferTooSmall)
     );
 
     // Rejected calls must not advance RNG state.
     let mut full = [0u8; MAX_RESPONSE_SIZE];
-    let out = engine.transact(&req, &mut full).unwrap();
+    let out = engine.transact(Locality::ZERO, &req, &mut full).unwrap();
     assert_eq!(&out[ResponseHeader::MAX_SIZE..], &[0x00, 0x04, 1, 2, 3, 4]);
 }

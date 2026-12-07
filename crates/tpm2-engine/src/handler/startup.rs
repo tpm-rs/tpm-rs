@@ -1,6 +1,6 @@
-use tpm2::TpmSu;
 use tpm2::commands::{Shutdown, Startup};
 use tpm2::errors::{Position, TpmRc};
+use tpm2::{Locality, TpmSu};
 
 use crate::Engine;
 use crate::dispatch::MAX_RESPONSE_BODY;
@@ -17,6 +17,7 @@ enum StartupKind {
 /// Handles `TPM2_Startup` (implicitly locality 0 until locality tracking is added).
 pub(crate) fn startup<P: Platform>(
     engine: &mut Engine<'_, P>,
+    _locality: Locality,
     params: &[u8],
     _rsp_body: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {
@@ -77,6 +78,7 @@ pub(crate) fn startup<P: Platform>(
 /// Handles `TPM2_Shutdown`.
 pub(crate) fn shutdown<P: Platform>(
     engine: &mut Engine<'_, P>,
+    _locality: Locality,
     params: &[u8],
     _rsp_body: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {
