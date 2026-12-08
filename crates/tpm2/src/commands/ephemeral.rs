@@ -57,9 +57,9 @@ impl<'a> UnmarshalCommand<'a> for Commit<'a> {
     ) -> Result<Self, TpmRc> {
         Ok(Self {
             sign_handle: unmarshal_handle::<1, _>(sign_handle)?,
-            p1: unmarshal_parameter::<1, _>(src)?,
-            s2: unmarshal_parameter::<2, _>(src)?,
-            y2: unmarshal_parameter::<3, _>(src)?,
+            p1: unmarshal_parameter::<1, _>(src, None)?,
+            s2: unmarshal_parameter::<2, _>(src, None)?,
+            y2: unmarshal_parameter::<3, _>(src, None)?,
         })
     }
 }
@@ -124,7 +124,7 @@ impl Marshal for ECEphemeral {
 impl<'a> UnmarshalCommand<'a> for ECEphemeral {
     fn unmarshal(&[]: &[EntityHandle<'a>; 0], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            curve_id: unmarshal_parameter::<1, _>(src)?,
+            curve_id: unmarshal_parameter::<1, _>(src, None)?,
         })
     }
 }

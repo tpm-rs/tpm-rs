@@ -55,8 +55,8 @@ impl<'a> UnmarshalCommand<'a> for Duplicate<'a> {
         Ok(Self {
             object_handle: unmarshal_handle::<1, _>(object_handle)?,
             new_parent_handle: unmarshal_handle::<2, _>(new_parent_handle)?,
-            encryption_key_in: unmarshal_parameter::<1, _>(src)?,
-            symmetric_alg: unmarshal_parameter::<2, _>(src)?,
+            encryption_key_in: unmarshal_parameter::<1, _>(src, None)?,
+            symmetric_alg: unmarshal_parameter::<2, _>(src, None)?,
         })
     }
 }
@@ -131,9 +131,9 @@ impl<'a> UnmarshalCommand<'a> for Rewrap<'a> {
         Ok(Self {
             old_parent: unmarshal_handle::<1, _>(old_parent)?,
             new_parent: unmarshal_handle::<2, _>(new_parent)?,
-            in_duplicate: unmarshal_parameter::<1, _>(src)?,
-            name: unmarshal_parameter::<2, _>(src)?,
-            in_sym_seed: unmarshal_parameter::<3, _>(src)?,
+            in_duplicate: unmarshal_parameter::<1, _>(src, None)?,
+            name: unmarshal_parameter::<2, _>(src, None)?,
+            in_sym_seed: unmarshal_parameter::<3, _>(src, None)?,
         })
     }
 }
@@ -209,11 +209,11 @@ impl<'a> UnmarshalCommand<'a> for Import<'a> {
     ) -> Result<Self, TpmRc> {
         Ok(Self {
             parent_handle: unmarshal_handle::<1, _>(parent_handle)?,
-            encryption_key: unmarshal_parameter::<1, _>(src)?,
-            object_public: unmarshal_parameter::<2, _>(src)?,
-            duplicate: unmarshal_parameter::<3, _>(src)?,
-            in_sym_seed: unmarshal_parameter::<4, _>(src)?,
-            symmetric_alg: unmarshal_parameter::<5, _>(src)?,
+            encryption_key: unmarshal_parameter::<1, _>(src, None)?,
+            object_public: unmarshal_parameter::<2, _>(src, Some(Tpm2bPublic::validate_name_alg))?,
+            duplicate: unmarshal_parameter::<3, _>(src, None)?,
+            in_sym_seed: unmarshal_parameter::<4, _>(src, None)?,
+            symmetric_alg: unmarshal_parameter::<5, _>(src, None)?,
         })
     }
 }

@@ -3,8 +3,7 @@
 //! This module implements the "Symmetric Primitives" commands defined in
 //! **Section 15** of the TPM 2.0 Specification.
 use super::{
-    Command, Response, UnmarshalCommand, UnmarshalResponse, unmarshal_handle,
-    unmarshal_handle_parameter, unmarshal_parameter,
+    Command, Response, UnmarshalCommand, UnmarshalResponse, unmarshal_handle, unmarshal_parameter,
 };
 use crate::{
     errors::{TpmRc, UnmarshalError},
@@ -59,10 +58,10 @@ impl<'a> UnmarshalCommand<'a> for EncryptDecrypt<'a> {
     fn unmarshal(&[key_handle]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
             key_handle: unmarshal_handle::<1, _>(key_handle)?,
-            decrypt: unmarshal_parameter::<1, _>(src)?,
-            mode: unmarshal_parameter::<2, _>(src)?,
-            iv_in: unmarshal_parameter::<3, _>(src)?,
-            in_data: unmarshal_parameter::<4, _>(src)?,
+            decrypt: unmarshal_parameter::<1, _>(src, None)?,
+            mode: unmarshal_parameter::<2, _>(src, None)?,
+            iv_in: unmarshal_parameter::<3, _>(src, None)?,
+            in_data: unmarshal_parameter::<4, _>(src, None)?,
         })
     }
 }
@@ -133,10 +132,10 @@ impl<'a> UnmarshalCommand<'a> for EncryptDecrypt2<'a> {
     fn unmarshal(&[key_handle]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
             key_handle: unmarshal_handle::<1, _>(key_handle)?,
-            in_data: unmarshal_parameter::<1, _>(src)?,
-            decrypt: unmarshal_parameter::<2, _>(src)?,
-            mode: unmarshal_parameter::<3, _>(src)?,
-            iv_in: unmarshal_parameter::<4, _>(src)?,
+            in_data: unmarshal_parameter::<1, _>(src, None)?,
+            decrypt: unmarshal_parameter::<2, _>(src, None)?,
+            mode: unmarshal_parameter::<3, _>(src, None)?,
+            iv_in: unmarshal_parameter::<4, _>(src, None)?,
         })
     }
 }
@@ -200,11 +199,11 @@ impl Marshal for Hash<'_> {
 impl<'a> UnmarshalCommand<'a> for Hash<'a> {
     fn unmarshal(&[]: &[EntityHandle<'a>; 0], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            data: unmarshal_parameter::<1, _>(src)?,
-            hash_alg: unmarshal_parameter::<2, _>(src)?,
+            data: unmarshal_parameter::<1, _>(src, None)?,
+            hash_alg: unmarshal_parameter::<2, _>(src, None)?,
             // `hierarchy` is a `TPMI_RH_HIERARCHY+` command parameter (not a
             // handle), so its range is validated here.
-            hierarchy: unmarshal_handle_parameter::<3>(src, Handle::is_hierarchy)?,
+            hierarchy: unmarshal_parameter::<3, _>(src, Some(Handle::validate_hierarchy))?,
         })
     }
 }
@@ -267,8 +266,8 @@ impl<'a> UnmarshalCommand<'a> for HMAC<'a> {
     fn unmarshal(&[handle]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
             handle: unmarshal_handle::<1, _>(handle)?,
-            buffer: unmarshal_parameter::<1, _>(src)?,
-            hash_alg: unmarshal_parameter::<2, _>(src)?,
+            buffer: unmarshal_parameter::<1, _>(src, None)?,
+            hash_alg: unmarshal_parameter::<2, _>(src, None)?,
         })
     }
 }

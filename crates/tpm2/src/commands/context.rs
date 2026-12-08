@@ -3,8 +3,7 @@
 //! This module implements the "Context Management" commands defined in
 //! **Section 28** of the TPM 2.0 Specification.
 use super::{
-    Command, Response, UnmarshalCommand, UnmarshalResponse, unmarshal_handle,
-    unmarshal_handle_parameter, unmarshal_parameter,
+    Command, Response, UnmarshalCommand, UnmarshalResponse, unmarshal_handle, unmarshal_parameter,
 };
 use crate::{
     errors::{TpmRc, UnmarshalError},
@@ -107,7 +106,7 @@ impl Marshal for ContextLoad<'_> {
 impl<'a> UnmarshalCommand<'a> for ContextLoad<'a> {
     fn unmarshal(&[]: &[EntityHandle<'a>; 0], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            context: unmarshal_parameter::<1, _>(src)?,
+            context: unmarshal_parameter::<1, _>(src, None)?,
         })
     }
 }
@@ -160,7 +159,7 @@ impl<'a> UnmarshalCommand<'a> for FlushContext {
         Ok(Self {
             // `flushHandle` is a `TPMI_DH_CONTEXT` command parameter (not a
             // handle), so its handle type is validated here.
-            flush_handle: unmarshal_handle_parameter::<1>(src, Handle::is_context)?,
+            flush_handle: unmarshal_parameter::<1, _>(src, Some(Handle::validate_context))?,
         })
     }
 }
@@ -201,7 +200,7 @@ impl<'a> UnmarshalCommand<'a> for EvictControl<'a> {
             object_handle: unmarshal_handle::<2, _>(object_handle)?,
             // `persistentHandle` is a `TPMI_DH_PERSISTENT` command parameter (not
             // a handle), so its range is validated here.
-            persistent_handle: unmarshal_handle_parameter::<1>(src, Handle::is_persistent)?,
+            persistent_handle: unmarshal_parameter::<1, _>(src, Some(Handle::validate_persistent))?,
         })
     }
 }

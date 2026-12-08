@@ -86,9 +86,9 @@ impl Handle {
     /// Whether this handle is a value of `TPMI_RH_HIERARCHY+`, defined in TPM 2.0 Part 2:
     /// Structures (v185), Section 9.13 (Table 59): a hierarchy, a firmware-limited hierarchy
     /// or an SVN-limited hierarchy, each including its NULL hierarchy.
-    pub(crate) fn is_hierarchy(self) -> bool {
+    pub(crate) fn is_hierarchy(&self) -> bool {
         matches!(
-            self,
+            *self,
             Self::RH_OWNER
                 | Self::RH_ENDORSEMENT
                 | Self::RH_PLATFORM
@@ -100,35 +100,49 @@ impl Handle {
         ) || (Self::RH_SVN_OWNER_BASE.0..=Self::RH_SVN_NULL_BASE.0 + 0xFFFF).contains(&self.0)
     }
 
-    /// Whether this handle is a value of `TPMI_DH_CONTEXT`, defined in TPM 2.0 Part 2:
-    /// Structures (v185), Section 9.11 (Table 57): an HMAC session, policy session, or
-    /// transient object handle.
-    pub(crate) fn is_context(self) -> bool {
+    /// Validates `TPMI_RH_HIERARCHY+`, returning [`UnmarshalError::Value`] if invalid.
+    pub(crate) fn validate_hierarchy(&self) -> Result<(), UnmarshalError> {
+        self.is_hierarchy()
+            .then_some(())
+            .ok_or(UnmarshalError::Value)
+    }
+
+    /// Validates `TPMI_DH_CONTEXT`, defined in TPM 2.0 Part 2: Structures (v185), Section 9.11
+    /// (Table 57): an HMAC session, policy session, or transient object handle.
+    pub(crate) fn validate_context(&self) -> Result<(), UnmarshalError> {
         matches!(
             self.handle_type(),
             Some(TpmHt::HMACSession | TpmHt::PolicySession | TpmHt::Transient)
         )
+        .then_some(())
+        .ok_or(UnmarshalError::Value)
     }
 
-    /// Whether this handle is a value of `TPMI_DH_PERSISTENT`, defined in TPM 2.0 Part 2:
-    /// Structures (v185), Section 9.5 (Table 51): a persistent object handle.
-    pub(crate) fn is_persistent(self) -> bool {
-        self.handle_type() == Some(TpmHt::Persistent)
+    /// Validates `TPMI_DH_PERSISTENT`, defined in TPM 2.0 Part 2: Structures (v185), Section 9.5
+    /// (Table 51): a persistent object handle.
+    pub(crate) fn validate_persistent(&self) -> Result<(), UnmarshalError> {
+        (self.handle_type() == Some(TpmHt::Persistent))
+            .then_some(())
+            .ok_or(UnmarshalError::Value)
     }
 
-    /// Whether this handle is a value of `TPMI_DH_PCR` (without `TPM_RH_NULL`), defined in
-    /// TPM 2.0 Part 2: Structures (v185), Section 9.7 (Table 53).
-    pub(crate) fn is_pcr(self) -> bool {
-        self.0 < TpmsPcrSelect::MAX_PCRS as u32
+    /// Validates `TPMI_DH_PCR` (without `TPM_RH_NULL`), defined in TPM 2.0 Part 2: Structures
+    /// (v185), Section 9.7 (Table 53).
+    pub(crate) fn validate_pcr(&self) -> Result<(), UnmarshalError> {
+        (self.0 < TpmsPcrSelect::MAX_PCRS as u32)
+            .then_some(())
+            .ok_or(UnmarshalError::Value)
     }
 
-    /// Whether this handle is a value of `TPMI_RH_ENABLES` (without `TPM_RH_NULL`), defined in
-    /// TPM 2.0 Part 2: Structures (v185), Section 9.14 (Table 60).
-    pub(crate) fn is_enable(self) -> bool {
+    /// Validates `TPMI_RH_ENABLES` (without `TPM_RH_NULL`), defined in TPM 2.0 Part 2: Structures
+    /// (v185), Section 9.14 (Table 60).
+    pub(crate) fn validate_enable(&self) -> Result<(), UnmarshalError> {
         matches!(
-            self,
+            *self,
             Self::RH_OWNER | Self::RH_PLATFORM | Self::RH_ENDORSEMENT | Self::RH_PLATFORM_NV
         )
+        .then_some(())
+        .ok_or(UnmarshalError::Value)
     }
 
     pub const NV_INDEX_FIRST: Handle = Handle(0x01000000);
