@@ -4,13 +4,14 @@ use tpm2::commands::{PCREvent, PCRExtend, PCRRead, Shutdown, Startup};
 use tpm2::crypto::{CryptoError, backend::Random, hash};
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{
-    Handle, Tpm2bEvent, TpmSu, TpmiAlgHash, TpmlDigestValues, TpmlPcrSelection, TpmsPcrSelect,
-    TpmsPcrSelection, TpmtHa,
+    Command, Connection, Handle, Locality, Tpm2bEvent, TpmSu, TpmiAlgHash, TpmlDigestValues,
+    TpmlPcrSelection, TpmsPcrSelect, TpmsPcrSelection, TpmtHa,
 };
+use tpm2_client::protocol::{CMD_BUFFER_SIZE, marshal_command, unmarshal_response};
 use tpm2_client::{ClientError, run_command};
 use tpm2_engine::platform::{EvictData, IndexData, Platform};
-use tpm2_engine::state::State;
-use tpm2_engine::{Engine, MAX_RESPONSE_SIZE};
+use tpm2_engine::state::{OrderlyState, State};
+use tpm2_engine::{Engine, MAX_RESPONSE_SIZE, ResponseBufferTooSmall};
 use tpm2_rustcrypto::RustCrypto;
 
 #[derive(Default)]
@@ -32,6 +33,20 @@ impl Platform for CryptoPlatform {
     fn reseed(&mut self, _rng: &mut <Self::Crypto as Random>::Rng) -> Result<(), CryptoError> {
         Ok(())
     }
+}
+
+fn run_command_at<'a, C: Command<MaxBuffer = [u8; N]>, P: Platform, const N: usize>(
+    cmd: &C,
+    engine: &mut Engine<'_, P>,
+    locality: Locality,
+    rsp_buf: &'a mut [u8],
+) -> Result<C::Response<'a>, ClientError<ResponseBufferTooSmall>> {
+    let mut cmd_buf = [0u8; CMD_BUFFER_SIZE];
+    let written = marshal_command(cmd, &(), &mut cmd_buf);
+    let rsp = engine
+        .transact(locality, &cmd_buf[..written], rsp_buf)
+        .map_err(ClientError::Connection)?;
+    unmarshal_response(&(), rsp)
 }
 
 fn start_engine<'a>(
@@ -138,7 +153,7 @@ fn pcr_extend_hashing_null_handle_and_orderly_clear() {
     .unwrap();
     assert_eq!(
         engine.state().nv.persistent.orderly_state,
-        Some(TpmSu::Clear)
+        Some(OrderlyState::Clear)
     );
 
     // Extending TPM_RH_NULL is a no-op and preserves orderly_state and counter.
@@ -155,7 +170,7 @@ fn pcr_extend_hashing_null_handle_and_orderly_clear() {
     .unwrap();
     assert_eq!(
         engine.state().nv.persistent.orderly_state,
-        Some(TpmSu::Clear)
+        Some(OrderlyState::Clear)
     );
     assert_eq!(read_pcr_sha256(&mut engine, 0).0, 21);
 
@@ -310,15 +325,19 @@ fn pcr_locality_and_tcb_group_rules() {
     let digests = TpmlDigestValues::new(&[TpmtHa::Sha256(&d)]).unwrap();
     let mut rsp_buf = [0u8; MAX_RESPONSE_SIZE];
 
-    // PCR 17 requires locality 2–4; locality 0 and 1 fail with LOCALITY.
-    for loc in [0, 1] {
-        engine.state_mut().locality = loc;
-        let err = run_command(
+    // PCR 17 requires locality 2–4; locality 0, 1, and extended localities fail with LOCALITY.
+    for loc in [
+        Locality::ZERO,
+        Locality::ONE,
+        Locality::from_id(32).unwrap(),
+    ] {
+        let err = run_command_at(
             &PCRExtend {
                 pcr_handle: Handle(17),
                 digests,
             },
             &mut engine,
+            loc,
             &mut rsp_buf,
         )
         .unwrap_err();
@@ -326,13 +345,13 @@ fn pcr_locality_and_tcb_group_rules() {
     }
 
     // PCR 17 at locality 2 succeeds and increments counter.
-    engine.state_mut().locality = 2;
-    run_command(
+    run_command_at(
         &PCRExtend {
             pcr_handle: Handle(17),
             digests,
         },
         &mut engine,
+        Locality::TWO,
         &mut rsp_buf,
     )
     .unwrap();
@@ -347,32 +366,32 @@ fn pcr_locality_and_tcb_group_rules() {
         &mut rsp_buf,
     )
     .unwrap();
-    engine.state_mut().locality = 0;
-    let err = run_command(
+    let err = run_command_at(
         &PCRExtend {
             pcr_handle: Handle(20),
             digests,
         },
         &mut engine,
+        Locality::ZERO,
         &mut rsp_buf,
     )
     .unwrap_err();
     assert_eq!(err, ClientError::Tpm(TpmRc::LOCALITY));
 
-    engine.state_mut().locality = 1;
-    run_command(
+    run_command_at(
         &PCRExtend {
             pcr_handle: Handle(20),
             digests,
         },
         &mut engine,
+        Locality::ONE,
         &mut rsp_buf,
     )
     .unwrap();
     assert_eq!(read_pcr_sha256(&mut engine, 20).0, 22);
     assert_eq!(
         engine.state().nv.persistent.orderly_state,
-        Some(TpmSu::Clear)
+        Some(OrderlyState::Clear)
     );
 }
 
@@ -450,22 +469,24 @@ fn pcr_startup_resume_restart_and_reset_lifecycle() {
 fn pcr_unsupported_hash_counter_overflow_and_startup_locality() {
     let mut platform = CryptoPlatform;
     let mut state = State::default();
-    let mut engine = Engine::init(&mut platform, &mut state);
-    engine.state_mut().locality = 3;
     let mut rsp_buf = [0u8; MAX_RESPONSE_SIZE];
-    run_command(
-        &Startup {
-            startup_type: TpmSu::Clear,
-        },
-        &mut engine,
-        &mut rsp_buf,
-    )
-    .unwrap();
+    {
+        let mut engine = Engine::init(&mut platform, &mut state);
+        run_command_at(
+            &Startup {
+                startup_type: TpmSu::Clear,
+            },
+            &mut engine,
+            Locality::THREE,
+            &mut rsp_buf,
+        )
+        .unwrap();
 
-    // Non-Resume startup at locality 3 initializes PCR 0's last byte to 3.
-    let mut expected_pcr0 = [0u8; 32];
-    expected_pcr0[31] = 3;
-    assert_eq!(read_pcr_sha256(&mut engine, 0).1, expected_pcr0);
+        // Non-Resume startup at locality 3 initializes PCR 0's last byte to 3.
+        let mut expected_pcr0 = [0u8; 32];
+        expected_pcr0[31] = 3;
+        assert_eq!(read_pcr_sha256(&mut engine, 0).1, expected_pcr0);
+    }
 
     // Unsupported hash (TestPlatform binds all hashes to `!`) is rejected with
     // HASH + P1 in PCR_Extend (even on TPM_RH_NULL for hash probing) and in PCR_Read.
@@ -540,12 +561,18 @@ fn pcr_unsupported_hash_counter_overflow_and_startup_locality() {
         assert_eq!(err, ClientError::Tpm(TpmRc::FAILURE));
         assert_eq!(
             no_hash_engine.state().nv.persistent.orderly_state,
-            Some(TpmSu::Clear)
+            Some(OrderlyState::Clear)
         );
     }
 
     // pcrUpdateCounter overflow enters sticky failure mode.
-    engine.state_mut().nv.reset.pcr_update_counter = u32::MAX;
+    // Resume increments pcr_update_counter by 5 (PCRs 16..=19, 23), reaching u32::MAX.
+    state.nv.persistent.orderly_state = Some(OrderlyState::State {
+        startup_locality: Locality::ZERO,
+    });
+    state.nv.reset.pcr_update_counter = u32::MAX - 5;
+    let mut engine = start_engine(&mut platform, &mut state, TpmSu::State);
+    assert_eq!(engine.state().nv.reset.pcr_update_counter, u32::MAX);
     let d = [0x11u8; 32];
     let err = run_command(
         &PCRExtend {

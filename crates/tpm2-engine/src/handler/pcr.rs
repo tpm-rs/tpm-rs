@@ -5,8 +5,8 @@ use tpm2::commands::{PCREvent, PCRExtend, PCRRead, responses};
 use tpm2::crypto::{CryptoError, HashContext, hash};
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{
-    Handle, Tpm2bDigest, TpmiAlgHash, TpmlDigest, TpmlDigestValues, TpmlElement, TpmlPcrSelection,
-    TpmsPcrSelect, TpmsPcrSelection, TpmtHa,
+    Handle, Locality, Tpm2bDigest, TpmaLocality, TpmiAlgHash, TpmlDigest, TpmlDigestValues,
+    TpmlElement, TpmlPcrSelection, TpmsPcrSelect, TpmsPcrSelection, TpmtHa,
 };
 
 use crate::Engine;
@@ -18,20 +18,34 @@ use crate::state::{PcrState, STATE_SAVED_PCRS};
 /// Number of implemented PCRs (`IMPLEMENTATION_PCR`).
 pub(crate) const IMPLEMENTATION_PCR: u32 = TpmsPcrSelect::PLATFORM_PCRS as u32;
 
-/// Allowed localities bitmask for PCR Extend/Event operations (PC Client PTP §4.2).
+/// Allowed localities for PCR Extend/Event operations (PC Client PTP §4.2).
 ///
-/// Each entry corresponds to a PCR index `0..24`, where bit `i` permits locality `i` (0–4).
-const PCR_EXTEND_LOCALITY: [u8; TpmsPcrSelect::PLATFORM_PCRS] = [
-    0x1F, 0x1F, 0x1F, 0x1F, 0x1F, 0x1F, 0x1F, 0x1F, // 0 - 7
-    0x1F, 0x1F, 0x1F, 0x1F, 0x1F, 0x1F, 0x1F, 0x1F, // 8 - 15
-    0x1F, // 16
-    0x1C, // 17
-    0x1C, // 18
-    0x0C, // 19
-    0x0E, // 20
-    0x04, // 21
-    0x04, // 22
-    0x1F, // 23
+/// Each entry corresponds to a PCR index `0..24`.
+const PCR_EXTEND_LOCALITY: [TpmaLocality; TpmsPcrSelect::PLATFORM_PCRS] = [
+    TpmaLocality(0x1F), // 0
+    TpmaLocality(0x1F), // 1
+    TpmaLocality(0x1F), // 2
+    TpmaLocality(0x1F), // 3
+    TpmaLocality(0x1F), // 4
+    TpmaLocality(0x1F), // 5
+    TpmaLocality(0x1F), // 6
+    TpmaLocality(0x1F), // 7
+    TpmaLocality(0x1F), // 8
+    TpmaLocality(0x1F), // 9
+    TpmaLocality(0x1F), // 10
+    TpmaLocality(0x1F), // 11
+    TpmaLocality(0x1F), // 12
+    TpmaLocality(0x1F), // 13
+    TpmaLocality(0x1F), // 14
+    TpmaLocality(0x1F), // 15
+    TpmaLocality(0x1F), // 16
+    TpmaLocality(0x1C), // 17
+    TpmaLocality(0x1C), // 18
+    TpmaLocality(0x0C), // 19
+    TpmaLocality(0x0E), // 20
+    TpmaLocality(0x04), // 21
+    TpmaLocality(0x04), // 22
+    TpmaLocality(0x1F), // 23
 ];
 
 /// Returns `true` if `pcr` belongs to the TCB group whose changes do not
@@ -72,6 +86,11 @@ fn check_pcr_handle_or_null(handle: Handle, pos: Position) -> Result<Option<u32>
     Err(TpmRc::VALUE.with(pos))
 }
 
+/// Checks whether `locality` is permitted to extend `pcr` (`PCRIsExtendAllowed`).
+const fn pcr_is_extend_allowed(pcr: u32, locality: Locality) -> bool {
+    PCR_EXTEND_LOCALITY[pcr as usize].contains(locality)
+}
+
 impl<P: Platform> Engine<'_, P> {
     /// Increments `pcrUpdateCounter` unless `pcr` is in the TCB group (PCRs 20–22).
     ///
@@ -87,13 +106,6 @@ impl<P: Platform> Engine<'_, P> {
                 .ok_or(TpmRc::FAILURE)?;
         }
         Ok(())
-    }
-
-    /// Checks whether the active locality is permitted to extend `pcr`
-    /// (`PCRIsExtendAllowed`).
-    pub(crate) fn pcr_is_extend_allowed(&self, pcr: u32) -> bool {
-        let locality = self.state.locality;
-        locality <= 4 && (PCR_EXTEND_LOCALITY[pcr as usize] & (1 << locality)) != 0
     }
 
     /// Extends `data` into `(alg, pcr)` if that PCR is allocated in `alg`
@@ -127,6 +139,7 @@ impl<P: Platform> Engine<'_, P> {
 /// Handles `TPM2_PCR_Read` (Part 3, Section 22.4).
 pub(crate) fn pcr_read<P: Platform>(
     engine: &mut Engine<'_, P>,
+    _locality: Locality,
     params: &[u8],
     rsp_body: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {
@@ -208,6 +221,7 @@ pub(crate) fn pcr_read<P: Platform>(
 /// Handles `TPM2_PCR_Extend` (Part 3, Section 22.2).
 pub(crate) fn pcr_extend<P: Platform>(
     engine: &mut Engine<'_, P>,
+    locality: Locality,
     mut body: &[u8],
     _rsp_body: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {
@@ -226,7 +240,7 @@ pub(crate) fn pcr_extend<P: Platform>(
         return Ok(0);
     };
 
-    if !engine.pcr_is_extend_allowed(pcr_idx) {
+    if !pcr_is_extend_allowed(pcr_idx, locality) {
         return Err(TpmRc::LOCALITY);
     }
 
@@ -244,6 +258,7 @@ pub(crate) fn pcr_extend<P: Platform>(
 /// Handles `TPM2_PCR_Event` (Part 3, Section 22.3).
 pub(crate) fn pcr_event<P: Platform>(
     engine: &mut Engine<'_, P>,
+    locality: Locality,
     mut body: &[u8],
     rsp_body: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {
@@ -252,7 +267,7 @@ pub(crate) fn pcr_event<P: Platform>(
     let cmd: PCREvent<'_> = unmarshal_command(&handles, body)?;
 
     if let Some(pcr_idx) = pcr
-        && !engine.pcr_is_extend_allowed(pcr_idx)
+        && !pcr_is_extend_allowed(pcr_idx, locality)
     {
         return Err(TpmRc::LOCALITY);
     }

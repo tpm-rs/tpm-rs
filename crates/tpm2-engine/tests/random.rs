@@ -2,7 +2,7 @@ mod common;
 
 use common::{TestPlatform, get_random, shutdown, startup, stir_random};
 use tpm2::errors::TpmRc;
-use tpm2::{Connection, Tpm2bDigest, Tpm2bSensitiveData, TpmSu};
+use tpm2::{Connection, Locality, Tpm2bDigest, Tpm2bSensitiveData, TpmSu};
 use tpm2_client::ClientError;
 use tpm2_engine::state::State;
 use tpm2_engine::{Engine, MAX_RESPONSE_SIZE};
@@ -26,7 +26,10 @@ fn get_random_wire_format_and_bounds() {
         \x00\x0c\
         \x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c";
     let mut rsp = [0xFFu8; MAX_RESPONSE_SIZE];
-    assert_eq!(engine.transact(req, &mut rsp).unwrap(), expected);
+    assert_eq!(
+        engine.transact(Locality::ZERO, req, &mut rsp).unwrap(),
+        expected
+    );
 
     // Requests above Tpm2bDigest::CAP clamp to CAP and advance monotonically.
     let mut expected_next = 0x0Du8;

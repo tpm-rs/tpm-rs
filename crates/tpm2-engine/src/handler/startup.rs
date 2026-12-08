@@ -1,13 +1,13 @@
-use tpm2::TpmSu;
 use tpm2::commands::{Shutdown, Startup};
 use tpm2::errors::{Position, TpmRc};
+use tpm2::{Locality, TpmSu};
 
 use crate::Engine;
 use crate::dispatch::MAX_RESPONSE_BODY;
 use crate::handler::pcr::{IMPLEMENTATION_PCR, pcr_is_state_saved};
 use crate::handler::unmarshal_command;
 use crate::platform::Platform;
-use crate::state::{ClearData, ResetData, STATE_SAVED_PCRS};
+use crate::state::{ClearData, OrderlyState, ResetData, STATE_SAVED_PCRS};
 
 enum StartupKind {
     Reset(u64),
@@ -16,18 +16,32 @@ enum StartupKind {
 }
 
 /// Handles `TPM2_Startup`.
+///
+/// Follows the PC Client restriction that only localities 0 and 3 may execute
+/// `TPM2_Startup`, and requires `TPM2_Startup(TPM_SU_STATE)` (TPM Resume) to
+/// match the startup locality of the previous boot cycle.
 pub(crate) fn startup<P: Platform>(
     engine: &mut Engine<'_, P>,
+    locality: Locality,
     params: &[u8],
     _rsp_body: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {
     let cmd: Startup = unmarshal_command(&[], params)?;
 
+    if !matches!(locality, Locality::ZERO | Locality::THREE) {
+        return Err(TpmRc::LOCALITY);
+    }
+
     let prev_orderly = engine.state.nv.persistent.orderly_state;
     let kind = match (prev_orderly, cmd.startup_type) {
-        (Some(TpmSu::State), TpmSu::State) => StartupKind::Resume,
-        (Some(TpmSu::State), TpmSu::Clear) => StartupKind::Restart,
-        (None | Some(TpmSu::Clear), TpmSu::Clear) => {
+        (Some(OrderlyState::State { startup_locality }), TpmSu::State) => {
+            if locality != startup_locality {
+                return Err(TpmRc::LOCALITY);
+            }
+            StartupKind::Resume
+        }
+        (Some(OrderlyState::State { .. }), TpmSu::Clear) => StartupKind::Restart,
+        (None | Some(OrderlyState::Clear), TpmSu::Clear) => {
             // Leave `total_reset_count` untouched on overflow so subsequent
             // resets also enter failure mode.
             let next = engine
@@ -39,7 +53,7 @@ pub(crate) fn startup<P: Platform>(
                 .ok_or(TpmRc::FAILURE)?;
             StartupKind::Reset(next)
         }
-        (None | Some(TpmSu::Clear), TpmSu::State) => {
+        (None | Some(OrderlyState::Clear), TpmSu::State) => {
             return Err(TpmRc::VALUE.with(Position::parameter(1)));
         }
     };
@@ -73,7 +87,7 @@ pub(crate) fn startup<P: Platform>(
 
     // Reinitialize PCRs: restore state-saved PCRs 0–15 on TPM Resume, and
     // increment `pcr_update_counter` for every non-state-saved PCR reset.
-    engine.state.pcrs.reset_values(engine.state.locality);
+    engine.state.pcrs.reset_values(locality);
     if is_resume {
         engine.state.pcrs.sha1[..STATE_SAVED_PCRS]
             .copy_from_slice(&engine.state.nv.clear.pcr_save.sha1);
@@ -91,17 +105,19 @@ pub(crate) fn startup<P: Platform>(
     }
 
     engine.state.nv.persistent.orderly_state = None;
-    engine.state.is_started = true;
+    engine.state.startup_locality = Some(locality);
     Ok(0)
 }
 
 /// Handles `TPM2_Shutdown`.
 pub(crate) fn shutdown<P: Platform>(
     engine: &mut Engine<'_, P>,
+    _locality: Locality,
     params: &[u8],
     _rsp_body: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {
     let cmd: Shutdown = unmarshal_command(&[], params)?;
+    let startup_locality = engine.state.startup_locality.ok_or(TpmRc::INITIALIZE)?;
     if cmd.shutdown_type == TpmSu::State {
         engine
             .state
@@ -132,6 +148,9 @@ pub(crate) fn shutdown<P: Platform>(
             .sha512
             .copy_from_slice(&engine.state.pcrs.sha512[..STATE_SAVED_PCRS]);
     }
-    engine.state.nv.persistent.orderly_state = Some(cmd.shutdown_type);
+    engine.state.nv.persistent.orderly_state = Some(match cmd.shutdown_type {
+        TpmSu::Clear => OrderlyState::Clear,
+        TpmSu::State => OrderlyState::State { startup_locality },
+    });
     Ok(0)
 }

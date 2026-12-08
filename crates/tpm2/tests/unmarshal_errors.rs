@@ -25,7 +25,7 @@ fn distinct_unmarshal_error_codes() {
         Err(UnmarshalError::Hash)
     );
     assert_eq!(
-        Option::<TpmiAlgKdf>::unmarshal(&mut &sha256[..]),
+        Option::<Hkdf>::unmarshal(&mut &sha256[..]),
         Err(UnmarshalError::Kdf)
     );
     assert_eq!(

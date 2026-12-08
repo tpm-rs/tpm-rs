@@ -5,7 +5,7 @@
 
 use tpm2::commands::{GetRandom, PCREvent, PCRExtend, PCRRead, Shutdown, Startup, StirRandom};
 use tpm2::errors::TpmRc;
-use tpm2::{Command, CommandHeader, Handle, Marshal, Response, ResponseHeader, TpmCc};
+use tpm2::{Command, CommandHeader, Handle, Locality, Marshal, Response, ResponseHeader, TpmCc};
 
 use crate::{Engine, handler, platform::Platform};
 
@@ -59,6 +59,7 @@ pub(crate) const MAX_RESPONSE_BODY: usize = MAX_RESPONSE_SIZE - ResponseHeader::
 
 type Handler<P> = fn(
     engine: &mut Engine<'_, P>,
+    locality: Locality,
     cmd: &[u8],
     rsp: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc>;

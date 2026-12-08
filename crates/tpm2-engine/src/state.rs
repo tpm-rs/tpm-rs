@@ -1,7 +1,8 @@
 //! Volatile and non-volatile TPM state.
 
+use tpm2::Locality;
 use tpm2::crypto::backend::Random;
-use tpm2::{TpmSu, TpmiAlgHash, TpmlPcrSelection, TpmsPcrSelect, TpmsPcrSelection};
+use tpm2::{TpmiAlgHash, TpmlPcrSelection, TpmsPcrSelect, TpmsPcrSelection};
 
 use crate::platform::Platform;
 
@@ -33,7 +34,7 @@ impl Default for PcrState {
             sha384: [[0u8; 48]; TpmsPcrSelect::PLATFORM_PCRS],
             sha512: [[0u8; 64]; TpmsPcrSelect::PLATFORM_PCRS],
         };
-        state.reset_values(0);
+        state.reset_values(Locality::ZERO);
         state
     }
 }
@@ -50,7 +51,8 @@ impl PcrState {
     /// Resets all PCR values to their startup defaults: `0x00` for PCRs 0–16
     /// and 23 (with PCR 0's last byte set to `startup_locality` per PC Client
     /// PTP / `HCRTM_PCR`), and `0xFF` for DRTM PCRs 17–22.
-    pub fn reset_values(&mut self, startup_locality: u8) {
+    pub fn reset_values(&mut self, startup_locality: Locality) {
+        let loc = startup_locality.id();
         for pcr in 0..TpmsPcrSelect::PLATFORM_PCRS {
             let fill = if (17..=22).contains(&pcr) { 0xFF } else { 0x00 };
             self.sha1[pcr].fill(fill);
@@ -58,10 +60,10 @@ impl PcrState {
             self.sha384[pcr].fill(fill);
             self.sha512[pcr].fill(fill);
         }
-        self.sha1[0][19] = startup_locality;
-        self.sha256[0][31] = startup_locality;
-        self.sha384[0][47] = startup_locality;
-        self.sha512[0][63] = startup_locality;
+        self.sha1[0][19] = loc;
+        self.sha256[0][31] = loc;
+        self.sha384[0][47] = loc;
+        self.sha512[0][63] = loc;
     }
 
     /// Returns the stored digest slice for `(bank, pcr)`, or `None` if unsupported.
@@ -123,15 +125,13 @@ pub struct State<P: Platform> {
     pub nv: Nv<P>,
     /// Set when the TPM has entered failure mode.
     pub failure: Option<FailureData>,
-    /// Whether `TPM2_Startup` has completed since the last `_TPM_Init`.
-    pub(crate) is_started: bool,
+    /// Startup locality of the current boot cycle, or `None` before `TPM2_Startup`.
+    pub(crate) startup_locality: Option<Locality>,
     /// Non-deterministic TPM RNG (not the deterministic `TPM2_CreatePrimary`
     /// DRBG, which is created per command via [`Drbg::from_seed`](tpm2::crypto::Drbg::from_seed)).
     pub(crate) rng: <P::Crypto as Random>::Rng,
     /// Volatile PCR bank values.
     pub pcrs: PcrState,
-    /// Active command locality (0–4).
-    pub locality: u8,
 }
 
 impl<P: Platform> Default for State<P> {
@@ -139,10 +139,9 @@ impl<P: Platform> Default for State<P> {
         Self {
             nv: Nv::default(),
             failure: None,
-            is_started: false,
+            startup_locality: None,
             rng: Default::default(),
             pcrs: PcrState::default(),
-            locality: 0,
         }
     }
 }
@@ -207,13 +206,24 @@ pub struct ResetData {
     pub pcr_update_counter: u32,
 }
 
+/// State recorded by `TPM2_Shutdown` for the next `TPM2_Startup`.
+#[doc(alias = "orderlyState")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OrderlyState {
+    /// Saved by `TPM2_Shutdown(TPM_SU_CLEAR)`.
+    Clear,
+    /// Saved by `TPM2_Shutdown(TPM_SU_STATE)`, preserving the boot cycle's startup
+    /// locality so `TPM2_Startup(TPM_SU_STATE)` can verify it on TPM Resume.
+    State { startup_locality: Locality },
+}
+
 /// Immediately saved persistent NV data.
 #[doc(alias("PERSISTENT_DATA", "gp"))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PersistentData {
-    /// Pending orderly shutdown type, or `None` when not orderly.
+    /// Pending orderly shutdown state, or `None` when not orderly.
     #[doc(alias("orderlyState", "SU_NONE_VALUE"))]
-    pub orderly_state: Option<TpmSu>,
+    pub orderly_state: Option<OrderlyState>,
     /// Counter incremented on every TPM Reset.
     #[doc(alias = "resetCount")]
     pub reset_count: u32,

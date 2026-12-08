@@ -53,9 +53,10 @@ fn connection_speaks_the_simulator_protocol() {
         .platform_signal(SimulatorPlatformSignal::PowerOn)
         .unwrap();
 
-    connection.set_locality(2);
     let mut response = [0; 8];
-    let response = connection.transact(&[1, 2, 3], &mut response).unwrap();
+    let response = connection
+        .transact(Locality::TWO, &[1, 2, 3], &mut response)
+        .unwrap();
     assert_eq!(response, [4, 5, 6]);
 
     connection.stop_simulator().unwrap();
@@ -81,12 +82,16 @@ fn transact_recovers_from_a_small_response_buffer() {
     });
 
     let mut too_small = [0; 2];
-    let err = connection.transact(&[1], &mut too_small).unwrap_err();
+    let err = connection
+        .transact(Locality::ZERO, &[1], &mut too_small)
+        .unwrap_err();
     assert_eq!(err.kind(), ErrorKind::InvalidInput, "{err}");
 
     // The connection is still in step with the simulator.
     let mut response = [0; 3];
-    let response = connection.transact(&[1], &mut response).unwrap();
+    let response = connection
+        .transact(Locality::ZERO, &[1], &mut response)
+        .unwrap();
     assert_eq!(response, [7, 8, 9]);
 
     simulator.join().unwrap();
