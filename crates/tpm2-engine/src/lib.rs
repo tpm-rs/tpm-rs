@@ -8,6 +8,7 @@
 
 mod dispatch;
 mod handler;
+pub mod pcr;
 pub mod platform;
 pub mod state;
 
@@ -42,6 +43,7 @@ impl<'a, P: Platform> Engine<'a, P> {
         state.failure = None;
         state.startup_locality = None;
         state.rng = Default::default();
+        pcr::reset_values(&mut state.pcrs, Locality::ZERO);
         Self { platform, state }
     }
 

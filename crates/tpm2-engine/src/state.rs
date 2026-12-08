@@ -3,6 +3,7 @@
 use tpm2::Locality;
 use tpm2::crypto::backend::Random;
 
+use crate::pcr::PcrBanks;
 use crate::platform::Platform;
 
 /// Diagnostic data recorded when the TPM enters failure mode.
@@ -23,6 +24,8 @@ pub struct State<P: Platform> {
     /// Non-deterministic TPM RNG (not the deterministic `TPM2_CreatePrimary`
     /// DRBG, which is created per command via [`Drbg::from_seed`](tpm2::crypto::Drbg::from_seed)).
     pub(crate) rng: <P::Crypto as Random>::Rng,
+    /// Platform-defined volatile PCR banks.
+    pub pcrs: P::PcrBanks,
 }
 
 impl<P: Platform> Default for State<P> {
@@ -32,6 +35,7 @@ impl<P: Platform> Default for State<P> {
             failure: None,
             startup_locality: None,
             rng: Default::default(),
+            pcrs: P::PcrBanks::default(),
         }
     }
 }
@@ -47,7 +51,7 @@ pub struct Nv<P: Platform> {
     /// State saved on any `TPM2_Shutdown`.
     pub orderly: OrderlyData,
     /// State saved by `TPM2_Shutdown(STATE)` and cleared on TPM Reset or TPM Restart.
-    pub clear: ClearData,
+    pub clear: ClearData<P>,
     /// State saved by `TPM2_Shutdown(STATE)` and cleared on TPM Reset.
     pub reset: ResetData,
     /// Immediately persisted data always present in the TPM.
@@ -74,8 +78,19 @@ pub struct OrderlyData {}
 
 /// Data saved by `TPM2_Shutdown(STATE)` and cleared on TPM Reset or TPM Restart.
 #[doc(alias("STATE_CLEAR_DATA", "gc"))]
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ClearData {}
+pub struct ClearData<P: Platform> {
+    /// Saved values of state-saved PCRs (`PcrAttributes::save_state`).
+    #[doc(alias = "pcrSave")]
+    pub pcr_save: <P::PcrBanks as PcrBanks>::Saved,
+}
+
+impl<P: Platform> Default for ClearData<P> {
+    fn default() -> Self {
+        Self {
+            pcr_save: Default::default(),
+        }
+    }
+}
 
 /// Data saved by `TPM2_Shutdown(STATE)` and cleared on TPM Reset.
 #[doc(alias("STATE_RESET_DATA", "gr"))]
@@ -87,6 +102,10 @@ pub struct ResetData {
     /// Incremented on TPM Restart; reset to zero on TPM Reset.
     #[doc(alias = "clearCount")]
     pub clear_count: u32,
+    /// Incremented whenever a PCR without `no_increment` is updated; reset to
+    /// zero on TPM Reset.
+    #[doc(alias = "pcrUpdateCounter")]
+    pub pcr_update_counter: u32,
 }
 
 /// State recorded by `TPM2_Shutdown` for the next `TPM2_Startup`.
