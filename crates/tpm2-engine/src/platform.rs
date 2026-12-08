@@ -117,6 +117,9 @@ pub trait Platform: Sized {
     type Crypto: Crypto;
     /// Monotonic timer.
     type Timer: TpmTimer;
+    /// PCR bank storage, PCR count, enabled banks, and per-PCR attributes,
+    /// stored in [`State::pcrs`](crate::state::State::pcrs).
+    type PcrBanks: crate::pcr::PcrBanks;
     /// Structure used to hold the NV data (the `Handle -> [u8]` mapping of the NV Indices,
     /// persistent objects and internal records, see [`IndexState`]). The TPM state owns it
     /// ([`Nv::index`]); every [`crate::storage::NvStorage`] medium is one.

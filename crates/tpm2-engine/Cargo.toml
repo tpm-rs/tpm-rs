@@ -17,6 +17,7 @@ anyhow = { version = "1.0.102", optional = true }
 [dev-dependencies]
 hex-literal = { workspace = true }
 num-bigint = "0.4"
+tpm2-client = { workspace = true }
 tpm2-openssl = { workspace = true }
 tpm2-rustcrypto = { workspace = true, features = ["rsa"] }
 
@@ -238,6 +239,3 @@ cc-ecc-encrypt = []
 # The command `TPM2_ECC_Decrypt` (TPM 2.0 Part 3; Part 1, "SM2 Encryption and
 # Decryption", with KDF2) (default: not implemented).
 cc-ecc-decrypt = []
-
-
-

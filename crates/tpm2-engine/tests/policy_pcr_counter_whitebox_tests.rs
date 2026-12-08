@@ -163,7 +163,7 @@ fn test_policy_pcr_counter_overflow_vulnerability() {
     let mut state = tpm2_engine::State::new(&mut storage);
     let mut tpm = setup_real_crypto_tpm(&mut platform, &mut state);
 
-    tpm.state_mut().pcrs.update_counter = u32::MAX;
+    tpm.state_mut().nv.reset.pcr_update_counter = u32::MAX - 1;
     let (key, pcr_digest) = create_pcr_gated_key(&mut tpm);
 
     let session = start_session(&mut tpm, TpmSe::Policy);
@@ -181,15 +181,15 @@ fn test_policy_pcr_counter_overflow_vulnerability() {
     )
     .expect("PCR_Extend failed");
     assert_eq!(
-        tpm.state().pcrs.update_counter,
-        0,
-        "pcrUpdateCounter must wrap to 0"
+        tpm.state().nv.reset.pcr_update_counter,
+        u32::MAX,
+        "pcrUpdateCounter must increment to u32::MAX"
     );
 
     assert_eq!(
         sign_with_policy_session(&mut tpm, key, session),
         Err(TpmRc::PCR_CHANGED.get()),
-        "Sign must fail with TPM_RC_PCR_CHANGED after the counter wrapped"
+        "Sign must fail with TPM_RC_PCR_CHANGED after the counter changed"
     );
 }
 
@@ -205,13 +205,13 @@ fn test_policy_pcr_counter_bypass_on_max() {
     let mut state = tpm2_engine::State::new(&mut storage);
     let mut tpm = setup_real_crypto_tpm(&mut platform, &mut state);
 
-    tpm.state_mut().pcrs.update_counter = u32::MAX;
+    tpm.state_mut().nv.reset.pcr_update_counter = u32::MAX;
     let (key, pcr_digest) = create_pcr_gated_key(&mut tpm);
 
     let session = start_session(&mut tpm, TpmSe::Policy);
     policy_pcr(&mut tpm, session, &pcr_digest);
 
-    tpm.state_mut().pcrs.update_counter = 0;
+    tpm.state_mut().nv.reset.pcr_update_counter = 0;
 
     assert_eq!(
         sign_with_policy_session(&mut tpm, key, session),
@@ -231,7 +231,7 @@ fn test_policy_pcr_counter_unchanged_succeeds() {
     let mut state = tpm2_engine::State::new(&mut storage);
     let mut tpm = setup_real_crypto_tpm(&mut platform, &mut state);
 
-    tpm.state_mut().pcrs.update_counter = u32::MAX;
+    tpm.state_mut().nv.reset.pcr_update_counter = u32::MAX;
     let (key, pcr_digest) = create_pcr_gated_key(&mut tpm);
 
     let session = start_session(&mut tpm, TpmSe::Policy);

@@ -423,15 +423,14 @@ pub(crate) fn event_sequence_complete<P: Platform>(
     }
 
     if pcr_handle != Handle::RH_NULL.0 {
-        // The TPM 2.0 specification defines 24 PCRs for PC Client profiles
-        // (TPM 2.0 Library Specification Part 4: Support Structures, Section 8.1).
-        if pcr_handle >= 24 {
+        let pcr_idx = pcr_handle as usize;
+        if pcr_idx >= <P::PcrBanks as crate::pcr::PcrBanks>::ATTRIBUTES.len() {
             return Err(TpmRc::VALUE.with(Position::handle(1)));
         }
-        if !engine.pcr_is_extend_allowed(pcr_handle) {
+        if !engine.pcr_is_extend_allowed(pcr_idx) {
             return Err(TpmRc::LOCALITY);
         }
-        if crate::handler::pcr::pcr_is_state_saved(pcr_handle) {
+        if crate::pcr::pcr_is_state_saved::<P::PcrBanks>(pcr_idx) {
             engine.nv_clear_orderly()?;
         }
     }
@@ -444,7 +443,7 @@ pub(crate) fn event_sequence_complete<P: Platform>(
         // PCRExtend(): only allocated banks are extended, and changes to the TCB group
         // (PCRs 20-22) do not increment the PCR update counter.
         if pcr_handle != Handle::RH_NULL.0 {
-            engine.pcr_extend_bank(pcr_handle, *alg, &bytes[..*len])?;
+            engine.pcr_extend_bank(pcr_handle as usize, *alg, &bytes[..*len])?;
         }
     }
 

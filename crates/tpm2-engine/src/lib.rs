@@ -28,6 +28,7 @@ mod hierarchy;
 pub(crate) mod mldsa;
 mod modular;
 pub mod owned;
+pub mod pcr;
 pub mod physical_presence;
 pub mod platform;
 pub mod platform_connection;
@@ -86,7 +87,3 @@ pub const CC_READ_ONLY_CONTROL: bool = cfg!(feature = "cc-read-only-control");
 /// Whether the TPM implements the vendor-specific permanent authorization handle
 /// `TPM_RH_AUTH_00` (the `vendor-permanent-auth` feature, a default feature).
 pub const VENDOR_PERMANENT_AUTH: bool = cfg!(feature = "vendor-permanent-auth");
-
-pub mod pcr {
-    pub use tpm2::platform::PcrState;
-}

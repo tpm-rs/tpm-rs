@@ -936,7 +936,7 @@ impl<P: Platform> Engine<'_, P> {
     /// mask of the bank. The returned list keeps the caller's hash order and `sizeofSelect`, so
     /// it can be reported as `pcrSelect` in creation data and quotes.
     pub fn filter_pcr_selection(&self, pcr_select: &TpmlPcrSelection) -> TpmlPcrSelection {
-        let allocation = &self.state.pcrs.pcr_allocation;
+        let allocation = &self.state.pcr_allocation;
         let mut filtered = TpmlPcrSelection::default();
         for in_sel in pcr_select.pcr_selections() {
             let mut bytes = [0u8; tpm2::TPM2_PCR_SELECT_MAX as usize];
@@ -977,21 +977,17 @@ impl<P: Platform> Engine<'_, P> {
             let select_hash_alg = in_sel.hash();
             let selected = in_sel.pcr_select();
 
-            // Iterate over the 24 PCRs in each bank (TPM 2.0 Library Specification Part 4, Section 8.1).
-            for pcr in 0..24usize {
+            let num_pcrs = <P::PcrBanks as crate::pcr::PcrBanks>::ATTRIBUTES.len();
+            for pcr in 0..num_pcrs {
                 let byte_idx = pcr / 8;
                 let bit_idx = pcr % 8;
                 if byte_idx < selected.len() && (selected[byte_idx] & (1 << bit_idx)) != 0 {
-                    let pcrs = &self.state.pcrs;
-                    let digest_bytes = match select_hash_alg {
-                        TpmiAlgHash::Sha1 => &pcrs.sha1[pcr][..],
-                        TpmiAlgHash::Sha256 => &pcrs.sha256[pcr][..],
-                        TpmiAlgHash::Sha384 => &pcrs.sha384[pcr][..],
-                        #[cfg(feature = "sha512")]
-                        TpmiAlgHash::Sha512 => &pcrs.sha512[pcr][..],
-                        #[allow(unreachable_patterns)]
-                        _ => return Err(TpmRc::HASH.to_rc()),
-                    };
+                    use crate::pcr::PcrBanks;
+                    let digest_bytes = self
+                        .state
+                        .pcrs
+                        .value(select_hash_alg, pcr)
+                        .ok_or(TpmRc::HASH.to_rc())?;
                     state.update(digest_bytes).map_err(|_| TpmRc::FAILURE)?;
                 }
             }

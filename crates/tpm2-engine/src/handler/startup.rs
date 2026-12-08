@@ -145,7 +145,7 @@ pub(crate) fn startup<P: Platform>(
         // `PCRStartup`: PCR authValues are only preserved on TPM Resume.
         engine.state.nv.clear.pcr_auth_value = crate::owned::OwnedAuth::default();
     }
-    engine.pcr_startup(kind);
+    engine.pcr_startup(kind)?;
     // `ActStartup()`: TPM Reset/Restart zero the ACTs and their policies, TPM Resume restores
     // the state saved by TPM2_Shutdown(TPM_SU_STATE); from now on the ACTs count down.
     engine.state.act.startup(if kind == StartupKind::Resume {
@@ -510,36 +510,52 @@ impl<P: Platform> Engine<'_, P> {
     /// - On TPM Resume only the state-saved PCRs (0-15) keep their values.
     /// - After an H-CRTM event before Startup, the H-CRTM PCR keeps its value on TPM Reset and
     ///   TPM Restart (it still counts as changed, as in the C reference).
-    fn pcr_startup(&mut self, kind: StartupKind) {
-        use crate::handler::pcr::{HCRTM_PCR, IMPLEMENTATION_PCR, pcr_is_state_saved};
-        use tpm2::platform::PcrState;
+    fn pcr_startup(&mut self, kind: StartupKind) -> Result<(), TpmRc> {
+        use crate::pcr::{self, HCRTM_PCR, PcrBanks};
+        use tpm2::{Locality, TpmiAlgHash, TpmlDigestValues};
 
         if kind == StartupKind::Reset {
-            self.state.pcrs.update_counter = 0;
+            self.state.nv.reset.pcr_update_counter = 0;
         }
-        let previous = self.state.pcrs;
-        // `reset` reinitializes every PCR (and the counter, which is restored below).
-        self.state.pcrs.reset();
-        self.state.pcrs.update_counter = previous.update_counter;
-        for pcr in 0..IMPLEMENTATION_PCR {
-            let state_saved = kind == StartupKind::Resume && pcr_is_state_saved(pcr);
-            if !state_saved {
-                self.pcr_changed(pcr);
-            }
-            let keep_hcrtm = pcr as usize == HCRTM_PCR
-                && kind != StartupKind::Resume
-                && self.state.drtm_pre_startup;
-            if state_saved || keep_hcrtm {
-                for &alg in PcrState::IMPLEMENTED_BANKS {
-                    if let (Some(dst), Some(src)) = (
-                        self.state.pcrs.value_mut(alg, pcr as usize),
-                        previous.value(alg, pcr as usize),
-                    ) {
-                        dst.copy_from_slice(src);
-                    }
+        let is_resume = kind == StartupKind::Resume;
+        let keep_hcrtm = !is_resume && self.state.drtm_pre_startup;
+        let mut hcrtm_saved = [[0u8; TpmiAlgHash::MAX_DIGEST_BYTES]; TpmlDigestValues::CAP];
+        let mut hcrtm_lens = [0usize; TpmlDigestValues::CAP];
+        if keep_hcrtm {
+            for (i, &alg) in P::PcrBanks::BANKS.iter().enumerate() {
+                if let Some(src) = self.state.pcrs.value(alg, HCRTM_PCR) {
+                    let len = src.len().min(TpmiAlgHash::MAX_DIGEST_BYTES);
+                    hcrtm_saved[i][..len].copy_from_slice(&src[..len]);
+                    hcrtm_lens[i] = len;
                 }
             }
         }
+
+        let startup_locality = if self.state.startup_locality_3 {
+            Locality::THREE
+        } else {
+            Locality::ZERO
+        };
+        pcr::reset_values(&mut self.state.pcrs, startup_locality);
+        if is_resume {
+            self.state.pcrs.restore_state(&self.state.nv.clear.pcr_save);
+        } else if keep_hcrtm {
+            for (i, &alg) in P::PcrBanks::BANKS.iter().enumerate() {
+                let len = hcrtm_lens[i];
+                if len > 0
+                    && let Some(dst) = self.state.pcrs.value_mut(alg, HCRTM_PCR)
+                {
+                    dst[..len].copy_from_slice(&hcrtm_saved[i][..len]);
+                }
+            }
+        }
+
+        for (pcr, attrs) in P::PcrBanks::ATTRIBUTES.iter().enumerate() {
+            if !(is_resume && attrs.save_state) {
+                self.pcr_changed(pcr)?;
+            }
+        }
+        Ok(())
     }
 
     /// Applies the per-boot NV index attribute rules to every defined NV index

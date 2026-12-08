@@ -91,7 +91,7 @@ pub(crate) fn policy_pcr<P: Platform>(
     //    uses the caller's pcrDigest when one is provided.
     let mut pcr_counter = None;
     let (digest_tpm, digest_tpm_len) = if session_type != TpmSe::Trial {
-        let current_pcr_counter = engine.state.pcrs.update_counter;
+        let current_pcr_counter = engine.state.nv.reset.pcr_update_counter;
         let session_pcr_counter = {
             let session_state = engine
                 .state

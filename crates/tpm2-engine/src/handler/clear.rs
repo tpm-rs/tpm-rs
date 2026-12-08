@@ -142,7 +142,7 @@ pub(crate) fn clear<P: Platform>(
 
     // Reset the PCR authValues (`PCR_ClearAuth`) and bump the PCR counter (`PCRChanged(0)`).
     engine.state.nv.clear.pcr_auth_value = crate::owned::OwnedAuth::default();
-    engine.state.pcrs.update_counter = engine.state.pcrs.update_counter.wrapping_add(1);
+    engine.pcr_changed(0)?;
 
     engine.save_hierarchy_auths();
     // `NvWrite(NV_ORDERLY_DATA, ...)` of `Clear.c` also persists the DRBG state.

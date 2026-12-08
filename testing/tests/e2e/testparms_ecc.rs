@@ -24,11 +24,11 @@ fn accepts_valid_ecc() {
     assert_eq!(res, Ok(()));
 }
 
-/// Regression test for CPCTPM_TC2_0_32_03_06:
-/// TPM2_TestParms with ECC KDF specifying an unsupported hash algorithm (e.g. TPM_ALG_AES = 0x0006)
-/// must return TPM_RC_HASH (Parameter 1, 0x01C3).
+/// TPM2_TestParms with ECC KDF specifying a non-HKDF KDF algorithm (`TPM_ALG_KDF1_SP800_56A`)
+/// returns TPM_RC_KDF (Parameter 1, 0x01CC), since `TPMS_ECC_PARMS.kdf` only permits `HKDF`
+/// (when the `hkdf` feature is enabled) or `TPM_ALG_NULL`.
 #[test]
-fn ecc_kdf_invalid_hash_rejected() {
+fn ecc_kdf_non_hkdf_rejected() {
     let mut sim = Tpm::new();
 
     // TestParms ECC: sym=Null, scheme=Null, curve=NistP256, kdf=KDF1_SP800_56A with hash=AES(0x0006)
@@ -46,8 +46,8 @@ fn ecc_kdf_invalid_hash_rejected() {
     let rc = raw_rc(&mut sim, &req);
     assert_eq!(
         rc,
-        TpmRc::HASH.with(Position::parameter(1)).get(),
-        "Expected TPM_RC_HASH (0x01C3) for ECC KDF with invalid hash algorithm"
+        TpmRc::KDF.with(Position::parameter(1)).get(),
+        "Expected TPM_RC_KDF (0x01CC) for ECC KDF with non-HKDF algorithm"
     );
 }
 

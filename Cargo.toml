@@ -78,6 +78,7 @@ tpm2 = { path = "crates/tpm2", version = "0.2.0", default-features = false, feat
     "rsassa", "rsapss", "rsaes",
     "ecdsa", "ecdaa",
 ] }
+tpm2-client = { path = "crates/tpm2-client", version = "0.2.0" }
 tpm2-tcp = { path = "crates/tpm2-tcp", version = "0.2.0" }
 # Without their default features (`sha512`), which each dependent forwards from its own `sha512`.
 tpm2-engine = { path = "crates/tpm2-engine", default-features = false }

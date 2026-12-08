@@ -409,6 +409,7 @@ where
 {
     type Crypto = C;
     type Timer = T;
+    type PcrBanks = crate::pcr::PcrState;
     type IndexState = I;
 
     fn info(&self) -> &crate::PlatformInfo {

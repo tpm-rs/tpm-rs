@@ -1,10 +1,14 @@
 use crate::Platform;
+use crate::handle_checks::{Tpmi, check};
+use crate::pcr::{
+    DRTM_PCR, HCRTM_PCR, PcrBanks, check_hash_supported, pcr_belongs_auth_group,
+    pcr_belongs_policy_group, pcr_filter_selection, pcr_is_allocated, pcr_is_state_saved,
+    pcr_storage_size,
+};
+use crate::{Engine, req_resp::RequestThenResponse};
 #[allow(unused_imports)]
 use tpm2::TpmCc;
 use tpm2::commands::responses;
-use tpm2::platform::PcrState;
-
-use crate::handle_checks::{Tpmi, check};
 use tpm2::commands::{
     PCRAllocate, PCREvent, PCRExtend, PCRRead, PCRReset, PCRSetAuthPolicy, PCRSetAuthValue,
 };
@@ -13,103 +17,6 @@ use tpm2::{
     Handle, Tpm2bDigest, TpmiAlgHash, TpmlDigest, TpmlDigestValues, TpmlPcrSelection,
     TpmsPcrSelection, TpmtHa,
 };
-
-use crate::{Engine, req_resp::RequestThenResponse};
-
-/// Number of implemented PCRs (`IMPLEMENTATION_PCR`).
-pub(crate) const IMPLEMENTATION_PCR: u32 = 24;
-
-/// The DRTM PCR (`DRTM_PCR` in `TpmProfile_Misc.h`). `TPM2_PCR_Allocate` requires that at least
-/// one bank keeps it allocated.
-const DRTM_PCR: usize = 17;
-
-/// The H-CRTM PCR (`HCRTM_PCR` in `TpmProfile_Misc.h`). `TPM2_PCR_Allocate` requires that at
-/// least one bank keeps it allocated.
-pub(crate) const HCRTM_PCR: usize = 0;
-
-/// Allowed localities mask for PCR Extend operations.
-/// Each index corresponds to a PCR index, and the value is a bitmask of localities (0-4) allowed
-/// to perform extensions.
-/// Defined in TCG PC Client Platform TPM Profile (PTP) Specification, Section 4.2 ("PCR Usage").
-pub(crate) const PCR_EXTEND_LOCALITY: [u8; 24] = [
-    0x1F, 0x1F, 0x1F, 0x1F, 0x1F, 0x1F, 0x1F, 0x1F, // 0 - 7
-    0x1F, 0x1F, 0x1F, 0x1F, 0x1F, 0x1F, 0x1F, 0x1F, // 8 - 15
-    0x1F, // 16
-    0x1C, // 17
-    0x1C, // 18
-    0x0C, // 19
-    0x0E, // 20
-    0x04, // 21
-    0x04, // 22
-    0x1F, // 23
-];
-
-/// Allowed localities mask for PCR Reset operations (`resetLocality` of `s_initAttributes` in the
-/// C reference `PlatformPcr.c`).
-///
-/// Each index corresponds to a PCR index, and the value is a bitmask of localities (0-4) allowed
-/// to perform resets. PCRs 17-19 are DRTM PCRs resettable only by locality 4 and PCRs 20-22 by
-/// localities 2 and 4. Because this TPM implements DRTM, `TPM2_PCR_Reset` is never allowed from
-/// locality 4 (`PCRIsResetAllowed`), so PCRs 17-19 cannot be reset by the command at all.
-const PCR_RESET_LOCALITY: [u8; 24] = [
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // 0 - 7
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // 8 - 15
-    0x0F, // 16
-    0x10, // 17
-    0x10, // 18
-    0x10, // 19
-    0x14, // 20
-    0x14, // 21
-    0x14, // 22
-    0x0F, // 23
-];
-
-/// Returns `true` if `pcr` belongs to the TCB group whose changes do not increment the PCR update
-/// counter (`PCRBelongsTCBGroup`; PCRs 20-22 have `doNotIncrementPcrCounter` set in
-/// `PlatformPcr.c` and `ENABLE_PCR_NO_INCREMENT == YES`).
-pub(crate) fn pcr_belongs_tcb_group(pcr: u32) -> bool {
-    (20..=22).contains(&pcr)
-}
-
-/// Returns `true` if `pcr` belongs to the PCR authorization-value group
-/// (`PCRBelongsAuthGroup`: PCRs 20-22 share `gc.pcrAuthValues.auth[0]`).
-pub(crate) fn pcr_belongs_auth_group(pcr: u32) -> bool {
-    (20..=22).contains(&pcr)
-}
-
-/// Returns `true` if `pcr` belongs to the PCR policy group (`PCRBelongsPolicyGroup`: PCRs 20-22
-/// share `gp.pcrPolicies`).
-pub(crate) fn pcr_belongs_policy_group(pcr: u32) -> bool {
-    (20..=22).contains(&pcr)
-}
-
-/// Returns `true` if `pcr` is state-saved on `TPM2_Shutdown(TPM_SU_STATE)` (`PCRIsStateSaved`;
-/// PCRs 0-15 in `PlatformPcr.c`). Modifying such a PCR invalidates the orderly state.
-pub(crate) fn pcr_is_state_saved(pcr: u32) -> bool {
-    pcr < 16
-}
-
-/// Returns `true` if `alg` is a hash algorithm implemented by this TPM, i.e. advertised in
-/// `TPM_CAP_ALGS` (the `HASH_COUNT` algorithms enumerated by `CryptHashGetAlgByIndex`).
-fn is_implemented_hash(alg: TpmiAlgHash) -> bool {
-    crate::handler::capability::is_implemented_algorithm(tpm2::Alg::from(alg))
-}
-
-/// Iterates over the hash algorithms implemented by this TPM that have a PCR bank, in
-/// ascending algorithm-ID order.
-fn implemented_hashes() -> impl Iterator<Item = TpmiAlgHash> {
-    PcrState::IMPLEMENTED_BANKS
-        .iter()
-        .copied()
-        .filter(|&alg| is_implemented_hash(alg))
-}
-
-/// Returns the size of the PCR storage of this implementation (`sizeof(s_pcrs)`): every
-/// implemented PCR in the bank of every implemented hash algorithm.
-fn pcr_storage_size() -> u32 {
-    let per_pcr: usize = implemented_hashes().map(|alg| alg.digest_size()).sum();
-    (per_pcr as u32) * IMPLEMENTATION_PCR
-}
 
 /// Handles the [TpmCc::PCRRead] (`0x17e`) command.
 ///
@@ -123,11 +30,6 @@ fn pcr_storage_size() -> u32 {
 ///
 /// # Spec Citation
 /// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 22.4 (TPM2_PCR_Read).
-///
-/// # Relationships
-/// - Reads PCR values modified by [TpmCc::PCRExtend](pcr.rs),
-///   [TpmCc::PCREvent](pcr.rs), or [TpmCc::PCRReset](pcr.rs).
-/// - The PCR values returned are used by external entities to verify platform state or by [TpmCc::PolicyPCR](policy_pcr.rs) to restrict session access.
 pub(crate) fn pcr_read<P: Platform>(
     engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
@@ -142,27 +44,32 @@ pub(crate) fn pcr_read<P: Platform>(
         return Err(TpmRc::SIZE.to_rc());
     }
 
+    let num_pcrs = P::PcrBanks::ATTRIBUTES.len();
     let mut pcr_selection_out = TpmlPcrSelection::default();
     let mut pcr_values = TpmlDigest::default();
     let mut full = false;
 
     for in_sel in cmd.pcr_selection_in.pcr_selections() {
         let hash_alg = in_sel.hash();
-        let filtered = engine.state.pcrs.filter_selection(in_sel);
+        let filtered = pcr_filter_selection(&engine.state.pcr_allocation, in_sel);
         let sizeof_select = filtered.sizeof_select() as usize;
         let mut out_bits = [0u8; tpm2::TPM2_PCR_SELECT_MAX as usize];
         if !full {
             out_bits[..sizeof_select].copy_from_slice(filtered.pcr_select());
-            for pcr in 0..IMPLEMENTATION_PCR as usize {
+            for pcr in 0..num_pcrs {
                 let byte_idx = pcr / 8;
                 let mask = 1u8 << (pcr % 8);
                 if byte_idx >= sizeof_select || out_bits[byte_idx] & mask == 0 {
                     continue;
                 }
+                let Some(value) = engine.state.pcrs.value(hash_alg, pcr) else {
+                    out_bits[byte_idx] &= !mask;
+                    continue;
+                };
                 if pcr_values.count() >= tpm2::TPML_DIGEST_MAX_DIGESTS {
                     // The output list is full: clear the rest of this selection (and, below,
                     // every following selection) so `pcrSelectionOut` matches the values.
-                    for rest in pcr..IMPLEMENTATION_PCR as usize {
+                    for rest in pcr..num_pcrs {
                         if rest / 8 < sizeof_select {
                             out_bits[rest / 8] &= !(1u8 << (rest % 8));
                         }
@@ -170,11 +77,6 @@ pub(crate) fn pcr_read<P: Platform>(
                     full = true;
                     break;
                 }
-                let value = engine
-                    .state
-                    .pcrs
-                    .value(hash_alg, pcr)
-                    .ok_or(TpmRc::FAILURE)?;
                 let digest = Tpm2bDigest::from_bytes(value).map_err(|_| TpmRc::FAILURE)?;
                 pcr_values.add(&digest)?;
             }
@@ -186,7 +88,7 @@ pub(crate) fn pcr_read<P: Platform>(
     }
 
     let rsp = responses::PCRRead {
-        pcr_update_counter: engine.state.pcrs.update_counter,
+        pcr_update_counter: engine.state.nv.reset.pcr_update_counter,
         pcr_selection_out,
         pcr_values,
     };
@@ -195,19 +97,16 @@ pub(crate) fn pcr_read<P: Platform>(
     engine.write_response_message(response, &rsp, &session_responses[..num_sessions])?;
     Ok(())
 }
+
 /// Handles the [TpmCc::PCRExtend] (`0x182`) command.
 ///
 /// # Description
 /// This command extends a PCR bank value with an input digest: `NewValue = Hash(OldValue || InputDigest)`.
-/// Banks in which the PCR is not allocated are skipped (`PCRExtend`), and extending a PCR of
-/// the TCB group (PCRs 20-22) does not increment the PCR update counter.
+/// Banks in which the PCR is not allocated are skipped (`PCRExtend`), and extending a PCR with
+/// `no_increment` set (TCB group, PCRs 20-22) does not increment the PCR update counter.
 ///
 /// # Spec Citation
 /// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 22.2 (TPM2_PCR_Extend).
-///
-/// # Relationships
-/// - Can be checked afterwards using [TpmCc::PCRRead](pcr.rs).
-/// - Different from [TpmCc::PCREvent](pcr.rs), which takes raw event data and hashes it internally before extending.
 pub(crate) fn pcr_extend<P: Platform>(
     engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
@@ -226,51 +125,62 @@ pub(crate) fn pcr_extend<P: Platform>(
         return Err(TpmRc::SIZE.to_rc());
     }
 
+    // Part 3 §22.2: validate all hash algorithms even when `pcrHandle` is
+    // `TPM_RH_NULL` (allows probing implemented hash algorithms) or when the
+    // bank is not enabled.
+    for digest_val in cmd.digests.digests() {
+        check_hash_supported::<P>(digest_val.hash_alg(), Position::parameter(1))?;
+    }
+
     if pcr_handle == Handle::RH_NULL.0 {
         let response = request.into_response();
         engine.write_response_none(response, &session_responses[..num_sessions])?;
         return Ok(());
     }
 
-    // `TPMI_DH_PCR` admits only implemented PCRs (normally rejected during handle validation).
-    if pcr_handle >= IMPLEMENTATION_PCR {
+    let pcr_idx = pcr_handle as usize;
+    if pcr_idx >= P::PcrBanks::ATTRIBUTES.len() {
         return Err(TpmRc::VALUE.with(Position::handle(1)));
     }
 
-    if !engine.pcr_is_extend_allowed(pcr_handle) {
+    if !engine.pcr_is_extend_allowed(pcr_idx) {
         return Err(TpmRc::LOCALITY);
     }
 
-    if pcr_is_state_saved(pcr_handle) {
+    if pcr_is_state_saved::<P::PcrBanks>(pcr_idx) {
         engine.nv_clear_orderly()?;
     }
 
     for digest_val in cmd.digests.digests() {
         let alg = digest_val.hash_alg();
-        engine.pcr_extend_bank(pcr_handle, alg, digest_val.digest())?;
+        engine.pcr_extend_bank(pcr_idx, alg, digest_val.digest())?;
     }
 
     let response = request.into_response();
     engine.write_response_none(response, &session_responses[..num_sessions])?;
     Ok(())
 }
-/// Handles the [TpmCc::PCREvent] (`0x130`) command.
+
+/// Handles the [TpmCc::PCREvent] (`0x13c`) command.
 ///
 /// # Description
-/// This command hashes an input event data buffer with every implemented hash algorithm,
+/// This command hashes an input event data buffer with every enabled PCR bank on the platform,
 /// returns all digests, and extends each digest into the corresponding bank of the selected
 /// PCR if it is allocated there (`TPM2_PCR_Event` in the C reference).
 ///
 /// # Spec Citation
 /// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 22.3 (TPM2_PCR_Event).
-///
-/// # Relationships
-/// - Simulates an extend operation on raw data by calculating hashes dynamically and calling the extend process.
-/// - Similar to [TpmCc::PCRExtend](pcr.rs) but takes raw data instead of pre-computed digest values.
 pub(crate) fn pcr_event<P: Platform>(
     engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
+    const {
+        assert!(
+            P::PcrBanks::BANKS.len() <= TpmlDigestValues::CAP,
+            "platform defines more PCR banks than TpmlDigestValues::CAP"
+        );
+    }
+
     let mut request = request_response;
 
     let handles = request.try_unmarshal_handles::<PCREvent>()?;
@@ -286,32 +196,41 @@ pub(crate) fn pcr_event<P: Platform>(
     }
 
     let extend = pcr_handle != Handle::RH_NULL.0;
+    let pcr_idx = pcr_handle as usize;
     if extend {
-        // `TPMI_DH_PCR` admits only implemented PCRs (normally rejected during handle
-        // validation).
-        if pcr_handle >= IMPLEMENTATION_PCR {
+        if pcr_idx >= P::PcrBanks::ATTRIBUTES.len() {
             return Err(TpmRc::VALUE.with(Position::handle(1)));
         }
-        if !engine.pcr_is_extend_allowed(pcr_handle) {
+        if !engine.pcr_is_extend_allowed(pcr_idx) {
             return Err(TpmRc::LOCALITY);
-        }
-        if pcr_is_state_saved(pcr_handle) {
-            engine.nv_clear_orderly()?;
         }
     }
 
     let event_data_buf = cmd.event_data.get_buffer();
 
-    let mut hashes = [[0u8; 64]; PcrState::IMPLEMENTED_BANKS.len()];
-    let mut algs = [TpmiAlgHash::DEFAULT_HASH; PcrState::IMPLEMENTED_BANKS.len()];
+    let mut hashes = [[0u8; TpmiAlgHash::MAX_DIGEST_BYTES]; TpmlDigestValues::CAP];
+    let mut algs = [TpmiAlgHash::DEFAULT_HASH; TpmlDigestValues::CAP];
     let mut count = 0;
-    for alg in implemented_hashes() {
-        let (digest, _) = engine.compute_hash(alg, &[event_data_buf])?;
-        hashes[count] = digest;
+
+    // Hash `event_data` with every enabled PCR bank before mutating
+    // `orderly_state` or PCRs; if an enabled bank's hash is unsupported by
+    // `P::Crypto`, enter failure mode.
+    for &alg in P::PcrBanks::BANKS {
+        let (digest, _) = engine
+            .compute_hash(alg, &[event_data_buf])
+            .map_err(|_| TpmRc::FAILURE)?;
+        hashes[count][..alg.digest_size()].copy_from_slice(&digest[..alg.digest_size()]);
         algs[count] = alg;
         count += 1;
-        if extend {
-            engine.pcr_extend_bank(pcr_handle, alg, &digest[..alg.digest_size()])?;
+    }
+
+    if extend {
+        if pcr_is_state_saved::<P::PcrBanks>(pcr_idx) {
+            engine.nv_clear_orderly()?;
+        }
+        for i in 0..count {
+            let alg = algs[i];
+            engine.pcr_extend_bank(pcr_idx, alg, &hashes[i][..alg.digest_size()])?;
         }
     }
 
@@ -327,21 +246,14 @@ pub(crate) fn pcr_event<P: Platform>(
     engine.write_response_message(response, &rsp, &session_responses[..num_sessions])?;
     Ok(())
 }
+
 /// Handles the [TpmCc::PCRReset] (`0x13d`) command.
 ///
 /// # Description
 /// This command resets a resettable PCR index to zero in every allocated bank.
 ///
-/// Whether the PCR may be reset depends only on its reset localities
-/// (`PCR_RESET_LOCALITY`) and the command locality (`PCRIsResetAllowed`); resets from
-/// locality 4 are never allowed because this TPM implements DRTM. Resetting a PCR of the TCB
-/// group (PCRs 20-22) does not increment the PCR update counter.
-///
 /// # Spec Citation
 /// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 22.8 (TPM2_PCR_Reset).
-///
-/// # Relationships
-/// - Restores the default state of the PCR index that was previously modified by [TpmCc::PCRExtend](pcr.rs) or [TpmCc::PCREvent](pcr.rs).
 pub(crate) fn pcr_reset<P: Platform>(
     engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
@@ -360,53 +272,42 @@ pub(crate) fn pcr_reset<P: Platform>(
         return Err(TpmRc::SIZE.to_rc());
     }
 
-    // `TPMI_DH_PCR` admits only implemented PCRs (normally rejected during handle validation).
-    if pcr_handle >= IMPLEMENTATION_PCR {
+    let pcr_idx = pcr_handle as usize;
+    if pcr_idx >= P::PcrBanks::ATTRIBUTES.len() {
         return Err(TpmRc::VALUE.with(Position::handle(1)));
     }
 
-    // `PCRIsResetAllowed`: a TPM that implements DRTM never allows a reset from locality 4.
-    let locality = engine.state.locality;
-    if locality >= 4 || (PCR_RESET_LOCALITY[pcr_handle as usize] & (1 << locality)) == 0 {
+    if !engine.pcr_is_reset_allowed(pcr_idx) {
         return Err(TpmRc::LOCALITY);
     }
 
-    if pcr_is_state_saved(pcr_handle) {
+    if pcr_is_state_saved::<P::PcrBanks>(pcr_idx) {
         engine.nv_clear_orderly()?;
     }
 
     // `PCRSetValue(pcrHandle, 0)`: zero the PCR in every bank in which it is allocated.
-    for alg in implemented_hashes() {
-        if engine.state.pcrs.is_allocated(alg, pcr_handle as usize)
-            && let Some(value) = engine.state.pcrs.value_mut(alg, pcr_handle as usize)
+    for &alg in P::PcrBanks::BANKS {
+        if pcr_is_allocated(&engine.state.pcr_allocation, alg, pcr_idx)
+            && let Some(value) = engine.state.pcrs.value_mut(alg, pcr_idx)
         {
             value.fill(0);
         }
     }
 
-    engine.pcr_changed(pcr_handle);
+    engine.pcr_changed(pcr_idx)?;
 
     let response = request.into_response();
     engine.write_response_none(response, &session_responses[..num_sessions])?;
     Ok(())
 }
+
 /// Handles the [TpmCc::PCRAllocate] (`0x12B`) command.
 ///
 /// # Description
 /// This command is used to set the desired PCR allocation of PCR banks across supported hash algorithms.
 ///
-/// As in the C reference (`PCRAllocate`), the new allocation is built from the active one
-/// (banks that are not listed keep their current allocation, the last entry for a bank
-/// wins), must keep the H-CRTM PCR (0) and the DRTM PCR (17) allocated in at least one bank
-/// (`TPM_RC_PCR`), and is only written to NV (`crate::engine::PCR_ALLOCATION_HANDLE`): the
-/// active allocation is unchanged until the next `_TPM_Init`.
-///
 /// # Spec Citation
 /// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 22.5 (TPM2_PCR_Allocate).
-///
-/// # Relationships
-/// - Requires Platform Authorization (`TPM_RH_PLATFORM`).
-/// - The current allocation is reported via [TpmCc::GetCapability](capability.rs).
 pub(crate) fn pcr_allocate<P: Platform>(
     engine: &mut Engine<'_, P>,
     mut request: RequestThenResponse<'_, '_>,
@@ -432,18 +333,12 @@ pub(crate) fn pcr_allocate<P: Platform>(
     engine.return_if_nv_is_not_available()?;
 
     let mut selections = [TpmsPcrSelection::default(); tpm2::TPM2_NUM_PCR_BANKS as usize];
-    let count = engine.state.pcrs.pcr_allocation.count();
-    for (i, sel) in engine
-        .state
-        .pcrs
-        .pcr_allocation
-        .pcr_selections()
-        .enumerate()
-    {
+    let count = engine.state.pcr_allocation.count();
+    for (i, sel) in engine.state.pcr_allocation.pcr_selections().enumerate() {
         selections[i] = *sel;
     }
 
-    // Every implemented bank is part of the allocation (possibly empty), so every requested
+    // Every enabled bank is part of the allocation (possibly empty), so every requested
     // bank replaces an existing entry; anything else is an internal inconsistency.
     for in_sel in cmd.pcr_allocation.pcr_selections() {
         let idx = selections[..count]
@@ -473,26 +368,25 @@ pub(crate) fn pcr_allocate<P: Platform>(
 
     let new_allocation =
         TpmlPcrSelection::from_slice(&selections[..count]).ok_or(TpmRc::FAILURE)?;
-    engine.write_nv_pcr_allocation(&new_allocation)?;
+    crate::storage::nv::NvPcrAllocationRecord {
+        allocation: new_allocation,
+    }
+    .write(&mut engine.state.nv.index)?;
     engine.state.pcr_reconfig = true;
 
     let resp = responses::PCRAllocate {
         allocation_success: true,
-        max_pcr: IMPLEMENTATION_PCR,
+        max_pcr: P::PcrBanks::ATTRIBUTES.len() as u32,
         size_needed,
-        size_available: pcr_storage_size(),
+        size_available: pcr_storage_size::<P::PcrBanks>(),
     };
 
     let response = request.into_response();
     engine.write_response_message(response, &resp, &session_responses[..num_sessions])?;
     Ok(())
 }
+
 /// Handles the [TpmCc::PCRSetAuthValue] (`0x183`) command.
-///
-/// # Description
-/// This command changes the `authValue` associated with a PCR or group of PCRs.
-/// In accordance with the TPM 2.0 Reference Implementation (`PCRBelongsAuthGroup`),
-/// PCRs 20, 21, and 22 share a common authorization group (`gc.pcrAuthValues`).
 ///
 /// # Spec Citation
 /// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 22.7 (TPM2_PCR_SetAuthValue).
@@ -514,8 +408,7 @@ pub(crate) fn pcr_set_auth_value<P: Platform>(
         return Err(TpmRc::SIZE.to_rc());
     }
 
-    // `TPMI_DH_PCR` admits only implemented PCRs (normally rejected during handle validation).
-    if pcr_handle >= IMPLEMENTATION_PCR {
+    if (pcr_handle as usize) >= P::PcrBanks::ATTRIBUTES.len() {
         return Err(TpmRc::VALUE.with(Position::handle(1)));
     }
 
@@ -537,13 +430,8 @@ pub(crate) fn pcr_set_auth_value<P: Platform>(
     engine.write_response_none(response, &session_responses[..num_sessions])?;
     Ok(())
 }
+
 /// Handles the [TpmCc::PCRSetAuthPolicy] (`0x12c`) command.
-///
-/// # Description
-/// This command associates a policy digest and hash algorithm with a PCR or group of PCRs.
-/// In accordance with the TPM 2.0 Reference Implementation (`PCRBelongsPolicyGroup`),
-/// PCRs 20, 21, and 22 share a common policy group (`gp.pcrPolicies`). The policy is
-/// NV-persistent, so NV must be available (`RETURN_IF_NV_IS_NOT_AVAILABLE`).
 ///
 /// # Spec Citation
 /// TCG TPM 2.0 Library Specification, Part 3: Commands, Section 22.6 (TPM2_PCR_SetAuthPolicy).
@@ -592,59 +480,4 @@ pub(crate) fn pcr_set_auth_policy<P: Platform>(
     let response = request.into_response();
     engine.write_response_none(response, &session_responses[..num_sessions])?;
     Ok(())
-}
-
-impl<P: Platform> Engine<'_, P> {
-    /// Records that PCR `pcr` changed (`PCRChanged`): increments the PCR update counter unless
-    /// the PCR belongs to the TCB group (PCRs 20-22).
-    pub(crate) fn pcr_changed(&mut self, pcr: u32) {
-        if pcr == 0 || !pcr_belongs_tcb_group(pcr) {
-            self.state.pcrs.update_counter = self.state.pcrs.update_counter.wrapping_add(1);
-        }
-    }
-
-    /// Extends `data` into PCR `pcr` of bank `alg` if that PCR is allocated (`PCRExtend`).
-    ///
-    /// Unallocated PCRs are silently skipped. Every bank that is actually extended counts as a
-    /// change for the PCR update counter, as in the C reference.
-    pub(crate) fn pcr_extend_bank(
-        &mut self,
-        pcr: u32,
-        alg: TpmiAlgHash,
-        data: &[u8],
-    ) -> Result<(), TpmRc> {
-        if !self.state.pcrs.is_allocated(alg, pcr as usize) {
-            return Ok(());
-        }
-        let size = alg.digest_size();
-        let mut old = [0u8; 64];
-        old[..size].copy_from_slice(
-            self.state
-                .pcrs
-                .value(alg, pcr as usize)
-                .ok_or(TpmRc::FAILURE)?,
-        );
-        let (new_hash, _) = self.compute_hash(alg, &[&old[..size], data])?;
-        self.state
-            .pcrs
-            .value_mut(alg, pcr as usize)
-            .ok_or(TpmRc::FAILURE)?
-            .copy_from_slice(&new_hash[..size]);
-        self.pcr_changed(pcr);
-        Ok(())
-    }
-
-    /// Checks that the current locality may extend `pcr` (`PCRIsExtendAllowed`).
-    pub(crate) fn pcr_is_extend_allowed(&self, pcr: u32) -> bool {
-        let locality = self.state.locality;
-        locality <= 4 && (PCR_EXTEND_LOCALITY[pcr as usize] & (1 << locality)) != 0
-    }
-
-    /// Writes the pending PCR allocation ([`crate::storage::nv::NvPcrAllocationRecord`]).
-    fn write_nv_pcr_allocation(&mut self, allocation: &TpmlPcrSelection) -> Result<(), TpmRc> {
-        crate::storage::nv::NvPcrAllocationRecord {
-            allocation: *allocation,
-        }
-        .write(&mut self.state.nv.index)
-    }
 }

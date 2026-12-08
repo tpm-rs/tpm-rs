@@ -138,7 +138,7 @@ where
 }
 
 #[test]
-fn test_pcr_update_counter_wrap_around() {
+fn test_pcr_update_counter_overflow() {
     let mut crypto = common::test_crypto();
     let mut storage = FakeStorage::default();
     let mut timer = FakeTimer;
@@ -146,7 +146,7 @@ fn test_pcr_update_counter_wrap_around() {
     let mut state = State::new(&mut storage);
     let mut tpm = setup_tpm(&mut platform, &mut state);
 
-    tpm.state_mut().pcrs.update_counter = u32::MAX; // set to maximum value AFTER startup
+    tpm.state_mut().nv.reset.pcr_update_counter = u32::MAX; // set to maximum value AFTER startup
 
     // Read counter
     let read_cmd = PCRRead {
@@ -155,16 +155,13 @@ fn test_pcr_update_counter_wrap_around() {
     let resp = execute_tpm_command(&mut tpm, &read_cmd, &[]).unwrap();
     assert_eq!(resp.pcr_update_counter, u32::MAX);
 
-    // Extend PCR 16 to trigger update_counter increment
+    // Extend PCR 16 to trigger update_counter overflow -> TPM_RC_FAILURE
     let mut digests = TpmlDigestValues::default();
     digests.add(&TpmtHa::Sha256(&[0xdd; 32])).unwrap();
     let extend_cmd = PCRExtend {
         pcr_handle: Handle(16),
         digests,
     };
-    execute_tpm_command(&mut tpm, &extend_cmd, &[pw()]).unwrap();
-
-    // Read counter again
-    let resp = execute_tpm_command(&mut tpm, &read_cmd, &[]).unwrap();
-    assert_eq!(resp.pcr_update_counter, 0);
+    let err = execute_tpm_command(&mut tpm, &extend_cmd, &[pw()]).unwrap_err();
+    assert_eq!(err, TpmRc::FAILURE.get());
 }

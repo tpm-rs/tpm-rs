@@ -1,4 +1,5 @@
 use crate::Platform;
+use crate::pcr::PcrBanks;
 use crate::{Engine, req_resp::RequestThenResponse};
 #[allow(unused_imports)]
 use tpm2::TpmCc;
@@ -61,6 +62,10 @@ pub(crate) fn shutdown<P: Platform>(
     engine.state.nv.orderly.shutdown_time_ms = engine.state.tpm_time_ms;
     engine.state.da_used = false;
     if shutdown_type == 0x0001 {
+        engine
+            .state
+            .pcrs
+            .save_state(&mut engine.state.nv.clear.pcr_save);
         // `ActShutdown(TPM_SU_STATE)`: the ACT timeouts (halved unless written since
         // TPM2_Startup) and `signaled` attributes, saved with the other orderly data.
         engine.state.act.shutdown_state();

@@ -146,13 +146,12 @@ fn scheme_with_null_hash_or_kdf_rejected() {
 
     // 3. TPM2_TestParms (0x018A) with KeyedHash (0x0008), scheme=XOR (0x000A), hash=SHA256 (0x000B), kdf=NULL (0x0010)
     // Total size: 10 + 2 + 2 + 2 + 2 = 18 (0x12)
-    // The C reference accepts it: TPMS_SCHEME_XOR_Unmarshal reads the KDF as TPMI_ALG_KDF+
-    // (flag = 1, Marshal.c:3439), so TPM_ALG_NULL is allowed and TestParms succeeds.
+    // `TPMS_SCHEME_XOR` only allows `TPM_ALG_KDF1_SP800_108`; `TPM_ALG_NULL` is rejected with KDF.
     let req_test_parms_xor_null_kdf = hex("8001 00000012 0000018A 0008 000A 000B 0010");
     assert_eq!(
         transact_rc_of(&mut sim, &req_test_parms_xor_null_kdf),
-        0,
-        "TestParms KeyedHash XOR with TPM_ALG_NULL inner KDF must succeed (C TPMI_ALG_KDF+)"
+        TpmRc::KDF.with(Position::parameter(1)).get(),
+        "TestParms KeyedHash XOR with TPM_ALG_NULL inner KDF must return TPM_RC_KDF + P1"
     );
 
     // 4. TPM2_TestParms (0x018A) with KeyedHash (0x0008), scheme=XOR (0x000A), hash=NULL (0x0010), kdf=NULL (0x0010)
@@ -239,8 +238,8 @@ fn unknown_selector_and_truncated_parameters() {
     assert_eq!(rc, TpmRc::INSUFFICIENT.with(Position::parameter(1)).get());
 }
 
-/// `TPM2_TestParms` accepts a NULL KDF in `TPMS_SCHEME_XOR` and reports trailing bytes as
-/// `TPM_RC_SIZE`.
+/// `TPM2_TestParms` accepts `KDF1_SP800_108` and rejects a NULL KDF in `TPMS_SCHEME_XOR`, and
+/// reports trailing bytes as `TPM_RC_SIZE`.
 #[test]
 fn xor_null_kdf_and_trailing_bytes() {
     let mut sim = Tpm::new();
@@ -248,7 +247,16 @@ fn xor_null_kdf_and_trailing_bytes() {
     xor.extend_from_slice(&0x000Au16.to_be_bytes()); // XOR
     xor.extend_from_slice(&0x000Bu16.to_be_bytes()); // SHA256
     xor.extend_from_slice(&0x0010u16.to_be_bytes()); // kdf NULL
-    assert_eq!(test_parms(&mut sim, &xor), 0);
+    assert_eq!(
+        test_parms(&mut sim, &xor),
+        TpmRc::KDF.with(Position::parameter(1)).get()
+    );
+
+    let mut xor_valid = 0x0008u16.to_be_bytes().to_vec();
+    xor_valid.extend_from_slice(&0x000Au16.to_be_bytes()); // XOR
+    xor_valid.extend_from_slice(&0x000Bu16.to_be_bytes()); // SHA256
+    xor_valid.extend_from_slice(&0x0022u16.to_be_bytes()); // kdf KDF1_SP800_108
+    assert_eq!(test_parms(&mut sim, &xor_valid), 0);
 
     let mut trailing = symcipher_parms(0x0043);
     trailing.push(0);
@@ -275,7 +283,7 @@ fn first_invalid_field_in_wire_order_is_reported() {
         ("8001000000160000018a002300100016000000000a0b", 0x1D2),
         (
             "80010000001e0000018a0023000600800043001a000d0000000400220000",
-            0x1C3,
+            0x1CC,
         ),
         ("8001000000160000018a0023001000100b030007370b", 0x1E6),
     ];

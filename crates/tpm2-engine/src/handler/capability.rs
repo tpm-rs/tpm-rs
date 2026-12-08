@@ -1090,7 +1090,7 @@ impl<P: Platform> Engine<'_, P> {
                 } else if mso == 0x00 {
                     // A start handle beyond `PCR_LAST` simply yields an empty list
                     // (`PCRCapGetHandles`).
-                    let pcr_count = self.state.pcrs.sha256.len() as u32;
+                    let pcr_count = <P::PcrBanks as crate::pcr::PcrBanks>::ATTRIBUTES.len() as u32;
                     let mut item = if cmd.property < pcr_count {
                         cmd.property
                     } else {
@@ -1159,7 +1159,7 @@ impl<P: Platform> Engine<'_, P> {
                     more_data = true;
                     TpmsCapabilityData::AssignedPcr(tpm2::TpmlPcrSelection::default())
                 } else {
-                    TpmsCapabilityData::AssignedPcr(self.state.pcrs.pcr_allocation)
+                    TpmsCapabilityData::AssignedPcr(self.state.pcr_allocation)
                 }
             }
             TpmCap::Commands => {

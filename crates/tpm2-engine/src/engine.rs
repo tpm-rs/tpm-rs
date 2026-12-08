@@ -50,6 +50,7 @@ use crate::handler::{SessionState, TransientObject};
 use crate::owned::{
     OwnedAuth, OwnedAuthCommand, OwnedDigest, OwnedName, OwnedNonce, OwnedSensitiveData,
 };
+use crate::pcr::PcrBanks;
 use crate::req_resp::RequestResponseCursor;
 use crate::secret_sizes::{PRIMARY_SEED_SIZE, PROOF_SIZE};
 use crate::self_test::kdfa_bits;
@@ -1018,7 +1019,7 @@ impl<P: Platform> Engine<'_, P> {
             self.load_persistent_object(handle)
                 .map(|obj| obj.auth)
                 .unwrap_or_default()
-        } else if crate::handler::pcr::pcr_belongs_auth_group(handle) {
+        } else if crate::pcr::pcr_belongs_auth_group(handle) {
             self.state.nv.clear.pcr_auth_value
         } else {
             OwnedAuth::default()
@@ -1075,7 +1076,7 @@ impl<P: Platform> Engine<'_, P> {
         } else if (0x81000000..=0x81FFFFFF).contains(&handle) {
             let obj = self.load_persistent_object(handle)?;
             Ok(obj.public.auth_policy)
-        } else if crate::handler::pcr::pcr_belongs_policy_group(handle) {
+        } else if crate::pcr::pcr_belongs_policy_group(handle) {
             Ok(self.state.nv.persistent.pcr_policy)
         } else {
             Ok(OwnedDigest::default())
@@ -1331,7 +1332,7 @@ impl<P: Platform> Engine<'_, P> {
     /// reference where `gp.pcrAllocated` is (re)loaded from NV on initialization.
     fn restore_pcr_allocation(&mut self) {
         if let Some(record) = NvPcrAllocationRecord::read(&self.state.nv.index) {
-            self.state.pcrs.pcr_allocation = record.allocation;
+            self.state.pcr_allocation = record.allocation;
         }
     }
 
@@ -1497,7 +1498,7 @@ impl<P: Platform> Engine<'_, P> {
             null_proof: s.nv.reset.null_proof,
             null_proof_size: s.nv.reset.null_proof_size,
             restart_count: s.nv.reset.restart_count,
-            pcr_update_counter: s.pcrs.update_counter,
+            pcr_update_counter: s.nv.reset.pcr_update_counter,
             context_counter: s.nv.reset.context_counter,
             object_context_counter: s.nv.reset.object_context_counter,
             saved_sessions: s.nv.reset.saved_sessions,
@@ -1538,7 +1539,7 @@ impl<P: Platform> Engine<'_, P> {
         st.nv.reset.null_proof_size = r.null_proof_size;
         st.nv.reset.null_proof = r.null_proof;
         st.nv.reset.restart_count = r.restart_count;
-        st.pcrs.update_counter = r.pcr_update_counter;
+        st.nv.reset.pcr_update_counter = r.pcr_update_counter;
         st.nv.reset.context_counter = r.context_counter;
         st.nv.reset.object_context_counter = r.object_context_counter;
         st.nv.reset.saved_sessions = r.saved_sessions;
@@ -1650,7 +1651,7 @@ impl<P: Platform> Engine<'_, P> {
             return false;
         }
         let target_pcr: u32 = if self.state.initialized { 17 } else { 0 };
-        let pcr_alloc = self.state.pcrs.pcr_allocation;
+        let pcr_alloc = self.state.pcr_allocation;
 
         let Some(seq) = self.state.find_active_sequence_mut(self.state.drtm_handle) else {
             return false;
@@ -1707,7 +1708,7 @@ impl<P: Platform> Engine<'_, P> {
         // Each allocated bank of the target PCR is set to its initial value (0, or 4 in the
         // last octet for the H-CRTM PCR 0 before Startup) and extended once with the event
         // digest of its algorithm; each extension counts as a PCR change.
-        let pcr_alloc = self.state.pcrs.pcr_allocation;
+        let pcr_alloc = self.state.pcr_allocation;
         for state in seq.event_hash_states() {
             if !is_pcr_allocated(&pcr_alloc, state.alg, target_pcr as u32) {
                 continue;
@@ -1726,7 +1727,8 @@ impl<P: Platform> Engine<'_, P> {
             h.update(&digest[..digest_len]);
             let (new_pcr, new_len) = h.finalize();
             pcr_data.copy_from_slice(&new_pcr[..new_len]);
-            self.state.pcrs.update_counter = self.state.pcrs.update_counter.wrapping_add(1);
+            self.state.nv.reset.pcr_update_counter =
+                self.state.nv.reset.pcr_update_counter.wrapping_add(1);
         }
         true
     }
@@ -2924,7 +2926,7 @@ impl<P: Platform> Engine<'_, P> {
                 }
             }
             AuthRole::User | AuthRole::None => {
-                crate::handler::pcr::pcr_belongs_policy_group(handle)
+                crate::pcr::pcr_belongs_policy_group(handle)
                     && self.state.nv.persistent.pcr_policy_alg.is_some()
             }
         }
@@ -3610,7 +3612,7 @@ impl<P: Platform> Engine<'_, P> {
             let (_, nv_public, _, _) =
                 crate::handler::nv_storage::unmarshal_nv_header(&read_buf[..read_len]).ok()?;
             Some(nv_public.name_alg)
-        } else if crate::handler::pcr::pcr_belongs_policy_group(handle) {
+        } else if crate::pcr::pcr_belongs_policy_group(handle) {
             self.state.nv.persistent.pcr_policy_alg
         } else {
             None
@@ -3662,7 +3664,7 @@ impl<P: Platform> Engine<'_, P> {
         // authPolicy.
         let is_object = (0x80000000..=0x81FFFFFF).contains(&entity_handle)
             && self.state.find_active_sequence(entity_handle).is_none();
-        let is_policy_pcr = crate::handler::pcr::pcr_belongs_policy_group(entity_handle);
+        let is_policy_pcr = crate::pcr::pcr_belongs_policy_group(entity_handle);
         if policy.get_size() == 0 && !is_object && !is_policy_pcr {
             return Err(TpmRc::AUTH_UNAVAILABLE);
         }
@@ -3674,7 +3676,7 @@ impl<P: Platform> Engine<'_, P> {
         }
 
         if let Some(pcr_counter) = session.pcr_counter
-            && pcr_counter != self.state.pcrs.update_counter
+            && pcr_counter != self.state.nv.reset.pcr_update_counter
         {
             return Err(TpmRc::PCR_CHANGED);
         }

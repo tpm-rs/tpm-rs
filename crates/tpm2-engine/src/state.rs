@@ -8,9 +8,9 @@ use crate::engine::{
 };
 use crate::handler::{SessionState, TransientObject};
 use crate::owned::{OwnedAuth, OwnedAuthCommand, OwnedDigest};
+use crate::pcr::PcrBanks;
 use crate::physical_presence::PpList;
-use tpm2::Handle;
-use tpm2::platform::PcrState;
+use tpm2::{Handle, TpmlPcrSelection};
 
 /// The global, top-level, runtime state that commands act on and mutate.
 ///
@@ -102,8 +102,10 @@ pub struct State<P: Platform> {
     /// Platform milliseconds not yet consumed by rate-adjusted time updates
     /// (`timeNow - s_realTimePrevious` in the C platform `_plat__TimerRead()`).
     pub clock_adjust_remainder: u64,
-    /// PCR state.
-    pub pcrs: PcrState,
+    /// Platform-defined volatile PCR banks.
+    pub pcrs: P::PcrBanks,
+    /// Active PCR allocation selections across enabled banks.
+    pub pcr_allocation: TpmlPcrSelection,
     /// Flag indicating that PCR allocation has changed and is pending a reboot.
     pub pcr_reconfig: bool,
     /// `cpHash` of the current command computed with the audit hash algorithm when the command
@@ -142,7 +144,7 @@ pub struct Nv<P: Platform> {
     pub reset: ResetState,
     /// Persisted on `TPM2_Shutdown(TPM_SU_STATE)`, read during `TPM2_Startup(TPM_SU_STATE)`
     /// (`gc`).
-    pub clear: ClearState,
+    pub clear: ClearState<P>,
     /// Platform-specific structure for holding the NV data: the NV Indices, the persistent
     /// objects and the engine's internal records, in which the engine keeps the NV copy of
     /// the groups above ([`crate::storage::nv`]).
@@ -320,13 +322,16 @@ pub struct ResetState {
     /// The command audit digest register (`gr.commandAuditDigest`): empty when no audit log is
     /// in progress. Saved by `TPM2_Shutdown(TPM_SU_STATE)` and cleared on TPM Reset.
     pub command_audit_digest: OwnedDigest,
+    /// Incremented whenever a PCR without `no_increment` is updated; reset to
+    /// zero on TPM Reset (`gr.pcrUpdateCounter`).
+    #[doc(alias = "pcrUpdateCounter")]
+    pub pcr_update_counter: u32,
 }
 
 /// Data which is persisted on `TPM2_Shutdown(TPM_SU_STATE)` and restored by
 /// `TPM2_Startup(TPM_SU_STATE)` on TPM Resume (`gc`, `STATE_CLEAR_DATA` of the TCG
 /// reference); TPM Reset and TPM Restart re-initialize it.
-#[derive(Debug, Clone)]
-pub struct ClearState {
+pub struct ClearState<P: Platform> {
     /// Flag indicating whether the Storage Hierarchy is enabled.
     pub sh_enable: bool,
     /// Flag indicating whether the Endorsement Hierarchy is enabled.
@@ -348,6 +353,9 @@ pub struct ClearState {
     pub platform_alg: Option<tpm2::TpmiAlgHash>,
     /// Per-PCR authorization value for the PCR authorization group (PCRs 20-22, matching `gc.pcrAuthValues`).
     pub pcr_auth_value: OwnedAuth,
+    /// Saved values of state-saved PCRs (`PcrAttributes::save_state`).
+    #[doc(alias = "pcrSave")]
+    pub pcr_save: <P::PcrBanks as PcrBanks>::Saved,
 }
 
 impl<P: Platform> State<P> {
@@ -389,7 +397,8 @@ impl<P: Platform> State<P> {
             in_shadow_execution: false,
             clock_adjust_rate: CLOCK_NOMINAL,
             clock_adjust_remainder: 0,
-            pcrs: PcrState::default(),
+            pcrs: P::PcrBanks::default(),
+            pcr_allocation: P::PcrBanks::default_allocation(),
             pcr_reconfig: false,
             command_audit_cp_hash: None,
             command_audit_alg_changed: false,
@@ -439,7 +448,8 @@ impl<P: Platform> State<P> {
         self.in_shadow_execution = false;
         self.clock_adjust_rate = CLOCK_NOMINAL;
         self.clock_adjust_remainder = 0;
-        self.pcrs = PcrState::default();
+        self.pcrs = P::PcrBanks::default();
+        self.pcr_allocation = P::PcrBanks::default_allocation();
         self.pcr_reconfig = false;
         self.command_audit_cp_hash = None;
         self.command_audit_alg_changed = false;
@@ -540,11 +550,12 @@ impl Default for ResetState {
             context_counter: 0,
             object_context_counter: 0,
             command_audit_digest: OwnedDigest::default(),
+            pcr_update_counter: 0,
         }
     }
 }
 
-impl Default for ClearState {
+impl<P: Platform> Default for ClearState<P> {
     fn default() -> Self {
         Self {
             sh_enable: true,
@@ -555,6 +566,7 @@ impl Default for ClearState {
             platform_policy: OwnedDigest::default(),
             platform_alg: None,
             pcr_auth_value: OwnedAuth::default(),
+            pcr_save: Default::default(),
         }
     }
 }

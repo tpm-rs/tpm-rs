@@ -1035,6 +1035,7 @@ where
 {
     type Crypto = C;
     type Timer = T;
+    type PcrBanks = tpm2_engine::pcr::PcrState;
     type IndexState = I;
 
     fn info(&self) -> &tpm2_engine::PlatformInfo {

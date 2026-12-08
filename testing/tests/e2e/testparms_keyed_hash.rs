@@ -47,8 +47,7 @@ fn keyed_hash_scheme_hash_and_kdf() {
         "Expected TPM_RC_KDF (0x01CC) for KeyedHash XOR with invalid KDF"
     );
 
-    // 3. KeyedHash XOR with kdf=TPM_ALG_NULL(0x0010) is accepted by the C reference:
-    //    TPMS_SCHEME_XOR_Unmarshal uses TPMI_ALG_KDF_Unmarshal(..., 1) (NULL allowed, Marshal.c).
+    // 3. KeyedHash XOR only allows KDF1_SP800_108; kdf=TPM_ALG_NULL(0x0010) is rejected with KDF.
     let req_xor_null_kdf = hex_checked(concat!(
         "8001",     // NO_SESSIONS
         "00000012", // size: 18 bytes
@@ -60,8 +59,9 @@ fn keyed_hash_scheme_hash_and_kdf() {
     ));
     let rc = raw_rc(&mut sim, &req_xor_null_kdf);
     assert_eq!(
-        rc, 0,
-        "Expected TPM_RC_SUCCESS for KeyedHash XOR with NULL KDF in TestParms"
+        rc,
+        TpmRc::KDF.with(Position::parameter(1)).get(),
+        "Expected TPM_RC_KDF (0x01CC) for KeyedHash XOR with NULL KDF in TestParms"
     );
 }
 
