@@ -26,7 +26,11 @@ fn get_random() {
         "0000" // TPM_SU_CLEAR
     );
     let mut startup_response = [0u8; MAX_RESPONSE_SIZE];
-    tpm.execute_command(&startup_request[..], &mut startup_response);
+    tpm.execute_command(
+        tpm2::Locality::ZERO,
+        &startup_request[..],
+        &mut startup_response,
+    );
 
     let request = hex!(
         "8001" // tag
@@ -50,7 +54,7 @@ fn get_random() {
     expected_response.extend((0..12).map(|i| ((drawn + 1 + i) % 256) as u8));
 
     let mut response = [0xFFu8; MAX_RESPONSE_SIZE];
-    let rsp_slice = tpm.execute_command(&request, &mut response);
+    let rsp_slice = tpm.execute_command(tpm2::Locality::ZERO, &request, &mut response);
     assert_eq!(rsp_slice, &expected_response[..]);
 }
 
@@ -220,7 +224,7 @@ fn test_drbg_state_persistence_and_reseed_across_shutdown_startup() {
     tpm.reset();
     let startup_clear = hex!("80010000000c000001440000");
     let mut resp = [0u8; MAX_RESPONSE_SIZE];
-    tpm.execute_command(&startup_clear[..], &mut resp);
+    tpm.execute_command(tpm2::Locality::ZERO, &startup_clear[..], &mut resp);
     assert_eq!(&resp[6..10], &[0, 0, 0, 0]);
     assert_eq!(
         STATEFUL_RNG_CALLS.with_borrow_mut(std::mem::take),
@@ -230,7 +234,7 @@ fn test_drbg_state_persistence_and_reseed_across_shutdown_startup() {
 
     // An orderly shutdown writes the state to NV.
     let shutdown_state = hex!("80010000000c000001450001");
-    tpm.execute_command(&shutdown_state[..], &mut resp);
+    tpm.execute_command(tpm2::Locality::ZERO, &shutdown_state[..], &mut resp);
     assert_eq!(&resp[6..10], &[0, 0, 0, 0]);
     let mut saved = [0u8; tpm2_engine::DRBG_STATE_SIZE];
     tpm.state().rng.save_state(&mut saved).unwrap();
@@ -238,7 +242,7 @@ fn test_drbg_state_persistence_and_reseed_across_shutdown_startup() {
 
     // Values drawn after the write are drawn again after a power cycle.
     let get_random = hex!("80010000000c0000017b0008");
-    tpm.execute_command(&get_random[..], &mut resp);
+    tpm.execute_command(tpm2::Locality::ZERO, &get_random[..], &mut resp);
     let first = resp[12..20].to_vec();
     tpm.reset();
     let mut reloaded = [0u8; tpm2_engine::DRBG_STATE_SIZE];

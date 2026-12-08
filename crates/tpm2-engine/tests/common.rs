@@ -821,7 +821,7 @@ pub fn setup_real_crypto_tpm<'a, 'b>(
 
     let startup = [0x80, 0x01, 0, 0, 0, 0x0c, 0, 0, 0x01, 0x44, 0, 0];
     let mut rsp = [0u8; tpm2_engine::MAX_RESPONSE_SIZE];
-    let rsp_slice = tpm.execute_command(&startup, &mut rsp);
+    let rsp_slice = tpm.execute_command(tpm2::Locality::ZERO, &startup, &mut rsp);
     assert_eq!(&rsp_slice[6..10], &[0, 0, 0, 0], "TPM2_Startup failed");
     tpm
 }
@@ -886,7 +886,7 @@ where
     req[2..6].copy_from_slice(&size.to_be_bytes());
 
     let mut rsp = [0u8; tpm2_engine::MAX_RESPONSE_SIZE];
-    let rsp_slice = tpm.execute_command(&req, &mut rsp);
+    let rsp_slice = tpm.execute_command(tpm2::Locality::ZERO, &req, &mut rsp);
     let rc = u32::from_be_bytes(rsp_slice[6..10].try_into().unwrap());
     if rc != 0 {
         return Err(rc);

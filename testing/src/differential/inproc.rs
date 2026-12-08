@@ -836,7 +836,9 @@ mod references {
             command: &[u8],
         ) -> Vec<u8> {
             let mut rsp = vec![0u8; 8192];
-            sim.transact(command, &mut rsp).expect("transact").to_vec()
+            sim.transact(tpm2::Locality::ZERO, command, &mut rsp)
+                .expect("transact")
+                .to_vec()
         }
 
         /// Sends `command` to `sim` and mirrors it to `references` (which

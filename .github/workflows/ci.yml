@@ -53,7 +53,7 @@ jobs:
           - "rsa2048"
           - "rsa2048,rsassa,rsapss,rsaes"
           - "nist_p256"
-          - "nist_p256,ecdsa"
+          - "nist_p256,ecdsa,hkdf"
           - "sm2_p256,sm2,ecdaa,ecschnorr,ecmqv"
           - "curve25519,eddsa"
           - "curve448,hash_eddsa"

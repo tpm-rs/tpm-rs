@@ -67,7 +67,7 @@ fn test_hcrtm_pre_startup_sequence_and_slot_eviction() {
         0x80, 0x01, 0x00, 0x00, 0x00, 0x0c, 0x00, 0x00, 0x01, 0x44, 0x00, 0x00,
     ];
     let mut resp = [0u8; MAX_RESPONSE_SIZE];
-    tpm.execute_command(&startup_req, &mut resp);
+    tpm.execute_command(tpm2::Locality::ZERO, &startup_req, &mut resp);
     assert_eq!(u32::from_be_bytes(resp[6..10].try_into().unwrap()), 0);
     assert_eq!(tpm.state().pcrs.sha256[0], expected_pcr0[..32]);
 }

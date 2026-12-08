@@ -52,6 +52,7 @@ use sha2::Sha384;
 use sha2::Sha512;
 use std::time::Duration;
 use tpm2::Alg;
+use tpm2::Hkdf;
 use tpm2::TPM2_PCR_SELECT_MAX;
 use tpm2::Tpm2bContextData;
 use tpm2::Tpm2bData;
@@ -69,7 +70,6 @@ use tpm2::TpmEo;
 use tpm2::TpmNt;
 use tpm2::TpmPt;
 use tpm2::TpmaNv;
-use tpm2::TpmiAlgKdf;
 use tpm2::TpmlDigestValues;
 use tpm2::TpmlPcrSelection;
 use tpm2::TpmsAttest;
@@ -78,11 +78,9 @@ use tpm2::TpmsContext;
 use tpm2::TpmsEccPoint;
 use tpm2::TpmsPcrSelection;
 use tpm2::TpmsSchemeEcdaa;
-use tpm2::TpmsSchemeXor;
 use tpm2::TpmsTimeInfo;
 use tpm2::TpmtEccScheme;
 use tpm2::TpmtHa;
-use tpm2::TpmtKdfScheme;
 use tpm2::TpmtKeyedHashScheme;
 use tpm2::TpmtPublicParms;
 use tpm2::TpmtSensitive;
@@ -490,7 +488,8 @@ where
     cmd_header.marshal((&mut header_buf[0..10]).try_into().unwrap());
     cmd_buffer[..10].copy_from_slice(&header_buf[..10]);
 
-    tpm.transact(&cmd_buffer[..written], resp_buffer).unwrap();
+    tpm.transact(tpm2::Locality::ZERO, &cmd_buffer[..written], resp_buffer)
+        .unwrap();
 
     let mut slice = &resp_buffer[..];
     let resp_header = RespHeader::unmarshal(&mut slice).unwrap();
@@ -1399,7 +1398,11 @@ where
     // Transact
     let mut resp_buffer = [0u8; 16384];
     let resp_bytes = tpm
-        .transact(&cmd_buffer[..written], &mut resp_buffer)
+        .transact(
+            tpm2::Locality::ZERO,
+            &cmd_buffer[..written],
+            &mut resp_buffer,
+        )
         .unwrap();
 
     // Parse response
@@ -1835,7 +1838,11 @@ where
     // Transact
     let mut resp_buffer = [0u8; 16384];
     let resp_bytes = tpm
-        .transact(&cmd_buffer[..written], &mut resp_buffer)
+        .transact(
+            tpm2::Locality::ZERO,
+            &cmd_buffer[..written],
+            &mut resp_buffer,
+        )
         .unwrap();
 
     // Parse response
@@ -2243,7 +2250,11 @@ where
     // Transact
     let mut resp_buffer = [0u8; 16384];
     let resp_bytes = tpm
-        .transact(&cmd_buffer[..written], &mut resp_buffer)
+        .transact(
+            tpm2::Locality::ZERO,
+            &cmd_buffer[..written],
+            &mut resp_buffer,
+        )
         .unwrap();
 
     // Parse response
@@ -3839,7 +3850,10 @@ where
 {
     let req = build_cmd(cmd, auths);
     let mut buf = vec![0u8; 8192];
-    let rsp = sim.transact(&req, &mut buf).unwrap().to_vec();
+    let rsp = sim
+        .transact(tpm2::Locality::ZERO, &req, &mut buf)
+        .unwrap()
+        .to_vec();
     let rc = u32::from_be_bytes(rsp[6..10].try_into().unwrap());
     if rc != 0 {
         return Err(rc);
@@ -3890,7 +3904,10 @@ where
     req[2..6].copy_from_slice(&len.to_be_bytes());
 
     let mut buf = vec![0u8; 8192];
-    let resp = sim.transact(&req, &mut buf).unwrap().to_vec();
+    let resp = sim
+        .transact(tpm2::Locality::ZERO, &req, &mut buf)
+        .unwrap()
+        .to_vec();
     let rc = u32::from_be_bytes(resp[6..10].try_into().unwrap());
     if rc != 0 {
         return Err(rc);
@@ -3920,7 +3937,8 @@ where
 /// Sends the raw command `cmd_bytes` and returns `Err(rc)` if the response code is non-zero.
 pub fn execute_raw_transact(tpm: &mut Tpm, cmd_bytes: &[u8]) -> Result<(), u32> {
     let mut resp_buffer = [0u8; 4096];
-    tpm.transact(cmd_bytes, &mut resp_buffer).unwrap();
+    tpm.transact(tpm2::Locality::ZERO, cmd_bytes, &mut resp_buffer)
+        .unwrap();
 
     let mut slice = &resp_buffer[..];
     let resp_header = RespHeader::unmarshal(&mut slice).unwrap();
@@ -3950,7 +3968,7 @@ where
     let len = req.len() as u32;
     req[2..6].copy_from_slice(&len.to_be_bytes());
     let mut resp = vec![0u8; 4096];
-    let resp = sim.transact(&req, &mut resp).unwrap();
+    let resp = sim.transact(tpm2::Locality::ZERO, &req, &mut resp).unwrap();
     u32::from_be_bytes(resp[6..10].try_into().unwrap())
 }
 
@@ -3966,7 +3984,7 @@ where
 {
     let req = build_cmd(cmd, auths);
     let mut buf = vec![0u8; 16384];
-    let resp = sim.transact(&req, &mut buf).unwrap();
+    let resp = sim.transact(tpm2::Locality::ZERO, &req, &mut buf).unwrap();
     let rc = u32::from_be_bytes(resp[6..10].try_into().unwrap());
     if rc != 0 {
         return Err(rc);
@@ -4015,7 +4033,9 @@ where
     req[2..6].copy_from_slice(&len.to_be_bytes());
 
     let mut resp_buf = [0u8; 32768];
-    let resp = sim.transact(&req, &mut resp_buf).expect("transact failed");
+    let resp = sim
+        .transact(tpm2::Locality::ZERO, &req, &mut resp_buf)
+        .expect("transact failed");
 
     let rc = u32::from_be_bytes(resp[6..10].try_into().unwrap());
     if rc != 0 {
@@ -4056,7 +4076,10 @@ where
     req[2..6].copy_from_slice(&len.to_be_bytes());
 
     let mut resp_buf = vec![0u8; 8192];
-    let resp = sim.transact(&req, &mut resp_buf).unwrap().to_vec();
+    let resp = sim
+        .transact(tpm2::Locality::ZERO, &req, &mut resp_buf)
+        .unwrap()
+        .to_vec();
     let rc = u32::from_be_bytes(resp[6..10].try_into().unwrap());
     if rc != 0 {
         return Err(rc);
@@ -4096,7 +4119,9 @@ where
     request[2..6].copy_from_slice(&size.to_be_bytes());
 
     let mut response = [0u8; 16384];
-    let response = sim.transact(&request, &mut response).expect("transact");
+    let response = sim
+        .transact(tpm2::Locality::ZERO, &request, &mut response)
+        .expect("transact");
     parse_response::<C>(response)
 }
 
@@ -4132,7 +4157,9 @@ where
     request[2..6].copy_from_slice(&size.to_be_bytes());
 
     let mut response = [0u8; 16384];
-    let response = sim.transact(&request, &mut response).expect("transact");
+    let response = sim
+        .transact(tpm2::Locality::ZERO, &request, &mut response)
+        .expect("transact");
     parse_response::<C>(response)
 }
 
@@ -4260,7 +4287,7 @@ where
     let len = req.len() as u32;
     req[2..6].copy_from_slice(&len.to_be_bytes());
     let mut buf = vec![0u8; 16384];
-    let resp = sim.transact(&req, &mut buf).unwrap();
+    let resp = sim.transact(tpm2::Locality::ZERO, &req, &mut buf).unwrap();
     match u32::from_be_bytes(resp[6..10].try_into().unwrap()) {
         0 => Ok(()),
         rc => Err(rc),
@@ -4377,7 +4404,7 @@ pub fn put_tpm2b(buf: &mut Vec<u8>, data: &[u8]) {
 /// Sends the raw command `cmd` and returns the full response.
 pub fn raw(sim: &mut Tpm, cmd: &[u8]) -> Vec<u8> {
     let mut rsp = [0u8; 4096];
-    sim.transact(cmd, &mut rsp)
+    sim.transact(tpm2::Locality::ZERO, cmd, &mut rsp)
         .expect("transact failed")
         .to_vec()
 }
@@ -4576,7 +4603,9 @@ where
 /// Sends the raw command `cmd` and returns the complete response bytes.
 pub fn run_raw(sim: &mut Tpm, cmd: &[u8]) -> Vec<u8> {
     let mut rsp = [0u8; 16384];
-    let rsp = sim.transact(cmd, &mut rsp).expect("transact failed");
+    let rsp = sim
+        .transact(tpm2::Locality::ZERO, cmd, &mut rsp)
+        .expect("transact failed");
     assert!(rsp.len() >= 10, "short response");
     rsp.to_vec()
 }
@@ -4593,7 +4622,10 @@ where
 {
     let req = build_cmd_with_trailing(cmd, auths, trailing);
     let mut resp_buf = vec![0u8; 8192];
-    let resp = sim.transact(&req, &mut resp_buf).unwrap().to_vec();
+    let resp = sim
+        .transact(tpm2::Locality::ZERO, &req, &mut resp_buf)
+        .unwrap()
+        .to_vec();
     let rc = u32::from_be_bytes(resp[6..10].try_into().unwrap());
     if rc != 0 {
         return Err(rc);
@@ -4604,7 +4636,9 @@ where
 /// Sends the raw command `cmd` and returns the full response.
 pub fn send(sim: &mut Tpm, cmd: &[u8]) -> Vec<u8> {
     let mut resp = vec![0u8; 8192];
-    sim.transact(cmd, &mut resp).unwrap().to_vec()
+    sim.transact(tpm2::Locality::ZERO, cmd, &mut resp)
+        .unwrap()
+        .to_vec()
 }
 
 /// Fixes up the size field of the raw command `req`, sends it and parses the response of
@@ -4616,7 +4650,7 @@ pub fn send_and_parse<C: Command>(
     let len = req.len() as u32;
     req[2..6].copy_from_slice(&len.to_be_bytes());
     let mut buf = vec![0u8; 16384];
-    let resp = sim.transact(&req, &mut buf).unwrap();
+    let resp = sim.transact(tpm2::Locality::ZERO, &req, &mut buf).unwrap();
     let rc = u32::from_be_bytes(resp[6..10].try_into().unwrap());
     if rc != 0 {
         return Err(rc);
@@ -4634,7 +4668,9 @@ pub fn send_at(sim: &mut Tpm, locality: u8, cmd: &[u8]) -> (u32, Vec<u8>) {
 /// Sends raw command bytes and returns the raw response.
 pub fn send_raw(sim: &mut Tpm, cmd: &[u8]) -> Vec<u8> {
     let mut buf = [0u8; 4096];
-    sim.transact(cmd, &mut buf).unwrap().to_vec()
+    sim.transact(tpm2::Locality::ZERO, cmd, &mut buf)
+        .unwrap()
+        .to_vec()
 }
 
 /// Sends the raw command `cmd` at `locality` and returns the full response.
@@ -4648,14 +4684,16 @@ pub fn send_raw_rc(sim: &mut Tpm, mut req: Vec<u8>) -> u32 {
     let len = req.len() as u32;
     req[2..6].copy_from_slice(&len.to_be_bytes());
     let mut rsp = vec![0u8; 4096];
-    let rsp = sim.transact(&req, &mut rsp).unwrap();
+    let rsp = sim.transact(tpm2::Locality::ZERO, &req, &mut rsp).unwrap();
     u32::from_be_bytes(rsp[6..10].try_into().unwrap())
 }
 
 /// Sends a raw command and returns its response code.
 pub fn send_rc(sim: &mut Tpm, cmd: &[u8]) -> u32 {
     let mut response = [0u8; 1024];
-    let rsp = sim.transact(cmd, &mut response).unwrap();
+    let rsp = sim
+        .transact(tpm2::Locality::ZERO, cmd, &mut response)
+        .unwrap();
     u32::from_be_bytes(rsp[6..10].try_into().unwrap())
 }
 
@@ -4668,7 +4706,7 @@ pub fn send_u16_param_command(sim: &mut Tpm, cc: u32, param: u16) -> u32 {
     cmd.extend_from_slice(&cc.to_be_bytes());
     cmd.extend_from_slice(&param.to_be_bytes());
     let mut rsp = [0u8; 64];
-    let rsp = sim.transact(&cmd, &mut rsp).unwrap();
+    let rsp = sim.transact(tpm2::Locality::ZERO, &cmd, &mut rsp).unwrap();
     u32::from_be_bytes(rsp[6..10].try_into().unwrap())
 }
 
@@ -4719,7 +4757,7 @@ where
     header.marshal((&mut header_buf[..]).try_into().unwrap());
     buf[..10].copy_from_slice(&header_buf);
     let mut rsp = [0u8; 4096];
-    sim.transact(&buf, &mut rsp).unwrap();
+    sim.transact(tpm2::Locality::ZERO, &buf, &mut rsp).unwrap();
     let mut slice = &rsp[..];
     RespHeader::unmarshal(&mut slice).unwrap().rc
 }
@@ -4747,7 +4785,9 @@ pub fn tpm2b_params(data: &[u8]) -> Vec<u8> {
 /// Sends raw command bytes and returns the raw response.
 pub fn transact(sim: &mut Sim, cmd: &[u8]) -> Vec<u8> {
     let mut buf = vec![0u8; 8192];
-    sim.transact(cmd, &mut buf).unwrap().to_vec()
+    sim.transact(tpm2::Locality::ZERO, cmd, &mut buf)
+        .unwrap()
+        .to_vec()
 }
 
 /// Sends the raw command `cmd` and returns its response code.
@@ -5935,7 +5975,10 @@ pub fn send_with_auth_entries(
     cmd[2..6].copy_from_slice(&size.to_be_bytes());
 
     let mut rsp = vec![0u8; 8192];
-    let out = sim.transact(&cmd, &mut rsp).expect("transact").to_vec();
+    let out = sim
+        .transact(tpm2::Locality::ZERO, &cmd, &mut rsp)
+        .expect("transact")
+        .to_vec();
     let rc = u32::from_be_bytes([out[6], out[7], out[8], out[9]]);
     (rc, out)
 }
@@ -5964,7 +6007,10 @@ pub fn send_with_sessions(
     req[2..6].copy_from_slice(&len.to_be_bytes());
 
     let mut buf = vec![0u8; 8192];
-    let rsp = sim.transact(&req, &mut buf).unwrap().to_vec();
+    let rsp = sim
+        .transact(tpm2::Locality::ZERO, &req, &mut buf)
+        .unwrap()
+        .to_vec();
     let rc = u32::from_be_bytes(rsp[6..10].try_into().unwrap());
     if rc != 0 {
         return Err(rc);
@@ -7331,10 +7377,7 @@ pub fn derivation_parent_template(hash: TpmiAlgHash, attrs: TpmaObject) -> TpmtP
             | TpmaObject::DECRYPT,
         auth_policy: Tpm2bDigest::default(),
         parms_and_id: PublicParmsAndId::KeyedHash(
-            Some(TpmtKeyedHashScheme::ExclusiveOr(TpmsSchemeXor {
-                hash_alg: hash,
-                kdf: Some(TpmiAlgKdf::Kdf1Sp800_108),
-            })),
+            Some(TpmtKeyedHashScheme::Xor(hash)),
             Tpm2bDigest::default(),
         ),
     }
@@ -7644,25 +7687,9 @@ pub fn external_storage_public() -> TpmtPublic<'static> {
     t
 }
 
-/// Random ECC KDF scheme for `TPM2_TestParms` fuzzing; only valid choices when `make_valid`.
-pub fn gen_ecc_kdf(rng: &mut SimpleRng, make_valid: bool) -> Option<TpmtKdfScheme> {
-    if make_valid {
-        let hash_alg = gen_hash_alg(rng, true);
-        rng.choose(&[
-            Some(TpmtKdfScheme::Kdf1Sp800_56a(hash_alg)),
-            Some(TpmtKdfScheme::Kdf2(hash_alg)),
-            Some(TpmtKdfScheme::Kdf1Sp800_108(hash_alg)),
-            None,
-        ])
-    } else {
-        let hash_alg = gen_hash_alg(rng, false);
-        rng.choose(&[
-            Some(TpmtKdfScheme::Kdf1Sp800_56a(hash_alg)),
-            Some(TpmtKdfScheme::Kdf2(hash_alg)),
-            Some(TpmtKdfScheme::Kdf1Sp800_108(hash_alg)),
-            Some(TpmtKdfScheme::Mgf1(hash_alg)),
-        ])
-    }
+/// Random ECC KDF scheme for `TPM2_TestParms` fuzzing.
+pub fn gen_ecc_kdf(_rng: &mut SimpleRng, _make_valid: bool) -> Option<Hkdf> {
+    None
 }
 
 /// Random ECC signing/key-exchange scheme for `TPM2_TestParms` fuzzing; only valid choices when
@@ -7702,29 +7729,16 @@ pub fn gen_hash_alg(rng: &mut SimpleRng, make_valid: bool) -> TpmiAlgHash {
 pub fn gen_keyed_hash_scheme(rng: &mut SimpleRng, make_valid: bool) -> Option<TpmtKeyedHashScheme> {
     if make_valid {
         let hash_alg = gen_hash_alg(rng, true);
-        let kdf_val = rng.choose(&[
-            Some(TpmiAlgKdf::Mgf1),
-            Some(TpmiAlgKdf::Kdf1Sp800_56a),
-            Some(TpmiAlgKdf::Kdf2),
-            Some(TpmiAlgKdf::Kdf1Sp800_108),
-            None,
-        ]);
         rng.choose(&[
             Some(TpmtKeyedHashScheme::Hmac(hash_alg)),
-            Some(TpmtKeyedHashScheme::ExclusiveOr(TpmsSchemeXor {
-                hash_alg,
-                kdf: kdf_val,
-            })),
+            Some(TpmtKeyedHashScheme::Xor(hash_alg)),
             None,
         ])
     } else {
         let hash_alg = gen_hash_alg(rng, false);
         rng.choose(&[
             Some(TpmtKeyedHashScheme::Hmac(hash_alg)),
-            Some(TpmtKeyedHashScheme::ExclusiveOr(TpmsSchemeXor {
-                hash_alg,
-                kdf: None,
-            })),
+            Some(TpmtKeyedHashScheme::Xor(hash_alg)),
         ])
     }
 }
@@ -8443,10 +8457,7 @@ pub fn make_keyed_hash_public_area_with_sensitive(
     let decrypt = attrs.contains(TpmaObject::DECRYPT);
     let scheme = match (sign, decrypt) {
         (true, false) => Some(TpmtKeyedHashScheme::Hmac(TpmiAlgHash::Sha256)),
-        (false, true) => Some(TpmtKeyedHashScheme::ExclusiveOr(TpmsSchemeXor {
-            hash_alg: TpmiAlgHash::Sha256,
-            kdf: Some(TpmiAlgKdf::Kdf1Sp800_108),
-        })),
+        (false, true) => Some(TpmtKeyedHashScheme::Xor(TpmiAlgHash::Sha256)),
         _ => None,
     };
     TpmtPublic {
@@ -8598,37 +8609,13 @@ pub fn oracle_validate_parms(parms: &TpmtPublicParms) -> Result<(), TpmRc> {
             ) {
                 return Err(TpmRc::CURVE.with(Position::parameter(1)));
             }
-            if let Some(kdf) = parms.kdf {
-                match kdf {
-                    TpmtKdfScheme::Kdf1Sp800_56a(scheme) => {
-                        oracle_validate_hash_alg(scheme)?;
-                    }
-                    TpmtKdfScheme::Kdf2(scheme) => {
-                        oracle_validate_hash_alg(scheme)?;
-                    }
-                    TpmtKdfScheme::Kdf1Sp800_108(scheme) => {
-                        oracle_validate_hash_alg(scheme)?;
-                    }
-                    // C TPMI_ALG_KDF_Unmarshal accepts MGF1 (implemented); HKDF is not.
-                    TpmtKdfScheme::Mgf1(scheme) => {
-                        oracle_validate_hash_alg(scheme)?;
-                    }
-                    TpmtKdfScheme::Hkdf(_) => {
-                        return Err(TpmRc::KDF.with(Position::parameter(1)));
-                    }
-                }
+            if parms.kdf.is_some() {
+                return Err(TpmRc::KDF.with(Position::parameter(1)));
             }
         }
         TpmtPublicParms::KeyedHash(scheme) => match scheme {
-            Some(TpmtKeyedHashScheme::Hmac(h)) => {
+            Some(TpmtKeyedHashScheme::Hmac(h)) | Some(TpmtKeyedHashScheme::Xor(h)) => {
                 oracle_validate_hash_alg(*h)?;
-            }
-            Some(TpmtKeyedHashScheme::ExclusiveOr(scheme)) => {
-                oracle_validate_hash_alg(scheme.hash_alg)?;
-                // C TPMS_SCHEME_XOR_Unmarshal: TPMI_ALG_KDF+ (NULL allowed); HKDF unimplemented.
-                if scheme.kdf == Some(TpmiAlgKdf::Hkdf) {
-                    return Err(TpmRc::KDF.with(Position::parameter(1)));
-                }
             }
             None => {}
         },
@@ -12598,7 +12585,11 @@ where
 
     let mut resp_buffer = [0u8; 4096];
     let resp_bytes = tpm
-        .transact(&cmd_buffer[..written], &mut resp_buffer)
+        .transact(
+            tpm2::Locality::ZERO,
+            &cmd_buffer[..written],
+            &mut resp_buffer,
+        )
         .unwrap();
 
     let mut unmarsh: &'static [u8] = crate::test_utils::leak_bytes(resp_bytes);
@@ -12875,7 +12866,11 @@ where
     // Transact
     let mut resp_buffer = [0u8; 4096];
     let resp_bytes = tpm
-        .transact(&cmd_buffer[..written], &mut resp_buffer)
+        .transact(
+            tpm2::Locality::ZERO,
+            &cmd_buffer[..written],
+            &mut resp_buffer,
+        )
         .unwrap();
 
     // Parse response
@@ -14433,7 +14428,8 @@ pub fn nv_certify_pw(
     command.extend_from_slice(&tpm2::TpmCc::NVCertify.code().to_be_bytes());
     command.extend_from_slice(&body);
     let mut response = [0u8; 4096];
-    sim.transact(&command, &mut response).unwrap();
+    sim.transact(tpm2::Locality::ZERO, &command, &mut response)
+        .unwrap();
     let rc = RespHeader::unmarshal(&mut &response[..]).unwrap().rc;
     if rc != 0 { Err(rc) } else { Ok(()) }
 }

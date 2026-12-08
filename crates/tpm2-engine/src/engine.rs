@@ -58,7 +58,7 @@ use crate::storage::IndexState;
 use crate::timer::TpmTimer;
 use tpm2::crypto::{Crypto, Direction};
 use tpm2::errors::{Position, TpmRc};
-use tpm2::{CommandHeader, Handle, ResponseHeader, TpmCc, TpmHt, TpmSe, TpmSt};
+use tpm2::{CommandHeader, Handle, Locality, ResponseHeader, TpmCc, TpmHt, TpmSe, TpmSt};
 use tpm2::{Marshal, Unmarshal};
 use tpm2::{
     Tpm2bAuth, Tpm2bNonce, TpmaSession, TpmiAlgCipherMode, TpmiAlgHash, TpmiAlgSymMode,
@@ -100,15 +100,20 @@ impl core::fmt::Display for ResponseBufferTooSmall {
 impl core::error::Error for ResponseBufferTooSmall {}
 
 /// An [`Engine`] is a TPM that is reached directly, without any transport: each transaction
-/// executes the command in-process at the engine's current locality.
+/// executes the command in-process at the given `locality`.
 impl<P: Platform> tpm2::Connection for Engine<'_, P> {
     type Error = ResponseBufferTooSmall;
 
-    fn transact<'r>(&mut self, cmd: &[u8], rsp: &'r mut [u8]) -> Result<&'r mut [u8], Self::Error> {
+    fn transact<'r>(
+        &mut self,
+        locality: Locality,
+        cmd: &[u8],
+        rsp: &'r mut [u8],
+    ) -> Result<&'r mut [u8], Self::Error> {
         let rsp = rsp
             .first_chunk_mut::<MAX_RESPONSE_SIZE>()
             .ok_or(ResponseBufferTooSmall)?;
-        Ok(self.execute_command(cmd, rsp))
+        Ok(self.execute_command(locality, cmd, rsp))
     }
 }
 
@@ -1555,7 +1560,7 @@ impl<P: Platform> Engine<'_, P> {
         true
     }
 
-    /// Executes a marshaled TPM command in `cmd`, writes the response into the
+    /// Executes a marshaled TPM command in `cmd` at `locality`, writes the response into the
     /// start of `rsp`, and returns the populated `&mut rsp[..len]` slice.
     ///
     /// TPM errors are serialized as a 10-byte [`ResponseHeader`]; the NV data is then
@@ -1563,9 +1568,11 @@ impl<P: Platform> Engine<'_, P> {
     #[doc(alias = "ExecuteCommand")]
     pub fn execute_command<'r>(
         &mut self,
+        locality: Locality,
         cmd: &[u8],
         rsp: &'r mut [u8; MAX_RESPONSE_SIZE],
     ) -> &'r mut [u8] {
+        self.state.locality = locality.id();
         let len = match self.try_execute_command(cmd, rsp) {
             Ok(size) => size,
             Err(err) => self.fill_error(rsp, err),

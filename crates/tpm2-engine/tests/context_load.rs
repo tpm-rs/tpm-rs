@@ -56,7 +56,9 @@ fn test_context_save_load_uses_hierarchy_proof_and_ignores_sp_seed() {
     marshal_to_slice(&(handle), &mut req1[10..14]);
 
     let mut rsp1 = [0u8; MAX_RESPONSE_SIZE];
-    let rsp1_len = tpm.execute_command(&req1[..], &mut rsp1).len();
+    let rsp1_len = tpm
+        .execute_command(tpm2::Locality::ZERO, &req1[..], &mut rsp1)
+        .len();
     assert_eq!(u32::from_be_bytes([rsp1[6], rsp1[7], rsp1[8], rsp1[9]]), 0);
 
     let mut unmarshal_buf = &rsp1[10..rsp1_len];
@@ -81,7 +83,11 @@ fn test_context_save_load_uses_hierarchy_proof_and_ignores_sp_seed() {
     marshal_to_slice(&(total_len2), &mut req2[2..6]);
 
     let mut rsp2 = [0u8; MAX_RESPONSE_SIZE];
-    tpm.execute_command(&req2[..total_len2 as usize], &mut rsp2);
+    tpm.execute_command(
+        tpm2::Locality::ZERO,
+        &req2[..total_len2 as usize],
+        &mut rsp2,
+    );
     let rc_success = u32::from_be_bytes([rsp2[6], rsp2[7], rsp2[8], rsp2[9]]);
     assert_eq!(
         rc_success, 0,
@@ -91,7 +97,11 @@ fn test_context_save_load_uses_hierarchy_proof_and_ignores_sp_seed() {
     // Mutate sh_proof: ContextLoad should fail with INTEGRITY
     tpm.state_mut().nv.persistent.sh_proof[0] ^= 0x01;
     let mut rsp3 = [0u8; MAX_RESPONSE_SIZE];
-    tpm.execute_command(&req2[..total_len2 as usize], &mut rsp3);
+    tpm.execute_command(
+        tpm2::Locality::ZERO,
+        &req2[..total_len2 as usize],
+        &mut rsp3,
+    );
     let rc_fail = u32::from_be_bytes([rsp3[6], rsp3[7], rsp3[8], rsp3[9]]);
     assert_eq!(
         rc_fail,

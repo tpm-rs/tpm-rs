@@ -527,8 +527,7 @@ pub(crate) fn mac_start<P: Platform>(
     // `details.hmac.hashAlg`, which aliases the XOR hash); such keys can't sign and were
     // rejected above.
     let key_hash_alg = match scheme {
-        Some(TpmtKeyedHashScheme::Hmac(hash_alg))
-        | Some(TpmtKeyedHashScheme::ExclusiveOr(tpm2::TpmsSchemeXor { hash_alg, .. })) => {
+        Some(TpmtKeyedHashScheme::Hmac(hash_alg)) | Some(TpmtKeyedHashScheme::Xor(hash_alg)) => {
             let key_hash_alg = Alg::from(*hash_alg);
             if cmd_hash_alg != Alg::NULL && cmd_hash_alg != key_hash_alg {
                 return Err(TpmRc::VALUE.with(Position::parameter(2)));

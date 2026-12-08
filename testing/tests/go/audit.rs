@@ -167,7 +167,9 @@ where
 
     // Transact.
     let mut resp_buffer = vec![0u8; 16384];
-    let resp_bytes = sim.transact(&cmd_buffer, &mut resp_buffer).unwrap();
+    let resp_bytes = sim
+        .transact(tpm2::Locality::ZERO, &cmd_buffer, &mut resp_buffer)
+        .unwrap();
 
     // Parse the response.
     let mut slice: &[u8] = resp_bytes;

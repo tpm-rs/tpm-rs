@@ -78,7 +78,9 @@ fn get_command_audit_digest_signed_with_rsa_key() {
     req[2..6].copy_from_slice(&req_len.to_be_bytes());
 
     let mut response_buf = [0u8; 4096];
-    let rsp = sim.transact(&req, &mut response_buf).unwrap();
+    let rsp = sim
+        .transact(tpm2::Locality::ZERO, &req, &mut response_buf)
+        .unwrap();
 
     let rc = u32::from_be_bytes(rsp[6..10].try_into().unwrap());
     assert_eq!(rc, 0, "GetCommandAuditDigest failed with rc: 0x{:08x}", rc);

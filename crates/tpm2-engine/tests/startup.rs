@@ -2,6 +2,7 @@ mod common;
 
 use common::FakePlatform;
 use common::{FakeCrypto, FakeStorage, FakeTimer};
+use tpm2::Locality;
 use tpm2::errors::TpmRc;
 use tpm2_engine::{Engine, MAX_RESPONSE_SIZE, State};
 
@@ -25,7 +26,7 @@ fn test_adv_total_reset_count_overflow() {
         0x00, 0x00, // TpmSu::Clear
     ];
     let mut response = [0u8; MAX_RESPONSE_SIZE];
-    tpm.execute_command(&request[..], &mut response);
+    tpm.execute_command(tpm2::Locality::ZERO, &request[..], &mut response);
     let rc = u32::from_be_bytes(response[6..10].try_into().unwrap());
     assert_eq!(rc, TpmRc::FAILURE.get());
 }
@@ -50,7 +51,7 @@ fn test_adv_nv_storage_failure() {
         0x00, 0x00, // TpmSu::Clear
     ];
     let mut response = [0u8; MAX_RESPONSE_SIZE];
-    tpm.execute_command(&request[..], &mut response);
+    tpm.execute_command(Locality::ZERO, &request[..], &mut response);
     let rc = u32::from_be_bytes(response[6..10].try_into().unwrap());
     assert_eq!(rc, TpmRc::FAILURE.get());
 }
@@ -79,7 +80,7 @@ fn test_startup_preserves_custom_platform_unique_details_and_allows_policy_secre
         0x80, 0x01, 0x00, 0x00, 0x00, 0x0c, 0x00, 0x00, 0x01, 0x44, 0x00, 0x00,
     ];
     let mut response = [0u8; MAX_RESPONSE_SIZE];
-    tpm.execute_command(&startup_clear, &mut response);
+    tpm.execute_command(tpm2::Locality::ZERO, &startup_clear, &mut response);
     assert_eq!(u32::from_be_bytes(response[6..10].try_into().unwrap()), 0);
     assert_eq!(
         tpm.state().platform_unique_details.get_buffer(),
@@ -101,7 +102,7 @@ fn test_startup_preserves_custom_platform_unique_details_and_allows_policy_secre
         0x00, 0x10, // symmetric: TPM_ALG_NULL
         0x00, 0x0b, // authHash: TPM_ALG_SHA256
     ];
-    tpm.execute_command(&start_session, &mut response);
+    tpm.execute_command(tpm2::Locality::ZERO, &start_session, &mut response);
     assert_eq!(u32::from_be_bytes(response[6..10].try_into().unwrap()), 0);
     let session_handle = u32::from_be_bytes(response[10..14].try_into().unwrap());
 
@@ -131,7 +132,7 @@ fn test_startup_preserves_custom_platform_unique_details_and_allows_policy_secre
     let total_size = policy_secret_cmd.len() as u32;
     policy_secret_cmd[2..6].copy_from_slice(&total_size.to_be_bytes());
 
-    tpm.execute_command(&policy_secret_cmd, &mut response);
+    tpm.execute_command(tpm2::Locality::ZERO, &policy_secret_cmd, &mut response);
     let rc = u32::from_be_bytes(response[6..10].try_into().unwrap());
     assert_eq!(rc, 0, "TPM2_PolicySecret with TPM_RH_AUTH_00 must succeed");
 }

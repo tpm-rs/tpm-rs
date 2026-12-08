@@ -33,7 +33,11 @@ fn is_orderly(value: u16) -> bool {
     value < SU_DA_USED_VALUE
 }
 
-/// Handles `TPM2_Startup` (implicitly locality 0 until locality tracking is added).
+/// Handles `TPM2_Startup`.
+///
+/// Follows the PC Client restriction that only localities 0 and 3 may execute
+/// `TPM2_Startup`, and requires `TPM2_Startup(TPM_SU_STATE)` (TPM Resume) to
+/// match the startup locality of the previous boot cycle.
 pub(crate) fn startup<P: Platform>(
     engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,

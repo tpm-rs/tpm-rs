@@ -98,7 +98,8 @@ fn non_password_session_handle_rejected() {
     req_buf[2..6].copy_from_slice(&total_size.to_be_bytes());
 
     let mut resp_buf = [0u8; 4096];
-    sim.transact(&req_buf, &mut resp_buf).unwrap();
+    sim.transact(tpm2::Locality::ZERO, &req_buf, &mut resp_buf)
+        .unwrap();
     let response_code = u32::from_be_bytes(resp_buf[6..10].try_into().unwrap());
 
     // C RetrieveSessionData: an unloaded session handle returns

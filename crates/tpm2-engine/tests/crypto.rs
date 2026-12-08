@@ -36,7 +36,11 @@ fn setup_tpm_with_fake_platform<'a, 'b>(
     // Startup first
     let startup_request = hex!("8001 0000000c 00000144 0000");
     let mut startup_response = [0u8; MAX_RESPONSE_SIZE];
-    tpm.execute_command(&startup_request[..], &mut startup_response);
+    tpm.execute_command(
+        tpm2::Locality::ZERO,
+        &startup_request[..],
+        &mut startup_response,
+    );
     tpm
 }
 
@@ -84,7 +88,11 @@ fn test_adv_mac_unsupported_hash() {
     );
 
     let mut response = [0u8; MAX_RESPONSE_SIZE];
-    let _rsp = tpm.execute_command(&with_pw_session(&request, 1)[..], &mut response);
+    let _rsp = tpm.execute_command(
+        tpm2::Locality::ZERO,
+        &with_pw_session(&request, 1)[..],
+        &mut response,
+    );
     let error_code = u32::from_be_bytes([response[6], response[7], response[8], response[9]]);
 
     // `TPM2_HMAC`'s `hashAlg` is a `TPMI_ALG_HASH+` (TPM_RC_HASH); with CMAC the TPM implements
@@ -160,7 +168,11 @@ fn test_ecdh_zgen_scheme_error() {
     );
 
     let mut response = [0u8; MAX_RESPONSE_SIZE];
-    tpm.execute_command(&with_pw_session(&request, 1)[..], &mut response);
+    tpm.execute_command(
+        tpm2::Locality::ZERO,
+        &with_pw_session(&request, 1)[..],
+        &mut response,
+    );
     let error_code = u32::from_be_bytes([response[6], response[7], response[8], response[9]]);
 
     assert_eq!(
@@ -230,7 +242,11 @@ fn test_ecdh_zgen_public_only_key_error() {
     );
 
     let mut response = [0u8; MAX_RESPONSE_SIZE];
-    tpm.execute_command(&with_pw_session(&request, 1)[..], &mut response);
+    tpm.execute_command(
+        tpm2::Locality::ZERO,
+        &with_pw_session(&request, 1)[..],
+        &mut response,
+    );
     let error_code = u32::from_be_bytes([response[6], response[7], response[8], response[9]]);
 
     assert_eq!(

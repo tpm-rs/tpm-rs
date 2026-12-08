@@ -56,7 +56,7 @@ fn test_no_direct_nv_write() {
     req_buf[auth_len_offset..auth_len_offset + 4].copy_from_slice(&auth_len.to_be_bytes());
 
     let mut response = [0u8; MAX_RESPONSE_SIZE];
-    let _ = tpm.execute_command(&req_buf[..offset], &mut response);
+    let _ = tpm.execute_command(tpm2::Locality::ZERO, &req_buf[..offset], &mut response);
     let rc = u32::from_be_bytes(response[6..10].try_into().unwrap());
     assert_eq!(rc, 0); // Success
 }
@@ -150,7 +150,7 @@ fn test_no_nv_writes_stress() {
     req_buf[auth_len_offset..auth_len_offset + 4].copy_from_slice(&auth_len.to_be_bytes());
 
     let mut response = [0u8; MAX_RESPONSE_SIZE];
-    let _ = tpm.execute_command(&req_buf[..offset], &mut response);
+    let _ = tpm.execute_command(tpm2::Locality::ZERO, &req_buf[..offset], &mut response);
     let rc = u32::from_be_bytes(response[6..10].try_into().unwrap());
     assert_eq!(rc, 0);
     // Since the storage was created (manufacture included): two writes of the table of contents

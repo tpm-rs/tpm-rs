@@ -54,7 +54,7 @@ fn run<C: tpm2::crypto::Crypto>(
     cmd: &[u8],
 ) -> u32 {
     let mut rsp = [0u8; MAX_RESPONSE_SIZE];
-    let rsp_slice = tpm.execute_command(cmd, &mut rsp);
+    let rsp_slice = tpm.execute_command(tpm2::Locality::ZERO, cmd, &mut rsp);
     assert!(rsp_slice.len() >= 10);
     u32::from_be_bytes(rsp_slice[6..10].try_into().unwrap())
 }

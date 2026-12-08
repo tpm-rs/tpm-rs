@@ -37,7 +37,11 @@ fn setup_tpm<'a, 'b>(
     // Startup
     let startup_request = hex!("8001 0000000c 00000144 0000");
     let mut startup_response = [0u8; MAX_RESPONSE_SIZE];
-    tpm.execute_command(&startup_request[..], &mut startup_response);
+    tpm.execute_command(
+        tpm2::Locality::ZERO,
+        &startup_request[..],
+        &mut startup_response,
+    );
     tpm
 }
 
@@ -98,7 +102,11 @@ where
 
     let mut response_buf = [0u8; MAX_RESPONSE_SIZE];
     let resp_size = tpm
-        .execute_command(&request_buf[..offset], &mut response_buf)
+        .execute_command(
+            tpm2::Locality::ZERO,
+            &request_buf[..offset],
+            &mut response_buf,
+        )
         .len();
 
     let rc = u32::from_be_bytes(response_buf[6..10].try_into().unwrap());

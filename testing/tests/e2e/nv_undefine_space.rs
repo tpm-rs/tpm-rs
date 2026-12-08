@@ -206,7 +206,9 @@ fn invalid_index_handle_return_codes() {
     };
     let mut rc_of = |req: &[u8]| -> u32 {
         let mut resp = [0u8; 256];
-        let resp = sim.transact(req, &mut resp).expect("transact");
+        let resp = sim
+            .transact(tpm2::Locality::ZERO, req, &mut resp)
+            .expect("transact");
         u32::from_be_bytes(resp[6..10].try_into().unwrap())
     };
 

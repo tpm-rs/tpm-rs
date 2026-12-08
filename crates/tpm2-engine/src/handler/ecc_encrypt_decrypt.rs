@@ -11,36 +11,25 @@ use crate::{Engine, req_resp::RequestThenResponse};
 #[allow(unused_imports)]
 use tpm2::TpmCc;
 use tpm2::errors::{Position, TpmRc};
-use tpm2::{TpmiAlgHash, TpmtKdfScheme};
+use tpm2::{Hkdf, Kdf2, TpmiAlgHash};
 
-/// Selects the KDF scheme of `TPM2_ECC_Encrypt`/`TPM2_ECC_Decrypt` from the `kdf` of the key
-/// and `inScheme` (Part 3: "If the default key scheme is `TPM_ALG_NULL`, an appropriate
-/// *inScheme* is required. If the default key scheme is not `TPM_ALG_NULL`, the key scheme and
-/// *inScheme* must be the same"): `inScheme` `TPM_ALG_NULL` selects the key's scheme, a key
-/// scheme `TPM_ALG_NULL` selects `inScheme`, and otherwise both must be the same KDF with the
-/// same hash (`Err(())`, `TPM_RC_SCHEME` at `inScheme`). The result may be `TPM_ALG_NULL`
-/// (`None`), which the encryption rejects as an unsupported scheme (like `tcgtpm` version 185,
-/// `CryptoCommon_EccSelectScheme()`).
-fn select_kdf_scheme(
-    key_scheme: Option<TpmtKdfScheme>,
-    in_scheme: Option<TpmtKdfScheme>,
-) -> Result<Option<TpmtKdfScheme>, ()> {
+/// Selects the KDF2 hash for `TPM2_ECC_Encrypt`/`TPM2_ECC_Decrypt` from the key's `kdf`
+/// (`Option<Hkdf>`) and `inScheme` (`Option<Kdf2>`).
+///
+/// Since `TpmsEccParms.kdf` only permits `TPM_ALG_HKDF` (or `TPM_ALG_NULL`) and `inScheme`
+/// only permits `TPM_ALG_KDF2` (or `TPM_ALG_NULL`):
+/// - If both are `Some`, they cannot match (`TPM_RC_SCHEME` at `in_scheme_pos`).
+/// - If `inScheme` is `None`, KDF2 is not selected (`TPM_RC_SCHEME` without a position).
+/// - Otherwise `inScheme` is `Some(Kdf2(hash))` and its hash is returned.
+fn select_kdf2_hash(
+    key_scheme: Option<Hkdf>,
+    in_scheme: Option<Kdf2>,
+    in_scheme_pos: Position,
+) -> Result<TpmiAlgHash, TpmRc> {
     match (key_scheme, in_scheme) {
-        (key, None) => Ok(key),
-        (None, scheme) => Ok(scheme),
-        (Some(key), Some(scheme)) if key == scheme && !matches!(scheme, TpmtKdfScheme::Hkdf(_)) => {
-            Ok(Some(scheme))
-        }
-        _ => Err(()),
-    }
-}
-
-/// The hash of a selected KDF scheme, which must be KDF2 (`TPM_RC_SCHEME`, without a position,
-/// as the references' `CryptEccEncrypt()`/`CryptEccDecrypt()` return it).
-fn kdf2_hash(scheme: Option<TpmtKdfScheme>) -> Result<TpmiAlgHash, TpmRc> {
-    match scheme {
-        Some(TpmtKdfScheme::Kdf2(hash)) => Ok(hash),
-        _ => Err(TpmRc::SCHEME.to_rc()),
+        (Some(_), Some(_)) => Err(TpmRc::SCHEME.with(in_scheme_pos)),
+        (None, Some(Kdf2(hash))) => Ok(hash),
+        (_, None) => Err(TpmRc::SCHEME.to_rc()),
     }
 }
 
@@ -78,9 +67,7 @@ pub(crate) fn ecc_encrypt<P: Platform>(
         OwnedPublicParmsAndId::Ecc(parms, point) => (parms.curve_id, parms.kdf, point),
         _ => return Err(TpmRc::KEY.with(Position::handle(1))),
     };
-    let scheme = select_kdf_scheme(key_kdf, cmd.in_scheme)
-        .map_err(|()| TpmRc::SCHEME.with(Position::parameter(2)))?;
-    let hash = kdf2_hash(scheme)?;
+    let hash = select_kdf2_hash(key_kdf, cmd.in_scheme, Position::parameter(2))?;
     let size = crate::ecc_curves::curve_params(curve)
         .ok_or(TpmRc::CURVE.with(Position::handle(1)))?
         .p
@@ -173,8 +160,9 @@ pub(crate) fn ecc_decrypt<P: Platform>(
     if attributes.contains(TpmaObject::RESTRICTED) || !attributes.contains(TpmaObject::DECRYPT) {
         return Err(TpmRc::ATTRIBUTES.with(Position::handle(1)));
     }
-    let scheme = select_kdf_scheme(key_kdf, cmd.in_scheme)
-        .map_err(|()| TpmRc::SCHEME.with(Position::parameter(4)))?;
+    if key_kdf.is_some() && cmd.in_scheme.is_some() {
+        return Err(TpmRc::SCHEME.with(Position::parameter(4)));
+    }
     // Defense in depth: a public-only key cannot be authorized (its USER role needs the
     // authValue or authPolicy), so it never gets here.
     if obj.private_len == 0 {
@@ -197,7 +185,7 @@ pub(crate) fn ecc_decrypt<P: Platform>(
     if !on_curve {
         return Err(TpmRc::ECC_POINT.with(Position::parameter(1)));
     }
-    let hash = kdf2_hash(scheme)?;
+    let hash = select_kdf2_hash(key_kdf, cmd.in_scheme, Position::parameter(4))?;
 
     // 2. P2 := (x2, y2) := [d_B]P1.
     let mut d = [0u8; MAX_COORDINATE_SIZE];

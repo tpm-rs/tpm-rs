@@ -24,7 +24,11 @@ fn test_clear_overflow() {
         "0000" // TPM_SU_CLEAR
     );
     let mut startup_response = [0u8; MAX_RESPONSE_SIZE];
-    tpm.execute_command(&startup_request[..], &mut startup_response);
+    tpm.execute_command(
+        tpm2::Locality::ZERO,
+        &startup_request[..],
+        &mut startup_response,
+    );
 
     // Set clear_count to MAX
     tpm.state_mut().nv.reset.clear_count = u32::MAX;
@@ -43,7 +47,11 @@ fn test_clear_overflow() {
         "0000" // empty password
     );
     let mut clear_response = [0u8; MAX_RESPONSE_SIZE];
-    tpm.execute_command(&clear_request[..], &mut clear_response);
+    tpm.execute_command(
+        tpm2::Locality::ZERO,
+        &clear_request[..],
+        &mut clear_response,
+    );
 
     // Should not panic, should return Success
     assert_eq!(&clear_response[6..10], &[0, 0, 0, 0]);

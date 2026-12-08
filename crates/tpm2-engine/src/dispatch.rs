@@ -9,7 +9,6 @@ use crate::handler;
 use crate::req_resp::RequestThenResponse;
 use tpm2::TpmCc;
 use tpm2::errors::TpmRc;
-
 pub(crate) type Handler<P> =
     fn(&mut Engine<'_, P>, RequestThenResponse<'_, '_>) -> Result<(), TpmRc>;
 

@@ -506,10 +506,8 @@ impl<P: Platform> Engine<'_, P> {
                     &sensitive_struct.sensitive
                 {
                     let max_size = match scheme_opt {
-                        Some(TpmtKeyedHashScheme::ExclusiveOr(scheme)) => {
-                            scheme.hash_alg.block_size()
-                        }
-                        Some(TpmtKeyedHashScheme::Hmac(hash_alg)) => hash_alg.block_size(),
+                        Some(TpmtKeyedHashScheme::Xor(hash_alg))
+                        | Some(TpmtKeyedHashScheme::Hmac(hash_alg)) => hash_alg.block_size(),
                         None => tpm2::TPM2_MAX_SYM_DATA as usize,
                     };
                     if usize::from(sensitive_data.get_size()) > max_size {

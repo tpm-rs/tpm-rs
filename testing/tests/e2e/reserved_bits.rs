@@ -103,7 +103,8 @@ fn object_nv_and_session_attributes() {
     marshal_to_slice(&cmd_header, &mut cmd_buf);
 
     let mut resp_buf = [0u8; 1024];
-    sim.transact(&cmd_buf[..written], &mut resp_buf).unwrap();
+    sim.transact(tpm2::Locality::ZERO, &cmd_buf[..written], &mut resp_buf)
+        .unwrap();
     let mut resp_slice = &resp_buf[..];
     let resp_hdr = <RespHeader as tpm2::Unmarshal>::unmarshal(&mut resp_slice).unwrap();
     assert_eq!(

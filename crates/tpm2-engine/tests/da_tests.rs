@@ -29,7 +29,11 @@ fn setup_tpm() -> Engine<'static, DaPlatform> {
     // Startup(CLEAR)
     let startup_request = hex!("8001 0000000c 00000144 0000");
     let mut startup_response = [0u8; MAX_RESPONSE_SIZE];
-    tpm.execute_command(&startup_request[..], &mut startup_response);
+    tpm.execute_command(
+        tpm2::Locality::ZERO,
+        &startup_request[..],
+        &mut startup_response,
+    );
     assert_eq!(&startup_response[6..10], &[0, 0, 0, 0]);
     tpm
 }
@@ -68,7 +72,7 @@ fn send_da_lock_reset(
     req[2..6].copy_from_slice(&size.to_be_bytes());
 
     let mut resp = [0u8; MAX_RESPONSE_SIZE];
-    tpm.execute_command(&req[..offset], &mut resp);
+    tpm.execute_command(tpm2::Locality::ZERO, &req[..offset], &mut resp);
     u32::from_be_bytes(resp[6..10].try_into().unwrap())
 }
 
@@ -115,7 +119,7 @@ fn send_da_parameters(
     req[2..6].copy_from_slice(&size.to_be_bytes());
 
     let mut resp = [0u8; MAX_RESPONSE_SIZE];
-    tpm.execute_command(&req[..offset], &mut resp);
+    tpm.execute_command(tpm2::Locality::ZERO, &req[..offset], &mut resp);
     u32::from_be_bytes(resp[6..10].try_into().unwrap())
 }
 
@@ -139,7 +143,7 @@ fn test_da_self_heal_and_host_migration_monotonic_clock_discontinuity() {
     // Execute a command on Host B immediately after migration
     let read_clock_req = hex!("8001 0000000a 00000181");
     let mut resp = [0u8; MAX_RESPONSE_SIZE];
-    tpm.execute_command(&read_clock_req[..], &mut resp);
+    tpm.execute_command(tpm2::Locality::ZERO, &read_clock_req[..], &mut resp);
     assert_eq!(&resp[6..10], &[0, 0, 0, 0]);
 
     // Verify failed_tries did NOT underflow or instantly decay due to host clock discontinuity
@@ -147,12 +151,12 @@ fn test_da_self_heal_and_host_migration_monotonic_clock_discontinuity() {
 
     // Advance Host B timer by 100 seconds (1 recovery_time interval)
     tpm.platform().timer.advance(100_000);
-    tpm.execute_command(&read_clock_req[..], &mut resp);
+    tpm.execute_command(tpm2::Locality::ZERO, &read_clock_req[..], &mut resp);
     assert_eq!(tpm.state().nv.persistent.failed_tries, 2);
 
     // Advance Host B timer by 200 seconds (2 recovery_time intervals)
     tpm.platform().timer.advance(200_000);
-    tpm.execute_command(&read_clock_req[..], &mut resp);
+    tpm.execute_command(tpm2::Locality::ZERO, &read_clock_req[..], &mut resp);
     assert_eq!(tpm.state().nv.persistent.failed_tries, 0);
 }
 
@@ -202,19 +206,19 @@ fn test_da_timers_preserved_across_orderly_shutdown_and_startup() {
     tpm.platform().timer.advance(60_000);
     let read_clock_req = hex!("8001 0000000a 00000181");
     let mut resp = [0u8; MAX_RESPONSE_SIZE];
-    tpm.execute_command(&read_clock_req[..], &mut resp);
+    tpm.execute_command(tpm2::Locality::ZERO, &read_clock_req[..], &mut resp);
     assert_eq!(tpm.state().nv.persistent.failed_tries, 2);
 
     // Orderly Shutdown(SU_STATE)
     let shutdown_req = hex!("8001 0000000c 00000145 0001");
-    tpm.execute_command(&shutdown_req[..], &mut resp);
+    tpm.execute_command(tpm2::Locality::ZERO, &shutdown_req[..], &mut resp);
     assert_eq!(&resp[6..10], &[0, 0, 0, 0]);
 
     // Simulate power cycle (the platform timer is reset) and Startup(SU_STATE)
     tpm.platform_timer_reset();
     tpm.state_mut().initialized = false;
     let startup_req = hex!("8001 0000000c 00000144 0001");
-    tpm.execute_command(&startup_req[..], &mut resp);
+    tpm.execute_command(tpm2::Locality::ZERO, &startup_req[..], &mut resp);
     assert_eq!(&resp[6..10], &[0, 0, 0, 0]);
 
     // Verify self_heal_timer was adjusted negatively by the 60,000 ms accumulated prior to shutdown
@@ -223,7 +227,7 @@ fn test_da_timers_preserved_across_orderly_shutdown_and_startup() {
 
     // Advance timer by remaining 40 seconds (total 60s + 40s = 100s = 1 recoveryTime)
     tpm.platform().timer.advance(40_000);
-    tpm.execute_command(&read_clock_req[..], &mut resp);
+    tpm.execute_command(tpm2::Locality::ZERO, &read_clock_req[..], &mut resp);
     assert_eq!(tpm.state().nv.persistent.failed_tries, 1);
 }
 

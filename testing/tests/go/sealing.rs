@@ -586,7 +586,7 @@ where
 
     let mut rsp_buf = [0u8; 16384];
     let rsp_bytes = sim
-        .transact(&cmd_buf[..written], &mut rsp_buf)
+        .transact(tpm2::Locality::ZERO, &cmd_buf[..written], &mut rsp_buf)
         .unwrap()
         .to_vec();
 

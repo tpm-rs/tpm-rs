@@ -141,14 +141,20 @@ mod reference_simulator {
     fn draws(pid: u32, realtime_ms: u64, sleep_ms: u64) -> (Vec<u8>, Vec<u8>) {
         let mut sim = create_reference_simulator!(pid, realtime_ms);
         let mut rsp = [0u8; 64];
-        let first = sim.transact(&GET_RANDOM_16, &mut rsp).unwrap().to_vec();
+        let first = sim
+            .transact(tpm2::Locality::ZERO, &GET_RANDOM_16, &mut rsp)
+            .unwrap()
+            .to_vec();
         assert_eq!(
             &first[6..10],
             &[0, 0, 0, 0],
             "GetRandom failed: {first:02x?}"
         );
         assert!(sim.advance_clock(sleep_ms));
-        let second = sim.transact(&GET_RANDOM_16, &mut rsp).unwrap().to_vec();
+        let second = sim
+            .transact(tpm2::Locality::ZERO, &GET_RANDOM_16, &mut rsp)
+            .unwrap()
+            .to_vec();
         (first, second)
     }
 
@@ -173,7 +179,9 @@ mod reference_simulator {
         let time =
             |sim: &mut tpm2_simulator::Simulator<'_, tpm2_simulator::ReferenceCryptoProvider>,
              rsp: &mut [u8]| {
-                let r = sim.transact(&READ_CLOCK, rsp).unwrap();
+                let r = sim
+                    .transact(tpm2::Locality::ZERO, &READ_CLOCK, rsp)
+                    .unwrap();
                 assert_eq!(&r[6..10], &[0, 0, 0, 0]);
                 u64::from_be_bytes(r[10..18].try_into().unwrap())
             };
@@ -209,7 +217,11 @@ mod reference_simulator {
                 &GET_RANDOM_16,
             ]
             .iter()
-            .map(|cmd| sim.transact(cmd, &mut rsp).unwrap().to_vec())
+            .map(|cmd| {
+                sim.transact(tpm2::Locality::ZERO, cmd, &mut rsp)
+                    .unwrap()
+                    .to_vec()
+            })
             .collect()
         };
         let fresh = run(&mut create_reference_simulator!(7, 5_000_000));
@@ -242,7 +254,7 @@ mod reference_simulator {
         let mut rsp = [0u8; 64];
         let mut cmd = ACT_0_SET_TIMEOUT.to_vec();
         cmd.extend_from_slice(&1u32.to_be_bytes());
-        let r = sim.transact(&cmd, &mut rsp).unwrap();
+        let r = sim.transact(tpm2::Locality::ZERO, &cmd, &mut rsp).unwrap();
         assert_eq!(&r[6..10], &[0, 0, 0, 0], "ACT_SetTimeout failed: {r:02x?}");
         assert_eq!(super::act_get_signaled(&mut sim, 0x4000_0110), 0);
         assert!(sim.advance_clock(999));

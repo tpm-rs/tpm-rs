@@ -809,7 +809,7 @@ fn property_count_bounds() {
     let len = req.len() as u32;
     req[2..6].copy_from_slice(&len.to_be_bytes());
     let mut buf = [0u8; 4096];
-    let resp = sim.transact(&req, &mut buf).unwrap();
+    let resp = sim.transact(tpm2::Locality::ZERO, &req, &mut buf).unwrap();
     let rc = u32::from_be_bytes(resp[6..10].try_into().unwrap());
     assert_eq!(rc, TpmRc::VALUE.with(Position::parameter(1)).get());
 }

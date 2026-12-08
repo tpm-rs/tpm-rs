@@ -4,11 +4,28 @@ use crate::{errors::UnmarshalError, marshal::marshal_helper, *};
 ///
 /// Tagged structure selecting a scheme for a keyed hash object (HMAC or XOR).
 #[doc(alias = "TPMT_KEYEDHASH_SCHEME")]
+#[doc(alias = "TPMS_KEYEDHASH_PARMS")]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-#[repr(u16)]
 pub enum TpmtKeyedHashScheme {
-    Hmac(TpmiAlgHash) = Alg::HMAC.tag(),
-    ExclusiveOr(TpmsSchemeXor) = Alg::XOR.tag(),
+    /// HMAC signing scheme (`TPMS_SCHEME_HMAC`).
+    #[doc(alias = "TPMS_SCHEME_HMAC")]
+    Hmac(TpmiAlgHash),
+    /// XOR scheme (`TPMS_SCHEME_XOR`) for Derivation Parents.
+    ///
+    /// Omits `kdf`: always marshals [`Alg::KDF1_SP800_108`] ([`kdfa`](crypto::kdfa))
+    /// and rejects any other value with [`UnmarshalError::Kdf`] on unmarshal.
+    #[doc(alias = "TPMS_SCHEME_XOR")]
+    Xor(TpmiAlgHash),
+}
+
+impl TpmtKeyedHashScheme {
+    /// Returns the algorithm selector for this keyed-hash scheme.
+    pub const fn scheme(&self) -> Alg {
+        match self {
+            Self::Hmac(_) => Alg::HMAC,
+            Self::Xor(_) => Alg::XOR,
+        }
+    }
 }
 
 impl Marshal for TpmtKeyedHashScheme {
@@ -30,35 +47,41 @@ impl<'a> Unmarshal<'a> for TpmtKeyedHashScheme {
 }
 
 impl Marshal for Option<TpmtKeyedHashScheme> {
-    const MAX_SIZE: usize = Alg::MAX_SIZE + max!(TpmiAlgHash::MAX_SIZE, TpmsSchemeXor::MAX_SIZE);
+    const MAX_SIZE: usize = Alg::MAX_SIZE + TpmiAlgHash::MAX_SIZE + Alg::MAX_SIZE;
     type MaxBuffer = [u8; Self::MAX_SIZE];
 
     fn marshal(&self, dst: &mut Self::MaxBuffer) -> usize {
-        match self {
-            Some(TpmtKeyedHashScheme::Hmac(hash)) => {
-                let count = marshal_helper(&Alg::HMAC, dst, 0);
-                marshal_helper(hash, dst, count)
+        let Some(s) = self else {
+            return marshal_helper(&Alg::NULL, dst, 0);
+        };
+        let count = marshal_helper(&s.scheme(), dst, 0);
+        match s {
+            TpmtKeyedHashScheme::Hmac(hash) => marshal_helper(hash, dst, count),
+            TpmtKeyedHashScheme::Xor(hash) => {
+                let count = marshal_helper(hash, dst, count);
+                marshal_helper(&Alg::KDF1_SP800_108, dst, count)
             }
-            Some(TpmtKeyedHashScheme::ExclusiveOr(xor)) => {
-                let count = marshal_helper(&Alg::XOR, dst, 0);
-                marshal_helper(xor, dst, count)
-            }
-            None => marshal_helper(&Alg::NULL, dst, 0),
         }
     }
 }
 
 impl<'a> Unmarshal<'a> for Option<TpmtKeyedHashScheme> {
     fn unmarshal(src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
-        let selector = Alg::unmarshal(src)?;
-        match selector {
-            Alg::NULL => Ok(None),
-            Alg::HMAC => Ok(Some(TpmtKeyedHashScheme::Hmac(Unmarshal::unmarshal(src)?))),
-            Alg::XOR => Ok(Some(TpmtKeyedHashScheme::ExclusiveOr(
-                Unmarshal::unmarshal(src)?,
-            ))),
-            _ => Err(UnmarshalError::Value),
+        let alg = Alg::unmarshal(src)?;
+        if alg == Alg::NULL {
+            return Ok(None);
         }
+        Ok(Some(match alg {
+            Alg::HMAC => TpmtKeyedHashScheme::Hmac(Unmarshal::unmarshal(src)?),
+            Alg::XOR => {
+                let hash = Unmarshal::unmarshal(src)?;
+                match Alg::unmarshal(src)? {
+                    Alg::KDF1_SP800_108 => TpmtKeyedHashScheme::Xor(hash),
+                    _ => return Err(UnmarshalError::Kdf),
+                }
+            }
+            _ => return Err(UnmarshalError::Value),
+        }))
     }
 }
 
@@ -1265,111 +1288,6 @@ impl TryFrom<TpmtEccScheme> for TpmtSigScheme {
             TpmtEccScheme::Ecdh(_) => Err(()),
             #[cfg(feature = "ecmqv")]
             TpmtEccScheme::Ecmqv(_) => Err(()),
-        }
-    }
-}
-
-/// `TPMT_KDF_SCHEME` structure defined in TPM 2.0 Part 2: Structures, Section 11.1.11 (Table 177).
-///
-/// Tagged KDF scheme structure specifying a key derivation function algorithm and associated hash algorithm.
-#[doc(alias = "TPMT_KDF_SCHEME")]
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-#[repr(u16)]
-pub enum TpmtKdfScheme {
-    Mgf1(TpmiAlgHash) = Alg::MGF1.tag(),
-    Hkdf(TpmiAlgHash) = Alg::HKDF.tag(),
-    Kdf1Sp800_56a(TpmiAlgHash) = Alg::KDF1_SP800_56A.tag(),
-    Kdf2(TpmiAlgHash) = Alg::KDF2.tag(),
-    Kdf1Sp800_108(TpmiAlgHash) = Alg::KDF1_SP800_108.tag(),
-}
-
-impl TpmtKdfScheme {
-    /// Returns the algorithm selector (scheme) for this KDF scheme.
-    pub const fn scheme(&self) -> TpmiAlgKdf {
-        match self {
-            Self::Mgf1(_) => TpmiAlgKdf::Mgf1,
-            Self::Hkdf(_) => TpmiAlgKdf::Hkdf,
-            Self::Kdf1Sp800_56a(_) => TpmiAlgKdf::Kdf1Sp800_56a,
-            Self::Kdf2(_) => TpmiAlgKdf::Kdf2,
-            Self::Kdf1Sp800_108(_) => TpmiAlgKdf::Kdf1Sp800_108,
-        }
-    }
-
-    /// Returns the associated hash algorithm.
-    pub const fn hash_alg(&self) -> TpmiAlgHash {
-        match *self {
-            Self::Mgf1(h)
-            | Self::Hkdf(h)
-            | Self::Kdf1Sp800_56a(h)
-            | Self::Kdf2(h)
-            | Self::Kdf1Sp800_108(h) => h,
-        }
-    }
-}
-
-impl Marshal for TpmtKdfScheme {
-    const MAX_SIZE: usize = <Option<TpmtKdfScheme>>::MAX_SIZE;
-    type MaxBuffer = [u8; Self::MAX_SIZE];
-
-    fn marshal(&self, dst: &mut Self::MaxBuffer) -> usize {
-        Some(*self).marshal(dst)
-    }
-}
-
-impl<'a> Unmarshal<'a> for TpmtKdfScheme {
-    fn unmarshal(src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
-        match Option::<TpmtKdfScheme>::unmarshal(src)? {
-            Some(scheme) => Ok(scheme),
-            None => Err(UnmarshalError::Kdf),
-        }
-    }
-}
-
-impl Marshal for Option<TpmtKdfScheme> {
-    const MAX_SIZE: usize = <Option<TpmiAlgKdf>>::MAX_SIZE + TpmiAlgHash::MAX_SIZE;
-    type MaxBuffer = [u8; Self::MAX_SIZE];
-
-    fn marshal(&self, dst: &mut Self::MaxBuffer) -> usize {
-        match self {
-            Some(TpmtKdfScheme::Mgf1(x)) => {
-                let count = marshal_helper(&Some(TpmiAlgKdf::Mgf1), dst, 0);
-                marshal_helper(x, dst, count)
-            }
-            Some(TpmtKdfScheme::Hkdf(x)) => {
-                let count = marshal_helper(&Some(TpmiAlgKdf::Hkdf), dst, 0);
-                marshal_helper(x, dst, count)
-            }
-            Some(TpmtKdfScheme::Kdf1Sp800_56a(x)) => {
-                let count = marshal_helper(&Some(TpmiAlgKdf::Kdf1Sp800_56a), dst, 0);
-                marshal_helper(x, dst, count)
-            }
-            Some(TpmtKdfScheme::Kdf2(x)) => {
-                let count = marshal_helper(&Some(TpmiAlgKdf::Kdf2), dst, 0);
-                marshal_helper(x, dst, count)
-            }
-            Some(TpmtKdfScheme::Kdf1Sp800_108(x)) => {
-                let count = marshal_helper(&Some(TpmiAlgKdf::Kdf1Sp800_108), dst, 0);
-                marshal_helper(x, dst, count)
-            }
-            None => marshal_helper(&Option::<TpmiAlgKdf>::None, dst, 0),
-        }
-    }
-}
-
-impl<'a> Unmarshal<'a> for Option<TpmtKdfScheme> {
-    fn unmarshal(src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
-        let selector: Option<TpmiAlgKdf> = Unmarshal::unmarshal(src)?;
-        match selector {
-            Some(TpmiAlgKdf::Mgf1) => Ok(Some(TpmtKdfScheme::Mgf1(Unmarshal::unmarshal(src)?))),
-            Some(TpmiAlgKdf::Hkdf) => Ok(Some(TpmtKdfScheme::Hkdf(Unmarshal::unmarshal(src)?))),
-            Some(TpmiAlgKdf::Kdf1Sp800_56a) => Ok(Some(TpmtKdfScheme::Kdf1Sp800_56a(
-                Unmarshal::unmarshal(src)?,
-            ))),
-            Some(TpmiAlgKdf::Kdf2) => Ok(Some(TpmtKdfScheme::Kdf2(Unmarshal::unmarshal(src)?))),
-            Some(TpmiAlgKdf::Kdf1Sp800_108) => Ok(Some(TpmtKdfScheme::Kdf1Sp800_108(
-                Unmarshal::unmarshal(src)?,
-            ))),
-            None => Ok(None),
         }
     }
 }

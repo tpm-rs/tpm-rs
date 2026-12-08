@@ -157,7 +157,11 @@ fn hand_marshaled_create_primary() {
     let mut sim = Tpm::new();
     let mut resp_buffer = [0u8; 4096];
     let resp = sim
-        .transact(&cmd_buffer[..written], &mut resp_buffer)
+        .transact(
+            tpm2::Locality::ZERO,
+            &cmd_buffer[..written],
+            &mut resp_buffer,
+        )
         .expect("transact failed");
     let mut resp_slice: &[u8] = resp;
     let resp_header = RespHeader::unmarshal(&mut resp_slice).unwrap();

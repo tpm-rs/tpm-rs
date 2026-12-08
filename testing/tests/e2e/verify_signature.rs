@@ -219,7 +219,9 @@ fn verify_null_signature_scheme_rejected() {
     request.extend_from_slice(&params);
 
     let mut response = [0u8; 1024];
-    let response = sim.transact(&request, &mut response).unwrap();
+    let response = sim
+        .transact(tpm2::Locality::ZERO, &request, &mut response)
+        .unwrap();
     let error_code = u32::from_be_bytes(response[6..10].try_into().unwrap());
     assert_eq!(
         error_code,
@@ -308,8 +310,12 @@ fn verify_signature_and_policy_signed_reject_null_sig_alg() {
     verify_cmd_bytes[size_pos..size_pos + 4].copy_from_slice(&(offset as u32).to_be_bytes());
 
     let mut resp_buf = [0u8; 256];
-    sim.transact(&verify_cmd_bytes[..offset], &mut resp_buf)
-        .unwrap();
+    sim.transact(
+        tpm2::Locality::ZERO,
+        &verify_cmd_bytes[..offset],
+        &mut resp_buf,
+    )
+    .unwrap();
     let mut resp_slice = &resp_buf[..];
     let resp_header = RespHeader::unmarshal(&mut resp_slice).unwrap();
     assert_eq!(
@@ -354,7 +360,7 @@ fn verify_signature_and_policy_signed_reject_null_sig_alg() {
     offset += 2;
     ps_cmd_bytes[size_pos..size_pos + 4].copy_from_slice(&(offset as u32).to_be_bytes());
 
-    sim.transact(&ps_cmd_bytes[..offset], &mut resp_buf)
+    sim.transact(tpm2::Locality::ZERO, &ps_cmd_bytes[..offset], &mut resp_buf)
         .unwrap();
     let mut resp_slice = &resp_buf[..];
     let resp_header = RespHeader::unmarshal(&mut resp_slice).unwrap();

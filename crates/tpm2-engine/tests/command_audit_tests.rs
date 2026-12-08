@@ -28,7 +28,7 @@ fn test_get_command_audit_digest_with_zeroed_audit_hash_alg() {
 
     let startup_request = hex!("8001 0000000c 00000144 0000");
     let mut response = [0u8; MAX_RESPONSE_SIZE];
-    tpm.execute_command(&startup_request[..], &mut response);
+    tpm.execute_command(tpm2::Locality::ZERO, &startup_request[..], &mut response);
 
     let key_handle = 0x80000001;
     let public = TpmtPublic {
@@ -82,7 +82,7 @@ fn test_get_command_audit_digest_with_zeroed_audit_hash_alg() {
     req[2..6].copy_from_slice(&req_len.to_be_bytes());
 
     let mut response_buf = [0u8; MAX_RESPONSE_SIZE];
-    tpm.execute_command(&req[..], &mut response_buf);
+    tpm.execute_command(tpm2::Locality::ZERO, &req[..], &mut response_buf);
 
     let rc = u32::from_be_bytes(response_buf[6..10].try_into().unwrap());
     assert_eq!(
@@ -120,7 +120,7 @@ fn execute_rc(
     request: &[u8],
 ) -> u32 {
     let mut response = [0u8; MAX_RESPONSE_SIZE];
-    tpm.execute_command(request, &mut response);
+    tpm.execute_command(tpm2::Locality::ZERO, request, &mut response);
     u32::from_be_bytes(response[6..10].try_into().unwrap())
 }
 

@@ -18,8 +18,8 @@ use testing::tpm::Tpm;
 use tpm2::commands::{ECCDecrypt, ECCEncrypt};
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{
-    Handle, PublicParmsAndId, Tpm2bDigest, Tpm2bEccPoint, Tpm2bMaxBuffer, TpmEccCurve, TpmaObject,
-    TpmiAlgHash, TpmtKdfScheme, TpmtPublic,
+    Handle, Kdf2, PublicParmsAndId, Tpm2bDigest, Tpm2bEccPoint, Tpm2bMaxBuffer, TpmEccCurve,
+    TpmaObject, TpmiAlgHash, TpmtPublic,
 };
 
 /// The curves of the default profile.
@@ -41,8 +41,8 @@ fn key_template(curve: TpmEccCurve, attrs: TpmaObject) -> TpmtPublic<'static> {
 }
 
 /// The KDF2 scheme with `hash`.
-fn kdf2(hash: TpmiAlgHash) -> Option<TpmtKdfScheme> {
-    Some(TpmtKdfScheme::Kdf2(hash))
+fn kdf2(hash: TpmiAlgHash) -> Option<Kdf2> {
+    Some(Kdf2(hash))
 }
 
 /// The output of TPM2_ECC_Encrypt: `(C1, C2, C3)`.
@@ -54,7 +54,7 @@ fn encrypt(
     sim: &mut Tpm,
     key: Handle,
     plain_text: &[u8],
-    scheme: Option<TpmtKdfScheme>,
+    scheme: Option<Kdf2>,
 ) -> Result<Ciphertext, u32> {
     let plain_text = crate::_common::leak_bytes(plain_text);
     let rsp = execute_with_password_sessions(
@@ -82,7 +82,7 @@ fn decrypt(
     c1: Tpm2bEccPoint<'static>,
     c2: &[u8],
     c3: &[u8],
-    scheme: Option<TpmtKdfScheme>,
+    scheme: Option<Kdf2>,
 ) -> Result<Vec<u8>, u32> {
     let rsp = execute_with_password_sessions(
         sim,
@@ -251,18 +251,10 @@ fn encrypt_rejects_schemes_other_than_kdf2() {
         ecc_public(TpmaObject::DECRYPT | sdo_user(), None, None),
         &[],
     );
-    for scheme in [
-        None,
-        Some(TpmtKdfScheme::Mgf1(TpmiAlgHash::Sha256)),
-        Some(TpmtKdfScheme::Kdf1Sp800_56a(TpmiAlgHash::Sha256)),
-        Some(TpmtKdfScheme::Kdf1Sp800_108(TpmiAlgHash::Sha256)),
-    ] {
-        assert_eq!(
-            encrypt(&mut sim, key, b"m", scheme),
-            Err(rc_bare(TpmRc::SCHEME)),
-            "{scheme:?}"
-        );
-    }
+    assert_eq!(
+        encrypt(&mut sim, key, b"m", None),
+        Err(rc_bare(TpmRc::SCHEME)),
+    );
 }
 
 /// TPM2_ECC_Decrypt needs an ECC key (TPM_RC_KEY + H1) with `restricted` CLEAR and `decrypt`

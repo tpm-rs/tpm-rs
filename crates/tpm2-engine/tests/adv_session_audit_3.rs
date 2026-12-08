@@ -32,7 +32,11 @@ fn setup_tpm<'a, 'b>(
     // Startup
     let startup_request = hex_literal::hex!("8001 0000000c 00000144 0000");
     let mut startup_response = [0u8; MAX_RESPONSE_SIZE];
-    tpm.execute_command(&startup_request[..], &mut startup_response);
+    tpm.execute_command(
+        tpm2::Locality::ZERO,
+        &startup_request[..],
+        &mut startup_response,
+    );
     tpm
 }
 
@@ -84,7 +88,11 @@ where
     request_buf[2..6].copy_from_slice(&(offset as u32).to_be_bytes());
 
     let mut response_buf = [0u8; MAX_RESPONSE_SIZE];
-    let rsp_slice = tpm.execute_command(&request_buf[..offset], &mut response_buf);
+    let rsp_slice = tpm.execute_command(
+        tpm2::Locality::ZERO,
+        &request_buf[..offset],
+        &mut response_buf,
+    );
 
     let rc = u32::from_be_bytes(rsp_slice[6..10].try_into().unwrap());
     if rc != 0 {

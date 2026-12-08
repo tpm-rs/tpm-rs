@@ -605,21 +605,25 @@ impl Tpm {
     }
 }
 
-/// Sends raw command buffers at locality 0 (see [`Tpm::send_command`]).
+/// Sends raw command buffers at the given locality (see [`Tpm::send_command`]).
 impl Connection for Tpm {
     type Error = ExecuteError;
 
-    /// Sends the raw command `cmd` at locality 0 and copies the response into
+    /// Sends the raw command `cmd` at `locality` and copies the response into
     /// the front of `rsp`, returning the part of `rsp` it occupies (empty
     /// while the TPM is powered off).
     fn transact<'b>(
         &mut self,
+        locality: tpm2::Locality,
         cmd: &[u8],
         rsp: &'b mut [u8],
     ) -> Result<&'b mut [u8], ExecuteError> {
-        let response = self
-            .try_send_command(cmd)
-            .map_err(|_| ExecuteError::Unexpected)?;
+        let response = if locality == tpm2::Locality::ZERO {
+            self.try_send_command(cmd)
+                .map_err(|_| ExecuteError::Unexpected)?
+        } else {
+            self.send_command_at_locality(locality.id(), cmd)
+        };
         let out = rsp
             .get_mut(..response.len())
             .ok_or(ExecuteError::ResponseTooLarge)?;

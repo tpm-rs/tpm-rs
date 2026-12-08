@@ -86,7 +86,7 @@ fn power_on_start_up<P: Platform>(tpm: &mut Engine<'_, P>) {
     tpm.set_nv_available(true);
     let startup = [0x80, 0x01, 0, 0, 0, 0x0c, 0, 0, 0x01, 0x44, 0, 0];
     let mut rsp = [0u8; MAX_RESPONSE_SIZE];
-    let rsp_slice = tpm.execute_command(&startup, &mut rsp);
+    let rsp_slice = tpm.execute_command(tpm2::Locality::ZERO, &startup, &mut rsp);
     assert_eq!(&rsp_slice[6..10], &[0, 0, 0, 0], "TPM2_Startup failed");
     assert_eq!(rsp_slice.len(), 10);
 }
@@ -99,7 +99,7 @@ fn vendor_properties<P: Platform>(tpm: &mut Engine<'_, P>) -> Vec<(TpmPt, u32)> 
     cmd.extend_from_slice(&TpmPt::MANUFACTURER.0.to_be_bytes());
     cmd.extend_from_slice(&8u32.to_be_bytes());
     let mut rsp = [0u8; MAX_RESPONSE_SIZE];
-    let rsp_slice = tpm.execute_command(&cmd, &mut rsp);
+    let rsp_slice = tpm.execute_command(tpm2::Locality::ZERO, &cmd, &mut rsp);
     let len = rsp_slice.len();
     assert_eq!(
         &rsp_slice[6..10],
@@ -207,17 +207,17 @@ fn nv_hooks_are_called_at_init_and_after_every_command() {
 
     let startup = [0x80, 0x01, 0, 0, 0, 0x0c, 0, 0, 0x01, 0x44, 0, 0];
     let mut rsp = [0u8; MAX_RESPONSE_SIZE];
-    tpm.execute_command(&startup, &mut rsp);
+    tpm.execute_command(tpm2::Locality::ZERO, &startup, &mut rsp);
     assert_eq!(&rsp[6..10], &[0, 0, 0, 0]);
     assert_eq!((tpm.platform().loads, tpm.platform().stores), (1, 3));
 
     // A second TPM2_Startup fails (TPM_RC_INITIALIZE) and still syncs.
-    tpm.execute_command(&startup, &mut rsp);
+    tpm.execute_command(tpm2::Locality::ZERO, &startup, &mut rsp);
     assert_ne!(&rsp[6..10], &[0, 0, 0, 0]);
     assert_eq!((tpm.platform().loads, tpm.platform().stores), (1, 4));
 
     // A malformed command too.
-    tpm.execute_command(&[0x80], &mut rsp);
+    tpm.execute_command(tpm2::Locality::ZERO, &[0x80], &mut rsp);
     assert_eq!((tpm.platform().loads, tpm.platform().stores), (1, 5));
 }
 

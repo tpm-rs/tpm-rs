@@ -397,7 +397,9 @@ fn sequential_signs_with_policy_session() {
     let len = start_req.len() as u32;
     start_req[2..6].copy_from_slice(&len.to_be_bytes());
     let mut response = [0u8; 1024];
-    let response = sim.transact(&start_req, &mut response).unwrap();
+    let response = sim
+        .transact(tpm2::Locality::ZERO, &start_req, &mut response)
+        .unwrap();
     let start_rc = u32::from_be_bytes(response[6..10].try_into().unwrap());
     assert_eq!(start_rc, 0, "StartAuthSession failed: {:08x}", start_rc);
     let session_handle = u32::from_be_bytes(response[10..14].try_into().unwrap());

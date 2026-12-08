@@ -23,52 +23,6 @@ pub(crate) const fn set_attribute_field(
     (value & !mask) | new_attribute_field(field_value, mask, shift)
 }
 
-/// `TPMA_LOCALITY` attribute structure defined in TPM 2.0 Part 2: Structures, Section 8.4 (Table 11).
-///
-/// This bitfield indicates the locality at which a command may be executed or was executed.
-/// It is used in `TPMS_CREATION_DATA` to record the creation locality of an object and in session / authorization checks.
-#[doc(alias = "TPMA_LOCALITY")]
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-#[repr(transparent)]
-pub struct TpmaLocality(pub u8);
-bitflags! {
-    impl TpmaLocality : u8 {
-        const LOC_ZERO = 1 << 0;
-        const LOC_ONE = 1 << 1;
-        const LOC_TWO = 1 << 2;
-        const LOC_THREE = 1 << 3;
-        const LOC_FOUR = 1 << 4;
-        // If any other bits are set, an extended locality is indicated.
-        const _ = !0;
-    }
-}
-
-impl TpmaLocality {
-    /// TPM 2.0 Part 2: Structures, Section 8.4, Table 11 (TPMA_LOCALITY) - Bits 5..7 (0xE0) indicate Extended Locality (32..255).
-    const EXTENDED_LOCALITY_MASK: u8 = 0xE0;
-    /// Returns whether this attribute indicates an extended locality.
-    pub fn is_extended(self) -> bool {
-        (self.0 & Self::EXTENDED_LOCALITY_MASK) != 0
-    }
-}
-
-impl Marshal for TpmaLocality {
-    const MAX_SIZE: usize = u8::MAX_SIZE;
-    type MaxBuffer = [u8; Self::MAX_SIZE];
-
-    #[inline(always)]
-    fn marshal(&self, dst: &mut Self::MaxBuffer) -> usize {
-        self.0.marshal(dst)
-    }
-}
-
-impl<'a> Unmarshal<'a> for TpmaLocality {
-    #[inline(always)]
-    fn unmarshal(src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
-        Unmarshal::unmarshal(src).map(Self)
-    }
-}
-
 // Private helpers for accessing the index type (`TPM_NT`) field of `TPMA_NV` and `TPMA_NV_EXP`.
 impl TpmNt {
     /// TPM 2.0 Part 2: Structures, Section 13.2, Table 204 (TPMA_NV) - Bits 4..7 (0xF0) specify TPM_NT (Index Type).

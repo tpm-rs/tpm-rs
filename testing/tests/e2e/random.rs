@@ -18,7 +18,9 @@ fn get_random_returns_requested_bytes() {
         "000c",     // requested random bytes
     ));
     let mut response = [0u8; 256];
-    let response = sim.transact(&request, &mut response).unwrap();
+    let response = sim
+        .transact(tpm2::Locality::ZERO, &request, &mut response)
+        .unwrap();
     assert_eq!(response.len(), 0x18);
     assert_eq!(
         &response[..12],

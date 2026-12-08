@@ -68,8 +68,12 @@ where
     cmd_header.marshal((&mut cmd_buffer[0..10]).try_into().unwrap());
 
     let mut resp_buffer = [0u8; 4096];
-    tpm.transact(&cmd_buffer[..written], &mut resp_buffer)
-        .unwrap();
+    tpm.transact(
+        tpm2::Locality::ZERO,
+        &cmd_buffer[..written],
+        &mut resp_buffer,
+    )
+    .unwrap();
 
     let mut slice = &resp_buffer[..];
     let resp_header = RespHeader::unmarshal(&mut slice).unwrap();

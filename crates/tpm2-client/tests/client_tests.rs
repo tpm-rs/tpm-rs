@@ -31,7 +31,12 @@ impl core::error::Error for TransportError {}
 struct ErrorTpm();
 impl Connection for ErrorTpm {
     type Error = TransportError;
-    fn transact<'a>(&mut self, _: &[u8], _: &'a mut [u8]) -> Result<&'a mut [u8], TransportError> {
+    fn transact<'a>(
+        &mut self,
+        _: tpm2::Locality,
+        _: &[u8],
+        _: &'a mut [u8],
+    ) -> Result<&'a mut [u8], TransportError> {
         Err(TransportError)
     }
 }
@@ -152,7 +157,12 @@ struct FakeU32LoopbackTpm {
 }
 impl Connection for FakeU32LoopbackTpm {
     type Error = !;
-    fn transact<'a>(&mut self, command: &[u8], response: &'a mut [u8]) -> Result<&'a mut [u8], !> {
+    fn transact<'a>(
+        &mut self,
+        _: tpm2::Locality,
+        command: &[u8],
+        response: &'a mut [u8],
+    ) -> Result<&'a mut [u8], !> {
         self.rxed_bytes = command.len();
         let mut slice = command;
         self.rxed_header = Some(CommandHeader::unmarshal(&mut slice).unwrap());
@@ -199,7 +209,12 @@ fn test_fake_command() {
 struct EvilSizeTpm();
 impl Connection for EvilSizeTpm {
     type Error = !;
-    fn transact<'a>(&mut self, _: &[u8], response: &'a mut [u8]) -> Result<&'a mut [u8], !> {
+    fn transact<'a>(
+        &mut self,
+        _: tpm2::Locality,
+        _: &[u8],
+        response: &'a mut [u8],
+    ) -> Result<&'a mut [u8], !> {
         let tx_header = ResponseHeader {
             tag: TpmSt::NO_SESSIONS,
             size: response.len() as u32 + 2,
@@ -318,7 +333,12 @@ impl Default for FakeTpm {
 }
 impl Connection for FakeTpm {
     type Error = !;
-    fn transact<'a>(&mut self, _: &[u8], response: &'a mut [u8]) -> Result<&'a mut [u8], !> {
+    fn transact<'a>(
+        &mut self,
+        _: tpm2::Locality,
+        _: &[u8],
+        response: &'a mut [u8],
+    ) -> Result<&'a mut [u8], !> {
         let off = self.header.marshal(
             (&mut response[0..ResponseHeader::MAX_SIZE])
                 .try_into()

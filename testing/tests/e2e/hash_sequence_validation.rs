@@ -169,10 +169,7 @@ fn long_data_event_banks_and_start_error_order() {
         Handle::RH_OWNER,
         hmac_template(
             base_attrs() | TpmaObject::RESTRICTED | TpmaObject::DECRYPT,
-            Some(TpmtKeyedHashScheme::ExclusiveOr(TpmsSchemeXor {
-                hash_alg: TpmiAlgHash::Sha256,
-                kdf: Some(TpmiAlgKdf::Kdf1Sp800_108),
-            })),
+            Some(TpmtKeyedHashScheme::Xor(TpmiAlgHash::Sha256)),
         ),
         b"",
     );
@@ -309,7 +306,7 @@ fn sm3_hash_alg_returns_hash_p2() {
     buf.extend_from_slice(&0u16.to_be_bytes());
     buf.extend_from_slice(&0x0012u16.to_be_bytes());
     let mut rsp = [0u8; 64];
-    sim.transact(&buf, &mut rsp).unwrap();
+    sim.transact(tpm2::Locality::ZERO, &buf, &mut rsp).unwrap();
     let mut slice = &rsp[..];
     let rc = RespHeader::unmarshal(&mut slice).unwrap().rc;
     assert_eq!(rc, rc_at(TpmRc::HASH, Position::parameter(2)));

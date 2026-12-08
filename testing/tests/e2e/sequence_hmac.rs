@@ -13,7 +13,7 @@ use tpm2::errors::{Position, TpmRc};
 use tpm2::{
     Handle, PublicParmsAndId, Tpm2b, Tpm2bAuth, Tpm2bData, Tpm2bDigest, Tpm2bMaxBuffer,
     Tpm2bSensitiveData, TpmaObject, TpmiAlgHash, TpmlPcrSelection, TpmsSensitiveCreate,
-    TpmtKeyedHashScheme, TpmtPublic, TpmtSigScheme, TpmtTkHashcheck, *,
+    TpmtKeyedHashScheme, TpmtPublic, TpmtSigScheme, TpmtTkHashcheck,
 };
 
 /// Starting more HMAC sequences than there are free object slots fails with TPM_RC_OBJECT_MEMORY until one completes.
@@ -158,10 +158,7 @@ fn hmac_start_restricted_checked_before_sign() {
         Handle::RH_OWNER,
         hmac_template(
             base_attrs() | TpmaObject::RESTRICTED | TpmaObject::DECRYPT,
-            Some(TpmtKeyedHashScheme::ExclusiveOr(TpmsSchemeXor {
-                hash_alg: TpmiAlgHash::Sha256,
-                kdf: Some(TpmiAlgKdf::Kdf1Sp800_108),
-            })),
+            Some(TpmtKeyedHashScheme::Xor(TpmiAlgHash::Sha256)),
         ),
         b"",
     );

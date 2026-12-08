@@ -313,9 +313,7 @@ impl<P: Platform> Engine<'_, P> {
             OwnedPublicParmsAndId::Sym(sym_def, _) => (sym_def.key_bits() as usize) / 8,
             OwnedPublicParmsAndId::KeyedHash(scheme, _) => match scheme {
                 Some(TpmtKeyedHashScheme::Hmac(hash_alg))
-                | Some(TpmtKeyedHashScheme::ExclusiveOr(tpm2::TpmsSchemeXor {
-                    hash_alg, ..
-                })) => hash_alg.digest_size(),
+                | Some(TpmtKeyedHashScheme::Xor(hash_alg)) => hash_alg.digest_size(),
                 None => name_alg.digest_size(),
             },
             OwnedPublicParmsAndId::Ecc(parms, _) => {
@@ -564,11 +562,11 @@ impl<P: Platform> Engine<'_, P> {
             && attrs.contains(TpmaObject::DECRYPT);
         let seed_len = if is_derivation_parent {
             if let crate::owned::OwnedPublicParmsAndId::KeyedHash(
-                Some(TpmtKeyedHashScheme::ExclusiveOr(xor)),
+                Some(TpmtKeyedHashScheme::Xor(hash_alg)),
                 _,
             ) = &obj.public.parms_and_id
             {
-                name_alg = xor.hash_alg;
+                name_alg = *hash_alg;
             }
             let len = core::cmp::min(obj.private_len, parent_seed_val.len());
             parent_seed_val[..len].copy_from_slice(&obj.private[..len]);
@@ -820,11 +818,6 @@ impl<P: Platform> Engine<'_, P> {
                 Some(Some(*sym))
             }
             PublicParmsAndId::KeyedHash(scheme, _) => {
-                if let Some(TpmtKeyedHashScheme::ExclusiveOr(s)) = scheme
-                    && s.kdf == Some(tpm2::TpmiAlgKdf::Hkdf)
-                {
-                    return Err(TpmRc::KDF.to_rc());
-                }
                 if sign == decrypt {
                     if scheme.is_some() {
                         return Err(TpmRc::SCHEME.to_rc());
@@ -833,15 +826,8 @@ impl<P: Platform> Engine<'_, P> {
                     if !matches!(scheme, Some(TpmtKeyedHashScheme::Hmac(_))) {
                         return Err(TpmRc::SCHEME.to_rc());
                     }
-                } else {
-                    match scheme {
-                        Some(TpmtKeyedHashScheme::ExclusiveOr(s)) => {
-                            if restricted && s.kdf != Some(tpm2::TpmiAlgKdf::Kdf1Sp800_108) {
-                                return Err(TpmRc::SCHEME.to_rc());
-                            }
-                        }
-                        _ => return Err(TpmRc::SCHEME.to_rc()),
-                    }
+                } else if !matches!(scheme, Some(TpmtKeyedHashScheme::Xor(_))) {
+                    return Err(TpmRc::SCHEME.to_rc());
                 }
                 None
             }

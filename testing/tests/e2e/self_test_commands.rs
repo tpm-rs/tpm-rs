@@ -238,7 +238,9 @@ fn reserved_algorithm_error_codes() {
         cmd_trailing.push(0xFF);
 
         let mut rsp = [0u8; 64];
-        let out = sim.transact(&cmd_trailing, &mut rsp).unwrap();
+        let out = sim
+            .transact(tpm2::Locality::ZERO, &cmd_trailing, &mut rsp)
+            .unwrap();
         let rc = u32::from_be_bytes(out[6..10].try_into().unwrap());
         assert_eq!(
             rc, expected_size,
@@ -254,7 +256,9 @@ fn reserved_algorithm_error_codes() {
         cmd_exact.extend_from_slice(&1u32.to_be_bytes());
         cmd_exact.extend_from_slice(&reserved_id.to_be_bytes());
 
-        let out_exact = sim.transact(&cmd_exact, &mut rsp).unwrap();
+        let out_exact = sim
+            .transact(tpm2::Locality::ZERO, &cmd_exact, &mut rsp)
+            .unwrap();
         let rc_exact = u32::from_be_bytes(out_exact[6..10].try_into().unwrap());
         assert_eq!(
             rc_exact, expected_val_p1,
@@ -271,7 +275,9 @@ fn reserved_algorithm_error_codes() {
         cmd_trunc.extend_from_slice(&reserved_id.to_be_bytes());
         cmd_trunc.push(0x00);
 
-        let out_trunc = sim.transact(&cmd_trunc, &mut rsp).unwrap();
+        let out_trunc = sim
+            .transact(tpm2::Locality::ZERO, &cmd_trunc, &mut rsp)
+            .unwrap();
         let rc_trunc = u32::from_be_bytes(out_trunc[6..10].try_into().unwrap());
         assert_eq!(
             rc_trunc, expected_insufficient,

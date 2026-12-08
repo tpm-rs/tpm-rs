@@ -121,8 +121,12 @@ fn certify_rejects_oversized_qualifying_data() {
 
     // Transact
     let mut resp_buffer = [0u8; 4096];
-    sim.transact(&cmd_buffer[..written], &mut resp_buffer)
-        .unwrap();
+    sim.transact(
+        tpm2::Locality::ZERO,
+        &cmd_buffer[..written],
+        &mut resp_buffer,
+    )
+    .unwrap();
 
     let mut slice = &resp_buffer[..];
     let resp_header = RespHeader::unmarshal(&mut slice).unwrap();

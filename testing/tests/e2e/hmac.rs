@@ -603,10 +603,7 @@ fn hmac_rejects_unsupported_hash_alg() {
 fn hmac_rejects_xor_key_kdf2() {
     let mut sim = Tpm::new();
 
-    let scheme = TpmtKeyedHashScheme::ExclusiveOr(tpm2::TpmsSchemeXor {
-        hash_alg: TpmiAlgHash::Sha256,
-        kdf: Some(tpm2::TpmiAlgKdf::Kdf2),
-    });
+    let scheme = TpmtKeyedHashScheme::Xor(TpmiAlgHash::Sha256);
     let in_public = tpm2::Tpm2b(TpmtPublic {
         name_alg: Some(TpmiAlgHash::Sha256),
         object_attributes: TpmaObject::DECRYPT | TpmaObject::USER_WITH_AUTH,

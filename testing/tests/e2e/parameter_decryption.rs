@@ -168,7 +168,8 @@ fn decrypt_size_exceeds_buffer() {
     cmd_buf[..10].copy_from_slice(&header_buf[..10]);
 
     let mut resp_buf = [0u8; 4096];
-    sim.transact(&cmd_buf[..written], &mut resp_buf).unwrap();
+    sim.transact(tpm2::Locality::ZERO, &cmd_buf[..written], &mut resp_buf)
+        .unwrap();
 
     let mut unmarsh = &resp_buf[..];
     use crate::test_utils::RespHeader;
@@ -237,7 +238,8 @@ fn decrypt_size_field_truncated() {
     cmd_buf[..10].copy_from_slice(&header_buf[..10]);
 
     let mut resp_buf = [0u8; 4096];
-    sim.transact(&cmd_buf[..written], &mut resp_buf).unwrap();
+    sim.transact(tpm2::Locality::ZERO, &cmd_buf[..written], &mut resp_buf)
+        .unwrap();
 
     let mut unmarsh = &resp_buf[..];
     use crate::test_utils::RespHeader;

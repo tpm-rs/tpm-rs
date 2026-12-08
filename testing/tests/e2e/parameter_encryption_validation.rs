@@ -327,7 +327,7 @@ fn rejects_oversized_encrypted_parameter() {
     req[2..6].copy_from_slice(&req_size.to_be_bytes());
 
     let mut resp = [0u8; 4096];
-    let resp_bytes = sim.transact(&req, &mut resp).unwrap();
+    let resp_bytes = sim.transact(tpm2::Locality::ZERO, &req, &mut resp).unwrap();
 
     let mut unmarsh: &'static [u8] = crate::test_utils::leak_bytes(resp_bytes);
     let header = crate::test_utils::RespHeader::unmarshal(&mut unmarsh).unwrap();

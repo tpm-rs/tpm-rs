@@ -3,7 +3,7 @@
 use crate::_common::{execute_test_parms_corrupted, hex_checked, raw_rc};
 use testing::tpm::Tpm;
 use tpm2::errors::{Position, TpmRc};
-use tpm2::{TpmiAlgHash, TpmiAlgKdf, TpmsSchemeXor, TpmtKeyedHashScheme, TpmtPublicParms};
+use tpm2::{TpmiAlgHash, TpmtKeyedHashScheme, TpmtPublicParms};
 
 /// Regression test for CPCTPM_TC2_0_32_03_08:
 /// TPM2_TestParms with KeyedHash HMAC specifying an unsupported hash algorithm (TPM_ALG_AES = 0x0006)
@@ -85,11 +85,7 @@ fn rejects_xor_scheme_hash() {
     let mut sim = Tpm::new();
 
     // KeyedHash XOR with invalid hash (SHA3256)
-    let kh_parms =
-        TpmtPublicParms::KeyedHash(Some(TpmtKeyedHashScheme::ExclusiveOr(TpmsSchemeXor {
-            hash_alg: TpmiAlgHash::Sha256,
-            kdf: Some(TpmiAlgKdf::Mgf1),
-        })));
+    let kh_parms = TpmtPublicParms::KeyedHash(Some(TpmtKeyedHashScheme::Xor(TpmiAlgHash::Sha256)));
 
     let res = execute_test_parms_corrupted(&mut sim, kh_parms, |buf| {
         buf[4..6].copy_from_slice(&0x0027u16.to_be_bytes());
@@ -102,11 +98,7 @@ fn rejects_xor_scheme_hash() {
 fn rejects_xor_scheme_kdf() {
     let mut sim = Tpm::new();
 
-    let kh_parms =
-        TpmtPublicParms::KeyedHash(Some(TpmtKeyedHashScheme::ExclusiveOr(TpmsSchemeXor {
-            hash_alg: TpmiAlgHash::Sha256,
-            kdf: Some(TpmiAlgKdf::Mgf1),
-        })));
+    let kh_parms = TpmtPublicParms::KeyedHash(Some(TpmtKeyedHashScheme::Xor(TpmiAlgHash::Sha256)));
 
     let res = execute_test_parms_corrupted(&mut sim, kh_parms, |buf| {
         buf[6..8].copy_from_slice(&999u16.to_be_bytes());

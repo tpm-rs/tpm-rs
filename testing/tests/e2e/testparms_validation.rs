@@ -215,7 +215,11 @@ fn unknown_selector_and_truncated_parameters() {
         0x80, 0x01, 0x00, 0x00, 0x00, 0x0c, 0x00, 0x00, 0x01, 0x8a, 0x00, 0x04,
     ];
     let resp = sim
-        .transact(&request_unknown_selector, &mut response)
+        .transact(
+            tpm2::Locality::ZERO,
+            &request_unknown_selector,
+            &mut response,
+        )
         .unwrap();
     let rc = u32::from_be_bytes(resp[6..10].try_into().unwrap());
     // C TPMI_ALG_PUBLIC_Unmarshal rejects an unknown selector with TPM_RC_TYPE (+ RC_P1).
@@ -227,7 +231,9 @@ fn unknown_selector_and_truncated_parameters() {
     let request_truncated = [
         0x80, 0x01, 0x00, 0x00, 0x00, 0x0c, 0x00, 0x00, 0x01, 0x8a, 0x00, 0x01,
     ];
-    let resp = sim.transact(&request_truncated, &mut response).unwrap();
+    let resp = sim
+        .transact(tpm2::Locality::ZERO, &request_truncated, &mut response)
+        .unwrap();
     let rc = u32::from_be_bytes(resp[6..10].try_into().unwrap());
     // C: the parameter buffer runs out while unmarshaling -> TPM_RC_INSUFFICIENT + RC_P1.
     assert_eq!(rc, TpmRc::INSUFFICIENT.with(Position::parameter(1)).get());

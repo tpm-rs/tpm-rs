@@ -204,7 +204,9 @@ fn oversized_name_rejected() {
     request[2..6].copy_from_slice(&size.to_be_bytes());
 
     let mut response = [0u8; 256];
-    let response = sim.transact(&request, &mut response).unwrap();
+    let response = sim
+        .transact(tpm2::Locality::ZERO, &request, &mut response)
+        .unwrap();
     assert!(
         response.len() >= 10,
         "Response is too short: {}",

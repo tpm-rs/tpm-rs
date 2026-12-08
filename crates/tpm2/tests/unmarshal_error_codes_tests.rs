@@ -560,55 +560,32 @@ fn test_tpms_command_audit_info_digest_alg_validation() {
 #[test]
 fn test_non_null_scheme_structures_reject_tpm_alg_null_inner_algorithms() {
     use tpm2::{
-        TpmiAlgKdf, TpmsSchemeXor, TpmtEccScheme, TpmtKdfScheme, TpmtKeyedHashScheme,
-        TpmtRsaDecrypt, TpmtRsaScheme, TpmtSigScheme, TpmtSymDef,
+        Hkdf, Kdf1Sp800_56a, Kdf2, TpmtEccScheme, TpmtKeyedHashScheme, TpmtRsaDecrypt,
+        TpmtRsaScheme, TpmtSigScheme, TpmtSymDef,
     };
 
-    // 1. TpmiAlgKdf directly must reject TPM_ALG_NULL (0x0010) with KDF
-    let mut slice = &[0x00, 0x10][..];
-    assert_eq!(TpmiAlgKdf::unmarshal(&mut slice), Err(UnmarshalError::Kdf));
-
-    // 2. TpmsSchemeXor must reject TPM_ALG_NULL (0x0010) for hash_alg with HASH,
-    // permit TPM_ALG_NULL (0x0010) for kdf (since kdf is TPMI_ALG_KDF+ in Table 166),
-    // and reject non-null invalid KDF algorithms (e.g., 0x000B SHA256) with KDF.
-    let mut slice = &[0x00, 0x10, 0x00, 0x22][..];
-    assert_eq!(
-        TpmsSchemeXor::unmarshal(&mut slice),
-        Err(UnmarshalError::Hash)
-    );
-    let mut slice = &[0x00, 0x0B, 0x00, 0x10][..];
-    assert_eq!(
-        TpmsSchemeXor::unmarshal(&mut slice),
-        Ok(TpmsSchemeXor {
-            hash_alg: tpm2::TpmiAlgHash::Sha256,
-            kdf: None,
-        })
-    );
-    let mut slice = &[0x00, 0x0B, 0x00, 0x0B][..];
-    assert_eq!(
-        TpmsSchemeXor::unmarshal(&mut slice),
-        Err(UnmarshalError::Kdf)
-    );
-
-    // 3. TpmtKeyedHashScheme: Alg::HMAC (0x0005) with inner 0x0010 -> HASH
+    // 1. TpmtKeyedHashScheme: Alg::HMAC (0x0005) with inner 0x0010 -> HASH
     let mut slice = &[0x00, 0x05, 0x00, 0x10][..];
     assert_eq!(
         <Option<TpmtKeyedHashScheme>>::unmarshal(&mut slice),
         Err(UnmarshalError::Hash)
     );
-    // Alg::XOR (0x000A) with inner hash 0x0010 -> HASH, inner kdf 0x0010 -> Ok(None), invalid kdf 0x000B -> KDF
+    // Alg::XOR (0x000A) with inner hash 0x0010 -> HASH, inner kdf 0x0022 (KDF1_SP800_108) -> Ok,
+    // any other kdf (0x0010 NULL or 0x000B SHA256) -> KDF.
     let mut slice = &[0x00, 0x0A, 0x00, 0x10, 0x00, 0x22][..];
     assert_eq!(
         <Option<TpmtKeyedHashScheme>>::unmarshal(&mut slice),
         Err(UnmarshalError::Hash)
     );
+    let mut slice = &[0x00, 0x0A, 0x00, 0x0B, 0x00, 0x22][..];
+    assert_eq!(
+        <Option<TpmtKeyedHashScheme>>::unmarshal(&mut slice),
+        Ok(Some(TpmtKeyedHashScheme::Xor(tpm2::TpmiAlgHash::Sha256)))
+    );
     let mut slice = &[0x00, 0x0A, 0x00, 0x0B, 0x00, 0x10][..];
     assert_eq!(
         <Option<TpmtKeyedHashScheme>>::unmarshal(&mut slice),
-        Ok(Some(TpmtKeyedHashScheme::ExclusiveOr(TpmsSchemeXor {
-            hash_alg: tpm2::TpmiAlgHash::Sha256,
-            kdf: None,
-        })))
+        Err(UnmarshalError::Kdf)
     );
     let mut slice = &[0x00, 0x0A, 0x00, 0x0B, 0x00, 0x0B][..];
     assert_eq!(
@@ -752,26 +729,25 @@ fn test_non_null_scheme_structures_reject_tpm_alg_null_inner_algorithms() {
         );
     }
 
-    // 8. TpmtKdfScheme non-null variants with inner 0x0010 -> HASH
-    for kdf_alg in [
-        0x0007u16, // MGF1
-        #[cfg(feature = "hkdf")]
-        0x001F, // HKDF
-        0x0020,    // KDF1_SP800_56A
-        0x0021,    // KDF2
-        0x0022,    // KDF1_SP800_108
-    ] {
-        let mut buf = [0u8; 4];
-        buf[0..2].copy_from_slice(&kdf_alg.to_be_bytes());
-        buf[2..4].copy_from_slice(&0x0010u16.to_be_bytes());
-        let mut slice = &buf[..];
+    // 8. KDF schemes with inner 0x0010 -> HASH
+    #[cfg(feature = "hkdf")]
+    {
+        let mut slice = &[0x00, 0x1F, 0x00, 0x10][..];
         assert_eq!(
-            <Option<TpmtKdfScheme>>::unmarshal(&mut slice),
-            Err(UnmarshalError::Hash),
-            "TpmtKdfScheme 0x{:04X} with inner TPM_ALG_NULL must return HASH",
-            kdf_alg
+            <Option<Hkdf>>::unmarshal(&mut slice),
+            Err(UnmarshalError::Hash)
         );
     }
+    let mut slice = &[0x00, 0x20, 0x00, 0x10][..];
+    assert_eq!(
+        <Option<Kdf1Sp800_56a>>::unmarshal(&mut slice),
+        Err(UnmarshalError::Hash)
+    );
+    let mut slice = &[0x00, 0x21, 0x00, 0x10][..];
+    assert_eq!(
+        <Option<Kdf2>>::unmarshal(&mut slice),
+        Err(UnmarshalError::Hash)
+    );
 }
 
 #[test]
@@ -896,7 +872,7 @@ fn test_tpmt_signature_unmarshal_rejects_null_and_option_handles_attestation() {
 
 #[test]
 fn test_finding_1_and_2_ground_truth_constants_and_slice_advancement() {
-    use tpm2::{TpmtKdfScheme, TpmtSignature, TpmtSymDef, TpmtSymDefObject};
+    use tpm2::{Kdf2, TpmtSignature, TpmtSymDef, TpmtSymDefObject};
 
     // Finding 1 ground truth:
     // - TPM_RC_MODE is 0x089 (RC_FMT1 + 0x009)
@@ -911,7 +887,7 @@ fn test_finding_1_and_2_ground_truth_constants_and_slice_advancement() {
 
     let invalid_kdf_buf = [0x00, 0x0B, 0x00, 0x0B]; // 0x000B (SHA256) is not a valid KDF algorithm
     let mut slice_kdf = &invalid_kdf_buf[..];
-    let err_kdf = <Option<TpmtKdfScheme>>::unmarshal(&mut slice_kdf).unwrap_err();
+    let err_kdf = <Option<Kdf2>>::unmarshal(&mut slice_kdf).unwrap_err();
     assert_eq!(err_kdf, UnmarshalError::Kdf);
     assert_eq!(err_kdf.to_rc().get(), 0x08C);
 
@@ -1753,69 +1729,28 @@ fn test_attestation_command_handles_tpmi_validation() {
 
 #[test]
 #[cfg(feature = "hkdf")]
-fn test_tpmi_alg_kdf_and_tpmt_kdf_scheme_hkdf_support() {
-    use tpm2::{
-        Marshal, TpmEccCurve, TpmiAlgHash, TpmiAlgKdf, TpmsEccParms, TpmsSchemeXor, TpmtKdfScheme,
-    };
+fn test_hkdf_support() {
+    use tpm2::{Hkdf, Marshal, TpmEccCurve, TpmiAlgHash, TpmsEccParms};
 
-    // 1. TpmiAlgKdf::Hkdf conversions and wire marshalling/unmarshalling (0x001F)
-    assert_eq!(TpmiAlgKdf::try_from(Alg::HKDF), Ok(TpmiAlgKdf::Hkdf));
-    assert_eq!(TpmiAlgKdf::try_from(0x001Fu16), Ok(TpmiAlgKdf::Hkdf));
-    assert_eq!(Alg::from(TpmiAlgKdf::Hkdf), Alg::HKDF);
-
-    let mut kdf_buf = [0u8; TpmiAlgKdf::MAX_SIZE];
-    let len = TpmiAlgKdf::Hkdf.marshal(&mut kdf_buf);
-    assert_eq!(&kdf_buf[..len], &[0x00, 0x1F]);
-    let mut slice = &kdf_buf[..len];
-    assert_eq!(TpmiAlgKdf::unmarshal(&mut slice), Ok(TpmiAlgKdf::Hkdf));
-    assert!(slice.is_empty());
-
-    let mut slice = &[0x00, 0x1F][..];
-    assert_eq!(
-        <Option<TpmiAlgKdf>>::unmarshal(&mut slice),
-        Ok(Some(TpmiAlgKdf::Hkdf))
-    );
-
-    // 2. TpmtKdfScheme::Hkdf accessor methods and wire marshalling/unmarshalling
-    let hkdf_scheme = TpmtKdfScheme::Hkdf(TpmiAlgHash::Sha256);
-    assert_eq!(hkdf_scheme.scheme(), TpmiAlgKdf::Hkdf);
-    assert_eq!(hkdf_scheme.hash_alg(), TpmiAlgHash::Sha256);
-
-    let mut scheme_buf = [0u8; <Option<TpmtKdfScheme>>::MAX_SIZE];
+    // 1. Hkdf wire marshalling/unmarshalling (0x001F)
+    let hkdf_scheme = Hkdf(TpmiAlgHash::Sha256);
+    let mut scheme_buf = [0u8; <Option<Hkdf>>::MAX_SIZE];
     let len = Some(hkdf_scheme).marshal(&mut scheme_buf);
     assert_eq!(&scheme_buf[..len], &[0x00, 0x1F, 0x00, 0x0B]);
     let mut slice = &scheme_buf[..len];
-    assert_eq!(
-        <Option<TpmtKdfScheme>>::unmarshal(&mut slice),
-        Ok(Some(hkdf_scheme))
-    );
+    assert_eq!(<Option<Hkdf>>::unmarshal(&mut slice), Ok(Some(hkdf_scheme)));
     assert!(slice.is_empty());
 
-    let mut slice = &scheme_buf[..len];
-    assert_eq!(TpmtKdfScheme::unmarshal(&mut slice), Ok(hkdf_scheme));
-    assert!(slice.is_empty());
-
-    // 3. TpmsEccParms with HKDF (RFC 9180 DHKEM) roundtrips cleanly
+    // 2. TpmsEccParms with HKDF (RFC 9180 DHKEM) roundtrips cleanly
     let ecc_parms = TpmsEccParms {
         symmetric: None,
         scheme: None,
         curve_id: TpmEccCurve::NistP256,
-        kdf: Some(TpmtKdfScheme::Hkdf(TpmiAlgHash::Sha256)),
+        kdf: Some(Hkdf(TpmiAlgHash::Sha256)),
     };
     let mut ecc_buf = [0u8; TpmsEccParms::MAX_SIZE];
     let ecc_len = ecc_parms.marshal(&mut ecc_buf);
     let mut slice = &ecc_buf[..ecc_len];
     assert_eq!(TpmsEccParms::unmarshal(&mut slice), Ok(ecc_parms));
-    assert!(slice.is_empty());
-
-    // 4. TpmsSchemeXor with HKDF roundtrips cleanly
-    let xor_scheme = TpmsSchemeXor {
-        hash_alg: TpmiAlgHash::Sha384,
-        kdf: Some(TpmiAlgKdf::Hkdf),
-    };
-    let mut xor_buf = [0u8; TpmsSchemeXor::MAX_SIZE];
-    let xor_len = xor_scheme.marshal(&mut xor_buf);
-    let mut slice = &xor_buf[..xor_len];
-    assert_eq!(TpmsSchemeXor::unmarshal(&mut slice), Ok(xor_scheme));
     assert!(slice.is_empty());
 }

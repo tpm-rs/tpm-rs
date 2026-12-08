@@ -263,11 +263,13 @@ const _: () = {
 // The capacities of the profile-dependent buffers of `tpm2`, which follow from its features, are
 // those of this TPM's profile (TPM 2.0 Part 2): `TPM2B_PRIVATE` "buffer\[size\]
 // {:sizeof(_PRIVATE)}", `TPM2B_ENCRYPTED_SECRET` "secret\[size\]{:sizeof(TPMU_ENCRYPTED_SECRET)}"
-// and `TPM2B_TEMPLATE` "buffer\[size\]{:sizeof(TPMT_PUBLIC)}".
+// and `TPM2B_TEMPLATE` "buffer\[size\]{:sizeof(TPMT_PUBLIC)}" (2 bytes smaller when `tpm2/hkdf`
+// is disabled because `Option<Hkdf>` only marshals `TPM_ALG_NULL`).
 const _: () = assert!(
     tpm2::Tpm2bPrivate::CAP == sizeof_private(SHA512)
         && tpm2::Tpm2bEncryptedSecret::CAP == sizeof_tpmu_encrypted_secret(SHA512, MLKEM)
-        && tpm2::Tpm2bTemplate::CAP == SIZEOF_TPMT_PUBLIC
+        && tpm2::Tpm2bTemplate::CAP
+            == SIZEOF_TPMT_PUBLIC - (4 - <Option<tpm2::Hkdf> as tpm2::Marshal>::MAX_SIZE)
 );
 
 /// `TPM_PT_ML_PARAMETER_SETS` (`TPMA_ML_PARAMETER_SET`): every parameter set of the implemented
@@ -580,34 +582,16 @@ pub(crate) fn test_parms<P: Platform>(
             if crate::ecc_curves::curve_params(parms.curve_id).is_none() {
                 return Err(TpmRc::CURVE.with(Position::parameter(1)));
             }
-            if let Some(kdf) = parms.kdf {
-                match kdf {
-                    // `TPMI_ALG_KDF` includes every implemented KDF/MGF, MGF1 included; that
-                    // an ECC key needs a NULL KDF is checked at object creation, not here.
-                    tpm2::TpmtKdfScheme::Kdf1Sp800_56a(hash_alg)
-                    | tpm2::TpmtKdfScheme::Kdf2(hash_alg)
-                    | tpm2::TpmtKdfScheme::Kdf1Sp800_108(hash_alg)
-                    | tpm2::TpmtKdfScheme::Mgf1(hash_alg) => {
-                        validate_hash_alg(Some(hash_alg))?;
-                    }
-                    tpm2::TpmtKdfScheme::Hkdf(_) => {
-                        return Err(TpmRc::KDF.with(Position::parameter(1)));
-                    }
-                }
+            if parms.kdf.is_some() {
+                return Err(TpmRc::KDF.with(Position::parameter(1)));
             }
         }
         tpm2::TpmtPublicParms::KeyedHash(parms) => {
             if let Some(scheme) = parms {
                 match scheme {
-                    tpm2::TpmtKeyedHashScheme::Hmac(hash_alg) => {
+                    tpm2::TpmtKeyedHashScheme::Hmac(hash_alg)
+                    | tpm2::TpmtKeyedHashScheme::Xor(hash_alg) => {
                         validate_hash_alg(Some(hash_alg))?;
-                    }
-                    tpm2::TpmtKeyedHashScheme::ExclusiveOr(scheme) => {
-                        validate_hash_alg(Some(scheme.hash_alg))?;
-                        // `TPMS_SCHEME_XOR.kdf` is `+TPMI_ALG_KDF`: TPM_ALG_NULL is allowed.
-                        if scheme.kdf == Some(tpm2::TpmiAlgKdf::Hkdf) {
-                            return Err(TpmRc::KDF.with(Position::parameter(1)));
-                        }
                     }
                 }
             }
@@ -1518,7 +1502,7 @@ impl<P: Platform> Engine<'_, P> {
 /// P-192 to P-256, SHA-384 for P-384 and SHA-512 for P-521 (none without SHA-512), none for the
 /// BN curves, and KDF1_SP800_56A with SM3 for SM2 P-256 if this TPM
 /// implements SM3 (a `TPMI_ALG_HASH` can only be an implemented hash; otherwise none).
-fn recommended_kdf(curve: tpm2::TpmEccCurve) -> Option<tpm2::TpmtKdfScheme> {
+fn recommended_kdf(curve: tpm2::TpmEccCurve) -> Option<tpm2::Kdf1Sp800_56a> {
     use tpm2::TpmEccCurve as C;
     let hash = match curve {
         #[cfg(feature = "nist_p192")]
@@ -1530,7 +1514,7 @@ fn recommended_kdf(curve: tpm2::TpmEccCurve) -> Option<tpm2::TpmtKdfScheme> {
         C::SM2P256 => tpm2::TpmiAlgHash::try_from(Alg::SM3_256).ok()?,
         _ => return None,
     };
-    Some(tpm2::TpmtKdfScheme::Kdf1Sp800_56a(hash))
+    Some(tpm2::Kdf1Sp800_56a(hash))
 }
 
 fn validate_hash_alg(hash_alg: Option<tpm2::TpmiAlgHash>) -> Result<(), TpmRc> {

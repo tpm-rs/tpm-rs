@@ -36,7 +36,7 @@ fn run(tpm: &mut RealCryptoEngine<'_, '_>, cmd: &[u8]) -> Vec<u8> {
     let size = cmd.len() as u32;
     cmd[2..6].copy_from_slice(&size.to_be_bytes());
     let mut rsp = [0u8; tpm2_engine::MAX_RESPONSE_SIZE];
-    let rsp_slice = tpm.execute_command(&cmd, &mut rsp);
+    let rsp_slice = tpm.execute_command(tpm2::Locality::ZERO, &cmd, &mut rsp);
     assert_eq!(
         rsp_slice[6..10],
         [0, 0, 0, 0],
@@ -89,7 +89,7 @@ fn context_load(tpm: &mut RealCryptoEngine<'_, '_>, context: &[u8], padding: usi
     let size = cmd.len() as u32;
     cmd[2..6].copy_from_slice(&size.to_be_bytes());
     let mut rsp = [0u8; tpm2_engine::MAX_RESPONSE_SIZE];
-    let rsp_slice = tpm.execute_command(&cmd, &mut rsp);
+    let rsp_slice = tpm.execute_command(tpm2::Locality::ZERO, &cmd, &mut rsp);
     u32::from_be_bytes(rsp_slice[6..10].try_into().unwrap())
 }
 

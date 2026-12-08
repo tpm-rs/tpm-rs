@@ -257,9 +257,10 @@ impl<'a, C: Crypto> Simulator<'a, C> {
                 let mut output_buffer = [0u8; tpm2_engine::MAX_RESPONSE_SIZE];
                 let written = {
                     let mut engine = self.engine();
-                    engine.set_locality(loc_buf[0]);
+                    let locality =
+                        tpm2::Locality::from_id(loc_buf[0]).unwrap_or(tpm2::Locality::ZERO);
                     engine
-                        .execute_command(&input_buffer[..], &mut output_buffer)
+                        .execute_command(locality, &input_buffer[..], &mut output_buffer)
                         .len()
                 };
 
@@ -530,14 +531,19 @@ impl<'a, C: Crypto> Simulator<'a, C> {
 /// Capacity of the buffer of [`Simulator::serialize_state`].
 pub const SERIALIZED_STATE_CAPACITY: usize = 128 * 1024;
 
-/// Sends commands through the simulator's MSSIM command path at locality 0: while the simulator
+/// Sends commands through the simulator's MSSIM command path at `locality`: while the simulator
 /// is powered off, the response is empty.
 impl<C: Crypto> Connection for Simulator<'_, C> {
     type Error = ExecuteError;
 
-    fn transact<'b>(&mut self, cmd: &[u8], rsp: &'b mut [u8]) -> Result<&'b mut [u8], Self::Error> {
+    fn transact<'b>(
+        &mut self,
+        locality: tpm2::Locality,
+        cmd: &[u8],
+        rsp: &'b mut [u8],
+    ) -> Result<&'b mut [u8], Self::Error> {
         let mut input_data = Vec::new();
-        input_data.push(0u8); // Locality
+        input_data.push(locality.id()); // Locality
         input_data.extend_from_slice(&(cmd.len() as u32).to_be_bytes()); // Length
         input_data.extend_from_slice(cmd); // Payload
 

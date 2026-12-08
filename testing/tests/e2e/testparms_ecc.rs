@@ -5,7 +5,7 @@ use testing::tpm::Tpm;
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{
     AlgSym, TpmEccCurve, TpmiAlgCipherMode, TpmiAlgHash, TpmiAlgSymMode, TpmsEccParms,
-    TpmtEccScheme, TpmtKdfScheme, TpmtPublicParms, TpmtSymDefObject,
+    TpmtEccScheme, TpmtPublicParms, TpmtSymDefObject,
 };
 
 /// TPM2_TestParms accepts valid ECC parameters.
@@ -52,20 +52,22 @@ fn ecc_kdf_invalid_hash_rejected() {
 }
 
 /// TPM2_TestParms accepts MGF1 as ECC KDF: `TPMI_ALG_KDF` includes every implemented KDF/MGF
-/// and TestParms reports only unmarshaling errors (an ECC key needs a NULL KDF at creation).
+/// TPM2_TestParms rejects an ECC KDF with an invalid KDF algorithm with TPM_RC_KDF.
 #[test]
-fn accepts_mgf1_ecc_kdf() {
+fn rejects_invalid_ecc_kdf() {
     let mut sim = Tpm::new();
 
     let ecc_parms = TpmtPublicParms::Ecc(TpmsEccParms {
         symmetric: None,
         scheme: None,
         curve_id: TpmEccCurve::NistP256,
-        kdf: Some(TpmtKdfScheme::Mgf1(TpmiAlgHash::Sha256)),
+        kdf: None,
     });
 
-    let res = execute_test_parms(&mut sim, ecc_parms);
-    assert_eq!(res, Ok(()));
+    let res = execute_test_parms_corrupted(&mut sim, ecc_parms, |buf| {
+        buf[8..10].copy_from_slice(&999u16.to_be_bytes());
+    });
+    assert_eq!(res, Err(TpmRc::KDF.with(Position::parameter(1)).get()));
 }
 
 /// TPM2_TestParms rejects the ECC schemes this TPM does not implement (EdDSA, and SM2,
@@ -101,24 +103,6 @@ fn rejects_unimplemented_ecc_schemes() {
             "{scheme:?}"
         );
     }
-}
-
-/// TPM2_TestParms rejects an ECC KDF with an invalid hash with TPM_RC_HASH.
-#[test]
-fn rejects_ecc_kdf_hash() {
-    let mut sim = Tpm::new();
-
-    let ecc_parms = TpmtPublicParms::Ecc(TpmsEccParms {
-        symmetric: None,
-        scheme: None,
-        curve_id: TpmEccCurve::NistP256,
-        kdf: Some(TpmtKdfScheme::Kdf1Sp800_56a(TpmiAlgHash::Sha256)),
-    });
-
-    let res = execute_test_parms_corrupted(&mut sim, ecc_parms, |buf| {
-        buf[10..12].copy_from_slice(&999u16.to_be_bytes());
-    });
-    assert_eq!(res, Err(TpmRc::HASH.with(Position::parameter(1)).get()));
 }
 
 /// TPM2_TestParms rejects an ECC scheme with an invalid hash with TPM_RC_HASH.

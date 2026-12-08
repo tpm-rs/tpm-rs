@@ -6,7 +6,7 @@ use crate::_common::{
 use testing::tpm::Tpm;
 use tpm2::commands::ECCParameters;
 use tpm2::errors::{Position, TpmRc};
-use tpm2::{TpmEccCurve, TpmiAlgHash, TpmtKdfScheme};
+use tpm2::{Kdf1Sp800_56a, TpmEccCurve, TpmiAlgHash};
 
 /// ECC_Parameters(TPM_ECC_BN_P256) returns the exact TCG curve constants.
 #[test]
@@ -201,8 +201,7 @@ fn p256_curves_parameters() {
     // with the `ecc-parameters-null-kdf` profile).
     assert_eq!(
         rsp.parameters.kdf,
-        tpm2_engine::ECC_PARAMETERS_REPORT_KDF
-            .then_some(TpmtKdfScheme::Kdf1Sp800_56a(TpmiAlgHash::Sha256))
+        tpm2_engine::ECC_PARAMETERS_REPORT_KDF.then_some(Kdf1Sp800_56a(TpmiAlgHash::Sha256))
     );
     assert_eq!(rsp.parameters.sign, None);
     assert_eq!(rsp.parameters.curve_id, TpmEccCurve::NistP256);

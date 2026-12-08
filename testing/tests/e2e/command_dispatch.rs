@@ -187,7 +187,9 @@ fn unmapped_command_code_rejected() {
     // params: 0000
     let request = hx(concat!("8001", "0000000c", "00000999", "0000",));
     let mut response = [0u8; 256];
-    let response = sim.transact(&request, &mut response).unwrap();
+    let response = sim
+        .transact(tpm2::Locality::ZERO, &request, &mut response)
+        .unwrap();
     assert_eq!(response.len(), 10);
     // Should return CommandCode error (0x143)
     assert_eq!(&response[6..10], &0x143u32.to_be_bytes());
@@ -216,7 +218,7 @@ fn unsupported_command_codes_rejected() {
         req.extend_from_slice(&code.to_be_bytes());
 
         let mut resp = [0u8; 1024];
-        let resp_bytes = sim.transact(&req, &mut resp).unwrap();
+        let resp_bytes = sim.transact(tpm2::Locality::ZERO, &req, &mut resp).unwrap();
         assert_eq!(resp_bytes.len(), 10);
 
         let mut unmarsh: &'static [u8] = leak_bytes(resp_bytes);

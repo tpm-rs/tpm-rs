@@ -7,7 +7,7 @@
 use crate::_common::{ClientCurve, OPTIONAL_ECC_CURVES, client_curve, get_cap};
 use testing::tpm::Tpm;
 use tpm2::commands::{ECCParameters, TestParms};
-use tpm2::{TpmEccCurve, TpmiAlgHash, TpmsEccParms, TpmtEccScheme, TpmtKdfScheme, TpmtPublicParms};
+use tpm2::{Kdf1Sp800_56a, TpmEccCurve, TpmiAlgHash, TpmsEccParms, TpmtEccScheme, TpmtPublicParms};
 
 /// `TPM_CAP_ECC_CURVES`.
 const CAP_ECC_CURVES: u32 = 8;
@@ -18,7 +18,7 @@ const DEFAULT_CURVES: [u16; 5] = [0x0002, 0x0003, 0x0004, 0x0005, 0x0010];
 /// `TPM2_ECC_Parameters(curve)` reports `key_size` bits, `kdf`, no signing scheme, the domain
 /// parameters of [`client_curve`] with every field element padded to the coordinate size, and
 /// the cofactor 1.
-fn check_domain_parameters(curve: TpmEccCurve, key_size: u16, kdf: Option<TpmtKdfScheme>) {
+fn check_domain_parameters(curve: TpmEccCurve, key_size: u16, kdf: Option<Kdf1Sp800_56a>) {
     let mut sim = Tpm::new();
     let c = client_curve(curve as u16);
     let rsp = sim
@@ -68,8 +68,7 @@ fn nist_p192_domain_parameters() {
     check_domain_parameters(
         TpmEccCurve::NistP192,
         192,
-        tpm2_engine::ECC_PARAMETERS_REPORT_KDF
-            .then_some(TpmtKdfScheme::Kdf1Sp800_56a(TpmiAlgHash::Sha256)),
+        tpm2_engine::ECC_PARAMETERS_REPORT_KDF.then_some(Kdf1Sp800_56a(TpmiAlgHash::Sha256)),
     );
 }
 

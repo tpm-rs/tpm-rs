@@ -15,7 +15,8 @@ fn execute(
     request: &[u8],
 ) -> Vec<u8> {
     let mut response = [0u8; MAX_RESPONSE_SIZE];
-    tpm.execute_command(request, &mut response).to_vec()
+    tpm.execute_command(tpm2::Locality::ZERO, request, &mut response)
+        .to_vec()
 }
 
 /// The response code of `response`.
@@ -187,7 +188,7 @@ fn tpm_init_runs_the_drbg_self_test() {
     assert!(!tpm.state().self_test.failed());
     let startup = [0x80, 0x01, 0, 0, 0, 0x0c, 0, 0, 0x01, 0x44, 0, 0];
     let mut response = [0u8; MAX_RESPONSE_SIZE];
-    tpm.execute_command(&startup, &mut response);
+    tpm.execute_command(tpm2::Locality::ZERO, &startup, &mut response);
     assert_eq!(&response[6..10], &[0, 0, 0, 0]);
     assert_eq!(
         RNG_CALLS.with_borrow_mut(std::mem::take),

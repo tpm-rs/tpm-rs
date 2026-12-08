@@ -303,10 +303,13 @@ fn test_tpmi_alg_reserved_ids_return_specific_errors() {
         let bytes = reserved_id.to_be_bytes();
 
         let mut s1 = &bytes[..];
-        assert_eq!(TpmiAlgKdf::unmarshal(&mut s1), Err(UnmarshalError::Kdf));
-        let mut s1_opt = &bytes[..];
         assert_eq!(
-            Option::<TpmiAlgKdf>::unmarshal(&mut s1_opt),
+            Option::<tpm2::Kdf2>::unmarshal(&mut s1),
+            Err(UnmarshalError::Kdf)
+        );
+        let mut s1_hkdf = &bytes[..];
+        assert_eq!(
+            Option::<tpm2::Hkdf>::unmarshal(&mut s1_hkdf),
             Err(UnmarshalError::Kdf)
         );
 
