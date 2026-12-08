@@ -21,493 +21,26 @@ use tpm2::crypto::{MAX_SIGNATURE_BYTES, SignatureBuffer, hash};
 use tpm2::errors::{Position, TpmRc};
 use tpm2::limits::MAX_NV_BUFFER_SIZE;
 use tpm2::{
-    Handle, Locality, Marshal, Name, Tpm2b, Tpm2bAuth, Tpm2bDigest, Tpm2bMaxNvBuffer,
-    Tpm2bNvPublic, TpmGenerated, TpmHt, TpmNt, TpmaNv, TpmiAlgHash, TpmiStCommandTag, TpmsAttest,
-    TpmsNvCertifyInfo, TpmsNvDigestCertifyInfo, TpmsNvPublic, TpmuAttest, Unmarshal,
+    Handle, Locality, Marshal, Name, Tpm2b, Tpm2bAuth, Tpm2bDigest, Tpm2bMaxNvBuffer, TpmGenerated,
+    TpmNt, TpmaNv, TpmiAlgHash, TpmiStCommandTag, TpmsAttest, TpmsNvCertifyInfo,
+    TpmsNvDigestCertifyInfo, TpmuAttest, Unmarshal,
 };
 
 use crate::Engine;
+use crate::attest::{attest_hash_alg, map_crypto_err, resolve_attest_scheme, sig_scheme_hash};
 use crate::dispatch::MAX_RESPONSE_BODY;
-use crate::handler::attest::{
-    attest_hash_alg, check_hash_supported, map_crypto_err, resolve_attest_scheme, sig_scheme_hash,
-};
-use crate::handler::session::{
-    ParsedSessions, marshal_empty_response_with_sessions, marshal_response_with_sessions,
-    parse_sessions, strip_trailing_zeros, verify_password_auth,
-};
 use crate::handler::{HandleKind, check_handle, unmarshal_command, unmarshal_handles};
+use crate::nv::index::{
+    MAX_NV_INDEX_SIZE, MAX_ORDERLY_COUNT, index_type, nv_read_access_checks,
+    nv_write_access_checks, validate_nv_public_attributes,
+};
 use crate::nv::record::{NV_INDEX_HEADER_BUF_SIZE, NvIndexRecord, encode_nv_index_header};
 use crate::nv::{IndexState, StorageError, nv_capacity, orderly_ram};
 use crate::platform::Platform;
-
-/// Maximum data size of a single NV Index (`MAX_NV_INDEX_SIZE`, matching `tcgtpm`).
-pub(crate) const MAX_NV_INDEX_SIZE: u16 = 2048;
-
-/// Mask of the low-order counter bits (`ORDERLY_BITS = 8`) that may advance
-/// without forcing an NV copy of an orderly counter (Part 1 §34.2.6.3, Spec Bug 7).
-pub(crate) const MAX_ORDERLY_COUNT: u64 = (1 << 8) - 1;
-
-/// Owned copy of a decoded NV Index header (`TPM2B_AUTH || TPM2B_NV_PUBLIC`).
-#[derive(Clone, Copy)]
-struct NvIndexHeader {
-    metadata_size: u16,
-    nv_index: Handle,
-    name_alg: TpmiAlgHash,
-    attributes: TpmaNv,
-    auth_policy: [u8; TpmiAlgHash::MAX_DIGEST_BYTES],
-    auth_policy_len: usize,
-    data_size: u16,
-    auth: [u8; TpmiAlgHash::MAX_DIGEST_BYTES],
-    auth_len: usize,
-}
-
-impl NvIndexHeader {
-    fn from_record(record: &NvIndexRecord<'_>) -> Result<Self, TpmRc> {
-        let policy_slice = record.public.auth_policy.as_slice();
-        let auth_slice = record.auth.as_slice();
-        if policy_slice.len() > TpmiAlgHash::MAX_DIGEST_BYTES
-            || auth_slice.len() > TpmiAlgHash::MAX_DIGEST_BYTES
-        {
-            return Err(TpmRc::FAILURE);
-        }
-        let mut auth_policy = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
-        auth_policy[..policy_slice.len()].copy_from_slice(policy_slice);
-        let mut auth = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
-        auth[..auth_slice.len()].copy_from_slice(auth_slice);
-        Ok(Self {
-            metadata_size: record.metadata_size as u16,
-            nv_index: record.public.nv_index,
-            name_alg: record.public.name_alg,
-            attributes: record.public.attributes,
-            auth_policy,
-            auth_policy_len: policy_slice.len(),
-            data_size: record.public.data_size,
-            auth,
-            auth_len: auth_slice.len(),
-        })
-    }
-
-    fn as_auth(&self) -> Result<Tpm2bAuth<'_>, TpmRc> {
-        Tpm2bAuth::new(&self.auth[..self.auth_len]).ok_or(TpmRc::FAILURE)
-    }
-
-    fn as_public_with_attrs(&self, attributes: TpmaNv) -> Result<Tpm2bNvPublic<'_>, TpmRc> {
-        let auth_policy =
-            Tpm2bDigest::new(&self.auth_policy[..self.auth_policy_len]).ok_or(TpmRc::FAILURE)?;
-        Ok(Tpm2b(TpmsNvPublic {
-            nv_index: self.nv_index,
-            name_alg: self.name_alg,
-            attributes,
-            auth_policy,
-            data_size: self.data_size,
-        }))
-    }
-}
-
-/// Extracts the `TPM_NT` index type from `attributes`, returning `TPM_RC_ATTRIBUTES`
-/// if the 4-bit type field is not a valid [`TpmNt`].
-fn index_type(attributes: TpmaNv, pos: Option<Position>) -> Result<TpmNt, TpmRc> {
-    attributes.get_index_type().ok_or_else(|| match pos {
-        Some(p) => TpmRc::ATTRIBUTES.with(p),
-        None => TpmRc::ATTRIBUTES.to_rc(),
-    })
-}
-
-/// Common write access checks (`NvWriteAccessChecks`).
-fn nv_write_access_checks(
-    auth_handle: Handle,
-    nv_index: Handle,
-    attributes: TpmaNv,
-) -> Result<(), TpmRc> {
-    if attributes.contains(TpmaNv::WRITELOCKED) {
-        return Err(TpmRc::NV_LOCKED);
-    }
-    let allowed = if auth_handle == Handle::RH_OWNER {
-        attributes.contains(TpmaNv::OWNERWRITE)
-    } else if auth_handle == Handle::RH_PLATFORM {
-        attributes.contains(TpmaNv::PPWRITE)
-    } else {
-        auth_handle == nv_index
-    };
-    if !allowed {
-        return Err(TpmRc::NV_AUTHORIZATION);
-    }
-    Ok(())
-}
-
-/// Common read access checks (`NvReadAccessChecks`).
-fn nv_read_access_checks(
-    auth_handle: Handle,
-    nv_index: Handle,
-    attributes: TpmaNv,
-) -> Result<(), TpmRc> {
-    if attributes.contains(TpmaNv::READLOCKED) {
-        return Err(TpmRc::NV_LOCKED);
-    }
-    let allowed = if auth_handle == Handle::RH_OWNER {
-        attributes.contains(TpmaNv::OWNERREAD)
-    } else if auth_handle == Handle::RH_PLATFORM {
-        attributes.contains(TpmaNv::PPREAD)
-    } else {
-        auth_handle == nv_index
-    };
-    if !allowed {
-        return Err(TpmRc::NV_AUTHORIZATION);
-    }
-    if !attributes.contains(TpmaNv::WRITTEN) {
-        return Err(TpmRc::NV_UNINITIALIZED);
-    }
-    Ok(())
-}
-
-impl<P: Platform> Engine<'_, P> {
-    /// Verifies authorization for an NV command handle (`RH_OWNER`, `RH_PLATFORM`,
-    /// or an NV Index authorizing itself) using session `session_idx` (0-based).
-    fn authorize_nv_handle(
-        &self,
-        sessions: &ParsedSessions<'_>,
-        session_idx: usize,
-        auth_handle: Handle,
-        header: Option<&NvIndexHeader>,
-        write: bool,
-    ) -> Result<(), TpmRc> {
-        let Some(auth_cmd) = sessions.as_slice().get(session_idx) else {
-            return Err(TpmRc::AUTH_MISSING);
-        };
-        let session_pos = Position::session((session_idx + 1) as u8);
-        let expected: &[u8] = if auth_handle == Handle::RH_OWNER {
-            self.state.nv.persistent.owner_auth()
-        } else if auth_handle == Handle::RH_PLATFORM {
-            self.state.nv.clear.platform_auth()
-        } else if let Some(hdr) = header
-            && auth_handle == hdr.nv_index
-        {
-            let attr_needed = if write {
-                TpmaNv::AUTHWRITE
-            } else {
-                TpmaNv::AUTHREAD
-            };
-            let is_pin = matches!(
-                hdr.attributes.get_index_type(),
-                Some(TpmNt::PinFail | TpmNt::PinPass)
-            );
-            if !hdr.attributes.contains(attr_needed) && (write || !is_pin) {
-                return Err(TpmRc::AUTH_UNAVAILABLE);
-            }
-            &hdr.auth[..hdr.auth_len]
-        } else {
-            // Mismatched NV handle will be rejected by `nv_{read,write}_access_checks`.
-            return Ok(());
-        };
-        if !verify_password_auth(auth_cmd, expected) {
-            return Err(TpmRc::AUTH_FAIL.with(session_pos));
-        }
-        Ok(())
-    }
-
-    fn nv_read_index_header(
-        &self,
-        nv_index: Handle,
-        missing: TpmRc,
-    ) -> Result<NvIndexHeader, TpmRc> {
-        let storage = &self.state.nv.index;
-        let meta = storage.get_metadata(nv_index.0).map_err(|_| missing)?;
-        let read_len = usize::from(meta.data_size).min(NV_INDEX_HEADER_BUF_SIZE);
-        let mut read_buf = [0u8; NV_INDEX_HEADER_BUF_SIZE];
-        storage
-            .read_item(nv_index.0, 0, &mut read_buf[..read_len])
-            .map_err(|_| TpmRc::FAILURE)?;
-        let record = NvIndexRecord::decode(&read_buf[..read_len])?;
-        NvIndexHeader::from_record(&record)
-    }
-
-    fn nv_accessible_index_header(
-        &self,
-        nv_index: Handle,
-        pos: Position,
-    ) -> Result<NvIndexHeader, TpmRc> {
-        let header = self.nv_read_index_header(nv_index, TpmRc::HANDLE.with(pos))?;
-        let enabled = if header.attributes.contains(TpmaNv::PLATFORMCREATE) {
-            self.state.nv.clear.ph_enable_nv
-        } else {
-            self.state.nv.clear.sh_enable
-        };
-        if !enabled {
-            return Err(TpmRc::HANDLE.with(pos));
-        }
-        Ok(header)
-    }
-
-    fn nv_write_index_attributes(
-        &mut self,
-        nv_index: Handle,
-        header: &NvIndexHeader,
-        attributes: TpmaNv,
-    ) -> Result<(), TpmRc> {
-        let auth = header.as_auth()?;
-        let updated_public = header.as_public_with_attrs(attributes)?;
-        let mut write_buf = [0u8; NV_INDEX_HEADER_BUF_SIZE];
-        let len = encode_nv_index_header(&auth, &updated_public, &mut write_buf)?;
-        self.state
-            .nv
-            .index
-            .write_item(nv_index.0, 0, &write_buf[..len])
-            .map_err(|_| TpmRc::FAILURE)
-    }
-
-    fn nv_prepare_index_update(&mut self, attributes: TpmaNv) {
-        if attributes.contains(TpmaNv::ORDERLY) {
-            self.state.nv.persistent.orderly_state = None;
-        }
-    }
-
-    fn nv_write_index_data(
-        &mut self,
-        nv_index: Handle,
-        header: &NvIndexHeader,
-        offset: u16,
-        data: &[u8],
-    ) -> Result<(), TpmRc> {
-        let attributes = header.attributes;
-        // C `NvConditionallyWrite`: skip redundant non-orderly writes when bytes match.
-        if attributes.contains(TpmaNv::WRITTEN) && !attributes.contains(TpmaNv::ORDERLY) {
-            let mut current = [0u8; MAX_NV_INDEX_SIZE as usize];
-            let current = &mut current[..data.len()];
-            if self
-                .state
-                .nv
-                .index
-                .read_item(nv_index.0, header.metadata_size + offset, current)
-                .is_ok()
-                && current == data
-            {
-                return Ok(());
-            }
-        }
-        self.nv_prepare_index_update(attributes);
-        let mut save_orderly = false;
-        if !attributes.contains(TpmaNv::WRITTEN) {
-            let mut written = attributes;
-            written.insert(TpmaNv::WRITTEN);
-            self.nv_write_index_attributes(nv_index, header, written)?;
-            if attributes.get_index_type() == Some(TpmNt::Ordinary)
-                && usize::from(header.data_size) > data.len()
-            {
-                let erased = if attributes.contains(TpmaNv::ORDERLY) {
-                    0x00
-                } else {
-                    0xFF
-                };
-                let cleared = [erased; MAX_NV_INDEX_SIZE as usize];
-                self.state
-                    .nv
-                    .index
-                    .write_item(
-                        nv_index.0,
-                        header.metadata_size,
-                        &cleared[..usize::from(header.data_size)],
-                    )
-                    .map_err(|_| TpmRc::FAILURE)?;
-            }
-            if attributes.contains(TpmaNv::ORDERLY)
-                && attributes.get_index_type() == Some(TpmNt::Counter)
-            {
-                save_orderly = true;
-            }
-        }
-        self.state
-            .nv
-            .index
-            .write_item(nv_index.0, header.metadata_size + offset, data)
-            .map_err(|_| TpmRc::FAILURE)?;
-        if save_orderly {
-            orderly_ram::save(&mut self.state.nv.index).map_err(|_| TpmRc::FAILURE)?;
-        }
-        Ok(())
-    }
-
-    fn nv_read_u64_data(&self, nv_index: Handle, header: &NvIndexHeader) -> Result<u64, TpmRc> {
-        let mut val_bytes = [0u8; 8];
-        self.state
-            .nv
-            .index
-            .read_item(nv_index.0, header.metadata_size, &mut val_bytes)
-            .map_err(|_| TpmRc::FAILURE)?;
-        Ok(u64::from_be_bytes(val_bytes))
-    }
-
-    fn nv_delete_index(&mut self, nv_index: Handle, header: &NvIndexHeader) -> Result<(), TpmRc> {
-        let attributes = header.attributes;
-        let counter_val = if attributes.get_index_type() == Some(TpmNt::Counter)
-            && attributes.contains(TpmaNv::WRITTEN)
-        {
-            Some(self.nv_read_u64_data(nv_index, header)?)
-        } else {
-            None
-        };
-        self.state
-            .nv
-            .index
-            .undefine_space(nv_index.0)
-            .map_err(|_| TpmRc::FAILURE)?;
-        if attributes.contains(TpmaNv::ORDERLY) {
-            orderly_ram::save(&mut self.state.nv.index).map_err(|_| TpmRc::FAILURE)?;
-        }
-        if let Some(val) = counter_val
-            && val > self.state.nv.persistent.max_counter
-        {
-            self.state.nv.persistent.max_counter = val;
-        }
-        Ok(())
-    }
-
-    /// Applies per-boot NV Index attribute and orderly-counter recovery rules on
-    /// TPM Reset and TPM Restart (`NvEntityStartup` / `NvSetStartupAttributes`).
-    pub(crate) fn nv_entity_startup(
-        &mut self,
-        is_reset: bool,
-        unorderly: bool,
-    ) -> Result<(), TpmRc> {
-        let toc = self.state.nv.index.items().map_err(|_| TpmRc::FAILURE)?;
-        for item in toc.iter().filter(|item| item.in_use != 0) {
-            if Handle(item.handle).handle_type() != Some(TpmHt::NVIndex) {
-                continue;
-            }
-            let Ok(header) = self.nv_read_index_header(Handle(item.handle), TpmRc::FAILURE) else {
-                continue;
-            };
-            let original = header.attributes;
-            let mut attributes = original;
-            attributes.remove(TpmaNv::READLOCKED);
-            let is_counter = attributes.get_index_type() == Some(TpmNt::Counter);
-            if !is_counter
-                && (attributes.contains(TpmaNv::CLEAR_STCLEAR)
-                    || (attributes.contains(TpmaNv::ORDERLY) && is_reset))
-            {
-                attributes.remove(TpmaNv::WRITTEN);
-            }
-            if !attributes.contains(TpmaNv::WRITTEN) || !attributes.contains(TpmaNv::WRITEDEFINE) {
-                attributes.remove(TpmaNv::WRITELOCKED);
-            }
-            if unorderly && is_counter && attributes.contains(TpmaNv::ORDERLY) {
-                let value =
-                    self.nv_read_u64_data(Handle(item.handle), &header)? | MAX_ORDERLY_COUNT;
-                self.state
-                    .nv
-                    .index
-                    .write_item(item.handle, header.metadata_size, &value.to_be_bytes())
-                    .map_err(|_| TpmRc::FAILURE)?;
-            }
-            if attributes != original {
-                self.nv_write_index_attributes(Handle(item.handle), &header, attributes)?;
-            }
-        }
-        Ok(())
-    }
-}
-
-/// Validates `public_info` and `auth` for `TPM2_NV_DefineSpace` (`NvDefineSpace`).
-fn validate_nv_public_attributes<P: Platform>(
-    nv_public: &TpmsNvPublic<'_>,
-    auth_handle: Handle,
-    auth: &[u8],
-    ph_enable_nv: bool,
-) -> Result<(), TpmRc> {
-    let blame_public = Position::parameter(2);
-    let blame_auth = Position::parameter(1);
-    let blame_auth_handle = Position::handle(1);
-
-    // Reject unsupported `nameAlg` before inspecting sizes derived from it.
-    check_hash_supported::<P::Crypto>(nv_public.name_alg, blame_public)?;
-
-    // Only `TPM_HT_NV_INDEX` handles are supported by `TPM2_NV_DefineSpace`.
-    match nv_public.nv_index.handle_type() {
-        Some(TpmHt::NVIndex) => {}
-        _ => return Err(TpmRc::HANDLE.with(blame_public)),
-    }
-
-    let attributes = nv_public.attributes;
-    let name_size = nv_public.name_alg.digest_size() as u16;
-
-    // `authPolicy` must be empty or equal to `nameAlg`'s digest size.
-    let policy_len = nv_public.auth_policy.as_slice().len() as u16;
-    if policy_len != 0 && policy_len != name_size {
-        return Err(TpmRc::SIZE.with(blame_public));
-    }
-
-    // `auth` (without trailing zeros) must not exceed `nameAlg`'s digest size.
-    if strip_trailing_zeros(auth).len() > usize::from(name_size) {
-        return Err(TpmRc::SIZE.with(blame_auth));
-    }
-
-    if auth_handle == Handle::RH_PLATFORM && !ph_enable_nv {
-        return Err(TpmRc::HIERARCHY.with(blame_auth_handle));
-    }
-
-    let nv_type = index_type(attributes, Some(blame_public))?;
-
-    let size_ok = match nv_type {
-        TpmNt::Ordinary => nv_public.data_size <= MAX_NV_INDEX_SIZE,
-        TpmNt::Extend => nv_public.data_size == name_size,
-        TpmNt::Counter | TpmNt::Bits | TpmNt::PinFail | TpmNt::PinPass => nv_public.data_size == 8,
-    };
-    if !size_ok {
-        return Err(TpmRc::SIZE.with(blame_public));
-    }
-
-    match nv_type {
-        TpmNt::Counter if attributes.contains(TpmaNv::CLEAR_STCLEAR) => {
-            return Err(TpmRc::ATTRIBUTES.with(blame_public));
-        }
-        TpmNt::PinFail | TpmNt::PinPass => {
-            if nv_type == TpmNt::PinFail && !attributes.contains(TpmaNv::NO_DA) {
-                return Err(TpmRc::ATTRIBUTES.with(blame_public));
-            }
-            if attributes.intersects(TpmaNv::AUTHWRITE | TpmaNv::GLOBALLOCK | TpmaNv::WRITEDEFINE) {
-                return Err(TpmRc::ATTRIBUTES.with(blame_public));
-            }
-        }
-        _ => {}
-    }
-
-    if attributes.intersects(TpmaNv::WRITTEN | TpmaNv::WRITELOCKED | TpmaNv::READLOCKED) {
-        return Err(TpmRc::ATTRIBUTES.with(blame_public));
-    }
-
-    if !attributes
-        .intersects(TpmaNv::OWNERREAD | TpmaNv::PPREAD | TpmaNv::AUTHREAD | TpmaNv::POLICYREAD)
-    {
-        return Err(TpmRc::ATTRIBUTES.with(blame_public));
-    }
-    if !attributes
-        .intersects(TpmaNv::OWNERWRITE | TpmaNv::PPWRITE | TpmaNv::AUTHWRITE | TpmaNv::POLICYWRITE)
-    {
-        return Err(TpmRc::ATTRIBUTES.with(blame_public));
-    }
-
-    if attributes.contains(TpmaNv::CLEAR_STCLEAR) && attributes.contains(TpmaNv::WRITEDEFINE) {
-        return Err(TpmRc::ATTRIBUTES.with(blame_public));
-    }
-
-    let platform_create = attributes.contains(TpmaNv::PLATFORMCREATE);
-    if (platform_create && auth_handle == Handle::RH_OWNER)
-        || (!platform_create && auth_handle == Handle::RH_PLATFORM)
-    {
-        return Err(TpmRc::ATTRIBUTES.with(blame_auth_handle));
-    }
-
-    if attributes.contains(TpmaNv::POLICY_DELETE) && auth_handle != Handle::RH_PLATFORM {
-        return Err(TpmRc::ATTRIBUTES.with(blame_public));
-    }
-
-    if usize::from(nv_public.data_size) > MAX_NV_BUFFER_SIZE
-        && attributes.contains(TpmaNv::WRITEALL)
-    {
-        return Err(TpmRc::SIZE.with(blame_public));
-    }
-
-    Ok(())
-}
+use crate::session::{
+    marshal_empty_response_with_sessions, marshal_response_with_sessions, parse_sessions,
+    strip_trailing_zeros, verify_password_auth,
+};
 
 /// Handles `TPM2_NV_DefineSpace` (Part 3, Section 31.2).
 pub(crate) fn nv_define_space<P: Platform>(
@@ -1184,4 +717,251 @@ pub(crate) fn nv_certify<P: Platform>(
         &sessions,
         rsp_body,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use tpm2::commands::{NVCertify, NVDefineSpace, NVWrite, Startup};
+    use tpm2::crypto::{
+        CryptoError, EccCoordBuffer, EccPrivateKey, EccPublicKey, MAX_ECC_COORD_BYTES,
+        MldsaPrivateKey, MldsaPublicKey, backend::Random, hash,
+    };
+    use tpm2::{
+        EntityHandle, Handle, Marshal, Name, NvHandle, ObjectHandle, Tpm2b, Tpm2bAuth, Tpm2bData,
+        Tpm2bDigest, Tpm2bMaxNvBuffer, TpmEccCurve, TpmNt, TpmSu, TpmaNv, TpmaObject, TpmiAlgHash,
+        TpmiMldsaParms, TpmsAttest, TpmsEccParms, TpmsNvPublic, TpmtEccScheme, TpmtHa, TpmuAttest,
+    };
+    use tpm2_client::sessions::PasswordSession;
+    use tpm2_client::{run_command, run_command_with_sessions};
+    use tpm2_rustcrypto::RustCrypto;
+
+    use crate::nv::ram_storage_mock::RamStorageMock;
+    use crate::object::{LoadedObject, NameBuf, ObjectKey};
+    use crate::platform::{EvictData, Platform};
+    use crate::state::State;
+    use crate::{Engine, MAX_RESPONSE_SIZE};
+
+    #[derive(Default)]
+    struct DummyEvictData;
+    impl EvictData for DummyEvictData {}
+
+    #[derive(Default)]
+    struct CryptoPlatform;
+
+    impl Platform for CryptoPlatform {
+        type Crypto = RustCrypto;
+        type IndexData = RamStorageMock<16384>;
+        type EvictData = DummyEvictData;
+
+        fn reseed(&mut self, _rng: &mut <Self::Crypto as Random>::Rng) -> Result<(), CryptoError> {
+            Ok(())
+        }
+    }
+
+    fn sha256_name(data: &[u8]) -> NameBuf {
+        let mut buf = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
+        let ha = hash::<RustCrypto>(TpmiAlgHash::Sha256, &[data], &mut buf).unwrap();
+        NameBuf::from_name(Name::Digest(ha))
+    }
+
+    #[test]
+    fn nv_certify_signed_ecc_and_mldsa() {
+        let mut platform = CryptoPlatform;
+        let mut state = State::default();
+        let mut engine = Engine::init(&mut platform, &mut state);
+        let mut rsp_buf = [0u8; MAX_RESPONSE_SIZE];
+        run_command(
+            &Startup {
+                startup_type: TpmSu::Clear,
+            },
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap();
+
+        let idx = Handle(0x0100_0030);
+        static ZERO: [u8; 32] = [0u8; 32];
+        let nv_h = NvHandle {
+            handle: idx,
+            digest: TpmtHa::Sha256(&ZERO),
+        };
+        run_command_with_sessions(
+            &NVDefineSpace {
+                auth_handle: Handle::RH_OWNER,
+                auth: Tpm2bAuth::new(b"").unwrap(),
+                public_info: Tpm2b(TpmsNvPublic {
+                    nv_index: idx,
+                    name_alg: TpmiAlgHash::Sha256,
+                    attributes: TpmaNv::from(TpmNt::Ordinary)
+                        | TpmaNv::OWNERWRITE
+                        | TpmaNv::OWNERREAD,
+                    auth_policy: Tpm2bDigest::new(b"").unwrap(),
+                    data_size: 16,
+                }),
+            },
+            PasswordSession::default(),
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap();
+
+        let payload = b"0123456789ABCDEF";
+        run_command_with_sessions(
+            &NVWrite {
+                auth_handle: EntityHandle::OWNER,
+                nv_index: nv_h,
+                data: Tpm2bMaxNvBuffer::new(payload).unwrap(),
+                offset: 0,
+            },
+            PasswordSession::default(),
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap();
+
+        // Load ECC P-256 ECDSA signer and ML-DSA-44 signer directly into volatile state.
+        let mut rng = <RustCrypto as Random>::Rng::default();
+        let ecc_handle = Handle(0x8000_0001);
+        let ecc_scheme = Some(TpmtEccScheme::Ecdsa(TpmiAlgHash::Sha256));
+        let ecc_priv =
+            EccPrivateKey::<RustCrypto>::generate(&mut rng, TpmEccCurve::NistP256, ecc_scheme)
+                .unwrap();
+        let mut x_buf: EccCoordBuffer = [0u8; MAX_ECC_COORD_BYTES];
+        let mut y_buf: EccCoordBuffer = [0u8; MAX_ECC_COORD_BYTES];
+        let pt = ecc_priv.point(&mut x_buf, &mut y_buf).unwrap();
+        let ecc_pub = EccPublicKey::<RustCrypto>::load(TpmEccCurve::NistP256, ecc_scheme, pt)
+            .unwrap()
+            .unwrap();
+        let ecc_verify = EccPublicKey::<RustCrypto>::load(TpmEccCurve::NistP256, ecc_scheme, pt)
+            .unwrap()
+            .unwrap();
+        engine
+            .state
+            .objects
+            .insert(LoadedObject {
+                handle: ecc_handle,
+                hierarchy: Handle::RH_ENDORSEMENT,
+                object_attributes: TpmaObject::SIGN_ENCRYPT | TpmaObject::RESTRICTED,
+                name_alg: Some(TpmiAlgHash::Sha256),
+                name: sha256_name(b"ecc-ak"),
+                qualified_name: sha256_name(b"ecc-ak-q"),
+                is_sequence: false,
+                key: ObjectKey::Ecc {
+                    parms: TpmsEccParms {
+                        symmetric: None,
+                        scheme: ecc_scheme,
+                        curve_id: TpmEccCurve::NistP256,
+                        kdf: None,
+                    },
+                    public: ecc_pub,
+                    private: Some(ecc_priv),
+                },
+            })
+            .unwrap();
+
+        let mldsa_handle = Handle(0x8000_0002);
+        let mldsa_priv =
+            MldsaPrivateKey::<RustCrypto>::generate(&mut rng, TpmiMldsaParms::Mldsa44).unwrap();
+        let mut mldsa_pk_buf = [0u8; TpmiMldsaParms::MAX_PUB_KEY_BYTES];
+        let mldsa_pk = mldsa_priv.public(&mut mldsa_pk_buf).unwrap();
+        let mldsa_pub = MldsaPublicKey::<RustCrypto>::load(TpmiMldsaParms::Mldsa44, mldsa_pk)
+            .unwrap()
+            .unwrap();
+        let mldsa_verify = MldsaPublicKey::<RustCrypto>::load(TpmiMldsaParms::Mldsa44, mldsa_pk)
+            .unwrap()
+            .unwrap();
+        engine
+            .state
+            .objects
+            .insert(LoadedObject {
+                handle: mldsa_handle,
+                hierarchy: Handle::RH_ENDORSEMENT,
+                object_attributes: TpmaObject::SIGN_ENCRYPT | TpmaObject::RESTRICTED,
+                name_alg: Some(TpmiAlgHash::Sha256),
+                name: sha256_name(b"mldsa-ak"),
+                qualified_name: sha256_name(b"mldsa-ak-q"),
+                is_sequence: false,
+                key: ObjectKey::Mldsa {
+                    parms: TpmiMldsaParms::Mldsa44,
+                    public: mldsa_pub,
+                    private: Some(mldsa_priv),
+                },
+            })
+            .unwrap();
+
+        let two_pw = (PasswordSession::default(), PasswordSession::default());
+
+        // 1. TPM_ST_ATTEST_NV (offset=4, size=6) signed by ECC P-256.
+        let rsp = run_command_with_sessions(
+            &NVCertify {
+                sign_handle: Some(ObjectHandle {
+                    handle: ecc_handle,
+                    digest: None,
+                }),
+                auth_handle: EntityHandle::OWNER,
+                nv_index: nv_h,
+                qualifying_data: Tpm2bData::new(b"nonce1").unwrap(),
+                in_scheme: None,
+                size: 6,
+                offset: 4,
+            },
+            two_pw,
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap();
+        let attest = rsp.certify_info.0;
+        match attest.attested {
+            TpmuAttest::Nv(info) => {
+                assert_eq!(info.offset, 4);
+                assert_eq!(info.nv_contents.as_slice(), b"456789");
+            }
+            other => panic!("unexpected attested variant: {other:?}"),
+        }
+        let mut wire = [0u8; TpmsAttest::MAX_SIZE];
+        let len = attest.marshal(&mut wire);
+        let mut dig = [0u8; 32];
+        let ha = hash::<RustCrypto>(TpmiAlgHash::Sha256, &[&wire[..len]], &mut dig).unwrap();
+        assert!(
+            ecc_verify
+                .verify(ha.digest(), rsp.signature.unwrap())
+                .unwrap()
+        );
+
+        // 2. TPM_ST_ATTEST_NV_DIGEST (size=0, offset=0) signed by pure ML-DSA-44
+        //    (uses signer's nameAlg = SHA-256 per v185 errata §2.7).
+        let mut expected_nv_digest = [0u8; 32];
+        hash::<RustCrypto>(TpmiAlgHash::Sha256, &[payload], &mut expected_nv_digest).unwrap();
+        let rsp = run_command_with_sessions(
+            &NVCertify {
+                sign_handle: Some(ObjectHandle {
+                    handle: mldsa_handle,
+                    digest: None,
+                }),
+                auth_handle: EntityHandle::OWNER,
+                nv_index: nv_h,
+                qualifying_data: Tpm2bData::new(b"nonce2").unwrap(),
+                in_scheme: None,
+                size: 0,
+                offset: 0,
+            },
+            two_pw,
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap();
+        let attest = rsp.certify_info.0;
+        match attest.attested {
+            TpmuAttest::NvDigest(info) => {
+                assert_eq!(info.nv_digest.as_slice(), &expected_nv_digest);
+            }
+            other => panic!("unexpected attested variant: {other:?}"),
+        }
+        let len = attest.marshal(&mut wire);
+        assert!(
+            mldsa_verify
+                .verify_message(&[], &[&wire[..len]], rsp.signature.unwrap())
+                .unwrap()
+        );
+    }
 }

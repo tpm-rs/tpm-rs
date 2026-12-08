@@ -6,11 +6,13 @@
 #![forbid(unsafe_code)]
 #![forbid(unreachable_pub)]
 
+mod attest;
 mod dispatch;
 mod handler;
 pub mod nv;
 pub mod object;
 pub mod platform;
+mod session;
 pub mod state;
 
 use core::{error::Error, fmt};
@@ -57,11 +59,6 @@ impl<'a, P: Platform> Engine<'a, P> {
 
     /// Returns a shared reference to the engine's [`State`].
     pub fn state(&self) -> &State<P> {
-        self.state
-    }
-
-    /// Returns a mutable reference to the engine's [`State`].
-    pub fn state_mut(&mut self) -> &mut State<P> {
         self.state
     }
 

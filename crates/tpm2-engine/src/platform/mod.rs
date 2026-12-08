@@ -7,7 +7,7 @@ use crate::state::Nv;
 
 /// In-memory NV Index storage backing [`Nv::index`](crate::state::Nv::index).
 ///
-/// Any [`tpm2::platform::NvStorage`] medium that implements [`Default`]
+/// Any [`NvStorage`](crate::nv::NvStorage) medium that implements [`Default`]
 /// (such as [`RamStorageMock`](crate::nv::ram_storage_mock::RamStorageMock))
 /// implements [`IndexData`] automatically.
 pub trait IndexData: Default + IndexState {}

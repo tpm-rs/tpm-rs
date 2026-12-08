@@ -13,7 +13,7 @@ use tpm2::{
     TpmiStCommandTag, TpmsAuthCommand, TpmsAuthResponse,
 };
 
-use crate::handler::session::MAX_SESSIONS;
+use crate::session::MAX_SESSIONS;
 use crate::{Engine, handler, platform::Platform};
 
 /// `values.iter().max()`, but works in a `const fn`.

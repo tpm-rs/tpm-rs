@@ -160,7 +160,7 @@ pub struct TestIndexData {
     storage: tpm2_engine::nv::ram_storage_mock::RamStorageMock<16384>,
 }
 
-impl tpm2::platform::NvStorage for TestIndexData {
+impl tpm2_engine::nv::NvStorage for TestIndexData {
     fn capacity(&self) -> usize {
         self.storage.capacity()
     }
@@ -169,7 +169,7 @@ impl tpm2::platform::NvStorage for TestIndexData {
         &self,
         offset: usize,
         buffer: &mut [u8],
-    ) -> Result<usize, tpm2::platform::StorageError> {
+    ) -> Result<usize, tpm2_engine::nv::StorageError> {
         self.storage.read_nv(offset, buffer)
     }
 
@@ -177,11 +177,11 @@ impl tpm2::platform::NvStorage for TestIndexData {
         &mut self,
         offset: usize,
         buffer: &[u8],
-    ) -> Result<usize, tpm2::platform::StorageError> {
+    ) -> Result<usize, tpm2_engine::nv::StorageError> {
         self.storage.write_nv(offset, buffer)
     }
 
-    fn flush(&mut self) -> Result<(), tpm2::platform::StorageError> {
+    fn flush(&mut self) -> Result<(), tpm2_engine::nv::StorageError> {
         self.storage.flush()
     }
 }

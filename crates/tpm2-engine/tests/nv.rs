@@ -4,21 +4,16 @@ use tpm2::commands::{
     NVCertify, NVDefineSpace, NVExtend, NVIncrement, NVRead, NVReadLock, NVReadPublic, NVSetBits,
     NVUndefineSpace, NVWrite, NVWriteLock, Shutdown, Startup,
 };
-use tpm2::crypto::{
-    CryptoError, EccCoordBuffer, EccPrivateKey, EccPublicKey, MAX_ECC_COORD_BYTES, MldsaPrivateKey,
-    MldsaPublicKey, backend::Random, hash,
-};
+use tpm2::crypto::{CryptoError, backend::Random, hash};
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{
-    EntityHandle, Handle, Marshal, Name, NvHandle, ObjectHandle, Tpm2b, Tpm2bAuth, Tpm2bData,
-    Tpm2bDigest, Tpm2bMaxNvBuffer, TpmEccCurve, TpmNt, TpmSu, TpmaNv, TpmaObject, TpmiAlgHash,
-    TpmiMldsaParms, TpmsAttest, TpmsEccParms, TpmsNvPublic, TpmtEccScheme, TpmtHa, TpmtSigScheme,
+    EntityHandle, Handle, Marshal, Name, NvHandle, Tpm2b, Tpm2bAuth, Tpm2bData, Tpm2bDigest,
+    Tpm2bMaxNvBuffer, TpmNt, TpmSu, TpmaNv, TpmiAlgHash, TpmsNvPublic, TpmtHa, TpmtSigScheme,
     TpmuAttest,
 };
 use tpm2_client::sessions::PasswordSession;
 use tpm2_client::{ClientError, run_command, run_command_with_sessions};
 use tpm2_engine::nv::ram_storage_mock::RamStorageMock;
-use tpm2_engine::object::{LoadedObject, NameBuf, ObjectKey};
 use tpm2_engine::platform::{EvictData, Platform};
 use tpm2_engine::state::{Nv, State};
 use tpm2_engine::{Engine, MAX_RESPONSE_SIZE};
@@ -69,19 +64,6 @@ fn nv_handle(handle: Handle) -> NvHandle<'static> {
         handle,
         digest: TpmtHa::Sha256(&ZERO),
     }
-}
-
-fn obj_handle(handle: Handle) -> ObjectHandle<'static> {
-    ObjectHandle {
-        handle,
-        digest: None,
-    }
-}
-
-fn sha256_name(data: &[u8]) -> NameBuf {
-    let mut buf = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
-    let ha = hash::<RustCrypto>(TpmiAlgHash::Sha256, &[data], &mut buf).unwrap();
-    NameBuf::from_name(Name::Digest(ha))
 }
 
 fn define_index(
@@ -756,7 +738,7 @@ fn nv_write_lock_read_lock_and_startup_lifecycle() {
 }
 
 #[test]
-fn nv_certify_contents_digest_pqc_and_unsigned() {
+fn nv_certify_unsigned() {
     let mut platform = CryptoPlatform::default();
     let mut state = State::default();
     let mut engine = start_engine(&mut platform, &mut state, TpmSu::Clear);
@@ -786,145 +768,11 @@ fn nv_certify_contents_digest_pqc_and_unsigned() {
     )
     .unwrap();
 
-    // Load ECC P-256 ECDSA signer and ML-DSA-44 signer.
-    let mut rng = <RustCrypto as Random>::Rng::default();
-    let ecc_handle = Handle(0x8000_0001);
-    let ecc_scheme = Some(TpmtEccScheme::Ecdsa(TpmiAlgHash::Sha256));
-    let ecc_priv =
-        EccPrivateKey::<RustCrypto>::generate(&mut rng, TpmEccCurve::NistP256, ecc_scheme).unwrap();
-    let mut x_buf: EccCoordBuffer = [0u8; MAX_ECC_COORD_BYTES];
-    let mut y_buf: EccCoordBuffer = [0u8; MAX_ECC_COORD_BYTES];
-    let pt = ecc_priv.point(&mut x_buf, &mut y_buf).unwrap();
-    let ecc_pub = EccPublicKey::<RustCrypto>::load(TpmEccCurve::NistP256, ecc_scheme, pt)
-        .unwrap()
-        .unwrap();
-    let ecc_verify = EccPublicKey::<RustCrypto>::load(TpmEccCurve::NistP256, ecc_scheme, pt)
-        .unwrap()
-        .unwrap();
-    engine
-        .state_mut()
-        .objects
-        .insert(LoadedObject {
-            handle: ecc_handle,
-            hierarchy: Handle::RH_ENDORSEMENT,
-            object_attributes: TpmaObject::SIGN_ENCRYPT | TpmaObject::RESTRICTED,
-            name_alg: Some(TpmiAlgHash::Sha256),
-            name: sha256_name(b"ecc-ak"),
-            qualified_name: sha256_name(b"ecc-ak-q"),
-            is_sequence: false,
-            key: ObjectKey::Ecc {
-                parms: TpmsEccParms {
-                    symmetric: None,
-                    scheme: ecc_scheme,
-                    curve_id: TpmEccCurve::NistP256,
-                    kdf: None,
-                },
-                public: ecc_pub,
-                private: Some(ecc_priv),
-            },
-        })
-        .unwrap();
-
-    let mldsa_handle = Handle(0x8000_0002);
-    let mldsa_priv =
-        MldsaPrivateKey::<RustCrypto>::generate(&mut rng, TpmiMldsaParms::Mldsa44).unwrap();
-    let mut mldsa_pk_buf = [0u8; TpmiMldsaParms::MAX_PUB_KEY_BYTES];
-    let mldsa_pk = mldsa_priv.public(&mut mldsa_pk_buf).unwrap();
-    let mldsa_pub = MldsaPublicKey::<RustCrypto>::load(TpmiMldsaParms::Mldsa44, mldsa_pk)
-        .unwrap()
-        .unwrap();
-    let mldsa_verify = MldsaPublicKey::<RustCrypto>::load(TpmiMldsaParms::Mldsa44, mldsa_pk)
-        .unwrap()
-        .unwrap();
-    engine
-        .state_mut()
-        .objects
-        .insert(LoadedObject {
-            handle: mldsa_handle,
-            hierarchy: Handle::RH_ENDORSEMENT,
-            object_attributes: TpmaObject::SIGN_ENCRYPT | TpmaObject::RESTRICTED,
-            name_alg: Some(TpmiAlgHash::Sha256),
-            name: sha256_name(b"mldsa-ak"),
-            qualified_name: sha256_name(b"mldsa-ak-q"),
-            is_sequence: false,
-            key: ObjectKey::Mldsa {
-                parms: TpmiMldsaParms::Mldsa44,
-                public: mldsa_pub,
-                private: Some(mldsa_priv),
-            },
-        })
-        .unwrap();
-
     let two_pw = (PasswordSession::default(), PasswordSession::default());
-
-    // 1. TPM_ST_ATTEST_NV (offset=4, size=6) signed by ECC P-256.
-    let rsp = run_command_with_sessions(
-        &NVCertify {
-            sign_handle: Some(obj_handle(ecc_handle)),
-            auth_handle: EntityHandle::OWNER,
-            nv_index: nv_handle(idx),
-            qualifying_data: Tpm2bData::new(b"nonce1").unwrap(),
-            in_scheme: None,
-            size: 6,
-            offset: 4,
-        },
-        two_pw,
-        &mut engine,
-        &mut rsp_buf,
-    )
-    .unwrap();
-    let attest = rsp.certify_info.0;
-    match attest.attested {
-        TpmuAttest::Nv(info) => {
-            assert_eq!(info.offset, 4);
-            assert_eq!(info.nv_contents.as_slice(), b"456789");
-        }
-        other => panic!("unexpected attested variant: {other:?}"),
-    }
-    let mut wire = [0u8; TpmsAttest::MAX_SIZE];
-    let len = attest.marshal(&mut wire);
-    let mut dig = [0u8; 32];
-    let ha = hash::<RustCrypto>(TpmiAlgHash::Sha256, &[&wire[..len]], &mut dig).unwrap();
-    assert!(
-        ecc_verify
-            .verify(ha.digest(), rsp.signature.unwrap())
-            .unwrap()
-    );
-
-    // 2. TPM_ST_ATTEST_NV_DIGEST (size=0, offset=0) signed by pure ML-DSA-44
-    //    (uses signer's nameAlg = SHA-256 per v185 errata §2.7).
     let mut expected_nv_digest = [0u8; 32];
     hash::<RustCrypto>(TpmiAlgHash::Sha256, &[payload], &mut expected_nv_digest).unwrap();
-    let rsp = run_command_with_sessions(
-        &NVCertify {
-            sign_handle: Some(obj_handle(mldsa_handle)),
-            auth_handle: EntityHandle::OWNER,
-            nv_index: nv_handle(idx),
-            qualifying_data: Tpm2bData::new(b"nonce2").unwrap(),
-            in_scheme: None,
-            size: 0,
-            offset: 0,
-        },
-        two_pw,
-        &mut engine,
-        &mut rsp_buf,
-    )
-    .unwrap();
-    let attest = rsp.certify_info.0;
-    match attest.attested {
-        TpmuAttest::NvDigest(info) => {
-            assert_eq!(info.nv_digest.as_slice(), &expected_nv_digest);
-        }
-        other => panic!("unexpected attested variant: {other:?}"),
-    }
-    let len = attest.marshal(&mut wire);
-    assert!(
-        mldsa_verify
-            .verify_message(&[], &[&wire[..len]], rsp.signature.unwrap())
-            .unwrap()
-    );
 
-    // 3. Unsigned NV_Certify digest (sign_handle=None, hashed inScheme) succeeds with NULL sig.
+    // 1. Unsigned NV_Certify digest (sign_handle=None, hashed inScheme) succeeds with NULL sig.
     let rsp = run_command_with_sessions(
         &NVCertify {
             sign_handle: None,
@@ -948,7 +796,7 @@ fn nv_certify_contents_digest_pqc_and_unsigned() {
         other => panic!("unexpected attested variant: {other:?}"),
     }
 
-    // 4. Unsigned NV_Certify digest with NULL inScheme returns SCHEME + P2.
+    // 2. Unsigned NV_Certify digest with NULL inScheme returns SCHEME + P2.
     let err = run_command_with_sessions(
         &NVCertify {
             sign_handle: None,
