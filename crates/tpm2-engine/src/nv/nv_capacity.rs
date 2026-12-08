@@ -1,0 +1,228 @@
+//! NV space accounting matching `tcgtpm` (`NvDynamic.c`), so `TPM_RC_NV_SPACE`
+//! is reported consistently with the TCG reference implementation.
+
+use super::{IndexState, StorageError};
+
+/// `NV_MEMORY_SIZE`: 16 KiB default reference NV image.
+pub const NV_MEMORY_SIZE: u32 = 16384;
+
+/// Whether SHA-512 is enabled (enlarging digest-sized fields from 48 to 64 bytes).
+const SHA512: bool = tpm2::TpmiAlgHash::MAX_DIGEST_BYTES == 64;
+
+/// `NV_INDEX_RAM_DATA`: offset of the orderly Index RAM image in NV.
+pub const NV_INDEX_RAM_DATA: u32 = if SHA512 { 4644 } else { 3380 };
+
+/// `RAM_INDEX_SPACE`: size of `s_indexOrderlyRam`, the RAM backing of orderly Indices.
+pub const RAM_INDEX_SPACE: u32 = 512;
+
+/// `NV_USER_DYNAMIC`: start of the dynamic area of NV Indices and persistent objects.
+pub const NV_USER_DYNAMIC: u32 = NV_INDEX_RAM_DATA + RAM_INDEX_SPACE;
+
+/// `s_evictNvEnd` (`NV_USER_DYNAMIC_END`): end of the dynamic area.
+pub const NV_USER_DYNAMIC_END: u32 = NV_MEMORY_SIZE;
+
+/// `sizeof(UINT32)`: forward pointer in front of every dynamic entry.
+pub const SIZEOF_UINT32: u32 = 4;
+
+/// `sizeof(TPM_HANDLE)`: handle stored in front of an evict object.
+pub const SIZEOF_TPM_HANDLE: u32 = 4;
+
+/// `sizeof(UINT64)`: counter value of a counter Index.
+pub const SIZEOF_UINT64: u32 = 8;
+
+/// `sizeof(OBJECT)`: dynamic space of an evict object.
+pub const SIZEOF_OBJECT: u32 = {
+    let rsa_bytes = tpm2::TpmiRsaKeyBits::MAX_PUB_KEY_BITS as u32 / 8;
+    let classical = match rsa_bytes * 8 {
+        4096 => 2176,
+        3072 => 1728,
+        _ => 1280,
+    } - if SHA512 { 0 } else { 80 };
+    // `tpm2` enables `mldsa` and `mlkem` by default (2592-byte ML-DSA unique).
+    let unique = 2592u32;
+    if unique > rsa_bytes {
+        classical + unique - rsa_bytes
+    } else {
+        classical
+    }
+};
+
+/// `sizeof(NV_INDEX)`: descriptor (public area + authValue) of an Index.
+pub const SIZEOF_NV_INDEX: u32 = if SHA512 { 148 } else { 116 };
+
+/// `sizeof(NV_LIST_TERMINATOR)`: end marker of the dynamic list.
+pub const SIZEOF_NV_LIST_TERMINATOR: u32 = 12;
+
+/// `sizeof(NV_RAM_HEADER)`: header of an orderly Index in `s_indexOrderlyRam`.
+pub const SIZEOF_NV_RAM_HEADER: u32 = 12;
+
+/// `MIN_EVICT_OBJECTS`: persistent objects the TPM reserves room for.
+pub const MIN_EVICT_OBJECTS: u32 = 2;
+
+/// `MIN_COUNTER_INDICES`: counter Indices the TPM reserves room for.
+pub const MIN_COUNTER_INDICES: u32 = 8;
+
+/// `NV_EVICT_OBJECT_SIZE`: dynamic space of one evict object.
+pub const NV_EVICT_OBJECT_SIZE: u32 = SIZEOF_UINT32 + SIZEOF_TPM_HANDLE + SIZEOF_OBJECT;
+
+/// `NV_INDEX_COUNTER_SIZE`: dynamic space of one counter Index.
+pub const NV_INDEX_COUNTER_SIZE: u32 = SIZEOF_UINT32 + SIZEOF_NV_INDEX + SIZEOF_UINT64;
+
+const TPMA_NV_ORDERLY: u32 = 1 << 26;
+const TPMA_NV_TPM_NT_SHIFT: u32 = 4;
+const TPM_NT_COUNTER: u32 = 1;
+
+/// Returns whether `attributes` denotes a counter Index (`IsNvCounterIndex`).
+pub fn is_counter(attributes: u32) -> bool {
+    (attributes >> TPMA_NV_TPM_NT_SHIFT) & 0xF == TPM_NT_COUNTER
+}
+
+/// Returns whether `attributes` has `TPMA_NV_ORDERLY` set.
+pub fn is_orderly(attributes: u32) -> bool {
+    attributes & TPMA_NV_ORDERLY != 0
+}
+
+/// Dynamic area entry size for an Index (`NvDefineIndex`'s `entrySize`).
+pub fn index_entry_size(attributes: u32, data_size: u16) -> u32 {
+    SIZEOF_NV_INDEX
+        + if is_orderly(attributes) {
+            0
+        } else {
+            u32::from(data_size)
+        }
+}
+
+/// Current usage of the NV dynamic area and orderly RAM.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct NvUsage {
+    /// Bytes of the dynamic area in use.
+    pub dynamic_bytes: u32,
+    /// Bytes of `s_indexOrderlyRam` in use.
+    pub orderly_ram_bytes: u32,
+    /// Number of persistent objects.
+    pub persistent: u32,
+    /// Number of counter Indices.
+    pub counters: u32,
+}
+
+impl NvUsage {
+    /// Accounts for a defined NV Index with `attributes` and `data_size`.
+    pub fn add_index(&mut self, attributes: u32, data_size: u16) {
+        self.dynamic_bytes += SIZEOF_UINT32 + index_entry_size(attributes, data_size);
+        if is_orderly(attributes) {
+            self.orderly_ram_bytes += SIZEOF_NV_RAM_HEADER + u32::from(data_size);
+        }
+        if is_counter(attributes) {
+            self.counters += 1;
+        }
+    }
+
+    /// Accounts for a persistent object.
+    pub fn add_evict_object(&mut self) {
+        self.dynamic_bytes += NV_EVICT_OBJECT_SIZE;
+        self.persistent += 1;
+    }
+
+    /// Free bytes remaining in the dynamic area (`NvGetFreeBytes`).
+    pub fn free_bytes(&self) -> u32 {
+        (NV_USER_DYNAMIC_END - NV_USER_DYNAMIC).saturating_sub(self.dynamic_bytes)
+    }
+
+    /// Returns whether an entity of `size` bytes fits (`NvTestSpace`).
+    pub fn test_space(&self, size: u32, is_index: bool, is_counter: bool) -> bool {
+        let remain = self.free_bytes();
+        let mut reserved = SIZEOF_UINT32 + SIZEOF_NV_LIST_TERMINATOR;
+        if is_index && self.persistent < MIN_EVICT_OBJECTS {
+            reserved += (MIN_EVICT_OBJECTS - self.persistent) * NV_EVICT_OBJECT_SIZE;
+        }
+        if (!is_index || !is_counter) && self.counters < MIN_COUNTER_INDICES {
+            reserved += (MIN_COUNTER_INDICES - self.counters) * NV_INDEX_COUNTER_SIZE;
+        }
+        reserved < remain && size <= remain && size + reserved <= remain
+    }
+
+    /// Returns whether one more persistent object fits (`NvAddEvictObject`).
+    pub fn can_add_evict_object(&self) -> bool {
+        self.test_space(SIZEOF_OBJECT + SIZEOF_TPM_HANDLE, false, false)
+    }
+
+    /// Estimate of additional persistent objects (`TPM_PT_HR_PERSISTENT_AVAIL`).
+    pub fn persistent_avail(&self) -> u32 {
+        let mut avail = self.free_bytes();
+        let mut reserved = SIZEOF_NV_LIST_TERMINATOR;
+        if self.counters < MIN_COUNTER_INDICES {
+            reserved += (MIN_COUNTER_INDICES - self.counters) * NV_INDEX_COUNTER_SIZE;
+            avail = avail.saturating_sub(reserved);
+        }
+        avail / NV_EVICT_OBJECT_SIZE
+    }
+
+    /// Estimate of additional orderly counter Indices (`TPM_PT_NV_COUNTERS_AVAIL`).
+    pub fn counter_avail(&self) -> u32 {
+        const NV_RAM_INDEX_COUNTER_SIZE: u32 = SIZEOF_NV_RAM_HEADER + SIZEOF_UINT64;
+        let mut avail = self.free_bytes();
+        let mut reserved = SIZEOF_NV_LIST_TERMINATOR;
+        if self.persistent < MIN_EVICT_OBJECTS {
+            reserved += (MIN_EVICT_OBJECTS - self.persistent) * NV_EVICT_OBJECT_SIZE;
+            avail = avail.saturating_sub(reserved);
+        }
+        let ram = RAM_INDEX_SPACE.saturating_sub(self.orderly_ram_bytes);
+        (avail / NV_INDEX_COUNTER_SIZE).min(ram / NV_RAM_INDEX_COUNTER_SIZE)
+    }
+
+    /// Returns whether an NV Index with `attributes` and `data_size` fits.
+    pub fn can_define_index(&self, attributes: u32, data_size: u16) -> bool {
+        if !self.test_space(
+            index_entry_size(attributes, data_size),
+            true,
+            is_counter(attributes),
+        ) {
+            return false;
+        }
+        !is_orderly(attributes)
+            || RAM_INDEX_SPACE.saturating_sub(self.orderly_ram_bytes)
+                >= SIZEOF_NV_RAM_HEADER + u32::from(data_size)
+    }
+}
+
+/// Parses `(attributes, data_size)` from the start of a stored NV Index record
+/// (`TPM2B_AUTH || TPM2B_NV_PUBLIC`).
+pub fn parse_index_record(record: &[u8]) -> Option<(u32, u16)> {
+    let be16 = |at: usize| {
+        record
+            .get(at..at + 2)
+            .map(|b| u16::from_be_bytes([b[0], b[1]]))
+    };
+    let auth_size = usize::from(be16(0)?);
+    // TPM2B_NV_PUBLIC: size (2), nvIndex (4), nameAlg (2), attributes (4), authPolicy, dataSize.
+    let public = 2 + auth_size + 2;
+    let attributes = record
+        .get(public + 6..public + 10)
+        .map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]))?;
+    let policy_size = usize::from(be16(public + 10)?);
+    let data_size = be16(public + 12 + policy_size)?;
+    Some((attributes, data_size))
+}
+
+const MAX_INDEX_RECORD_PREFIX: usize = 66 + 80;
+
+/// Scans defined NV Indices (`0x01xx_xxxx`) and persistent objects
+/// (`0x81xx_xxxx`) in `storage` into an [`NvUsage`].
+pub fn scan(storage: &(impl IndexState + ?Sized)) -> Result<NvUsage, StorageError> {
+    let mut usage = NvUsage::default();
+    for item in storage.items()?.iter().take_while(|item| item.in_use != 0) {
+        match item.handle >> 24 {
+            0x01 => {
+                let mut record = [0u8; MAX_INDEX_RECORD_PREFIX];
+                let len = usize::from(item.data_size).min(MAX_INDEX_RECORD_PREFIX);
+                storage.read_item(item.handle, 0, &mut record[..len])?;
+                let (attributes, data_size) =
+                    parse_index_record(&record[..len]).ok_or(StorageError::HardwareError)?;
+                usage.add_index(attributes, data_size);
+            }
+            0x81 => usage.add_evict_object(),
+            _ => {}
+        }
+    }
+    Ok(usage)
+}

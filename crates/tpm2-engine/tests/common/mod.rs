@@ -11,9 +11,8 @@ use tpm2::{
     CommandHeader, Locality, Marshal, ResponseHeader, Tpm2bSensitiveData, TpmCc, TpmSt, TpmSu,
     TpmiStCommandTag, Unmarshal,
 };
-use tpm2_client::protocol::RESP_BUFFER_SIZE;
 use tpm2_client::{ClientError, run_command};
-use tpm2_engine::platform::{EvictData, IndexData, Platform};
+use tpm2_engine::platform::{EvictData, Platform};
 use tpm2_engine::state::{OrderlyState, State};
 use tpm2_engine::{Engine, MAX_RESPONSE_SIZE, ResponseBufferTooSmall};
 
@@ -158,9 +157,34 @@ impl Crypto for TestCrypto {
 #[derive(Default)]
 pub struct TestIndexData {
     pub marker: u32,
+    storage: tpm2_engine::nv::ram_storage_mock::RamStorageMock<16384>,
 }
 
-impl IndexData for TestIndexData {}
+impl tpm2_engine::nv::NvStorage for TestIndexData {
+    fn capacity(&self) -> usize {
+        self.storage.capacity()
+    }
+
+    fn read_nv(
+        &self,
+        offset: usize,
+        buffer: &mut [u8],
+    ) -> Result<usize, tpm2_engine::nv::StorageError> {
+        self.storage.read_nv(offset, buffer)
+    }
+
+    fn write_nv(
+        &mut self,
+        offset: usize,
+        buffer: &[u8],
+    ) -> Result<usize, tpm2_engine::nv::StorageError> {
+        self.storage.write_nv(offset, buffer)
+    }
+
+    fn flush(&mut self) -> Result<(), tpm2_engine::nv::StorageError> {
+        self.storage.flush()
+    }
+}
 
 #[derive(Default)]
 pub struct TestEvictData;
@@ -268,7 +292,7 @@ pub fn startup(
     engine: &mut Engine<'_, TestPlatform>,
     startup_type: TpmSu,
 ) -> Result<(), ClientError<ResponseBufferTooSmall>> {
-    let mut rsp = [0u8; RESP_BUFFER_SIZE];
+    let mut rsp = [0u8; MAX_RESPONSE_SIZE];
     run_command(&Startup { startup_type }, engine, &mut rsp)?;
     Ok(())
 }
@@ -277,7 +301,7 @@ pub fn shutdown(
     engine: &mut Engine<'_, TestPlatform>,
     shutdown_type: TpmSu,
 ) -> Result<(), ClientError<ResponseBufferTooSmall>> {
-    let mut rsp = [0u8; RESP_BUFFER_SIZE];
+    let mut rsp = [0u8; MAX_RESPONSE_SIZE];
     run_command(&Shutdown { shutdown_type }, engine, &mut rsp)?;
     Ok(())
 }
@@ -286,7 +310,7 @@ pub fn get_random(
     engine: &mut Engine<'_, TestPlatform>,
     bytes_requested: u16,
 ) -> Result<Vec<u8>, ClientError<ResponseBufferTooSmall>> {
-    let mut rsp = [0u8; RESP_BUFFER_SIZE];
+    let mut rsp = [0u8; MAX_RESPONSE_SIZE];
     let out = run_command(&GetRandom { bytes_requested }, engine, &mut rsp)?;
     Ok(out.random_bytes.as_slice().to_vec())
 }
@@ -295,7 +319,7 @@ pub fn stir_random(
     engine: &mut Engine<'_, TestPlatform>,
     data: &[u8],
 ) -> Result<(), ClientError<ResponseBufferTooSmall>> {
-    let mut rsp = [0u8; RESP_BUFFER_SIZE];
+    let mut rsp = [0u8; MAX_RESPONSE_SIZE];
     let in_data = Tpm2bSensitiveData::new(data).unwrap();
     run_command(&StirRandom { in_data }, engine, &mut rsp)?;
     Ok(())
