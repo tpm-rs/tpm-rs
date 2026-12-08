@@ -64,11 +64,11 @@ impl<'a> UnmarshalCommand<'a> for StartAuthSession<'a> {
         Ok(Self {
             tpm_key: unmarshal_handle::<1, _>(tpm_key)?,
             bind,
-            nonce_caller: unmarshal_parameter::<1, _>(src)?,
-            encrypted_salt: unmarshal_parameter::<2, _>(src)?,
-            session_type: unmarshal_parameter::<3, _>(src)?,
-            symmetric: unmarshal_parameter::<4, _>(src)?,
-            auth_hash: unmarshal_parameter::<5, _>(src)?,
+            nonce_caller: unmarshal_parameter::<1, _>(src, None)?,
+            encrypted_salt: unmarshal_parameter::<2, _>(src, None)?,
+            session_type: unmarshal_parameter::<3, _>(src, None)?,
+            symmetric: unmarshal_parameter::<4, _>(src, None)?,
+            auth_hash: unmarshal_parameter::<5, _>(src, None)?,
         })
     }
 }

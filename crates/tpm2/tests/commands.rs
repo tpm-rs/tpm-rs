@@ -1,15 +1,15 @@
 #![cfg(feature = "sha256")]
 
 use tpm2::commands::{
-    ContextSave, Create, EvictControl, FlushContext, Hash, HierarchyControl, LoadExternal, NVRead,
-    PCRSetAuthPolicy, PolicyOR, SequenceComplete, responses,
+    ContextSave, Create, CreatePrimary, EvictControl, FlushContext, Hash, HierarchyControl, Import,
+    Load, LoadExternal, NVRead, PCRSetAuthPolicy, PolicyOR, SequenceComplete, responses,
 };
-use tpm2::errors::{Position, TpmRc, UnmarshalError};
+use tpm2::errors::{Position, TpmRc};
 use tpm2::{
     Alg, Command, EntityHandle, Handle, Marshal, Name, NvHandle, ObjectHandle, PublicParmsAndId,
-    Response, SequenceHandle, Tpm2b, Tpm2bData, Tpm2bDigest, Tpm2bPublic, TpmaObject, TpmiAlgHash,
-    TpmlDigest, TpmlPcrSelection, TpmsPcrSelect, TpmsSensitiveCreate, TpmtHa, TpmtPublic,
-    Unmarshal, UnmarshalCommand, UnmarshalResponse,
+    Response, SequenceHandle, Tpm2b, Tpm2bData, Tpm2bDigest, Tpm2bEncryptedSecret, Tpm2bPrivate,
+    Tpm2bPublic, TpmaObject, TpmiAlgHash, TpmlDigest, TpmlPcrSelection, TpmsPcrSelect,
+    TpmsSensitiveCreate, TpmtHa, TpmtPublic, Unmarshal, UnmarshalCommand, UnmarshalResponse,
 };
 
 const DIGEST: [u8; 32] = [7; 32];
@@ -99,11 +99,6 @@ fn policy_or_requires_at_least_two_digests() {
     let n = one.marshal(&mut buf);
     assert_eq!(
         PolicyOR::unmarshal(&[session], &mut &buf[..n]),
-        Err(TpmRc::SIZE.with(Position::parameter(1)))
-    );
-    // Count < 2 is rejected before attempting to unmarshal any elements.
-    assert_eq!(
-        PolicyOR::unmarshal(&[session], &mut &1u32.to_be_bytes()[..]),
         Err(TpmRc::SIZE.with(Position::parameter(1)))
     );
     // Handle error takes precedence over parameter validation.
@@ -278,18 +273,19 @@ fn nullable_public_name_alg_unmarshalling() {
     let mut pub_buf = [0u8; Tpm2bPublic::MAX_SIZE];
     let pub_len = null_pub.marshal(&mut pub_buf);
 
-    // Default Tpm2bPublic::unmarshal rejects TPM_ALG_NULL name_alg.
+    // Tpm2bPublic::unmarshal accepts TPM_ALG_NULL name_alg (validated per-command).
     assert_eq!(
         Tpm2bPublic::unmarshal(&mut &pub_buf[..pub_len]),
-        Err(UnmarshalError::Hash)
+        Ok(null_pub)
     );
 
     // Create rejects TPM_ALG_NULL name_alg at parameter 2.
+    let parent = ObjectHandle {
+        handle: Handle(0x8000_0001),
+        digest: Some(TpmtHa::Sha256(&DIGEST)),
+    };
     let create = Create {
-        parent_handle: ObjectHandle {
-            handle: Handle(0x8000_0001),
-            digest: Some(TpmtHa::Sha256(&DIGEST)),
-        },
+        parent_handle: parent,
         in_sensitive: Tpm2b(TpmsSensitiveCreate::default()),
         in_public: null_pub,
         outside_info: Tpm2bData::default(),
@@ -299,6 +295,50 @@ fn nullable_public_name_alg_unmarshalling() {
     let create_len = create.marshal(&mut create_buf);
     assert_eq!(
         Create::unmarshal(&create.handles(), &mut &create_buf[..create_len]),
+        Err(TpmRc::HASH.with(Position::parameter(2)))
+    );
+
+    // CreatePrimary rejects TPM_ALG_NULL name_alg at parameter 2.
+    let create_primary = CreatePrimary {
+        primary_handle: Handle::RH_OWNER,
+        in_sensitive: Tpm2b(TpmsSensitiveCreate::default()),
+        in_public: null_pub,
+        outside_info: Tpm2bData::default(),
+        creation_pcr: TpmlPcrSelection::default(),
+    };
+    let mut cp_buf = [0u8; CreatePrimary::MAX_SIZE];
+    let cp_len = create_primary.marshal(&mut cp_buf);
+    assert_eq!(
+        CreatePrimary::unmarshal(&create_primary.handles(), &mut &cp_buf[..cp_len]),
+        Err(TpmRc::HASH.with(Position::parameter(2)))
+    );
+
+    // Load rejects TPM_ALG_NULL name_alg at parameter 2.
+    let load = Load {
+        parent_handle: parent,
+        in_private: Tpm2bPrivate::default(),
+        in_public: null_pub,
+    };
+    let mut load_buf = [0u8; Load::MAX_SIZE];
+    let load_len = load.marshal(&mut load_buf);
+    assert_eq!(
+        Load::unmarshal(&load.handles(), &mut &load_buf[..load_len]),
+        Err(TpmRc::HASH.with(Position::parameter(2)))
+    );
+
+    // Import rejects TPM_ALG_NULL name_alg at parameter 2.
+    let import = Import {
+        parent_handle: parent,
+        encryption_key: Tpm2bData::default(),
+        object_public: null_pub,
+        duplicate: Tpm2bPrivate::default(),
+        in_sym_seed: Tpm2bEncryptedSecret::default(),
+        symmetric_alg: None,
+    };
+    let mut import_buf = [0u8; Import::MAX_SIZE];
+    let import_len = import.marshal(&mut import_buf);
+    assert_eq!(
+        Import::unmarshal(&import.handles(), &mut &import_buf[..import_len]),
         Err(TpmRc::HASH.with(Position::parameter(2)))
     );
 

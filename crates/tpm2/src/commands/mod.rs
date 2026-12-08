@@ -167,23 +167,18 @@ pub(crate) fn unmarshal_handle<
     T::try_from(handle).map_err(|e| e.with(pos))
 }
 
+pub(crate) type ParameterValidator<T> = fn(&T) -> Result<(), UnmarshalError>;
+
 pub(crate) fn unmarshal_parameter<'a, const N: u8, T: Unmarshal<'a>>(
     src: &mut &'a [u8],
+    valid: Option<ParameterValidator<T>>,
 ) -> Result<T, TpmRc> {
     let pos = const { Position::parameter(N) };
-    T::unmarshal(src).map_err(|e| e.with(pos))
-}
-
-pub(crate) fn unmarshal_handle_parameter<const N: u8>(
-    src: &mut &[u8],
-    valid: impl FnOnce(Handle) -> bool,
-) -> Result<Handle, TpmRc> {
-    let pos = const { Position::parameter(N) };
-    let handle = Handle::unmarshal(src).map_err(|e| e.with(pos))?;
-    if !valid(handle) {
-        return Err(UnmarshalError::Value.with(pos));
+    let val = T::unmarshal(src).map_err(|e| e.with(pos))?;
+    if let Some(valid) = valid {
+        valid(&val).map_err(|e| e.with(pos))?;
     }
-    Ok(handle)
+    Ok(val)
 }
 
 /// The response to a [`Command`].
