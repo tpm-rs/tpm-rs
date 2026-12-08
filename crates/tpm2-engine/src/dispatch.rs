@@ -9,8 +9,8 @@ use tpm2::commands::{
 };
 use tpm2::errors::TpmRc;
 use tpm2::{
-    Command, CommandHeader, Handle, Marshal, Response, ResponseHeader, TpmCc, TpmiStCommandTag,
-    TpmsAuthCommand, TpmsAuthResponse,
+    Command, CommandHeader, Handle, Locality, Marshal, Response, ResponseHeader, TpmCc,
+    TpmiStCommandTag, TpmsAuthCommand, TpmsAuthResponse,
 };
 
 use crate::handler::session::MAX_SESSIONS;
@@ -88,6 +88,7 @@ pub(crate) const MAX_RESPONSE_BODY: usize = MAX_RESPONSE_SIZE - ResponseHeader::
 
 type Handler<P> = fn(
     engine: &mut Engine<'_, P>,
+    locality: Locality,
     tag: TpmiStCommandTag,
     cmd: &[u8],
     rsp: &mut [u8; MAX_RESPONSE_BODY],

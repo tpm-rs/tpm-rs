@@ -17,7 +17,8 @@ use core::{error::Error, fmt};
 
 use tpm2::errors::{TpmRc, UnmarshalError};
 use tpm2::{
-    CommandHeader, Connection, Marshal, ResponseHeader, TpmCc, TpmiStCommandTag, Unmarshal,
+    CommandHeader, Connection, Locality, Marshal, ResponseHeader, TpmCc, TpmiStCommandTag,
+    Unmarshal,
 };
 
 use crate::{dispatch::MAX_RESPONSE_BODY, platform::Platform, state::State};
@@ -41,7 +42,7 @@ impl<'a, P: Platform> Engine<'a, P> {
     #[doc(alias = "_TPM_Init")]
     pub fn init(platform: &'a mut P, state: &'a mut State<P>) -> Self {
         state.failure = None;
-        state.is_started = false;
+        state.startup_locality = None;
         state.rng = Default::default();
         state.objects.clear();
         state.null_proof = [0u8; state::PROOF_SIZE];
@@ -64,14 +65,15 @@ impl<'a, P: Platform> Engine<'a, P> {
         self.state
     }
 
-    /// Executes a marshaled TPM command in `cmd`, writes the response into the
-    /// start of `rsp`, and returns the populated `&mut rsp[..len]` slice.
+    /// Executes a marshaled TPM command in `cmd` at `locality`, writes the response
+    /// into the start of `rsp`, and returns the populated `&mut rsp[..len]` slice.
     ///
     /// TPM errors are serialized as a 10-byte [`ResponseHeader`]; a result of
     /// [`TpmRc::FAILURE`] latches sticky failure mode.
     #[doc(alias = "ExecuteCommand")]
     pub fn execute_command<'r>(
         &mut self,
+        locality: Locality,
         cmd: &[u8],
         rsp: &'r mut [u8; MAX_RESPONSE_SIZE],
     ) -> &'r mut [u8] {
@@ -80,7 +82,7 @@ impl<'a, P: Platform> Engine<'a, P> {
             .unwrap();
         let rsp_body: &mut [u8; MAX_RESPONSE_BODY] = rsp_body.try_into().unwrap();
 
-        let result = self.try_execute(cmd, rsp_body);
+        let result = self.try_execute(locality, cmd, rsp_body);
         if result == Err(TpmRc::FAILURE) {
             self.state.failure.get_or_insert_default();
         } else if result.is_ok() {
@@ -103,6 +105,7 @@ impl<'a, P: Platform> Engine<'a, P> {
 
     fn try_execute(
         &mut self,
+        locality: Locality,
         mut cmd: &[u8],
         rsp_body: &mut [u8; MAX_RESPONSE_BODY],
     ) -> Result<(TpmiStCommandTag, usize), TpmRc> {
@@ -122,7 +125,7 @@ impl<'a, P: Platform> Engine<'a, P> {
         }
         let handler = dispatch::handler(hdr.code).ok_or(TpmRc::COMMAND_CODE)?;
 
-        if self.state.is_started == (hdr.code == TpmCc::Startup) {
+        if self.state.startup_locality.is_some() == (hdr.code == TpmCc::Startup) {
             return Err(TpmRc::INITIALIZE);
         }
 
@@ -137,7 +140,7 @@ impl<'a, P: Platform> Engine<'a, P> {
             return Err(TpmRc::AUTH_CONTEXT);
         }
 
-        let body_len = handler(self, hdr.tag, cmd, rsp_body)?;
+        let body_len = handler(self, locality, hdr.tag, cmd, rsp_body)?;
         Ok((hdr.tag, body_len))
     }
 }
@@ -145,11 +148,16 @@ impl<'a, P: Platform> Engine<'a, P> {
 impl<P: Platform> Connection for Engine<'_, P> {
     type Error = ResponseBufferTooSmall;
 
-    fn transact<'r>(&mut self, cmd: &[u8], rsp: &'r mut [u8]) -> Result<&'r mut [u8], Self::Error> {
+    fn transact<'r>(
+        &mut self,
+        locality: Locality,
+        cmd: &[u8],
+        rsp: &'r mut [u8],
+    ) -> Result<&'r mut [u8], Self::Error> {
         let rsp = rsp
             .first_chunk_mut::<MAX_RESPONSE_SIZE>()
             .ok_or(ResponseBufferTooSmall)?;
-        Ok(self.execute_command(cmd, rsp))
+        Ok(self.execute_command(locality, cmd, rsp))
     }
 }
 

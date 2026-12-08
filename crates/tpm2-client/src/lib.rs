@@ -36,7 +36,7 @@ use core::fmt;
 use protocol::*;
 use sessions::{AuthError, AuthorizationArea};
 use tpm2::errors::{Fmt1, TpmRc, UnmarshalError};
-use tpm2::{Command, Connection};
+use tpm2::{Command, Connection, Locality};
 
 pub mod protocol;
 pub mod sessions;
@@ -183,7 +183,7 @@ pub fn run_command_with_sessions<
     let written = marshal_command(cmd, &cmd_sessions, &mut cmd_buffer);
 
     let resp_buffer = tpm
-        .transact(&cmd_buffer[..written], resp_buffer)
+        .transact(Locality::ZERO, &cmd_buffer[..written], resp_buffer)
         .map_err(ClientError::Connection)?;
 
     unmarshal_response(&cmd_sessions, resp_buffer)

@@ -8,12 +8,12 @@ use tpm2::crypto::{
 };
 use tpm2::errors::TpmRc;
 use tpm2::{
-    CommandHeader, Marshal, ResponseHeader, Tpm2bSensitiveData, TpmCc, TpmSt, TpmSu,
+    CommandHeader, Locality, Marshal, ResponseHeader, Tpm2bSensitiveData, TpmCc, TpmSt, TpmSu,
     TpmiStCommandTag, Unmarshal,
 };
 use tpm2_client::{ClientError, run_command};
 use tpm2_engine::platform::{EvictData, Platform};
-use tpm2_engine::state::State;
+use tpm2_engine::state::{OrderlyState, State};
 use tpm2_engine::{Engine, MAX_RESPONSE_SIZE, ResponseBufferTooSmall};
 
 pub const NO_SESSIONS: u16 = TpmSt::NO_SESSIONS.id();
@@ -228,8 +228,55 @@ pub fn parse_error_response(rsp: &[u8]) -> TpmRc {
 }
 
 pub fn exec_rc(engine: &mut Engine<'_, TestPlatform>, cmd: &[u8]) -> TpmRc {
+    exec_rc_at(engine, Locality::ZERO, cmd)
+}
+
+pub fn exec_rc_at(engine: &mut Engine<'_, TestPlatform>, locality: Locality, cmd: &[u8]) -> TpmRc {
     let mut rsp = [0u8; MAX_RESPONSE_SIZE];
-    parse_error_response(engine.execute_command(cmd, &mut rsp))
+    parse_error_response(engine.execute_command(locality, cmd, &mut rsp))
+}
+
+pub fn exec_status_at(
+    engine: &mut Engine<'_, TestPlatform>,
+    locality: Locality,
+    code: TpmCc,
+    params: &[u8],
+) -> Result<(), TpmRc> {
+    let cmd = raw_cmd(
+        NO_SESSIONS,
+        (CommandHeader::MAX_SIZE + params.len()) as u32,
+        code,
+        params,
+    );
+    let mut rsp = [0u8; MAX_RESPONSE_SIZE];
+    let out = engine.execute_command(locality, &cmd, &mut rsp);
+    assert_eq!(out.len(), ResponseHeader::MAX_SIZE);
+    let mut cursor: &[u8] = out;
+    let hdr = ResponseHeader::unmarshal(&mut cursor).unwrap();
+    assert!(cursor.is_empty());
+    assert_eq!(hdr.tag, TpmiStCommandTag::NoSessions);
+    assert_eq!(hdr.size, ResponseHeader::MAX_SIZE as u32);
+    hdr.rc
+}
+
+pub fn startup_at(
+    engine: &mut Engine<'_, TestPlatform>,
+    locality: Locality,
+    startup_type: TpmSu,
+) -> Result<(), TpmRc> {
+    let mut params = [0u8; TpmSu::MAX_SIZE];
+    let len = startup_type.marshal(&mut params);
+    exec_status_at(engine, locality, TpmCc::Startup, &params[..len])
+}
+
+pub fn shutdown_at(
+    engine: &mut Engine<'_, TestPlatform>,
+    locality: Locality,
+    shutdown_type: TpmSu,
+) -> Result<(), TpmRc> {
+    let mut params = [0u8; TpmSu::MAX_SIZE];
+    let len = shutdown_type.marshal(&mut params);
+    exec_status_at(engine, locality, TpmCc::Shutdown, &params[..len])
 }
 
 pub fn raw_cmd(tag: u16, size: u32, code: TpmCc, params: &[u8]) -> Vec<u8> {
@@ -278,7 +325,7 @@ pub fn stir_random(
     Ok(())
 }
 
-pub fn counters(state: &State<TestPlatform>) -> (u32, u64, u32, u32, Option<TpmSu>) {
+pub fn counters(state: &State<TestPlatform>) -> (u32, u64, u32, u32, Option<OrderlyState>) {
     (
         state.nv.persistent.reset_count,
         state.nv.persistent.total_reset_count,

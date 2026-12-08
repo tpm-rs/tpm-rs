@@ -21,8 +21,8 @@ use tpm2::crypto::{MAX_SIGNATURE_BYTES, SignatureBuffer, hash};
 use tpm2::errors::{Position, TpmRc};
 use tpm2::limits::MAX_NV_BUFFER_SIZE;
 use tpm2::{
-    Handle, Marshal, Name, Tpm2b, Tpm2bAuth, Tpm2bDigest, Tpm2bMaxNvBuffer, Tpm2bNvPublic,
-    TpmGenerated, TpmHt, TpmNt, TpmaNv, TpmiAlgHash, TpmiStCommandTag, TpmsAttest,
+    Handle, Locality, Marshal, Name, Tpm2b, Tpm2bAuth, Tpm2bDigest, Tpm2bMaxNvBuffer,
+    Tpm2bNvPublic, TpmGenerated, TpmHt, TpmNt, TpmaNv, TpmiAlgHash, TpmiStCommandTag, TpmsAttest,
     TpmsNvCertifyInfo, TpmsNvDigestCertifyInfo, TpmsNvPublic, TpmuAttest, Unmarshal,
 };
 
@@ -512,6 +512,7 @@ fn validate_nv_public_attributes<P: Platform>(
 /// Handles `TPM2_NV_DefineSpace` (Part 3, Section 31.2).
 pub(crate) fn nv_define_space<P: Platform>(
     engine: &mut Engine<'_, P>,
+    _locality: Locality,
     tag: TpmiStCommandTag,
     mut body: &[u8],
     rsp_body: &mut [u8; MAX_RESPONSE_BODY],
@@ -590,6 +591,7 @@ pub(crate) fn nv_define_space<P: Platform>(
 /// Handles `TPM2_NV_UndefineSpace` (Part 3, Section 31.3).
 pub(crate) fn nv_undefine_space<P: Platform>(
     engine: &mut Engine<'_, P>,
+    _locality: Locality,
     tag: TpmiStCommandTag,
     mut body: &[u8],
     rsp_body: &mut [u8; MAX_RESPONSE_BODY],
@@ -626,6 +628,7 @@ pub(crate) fn nv_undefine_space<P: Platform>(
 /// Handles `TPM2_NV_ReadPublic` (Part 3, Section 31.5).
 pub(crate) fn nv_read_public<P: Platform>(
     engine: &mut Engine<'_, P>,
+    _locality: Locality,
     tag: TpmiStCommandTag,
     mut body: &[u8],
     rsp_body: &mut [u8; MAX_RESPONSE_BODY],
@@ -675,6 +678,7 @@ pub(crate) fn nv_read_public<P: Platform>(
 /// Handles `TPM2_NV_Write` (Part 3, Section 31.6).
 pub(crate) fn nv_write<P: Platform>(
     engine: &mut Engine<'_, P>,
+    _locality: Locality,
     tag: TpmiStCommandTag,
     mut body: &[u8],
     rsp_body: &mut [u8; MAX_RESPONSE_BODY],
@@ -724,6 +728,7 @@ pub(crate) fn nv_write<P: Platform>(
 /// Handles `TPM2_NV_Increment` (Part 3, Section 31.7).
 pub(crate) fn nv_increment<P: Platform>(
     engine: &mut Engine<'_, P>,
+    _locality: Locality,
     tag: TpmiStCommandTag,
     mut body: &[u8],
     rsp_body: &mut [u8; MAX_RESPONSE_BODY],
@@ -771,6 +776,7 @@ pub(crate) fn nv_increment<P: Platform>(
 /// Handles `TPM2_NV_Extend` (Part 3, Section 31.8).
 pub(crate) fn nv_extend<P: Platform>(
     engine: &mut Engine<'_, P>,
+    _locality: Locality,
     tag: TpmiStCommandTag,
     mut body: &[u8],
     rsp_body: &mut [u8; MAX_RESPONSE_BODY],
@@ -835,6 +841,7 @@ pub(crate) fn nv_extend<P: Platform>(
 /// Handles `TPM2_NV_SetBits` (Part 3, Section 31.9).
 pub(crate) fn nv_set_bits<P: Platform>(
     engine: &mut Engine<'_, P>,
+    _locality: Locality,
     tag: TpmiStCommandTag,
     mut body: &[u8],
     rsp_body: &mut [u8; MAX_RESPONSE_BODY],
@@ -876,6 +883,7 @@ pub(crate) fn nv_set_bits<P: Platform>(
 /// Handles `TPM2_NV_WriteLock` (Part 3, Section 31.10).
 pub(crate) fn nv_write_lock<P: Platform>(
     engine: &mut Engine<'_, P>,
+    _locality: Locality,
     tag: TpmiStCommandTag,
     mut body: &[u8],
     rsp_body: &mut [u8; MAX_RESPONSE_BODY],
@@ -920,6 +928,7 @@ pub(crate) fn nv_write_lock<P: Platform>(
 /// Handles `TPM2_NV_Read` (Part 3, Section 31.12).
 pub(crate) fn nv_read<P: Platform>(
     engine: &mut Engine<'_, P>,
+    _locality: Locality,
     tag: TpmiStCommandTag,
     mut body: &[u8],
     rsp_body: &mut [u8; MAX_RESPONSE_BODY],
@@ -975,6 +984,7 @@ pub(crate) fn nv_read<P: Platform>(
 /// Handles `TPM2_NV_ReadLock` (Part 3, Section 31.13).
 pub(crate) fn nv_read_lock<P: Platform>(
     engine: &mut Engine<'_, P>,
+    _locality: Locality,
     tag: TpmiStCommandTag,
     mut body: &[u8],
     rsp_body: &mut [u8; MAX_RESPONSE_BODY],
@@ -1019,6 +1029,7 @@ pub(crate) fn nv_read_lock<P: Platform>(
 /// Handles `TPM2_NV_Certify` (Part 3, Section 31.15).
 pub(crate) fn nv_certify<P: Platform>(
     engine: &mut Engine<'_, P>,
+    _locality: Locality,
     tag: TpmiStCommandTag,
     mut body: &[u8],
     rsp_body: &mut [u8; MAX_RESPONSE_BODY],

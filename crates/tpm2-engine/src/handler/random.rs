@@ -1,7 +1,7 @@
 use tpm2::commands::{GetRandom, StirRandom, responses};
 use tpm2::crypto::Rng;
 use tpm2::errors::TpmRc;
-use tpm2::{Tpm2bDigest, TpmiStCommandTag};
+use tpm2::{Locality, Tpm2bDigest, TpmiStCommandTag};
 
 use crate::Engine;
 use crate::dispatch::MAX_RESPONSE_BODY;
@@ -11,6 +11,7 @@ use crate::platform::Platform;
 /// Handles `TPM2_GetRandom`.
 pub(crate) fn get_random<P: Platform>(
     engine: &mut Engine<'_, P>,
+    _locality: Locality,
     _tag: TpmiStCommandTag,
     params: &[u8],
     rsp_body: &mut [u8; MAX_RESPONSE_BODY],
@@ -39,6 +40,7 @@ pub(crate) fn get_random<P: Platform>(
 /// [`Rng::stir_bytes`] error enters failure mode.
 pub(crate) fn stir_random<P: Platform>(
     engine: &mut Engine<'_, P>,
+    _locality: Locality,
     _tag: TpmiStCommandTag,
     params: &[u8],
     _rsp_body: &mut [u8; MAX_RESPONSE_BODY],
