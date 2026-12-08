@@ -4,11 +4,14 @@ use tpm2::commands::{PCREvent, PCRExtend, PCRRead, Shutdown, Startup};
 use tpm2::crypto::{CryptoError, backend::Random, hash};
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{
-    Command, Connection, Handle, Locality, Tpm2bEvent, TpmSu, TpmiAlgHash, TpmlDigestValues,
-    TpmlPcrSelection, TpmsPcrSelect, TpmsPcrSelection, TpmtHa,
+    Command, Connection, Handle, Locality, Tpm2bEvent, TpmSu, TpmaLocality, TpmiAlgHash,
+    TpmlDigestValues, TpmlPcrSelection, TpmsPcrSelect, TpmsPcrSelection, TpmtHa,
 };
 use tpm2_client::protocol::{CMD_BUFFER_SIZE, marshal_command, unmarshal_response};
 use tpm2_client::{ClientError, run_command};
+use tpm2_engine::pcr::{
+    PC_CLIENT_PCR_ATTRIBUTES, PcClientSha256Pcrs, PcrAttributes, PcrBanks, PcrInitValue,
+};
 use tpm2_engine::platform::{EvictData, IndexData, Platform};
 use tpm2_engine::state::{OrderlyState, State};
 use tpm2_engine::{Engine, MAX_RESPONSE_SIZE, ResponseBufferTooSmall};
@@ -22,6 +25,8 @@ impl IndexData for DummyIndexData {}
 struct DummyEvictData;
 impl EvictData for DummyEvictData {}
 
+/// PC Client platform with `RustCrypto` and only a SHA-256 PCR bank (even though
+/// `RustCrypto` also supports SHA-1, SHA-384, and SHA-512).
 #[derive(Default)]
 struct CryptoPlatform;
 
@@ -29,6 +34,82 @@ impl Platform for CryptoPlatform {
     type Crypto = RustCrypto;
     type IndexData = DummyIndexData;
     type EvictData = DummyEvictData;
+    type PcrBanks = PcClientSha256Pcrs;
+
+    fn reseed(&mut self, _rng: &mut <Self::Crypto as Random>::Rng) -> Result<(), CryptoError> {
+        Ok(())
+    }
+}
+
+/// Multi-bank PC Client PCR storage with SHA-1 and SHA-256 enabled.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Sha1AndSha256Pcrs {
+    sha1: [[u8; 20]; 24],
+    sha256: [[u8; 32]; 24],
+}
+
+#[derive(Default)]
+struct Sha1AndSha256Saved {
+    sha1: [[u8; 20]; 16],
+    sha256: [[u8; 32]; 16],
+}
+
+impl PcrBanks for Sha1AndSha256Pcrs {
+    type Saved = Sha1AndSha256Saved;
+    const ATTRIBUTES: &'static [PcrAttributes] = &PC_CLIENT_PCR_ATTRIBUTES;
+    const BANKS: &'static [TpmiAlgHash] = &[TpmiAlgHash::Sha1, TpmiAlgHash::Sha256];
+
+    fn value(&self, bank: TpmiAlgHash, pcr: usize) -> Option<&[u8]> {
+        match bank {
+            TpmiAlgHash::Sha1 => self.sha1.get(pcr).map(|d| d.as_slice()),
+            TpmiAlgHash::Sha256 => self.sha256.get(pcr).map(|d| d.as_slice()),
+            _ => None,
+        }
+    }
+
+    fn value_mut(&mut self, bank: TpmiAlgHash, pcr: usize) -> Option<&mut [u8]> {
+        match bank {
+            TpmiAlgHash::Sha1 => self.sha1.get_mut(pcr).map(|d| d.as_mut_slice()),
+            TpmiAlgHash::Sha256 => self.sha256.get_mut(pcr).map(|d| d.as_mut_slice()),
+            _ => None,
+        }
+    }
+
+    fn save_state(&self, saved: &mut Self::Saved) {
+        saved.sha1.copy_from_slice(&self.sha1[..16]);
+        saved.sha256.copy_from_slice(&self.sha256[..16]);
+    }
+
+    fn restore_state(&mut self, saved: &Self::Saved) {
+        self.sha1[..16].copy_from_slice(&saved.sha1);
+        self.sha256[..16].copy_from_slice(&saved.sha256);
+    }
+}
+
+#[derive(Default)]
+struct DualBankPlatform;
+
+impl Platform for DualBankPlatform {
+    type Crypto = RustCrypto;
+    type IndexData = DummyIndexData;
+    type EvictData = DummyEvictData;
+    type PcrBanks = Sha1AndSha256Pcrs;
+
+    fn reseed(&mut self, _rng: &mut <Self::Crypto as Random>::Rng) -> Result<(), CryptoError> {
+        Ok(())
+    }
+}
+
+/// Platform whose crypto backend implements no hashes (`TestCrypto`), but which
+/// still has a SHA-256 PCR bank configured.
+#[derive(Default)]
+struct NoHashPlatform;
+
+impl Platform for NoHashPlatform {
+    type Crypto = common::TestCrypto;
+    type IndexData = DummyIndexData;
+    type EvictData = DummyEvictData;
+    type PcrBanks = PcClientSha256Pcrs;
 
     fn reseed(&mut self, _rng: &mut <Self::Crypto as Random>::Rng) -> Result<(), CryptoError> {
         Ok(())
@@ -49,18 +130,18 @@ fn run_command_at<'a, C: Command<MaxBuffer = [u8; N]>, P: Platform, const N: usi
     unmarshal_response(&(), rsp)
 }
 
-fn start_engine<'a>(
-    platform: &'a mut CryptoPlatform,
-    state: &'a mut State<CryptoPlatform>,
+fn start_engine<'a, P: Platform>(
+    platform: &'a mut P,
+    state: &'a mut State<P>,
     startup_type: TpmSu,
-) -> Engine<'a, CryptoPlatform> {
+) -> Engine<'a, P> {
     let mut engine = Engine::init(platform, state);
     let mut rsp = [0u8; MAX_RESPONSE_SIZE];
     run_command(&Startup { startup_type }, &mut engine, &mut rsp).unwrap();
     engine
 }
 
-fn read_pcr_sha256(engine: &mut Engine<'_, CryptoPlatform>, pcr: usize) -> (u32, [u8; 32]) {
+fn read_pcr_sha256<P: Platform>(engine: &mut Engine<'_, P>, pcr: usize) -> (u32, [u8; 32]) {
     let mut bits = [0u8; 3];
     bits[pcr / 8] = 1u8 << (pcr % 8);
     let sel = TpmlPcrSelection::new(&[TpmsPcrSelection {
@@ -99,12 +180,19 @@ fn pcr_read_initial_values_filtering_and_pagination() {
     assert_eq!(read_pcr_sha256(&mut engine, 22).1, [0xFF; 32]);
     assert_eq!(read_pcr_sha256(&mut engine, 23).1, [0x00; 32]);
 
-    // Request unallocated SHA-1 bank + all 24 SHA-256 PCRs:
-    // - SHA-1 bank stays in `pcr_selection_out` with all bits cleared.
+    // Request unallocated SHA-1 and SM3 banks (SHA-1 is supported by RustCrypto
+    // without a PCR bank; SM3 is unsupported by RustCrypto) plus all 24 SHA-256
+    // PCRs:
+    // - Both unallocated banks stay in `pcr_selection_out` with all bits cleared
+    //   (no error and no failure mode).
     // - SHA-256 bank is capped at 8 digests (PCRs 0..=7).
     let sel = TpmlPcrSelection::new(&[
         TpmsPcrSelection {
             hash: TpmiAlgHash::Sha1,
+            selection: TpmsPcrSelect::new(&[0xFF, 0xFF, 0xFF]).unwrap(),
+        },
+        TpmsPcrSelection {
+            hash: TpmiAlgHash::Sm3_256,
             selection: TpmsPcrSelect::new(&[0xFF, 0xFF, 0xFF]).unwrap(),
         },
         TpmsPcrSelection {
@@ -125,13 +213,17 @@ fn pcr_read_initial_values_filtering_and_pagination() {
 
     assert_eq!(rsp.pcr_update_counter, 21);
     assert_eq!(rsp.pcr_values.as_slice().len(), 8);
-    assert_eq!(rsp.pcr_selection_out.as_slice().len(), 2);
+    assert_eq!(rsp.pcr_selection_out.as_slice().len(), 3);
     assert_eq!(
         rsp.pcr_selection_out.as_slice()[0].selection.pcrs(),
         &[0x00, 0x00, 0x00]
     );
     assert_eq!(
         rsp.pcr_selection_out.as_slice()[1].selection.pcrs(),
+        &[0x00, 0x00, 0x00]
+    );
+    assert_eq!(
+        rsp.pcr_selection_out.as_slice()[2].selection.pcrs(),
         &[0xFF, 0x00, 0x00]
     );
 }
@@ -224,31 +316,41 @@ fn pcr_extend_hashing_null_handle_and_orderly_clear() {
 }
 
 #[test]
-fn pcr_event_multi_bank_empty_data_and_null_handle() {
-    let mut platform = CryptoPlatform;
-    let mut state = State::default();
-    // Allocate both SHA-1 and SHA-256 banks.
-    state.nv.persistent.pcr_allocated = TpmlPcrSelection::new(&[
-        TpmsPcrSelection {
-            hash: TpmiAlgHash::Sha1,
-            selection: TpmsPcrSelect::new(&[0xFF, 0xFF, 0xFF]).unwrap(),
-        },
-        TpmsPcrSelection {
-            hash: TpmiAlgHash::Sha256,
-            selection: TpmsPcrSelect::new(&[0xFF, 0xFF, 0xFF]).unwrap(),
-        },
-    ])
-    .unwrap();
-    let mut engine = start_engine(&mut platform, &mut state, TpmSu::Clear);
-
+fn pcr_event_single_and_multi_bank_empty_data_and_null_handle() {
     let event = b"firmware-measurement";
     let mut exp_sha1 = [0u8; 20];
     let mut exp_sha256 = [0u8; 32];
     hash::<RustCrypto>(TpmiAlgHash::Sha1, &[event], &mut exp_sha1).unwrap();
     hash::<RustCrypto>(TpmiAlgHash::Sha256, &[event], &mut exp_sha256).unwrap();
 
-    // 1. PCR_Event with TPM_RH_NULL returns digests for all 4 implemented hash
-    //    banks (SHA-1/256/384/512, matching tcgtpm) without extending any PCR.
+    // Single-bank platform (SHA-256 only): PCR_Event returns only SHA-256 even
+    // though RustCrypto also supports SHA-1/384/512.
+    {
+        let mut platform = CryptoPlatform;
+        let mut state = State::default();
+        let mut engine = start_engine(&mut platform, &mut state, TpmSu::Clear);
+        let mut rsp_buf = [0u8; MAX_RESPONSE_SIZE];
+        let rsp = run_command(
+            &PCREvent {
+                pcr_handle: Handle::RH_NULL,
+                event_data: Tpm2bEvent::new(event).unwrap(),
+            },
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap();
+        assert_eq!(rsp.digests.as_slice().len(), 1);
+        assert_eq!(rsp.digests.as_slice()[0].hash_alg(), TpmiAlgHash::Sha256);
+        assert_eq!(rsp.digests.as_slice()[0].digest(), &exp_sha256);
+    }
+
+    // Dual-bank platform (SHA-1 + SHA-256):
+    let mut platform = DualBankPlatform;
+    let mut state = State::default();
+    let mut engine = start_engine(&mut platform, &mut state, TpmSu::Clear);
+
+    // 1. PCR_Event with TPM_RH_NULL returns digests for both enabled banks
+    //    without extending any PCR.
     let mut rsp_buf = [0u8; MAX_RESPONSE_SIZE];
     let rsp = run_command(
         &PCREvent {
@@ -259,17 +361,14 @@ fn pcr_event_multi_bank_empty_data_and_null_handle() {
         &mut rsp_buf,
     )
     .unwrap();
-    assert_eq!(rsp.digests.as_slice().len(), 4);
+    assert_eq!(rsp.digests.as_slice().len(), 2);
     assert_eq!(rsp.digests.as_slice()[0].hash_alg(), TpmiAlgHash::Sha1);
     assert_eq!(rsp.digests.as_slice()[0].digest(), &exp_sha1);
     assert_eq!(rsp.digests.as_slice()[1].hash_alg(), TpmiAlgHash::Sha256);
     assert_eq!(rsp.digests.as_slice()[1].digest(), &exp_sha256);
-    assert_eq!(rsp.digests.as_slice()[2].hash_alg(), TpmiAlgHash::Sha384);
-    assert_eq!(rsp.digests.as_slice()[3].hash_alg(), TpmiAlgHash::Sha512);
     assert_eq!(read_pcr_sha256(&mut engine, 4), (21, [0u8; 32]));
 
-    // 2. PCR_Event on PCR 4 returns all 4 digests and extends only the 2
-    //    allocated banks (SHA-1 and SHA-256; +2 to counter).
+    // 2. PCR_Event on PCR 4 returns both digests and extends both banks (+2 to counter).
     let rsp = run_command(
         &PCREvent {
             pcr_handle: Handle(4),
@@ -279,7 +378,7 @@ fn pcr_event_multi_bank_empty_data_and_null_handle() {
         &mut rsp_buf,
     )
     .unwrap();
-    assert_eq!(rsp.digests.as_slice().len(), 4);
+    assert_eq!(rsp.digests.as_slice().len(), 2);
 
     let mut exp_pcr4_sha256 = [0u8; 32];
     hash::<RustCrypto>(
@@ -488,20 +587,17 @@ fn pcr_unsupported_hash_counter_overflow_and_startup_locality() {
         assert_eq!(read_pcr_sha256(&mut engine, 0).1, expected_pcr0);
     }
 
-    // Unsupported hash (TestPlatform binds all hashes to `!`) is rejected with
-    // HASH + P1 in PCR_Extend (even on TPM_RH_NULL for hash probing) and in PCR_Read.
+    // Platform with no crypto hash support (`TestCrypto`) but a SHA-256 PCR bank:
+    // - PCR_Read reads directly from the bank without checking crypto support.
+    // - PCR_Extend rejects unsupported hashes with HASH + P1 (including TPM_RH_NULL).
+    // - PCR_Event enters FAILURE without clearing orderly_state.
     {
-        let mut no_hash_platform = common::TestPlatform::default();
+        let mut no_hash_platform = NoHashPlatform;
         let mut no_hash_state = State::default();
-        let mut no_hash_engine = Engine::init(&mut no_hash_platform, &mut no_hash_state);
-        run_command(
-            &Startup {
-                startup_type: TpmSu::Clear,
-            },
-            &mut no_hash_engine,
-            &mut rsp_buf,
-        )
-        .unwrap();
+        let mut no_hash_engine =
+            start_engine(&mut no_hash_platform, &mut no_hash_state, TpmSu::Clear);
+
+        assert_eq!(read_pcr_sha256(&mut no_hash_engine, 0), (21, [0x00; 32]));
 
         let d = [0x22u8; 32];
         let sha256_digests = TpmlDigestValues::new(&[TpmtHa::Sha256(&d)]).unwrap();
@@ -521,26 +617,6 @@ fn pcr_unsupported_hash_counter_overflow_and_startup_locality() {
             );
         }
 
-        let sha256_sel = TpmlPcrSelection::new(&[TpmsPcrSelection {
-            hash: TpmiAlgHash::Sha256,
-            selection: TpmsPcrSelect::new(&[0x01, 0x00, 0x00]).unwrap(),
-        }])
-        .unwrap();
-        let err = run_command(
-            &PCRRead {
-                pcr_selection_in: sha256_sel,
-            },
-            &mut no_hash_engine,
-            &mut rsp_buf,
-        )
-        .unwrap_err();
-        assert_eq!(
-            err,
-            ClientError::Tpm(TpmRc::HASH.with(Position::parameter(1)))
-        );
-
-        // PCR_Event on an allocated bank unsupported by P::Crypto fails without
-        // clearing orderly_state.
         run_command(
             &Shutdown {
                 shutdown_type: TpmSu::Clear,
@@ -585,4 +661,134 @@ fn pcr_unsupported_hash_counter_overflow_and_startup_locality() {
     .unwrap_err();
     assert_eq!(err, ClientError::Tpm(TpmRc::FAILURE));
     assert!(engine.state().failure.is_some());
+}
+
+#[test]
+fn custom_platform_pcr_count_and_attributes() {
+    #[derive(Default)]
+    struct CustomPcrs {
+        sha256: [[u8; 32]; 2],
+    }
+
+    const CUSTOM_ATTRS: [PcrAttributes; 2] = [
+        PcrAttributes {
+            extend_locality: TpmaLocality::THREE,
+            reset_locality: TpmaLocality(0),
+            init_value: PcrInitValue::Ones,
+            save_state: true,
+            no_increment: false,
+        },
+        PcrAttributes {
+            extend_locality: TpmaLocality::ZERO,
+            reset_locality: TpmaLocality(0),
+            init_value: PcrInitValue::Zero,
+            save_state: false,
+            no_increment: true,
+        },
+    ];
+
+    impl PcrBanks for CustomPcrs {
+        type Saved = [[u8; 32]; 1];
+        const ATTRIBUTES: &'static [PcrAttributes] = &CUSTOM_ATTRS;
+        const BANKS: &'static [TpmiAlgHash] = &[TpmiAlgHash::Sha256];
+
+        fn value(&self, bank: TpmiAlgHash, pcr: usize) -> Option<&[u8]> {
+            match bank {
+                TpmiAlgHash::Sha256 => self.sha256.get(pcr).map(|d| d.as_slice()),
+                _ => None,
+            }
+        }
+
+        fn value_mut(&mut self, bank: TpmiAlgHash, pcr: usize) -> Option<&mut [u8]> {
+            match bank {
+                TpmiAlgHash::Sha256 => self.sha256.get_mut(pcr).map(|d| d.as_mut_slice()),
+                _ => None,
+            }
+        }
+
+        fn save_state(&self, saved: &mut Self::Saved) {
+            saved[0] = self.sha256[0];
+        }
+
+        fn restore_state(&mut self, saved: &Self::Saved) {
+            self.sha256[0] = saved[0];
+        }
+    }
+
+    #[derive(Default)]
+    struct CustomPlatform;
+    impl Platform for CustomPlatform {
+        type Crypto = RustCrypto;
+        type IndexData = DummyIndexData;
+        type EvictData = DummyEvictData;
+        type PcrBanks = CustomPcrs;
+
+        fn reseed(&mut self, _rng: &mut <Self::Crypto as Random>::Rng) -> Result<(), CryptoError> {
+            Ok(())
+        }
+    }
+
+    let mut platform = CustomPlatform;
+    let mut state = State::default();
+    let mut engine = start_engine(&mut platform, &mut state, TpmSu::Clear);
+    let mut rsp_buf = [0u8; MAX_RESPONSE_SIZE];
+
+    // Only PCR 0 increments counter (PCR 1 has no_increment = true); PCR 0 initializes to 0xFF.
+    assert_eq!(read_pcr_sha256(&mut engine, 0), (1, [0xFF; 32]));
+    assert_eq!(read_pcr_sha256(&mut engine, 1), (1, [0x00; 32]));
+
+    // PCR 2 is out of range for this 2-PCR platform.
+    let d = [0x42u8; 32];
+    let digests = TpmlDigestValues::new(&[TpmtHa::Sha256(&d)]).unwrap();
+    assert_eq!(
+        run_command(
+            &PCRExtend {
+                pcr_handle: Handle(2),
+                digests,
+            },
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap_err(),
+        ClientError::Tpm(TpmRc::VALUE.with(Position::handle(1)))
+    );
+
+    // PCR 0 only allows locality 3.
+    assert_eq!(
+        run_command_at(
+            &PCRExtend {
+                pcr_handle: Handle(0),
+                digests,
+            },
+            &mut engine,
+            Locality::ZERO,
+            &mut rsp_buf,
+        )
+        .unwrap_err(),
+        ClientError::Tpm(TpmRc::LOCALITY)
+    );
+    run_command_at(
+        &PCRExtend {
+            pcr_handle: Handle(0),
+            digests,
+        },
+        &mut engine,
+        Locality::THREE,
+        &mut rsp_buf,
+    )
+    .unwrap();
+    assert_eq!(read_pcr_sha256(&mut engine, 0).0, 2);
+
+    // PCR 1 allows locality 0 and does not increment counter.
+    run_command_at(
+        &PCRExtend {
+            pcr_handle: Handle(1),
+            digests,
+        },
+        &mut engine,
+        Locality::ZERO,
+        &mut rsp_buf,
+    )
+    .unwrap();
+    assert_eq!(read_pcr_sha256(&mut engine, 1).0, 2);
 }
