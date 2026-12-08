@@ -4,10 +4,10 @@ use tpm2::{Locality, TpmSu};
 
 use crate::Engine;
 use crate::dispatch::MAX_RESPONSE_BODY;
-use crate::handler::pcr::{IMPLEMENTATION_PCR, pcr_is_state_saved};
 use crate::handler::unmarshal_command;
+use crate::pcr::{self, PcrBanks};
 use crate::platform::Platform;
-use crate::state::{ClearData, OrderlyState, ResetData, STATE_SAVED_PCRS};
+use crate::state::{ClearData, OrderlyState, ResetData};
 
 enum StartupKind {
     Reset(u64),
@@ -85,21 +85,17 @@ pub(crate) fn startup<P: Platform>(
         }
     }
 
-    // Reinitialize PCRs: restore state-saved PCRs 0–15 on TPM Resume, and
+    // Reinitialize PCRs: restore state-saved PCRs on TPM Resume, and
     // increment `pcr_update_counter` for every non-state-saved PCR reset.
-    engine.state.pcrs.reset_values(locality);
+    pcr::reset_values(&mut engine.state.pcrs, locality);
     if is_resume {
-        engine.state.pcrs.sha1[..STATE_SAVED_PCRS]
-            .copy_from_slice(&engine.state.nv.clear.pcr_save.sha1);
-        engine.state.pcrs.sha256[..STATE_SAVED_PCRS]
-            .copy_from_slice(&engine.state.nv.clear.pcr_save.sha256);
-        engine.state.pcrs.sha384[..STATE_SAVED_PCRS]
-            .copy_from_slice(&engine.state.nv.clear.pcr_save.sha384);
-        engine.state.pcrs.sha512[..STATE_SAVED_PCRS]
-            .copy_from_slice(&engine.state.nv.clear.pcr_save.sha512);
+        engine
+            .state
+            .pcrs
+            .restore_state(&engine.state.nv.clear.pcr_save);
     }
-    for pcr in 0..IMPLEMENTATION_PCR {
-        if !(is_resume && pcr_is_state_saved(pcr)) {
+    for (pcr, attrs) in P::PcrBanks::ATTRIBUTES.iter().enumerate() {
+        if !(is_resume && attrs.save_state) {
             engine.pcr_changed(pcr)?;
         }
     }
@@ -121,32 +117,8 @@ pub(crate) fn shutdown<P: Platform>(
     if cmd.shutdown_type == TpmSu::State {
         engine
             .state
-            .nv
-            .clear
-            .pcr_save
-            .sha1
-            .copy_from_slice(&engine.state.pcrs.sha1[..STATE_SAVED_PCRS]);
-        engine
-            .state
-            .nv
-            .clear
-            .pcr_save
-            .sha256
-            .copy_from_slice(&engine.state.pcrs.sha256[..STATE_SAVED_PCRS]);
-        engine
-            .state
-            .nv
-            .clear
-            .pcr_save
-            .sha384
-            .copy_from_slice(&engine.state.pcrs.sha384[..STATE_SAVED_PCRS]);
-        engine
-            .state
-            .nv
-            .clear
-            .pcr_save
-            .sha512
-            .copy_from_slice(&engine.state.pcrs.sha512[..STATE_SAVED_PCRS]);
+            .pcrs
+            .save_state(&mut engine.state.nv.clear.pcr_save);
     }
     engine.state.nv.persistent.orderly_state = Some(match cmd.shutdown_type {
         TpmSu::Clear => OrderlyState::Clear,
