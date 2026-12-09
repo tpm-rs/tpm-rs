@@ -1,13 +1,13 @@
 mod common;
 
 use common::{
-    NO_SESSIONS, TestPlatform, counters, exec_rc, get_random, raw_cmd, shutdown, startup,
-    stir_random,
+    NO_SESSIONS, TestPlatform, counters, exec_rc, exec_rc_at, get_random, raw_cmd, shutdown,
+    shutdown_at, startup, startup_at, stir_random,
 };
 use tpm2::errors::{Position, TpmRc};
-use tpm2::{TpmCc, TpmSu};
+use tpm2::{Locality, TpmCc, TpmSu};
 use tpm2_client::ClientError;
-use tpm2_engine::state::State;
+use tpm2_engine::state::{OrderlyState, State};
 use tpm2_engine::{Engine, MAX_RESPONSE_SIZE};
 
 #[test]
@@ -49,7 +49,7 @@ fn startup_reset_restart_and_resume_lifecycle() {
         let wire = raw_cmd(NO_SESSIONS, 12, TpmCc::Startup, &[0, 0]);
         let mut rsp = [0xFFu8; MAX_RESPONSE_SIZE];
         assert_eq!(
-            engine.execute_command(&wire, &mut rsp),
+            engine.execute_command(Locality::ZERO, &wire, &mut rsp),
             b"\x80\x01\x00\x00\x00\x0a\x00\x00\x00\x00"
         );
         assert_eq!(engine.platform().reseed_calls, 1);
@@ -61,7 +61,18 @@ fn startup_reset_restart_and_resume_lifecycle() {
             Err(ClientError::Tpm(TpmRc::INITIALIZE))
         );
         shutdown(&mut engine, TpmSu::State).unwrap();
-        assert_eq!(counters(engine.state()), (1, 1, 0, 0, Some(TpmSu::State)));
+        assert_eq!(
+            counters(engine.state()),
+            (
+                1,
+                1,
+                0,
+                0,
+                Some(OrderlyState::State {
+                    startup_locality: Locality::ZERO,
+                }),
+            )
+        );
         assert_eq!(
             startup(&mut engine, TpmSu::State),
             Err(ClientError::Tpm(TpmRc::INITIALIZE))
@@ -90,7 +101,10 @@ fn startup_reset_restart_and_resume_lifecycle() {
 
         shutdown(&mut engine, TpmSu::State).unwrap();
         shutdown(&mut engine, TpmSu::Clear).unwrap();
-        assert_eq!(counters(engine.state()), (1, 1, 2, 1, Some(TpmSu::Clear)));
+        assert_eq!(
+            counters(engine.state()),
+            (1, 1, 2, 1, Some(OrderlyState::Clear))
+        );
     }
 
     // Boot 4 (Reset after Shutdown(Clear)): Startup(State) fails and preserves orderly_state.
@@ -100,7 +114,10 @@ fn startup_reset_restart_and_resume_lifecycle() {
             startup(&mut engine, TpmSu::State),
             Err(ClientError::Tpm(TpmRc::VALUE.with(Position::parameter(1))))
         );
-        assert_eq!(counters(engine.state()), (1, 1, 2, 1, Some(TpmSu::Clear)));
+        assert_eq!(
+            counters(engine.state()),
+            (1, 1, 2, 1, Some(OrderlyState::Clear))
+        );
 
         startup(&mut engine, TpmSu::Clear).unwrap();
         assert_eq!(counters(engine.state()), (2, 2, 0, 0, None));
@@ -123,9 +140,19 @@ fn startup_failure_modes_and_recovery() {
         ..Default::default()
     };
     for (prev_orderly, startup_type) in [
-        (Some(TpmSu::Clear), TpmSu::Clear),
-        (Some(TpmSu::State), TpmSu::Clear),
-        (Some(TpmSu::State), TpmSu::State),
+        (Some(OrderlyState::Clear), TpmSu::Clear),
+        (
+            Some(OrderlyState::State {
+                startup_locality: Locality::ZERO,
+            }),
+            TpmSu::Clear,
+        ),
+        (
+            Some(OrderlyState::State {
+                startup_locality: Locality::ZERO,
+            }),
+            TpmSu::State,
+        ),
     ] {
         let mut state = State::default();
         state.nv.persistent.orderly_state = prev_orderly;
@@ -169,4 +196,135 @@ fn startup_failure_modes_and_recovery() {
     let engine = Engine::init(&mut platform, &mut state);
     assert!(engine.state().failure.is_none());
     assert_eq!(counters(engine.state()), (10, u64::MAX, 0, 0, None));
+}
+
+#[test]
+fn startup_locality_validation_and_resume_matching() {
+    let mut platform = TestPlatform::default();
+    let mut state = State::default();
+
+    // Boot 1: disallowed localities are rejected without side effects; locality 3 starts up.
+    {
+        let mut engine = Engine::init(&mut platform, &mut state);
+
+        // Parameter unmarshaling still precedes the handler's locality check.
+        assert_eq!(
+            exec_rc_at(
+                &mut engine,
+                Locality::ONE,
+                &raw_cmd(NO_SESSIONS, 12, TpmCc::Startup, &[0, 2]),
+            ),
+            TpmRc::VALUE.with(Position::parameter(1))
+        );
+
+        let disallowed = [
+            Locality::ONE,
+            Locality::TWO,
+            Locality::FOUR,
+            Locality::from_id(32).unwrap(),
+            Locality::from_id(33).unwrap(),
+            Locality::from_id(255).unwrap(),
+        ];
+        for loc in disallowed {
+            assert_eq!(
+                startup_at(&mut engine, loc, TpmSu::Clear),
+                Err(TpmRc::LOCALITY)
+            );
+            assert_eq!(
+                startup_at(&mut engine, loc, TpmSu::State),
+                Err(TpmRc::LOCALITY)
+            );
+        }
+        assert_eq!(engine.platform().reseed_calls, 0);
+        assert_eq!(counters(engine.state()), (0, 0, 0, 0, None));
+
+        // Startup(Clear) at locality 3 succeeds.
+        startup_at(&mut engine, Locality::THREE, TpmSu::Clear).unwrap();
+        assert_eq!(engine.platform().reseed_calls, 1);
+        assert_eq!(counters(engine.state()), (1, 1, 0, 0, None));
+
+        // Second Startup at a disallowed locality still hits INITIALIZE first.
+        assert_eq!(
+            startup_at(&mut engine, Locality::TWO, TpmSu::Clear),
+            Err(TpmRc::INITIALIZE)
+        );
+
+        // Shutdown(State) from another locality still records startup locality 3.
+        shutdown_at(&mut engine, Locality::TWO, TpmSu::State).unwrap();
+        assert_eq!(
+            counters(engine.state()),
+            (
+                1,
+                1,
+                0,
+                0,
+                Some(OrderlyState::State {
+                    startup_locality: Locality::THREE,
+                }),
+            )
+        );
+    }
+
+    // Boot 2: Resume at locality 0 fails with LOCALITY and preserves orderly_state;
+    // retrying Resume at locality 3 succeeds.
+    {
+        let mut engine = Engine::init(&mut platform, &mut state);
+        assert_eq!(
+            startup_at(&mut engine, Locality::ZERO, TpmSu::State),
+            Err(TpmRc::LOCALITY)
+        );
+        assert_eq!(engine.platform().reseed_calls, 1);
+        assert_eq!(
+            counters(engine.state()),
+            (
+                1,
+                1,
+                0,
+                0,
+                Some(OrderlyState::State {
+                    startup_locality: Locality::THREE,
+                }),
+            )
+        );
+
+        startup_at(&mut engine, Locality::THREE, TpmSu::State).unwrap();
+        assert_eq!(engine.platform().reseed_calls, 2);
+        assert_eq!(counters(engine.state()), (1, 1, 1, 0, None));
+
+        // Subsequent Shutdown(State) still remembers locality 3 across back-to-back Resumes.
+        shutdown_at(&mut engine, Locality::ZERO, TpmSu::State).unwrap();
+    }
+
+    // Boot 3: Second Resume at locality 3 succeeds; Restart at locality 0 changes
+    // startup locality back to 0.
+    {
+        let mut engine = Engine::init(&mut platform, &mut state);
+        startup_at(&mut engine, Locality::THREE, TpmSu::State).unwrap();
+        assert_eq!(counters(engine.state()), (1, 1, 2, 0, None));
+        shutdown_at(&mut engine, Locality::THREE, TpmSu::State).unwrap();
+    }
+    {
+        let mut engine = Engine::init(&mut platform, &mut state);
+        startup_at(&mut engine, Locality::ZERO, TpmSu::Clear).unwrap();
+        assert_eq!(counters(engine.state()), (1, 1, 3, 1, None));
+        shutdown_at(&mut engine, Locality::ZERO, TpmSu::State).unwrap();
+    }
+
+    // Boot 4: Resume at locality 3 now fails (startup locality is 0); Resume at 0 succeeds.
+    {
+        let mut engine = Engine::init(&mut platform, &mut state);
+        assert_eq!(
+            startup_at(&mut engine, Locality::THREE, TpmSu::State),
+            Err(TpmRc::LOCALITY)
+        );
+        startup_at(&mut engine, Locality::ZERO, TpmSu::State).unwrap();
+        assert_eq!(counters(engine.state()), (1, 1, 4, 1, None));
+
+        // Shutdown(Clear) clears saved locality 0 state.
+        shutdown_at(&mut engine, Locality::ZERO, TpmSu::Clear).unwrap();
+        assert_eq!(
+            counters(engine.state()),
+            (1, 1, 4, 1, Some(OrderlyState::Clear))
+        );
+    }
 }

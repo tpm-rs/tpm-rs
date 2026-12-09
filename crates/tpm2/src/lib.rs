@@ -151,6 +151,7 @@ pub mod errors;
 mod handle;
 mod kdf;
 pub mod limits;
+mod locality;
 mod marshal;
 mod name;
 mod structures;
@@ -160,6 +161,7 @@ pub use constants::*;
 pub use digest::*;
 pub use handle::*;
 pub use kdf::*;
+pub use locality::*;
 pub use marshal::{Marshal, Unmarshal};
 pub use name::*;
 pub use structures::*;
@@ -172,7 +174,7 @@ pub trait Connection {
     /// connection itself. If the connection can never fail, this can be [`!`].
     type Error: core::error::Error;
 
-    /// Perform a command/response transaction with the TPM.
+    /// Perform a command/response transaction with the TPM at `locality`.
     ///
     /// Returns a slice of the response containing the bytes that were returned
     /// from the TPM.
@@ -180,7 +182,12 @@ pub trait Connection {
     /// Note that even if the response contains a `TPM_RC` error, this method
     /// still returns `Ok(...)`. `Err` is only returned when we are unable to
     /// get a response at all.
-    fn transact<'a>(&mut self, cmd: &[u8], rsp: &'a mut [u8]) -> Result<&'a mut [u8], Self::Error>;
+    fn transact<'a>(
+        &mut self,
+        locality: Locality,
+        cmd: &[u8],
+        rsp: &'a mut [u8],
+    ) -> Result<&'a mut [u8], Self::Error>;
 }
 
 /// Convert a bit count into a byte count
