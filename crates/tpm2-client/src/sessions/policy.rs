@@ -62,6 +62,9 @@ impl<C: Crypto> PolicySession<C> {
     ///
     /// `nonce_caller` is the nonce sent in `TPM2_StartAuthSession`, and
     /// `nonce_tpm` is the nonce returned in its response.
+    ///
+    /// The `continueSession` attribute is enabled by default; see
+    /// [`PolicySession::clear_session_attributes`].
     pub fn new(
         session_handle: Handle,
         auth_hash: TpmiAlgHash,
@@ -156,6 +159,24 @@ impl<C> PolicySession<C> {
         &mut self.policy
     }
 
+    /// Returns the session attributes sent with this session; by default,
+    /// only `continueSession`.
+    pub const fn session_attributes(&self) -> TpmaSession {
+        self.core.session_attributes()
+    }
+
+    /// Sets the given session attributes, leaving the others unchanged. See
+    /// [`HmacSession::set_session_attributes`].
+    pub fn set_session_attributes(&mut self, attributes: TpmaSession) {
+        self.core.set_session_attributes(attributes);
+    }
+
+    /// Clears the given session attributes, leaving the others unchanged.
+    /// See [`HmacSession::clear_session_attributes`].
+    pub fn clear_session_attributes(&mut self, attributes: TpmaSession) {
+        self.core.clear_session_attributes(attributes);
+    }
+
     /// Returns the session handle this session refers to.
     pub const fn handle(&self) -> Handle {
         self.core.handle()
@@ -180,7 +201,6 @@ impl<C> PolicySession<C> {
 
 impl<C: Crypto> Session for PolicySession<C> {
     fn auth_command(&mut self, cmd: &CommandData) -> Result<TpmsAuthCommand<'_>, AuthError> {
-        let session_attributes = TpmaSession::CONTINUE_SESSION;
         let nonce = self.core.fresh_nonce_caller()?;
         if self.policy.auth() == PolicyAuth::Password {
             // The authValue is sent in place of the command HMAC.
@@ -189,7 +209,7 @@ impl<C: Crypto> Session for PolicySession<C> {
             Ok(TpmsAuthCommand {
                 session_handle: core.session_handle,
                 nonce: core.nonce_caller(),
-                session_attributes,
+                session_attributes: core.session_attributes,
                 hmac: Tpm2bAuth::new(core.auth_value.as_slice()).unwrap(),
             })
         } else {

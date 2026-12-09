@@ -55,6 +55,9 @@ const CMD_HMAC_AUTH_OWNER_NV: [u8; 32] =
 /// `HMAC("", cpHash(TPM_CC_NV_Write, TPM_RH_OWNER, "params") || A2 || 33 || 01)`
 const CMD_HMAC_OWNER_A2_NT33: [u8; 32] =
     hex("a2f0a8ec6f9a83713201f5d3b2690260033b36a3eba313b5fcf6b97b1f06f28c");
+/// `HMAC("", cpHash(TPM_CC_NV_Write, TPM_RH_OWNER, "params") || A1 || 22 || 00)`
+const CMD_HMAC_OWNER_NO_ATTRIBUTES: [u8; 32] =
+    hex("ae9848fd9f65b780bc7471e83af9616ace6dc8ea46f172d6303a605e59abee40");
 /// `HMAC("auth", cpHash(TPM_CC_SequenceUpdate, "params") || A1 || 22 || 01)`
 const CMD_HMAC_SEQUENCE: [u8; 32] =
     hex("fad5785a9965942fa7a8a33e6f05db40f625b93bae9ecdbde3e3bb9a3ca515b9");
@@ -153,6 +156,23 @@ fn test_hmac_session_rolls_nonces() {
     let auth = session.auth_command(&cmd).unwrap();
     assert_ne!(auth.nonce.as_slice(), nonce_caller);
     assert_eq!(auth.hmac.as_slice(), CMD_HMAC_OWNER_A2_NT33);
+}
+
+#[test]
+fn test_hmac_session_attributes() {
+    // Clearing continueSession (to end the session with the command) is sent,
+    // and covered by the command HMAC.
+    let mut session = new_hmac_session();
+    session.clear_session_attributes(TpmaSession::CONTINUE_SESSION);
+    assert_eq!(session.session_attributes(), TpmaSession(0));
+    let cmd = CommandData {
+        code: CODE,
+        handles: &[EntityHandle::OWNER],
+        params: b"params",
+    };
+    let auth = session.auth_command(&cmd).unwrap();
+    assert_eq!(auth.session_attributes, TpmaSession(0));
+    assert_eq!(auth.hmac.as_slice(), CMD_HMAC_OWNER_NO_ATTRIBUTES);
 }
 
 #[test]
