@@ -80,6 +80,7 @@ pub struct HmacSession<C = CryptoBackend> {
     /// Backing storage for the HMAC in the last [`TpmsAuthCommand`], which
     /// borrows it.
     hmac: TpmtHaBuf,
+    pub(super) session_attributes: TpmaSession,
     pub(super) auth_value: Buf,
 }
 
@@ -90,6 +91,9 @@ impl<C: Crypto> HmacSession<C> {
     ///
     /// `nonce_caller` is the nonce sent in `TPM2_StartAuthSession`, and
     /// `nonce_tpm` is the nonce returned in its response.
+    ///
+    /// The `continueSession` attribute is enabled by default; see
+    /// [`HmacSession::clear_session_attributes`].
     pub fn new(
         session_handle: Handle,
         auth_hash: TpmiAlgHash,
@@ -104,6 +108,7 @@ impl<C: Crypto> HmacSession<C> {
             nonce_caller: Buf::new(nonce_caller.as_slice()),
             nonce_tpm: Buf::new(nonce_tpm.as_slice()),
             hmac: TpmtHaBuf::zeroed(auth_hash),
+            session_attributes: TpmaSession::CONTINUE_SESSION,
             auth_value: Buf::EMPTY,
         }
     }
@@ -185,7 +190,6 @@ impl<C: Crypto> HmacSession<C> {
         nonce_caller: &[u8],
         auth_value: &[u8],
     ) -> Result<TpmtHaBuf, AuthError> {
-        let session_attributes = TpmaSession::CONTINUE_SESSION;
         let mut cp_buf = [0u8; MAX_DIGEST];
         let cp_hash = cmd.cp_hash::<C>(self.auth_hash, &mut cp_buf)?;
         Ok(self.compute_hmac(
@@ -194,7 +198,7 @@ impl<C: Crypto> HmacSession<C> {
                 cp_hash.digest(),
                 nonce_caller,
                 self.nonce_tpm.as_slice(),
-                &[session_attributes.0],
+                &[self.session_attributes.0],
             ],
         )?)
     }
@@ -243,13 +247,12 @@ impl<C> HmacSession<C> {
         nonce_caller: Buf,
         hmac: TpmtHaBuf,
     ) -> TpmsAuthCommand<'_> {
-        let session_attributes = TpmaSession::CONTINUE_SESSION;
         self.nonce_caller = nonce_caller;
         self.hmac = hmac;
         TpmsAuthCommand {
             session_handle: self.session_handle,
             nonce: self.nonce_caller(),
-            session_attributes,
+            session_attributes: self.session_attributes,
             hmac: Tpm2bAuth::new(self.hmac.digest()).unwrap(),
         }
     }
@@ -280,6 +283,36 @@ impl<C> HmacSession<C> {
         Tpm2bNonce::new(self.nonce_tpm.as_slice()).unwrap()
     }
 
+    /// Returns the session attributes sent with this session; by default,
+    /// only `continueSession`.
+    pub const fn session_attributes(&self) -> TpmaSession {
+        self.session_attributes
+    }
+
+    /// Sets the given session attributes, leaving the others unchanged.
+    ///
+    /// E.g. set [`TpmaSession::CONTINUE_SESSION`] (the default) for the
+    /// session to remain active after the next command.
+    //
+    // TODO: Validate these. `decrypt`, `encrypt`, and the audit attributes
+    // aren't supported yet (parameters aren't encrypted, and
+    // `nonceDecrypt`/`nonceEncrypt` aren't included in the HMAC), but nothing
+    // prevents setting them. Once they are, this should check that the
+    // change is allowed, and return a `Result`.
+    pub fn set_session_attributes(&mut self, attributes: TpmaSession) {
+        self.session_attributes.insert(attributes);
+    }
+
+    /// Clears the given session attributes, leaving the others unchanged.
+    ///
+    /// E.g. clear [`TpmaSession::CONTINUE_SESSION`] to have the next command
+    /// terminate the session.
+    //
+    // TODO: Validate these, as for `set_session_attributes()`.
+    pub fn clear_session_attributes(&mut self, attributes: TpmaSession) {
+        self.session_attributes.remove(attributes);
+    }
+
     /// Sets the authValue of the entity this session authorizes, which is
     /// appended to the session key to form the HMAC key.
     ///
@@ -288,6 +321,15 @@ impl<C> HmacSession<C> {
     /// and authValue haven't changed since `TPM2_StartAuthSession`).
     pub fn set_auth_value(&mut self, auth_value: Tpm2bAuth<'_>) {
         self.auth_value = Buf::new(trim_trailing_zeros(auth_value.as_slice()));
+    }
+
+    /// Updates the length of nonceCaller.
+    // FIXME/ATTN: This is only meant for testing (e.g. that the TPM tolerates
+    // nonceCaller changing size, or rejects one longer than nonceTPM), so it
+    // should only be compiled with a testing feature. It panics (via a slice
+    // bounds check) on the next command if `len` exceeds `MAX_DIGEST`.
+    pub fn set_new_nonce_caller_length(&mut self, len: usize) {
+        self.nonce_caller.len = len;
     }
 }
 

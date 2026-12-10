@@ -39,6 +39,7 @@ pub struct NullHmacSession<C = CryptoBackend> {
     auth_hash: TpmiAlgHash,
     nonce_caller: Buf,
     nonce_tpm: Buf,
+    session_attributes: TpmaSession,
 }
 
 impl<C> NullHmacSession<C> {
@@ -50,6 +51,9 @@ impl<C> NullHmacSession<C> {
     ///
     /// `nonce_caller` is the nonce sent in `TPM2_StartAuthSession`, and
     /// `nonce_tpm` is the nonce returned in its response.
+    ///
+    /// The `continueSession` attribute is enabled by default; see
+    /// [`NullHmacSession::clear_session_attributes`].
     pub fn new(
         session_handle: Handle,
         auth_hash: TpmiAlgHash,
@@ -62,7 +66,31 @@ impl<C> NullHmacSession<C> {
             auth_hash,
             nonce_caller: Buf::new(nonce_caller.as_slice()),
             nonce_tpm: Buf::new(nonce_tpm.as_slice()),
+            session_attributes: TpmaSession::CONTINUE_SESSION,
         }
+    }
+
+    /// Returns the session attributes sent with this session; by default,
+    /// only `continueSession`.
+    pub const fn session_attributes(&self) -> TpmaSession {
+        self.session_attributes
+    }
+
+    /// Sets the given session attributes, leaving the others unchanged. See
+    /// [`HmacSession::set_session_attributes`](super::HmacSession::set_session_attributes).
+    //
+    // TODO: Validate these, as for `HmacSession::set_session_attributes()`.
+    // Without a session key, `decrypt` and `encrypt` can never be supported.
+    pub fn set_session_attributes(&mut self, attributes: TpmaSession) {
+        self.session_attributes.insert(attributes);
+    }
+
+    /// Clears the given session attributes, leaving the others unchanged.
+    ///
+    /// E.g. clear [`TpmaSession::CONTINUE_SESSION`] to have the next command
+    /// terminate the session.
+    pub fn clear_session_attributes(&mut self, attributes: TpmaSession) {
+        self.session_attributes.remove(attributes);
     }
 
     /// Returns the session handle this session refers to.
@@ -88,7 +116,6 @@ impl<C> NullHmacSession<C> {
 
 impl<C: Crypto> Session for NullHmacSession<C> {
     fn auth_command(&mut self, _: &CommandData) -> Result<TpmsAuthCommand<'_>, AuthError> {
-        let session_attributes = TpmaSession::CONTINUE_SESSION;
         // A fresh nonceCaller, the same length as the current one. With an
         // empty HMAC key, no cpHash is needed, so the command isn't used.
         let mut nonce = Buf::EMPTY;
@@ -99,7 +126,7 @@ impl<C: Crypto> Session for NullHmacSession<C> {
         Ok(TpmsAuthCommand {
             session_handle: self.session_handle,
             nonce: self.nonce_caller(),
-            session_attributes,
+            session_attributes: self.session_attributes,
             hmac: Tpm2bAuth::default(),
         })
     }
