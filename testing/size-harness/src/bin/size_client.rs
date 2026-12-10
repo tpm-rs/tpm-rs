@@ -93,14 +93,14 @@ fn measure_client() -> usize {
         acc = acc.wrapping_add(out.ciphertext.as_slice().len());
     }
 
-    if let Some(pw) = PasswordSession::new(black_box(b"auth")) {
+    if let Some(pw1) = PasswordSession::new(black_box(b"auth") && let Some(pw2) = PasswordSession::new(black_box(b"auth")) {
         let sign = SignDigest {
             key_handle,
             context: Tpm2bSignatureCtx::default(),
             digest: Tpm2bDigest::default(),
             validation: TpmtTkHashcheck::Hashcheck(Handle::RH_NULL, Tpm2bDigest::default()),
         };
-        if let Ok(out) = run_command_with_sessions(&sign, pw, &mut conn, &mut resp) {
+        if let Ok(out) = run_command_with_sessions(&sign, &mut pw1, &mut conn, &mut resp) {
             let _ = black_box(out);
             acc = acc.wrapping_add(2);
         }
@@ -117,7 +117,7 @@ fn measure_client() -> usize {
             outside_info: Tpm2bData::default(),
             creation_pcr: TpmlPcrSelection::default(),
         };
-        if let Ok(out) = run_command_with_sessions(&create_primary, (pw, pw), &mut conn, &mut resp)
+        if let Ok(out) = run_command_with_sessions(&create_primary, &mut (&mut pw1, &mut pw2), &mut conn, &mut resp)
         {
             let mut name_buf = [0u8; Name::MAX_BYTES];
             acc = acc.wrapping_add(out.name.to_bytes(&mut name_buf).len());
