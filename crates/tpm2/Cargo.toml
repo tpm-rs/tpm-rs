@@ -126,3 +126,6 @@ mlkem_1024 = ["mlkem"]
 
 [dependencies]
 bitflags = { workspace = true }
+
+[dev-dependencies]
+tpm2-rustcrypto = { path = "../tpm2-rustcrypto" }
