@@ -504,6 +504,13 @@ impl_marshal!(Tpm2bSignatureHint<'_>);
 pub type Tpm2bPublic<'a> = Tpm2b<TpmtPublic<'a>>;
 impl_marshal!(Tpm2bPublic<'_>);
 
+impl Tpm2bPublic<'_> {
+    /// Validates that `name_alg` is not `TPM_ALG_NULL` (`None`).
+    pub(crate) fn validate_name_alg(&self) -> Result<(), UnmarshalError> {
+        self.0.name_alg.map(|_| ()).ok_or(UnmarshalError::Hash)
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Tpm2bSensitive
 // ---------------------------------------------------------------------------

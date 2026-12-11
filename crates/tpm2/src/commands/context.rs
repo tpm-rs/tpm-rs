@@ -106,7 +106,7 @@ impl Marshal for ContextLoad<'_> {
 impl<'a> UnmarshalCommand<'a> for ContextLoad<'a> {
     fn unmarshal(&[]: &[EntityHandle<'a>; 0], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            context: unmarshal_parameter::<1, _>(src)?,
+            context: unmarshal_parameter::<1, _>(src, None)?,
         })
     }
 }
@@ -157,7 +157,9 @@ impl Marshal for FlushContext {
 impl<'a> UnmarshalCommand<'a> for FlushContext {
     fn unmarshal(&[]: &[EntityHandle<'a>; 0], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            flush_handle: unmarshal_parameter::<1, _>(src)?,
+            // `flushHandle` is a `TPMI_DH_CONTEXT` command parameter (not a
+            // handle), so its handle type is validated here.
+            flush_handle: unmarshal_parameter::<1, _>(src, Some(Handle::validate_context))?,
         })
     }
 }
@@ -196,7 +198,9 @@ impl<'a> UnmarshalCommand<'a> for EvictControl<'a> {
         Ok(Self {
             auth: unmarshal_handle::<1, _>(auth)?,
             object_handle: unmarshal_handle::<2, _>(object_handle)?,
-            persistent_handle: unmarshal_parameter::<1, _>(src)?,
+            // `persistentHandle` is a `TPMI_DH_PERSISTENT` command parameter (not
+            // a handle), so its range is validated here.
+            persistent_handle: unmarshal_parameter::<1, _>(src, Some(Handle::validate_persistent))?,
         })
     }
 }

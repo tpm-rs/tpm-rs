@@ -62,10 +62,10 @@ impl<'a> UnmarshalCommand<'a> for Create<'a> {
     ) -> Result<Self, TpmRc> {
         Ok(Self {
             parent_handle: unmarshal_handle::<1, _>(parent_handle)?,
-            in_sensitive: unmarshal_parameter::<1, _>(src)?,
-            in_public: unmarshal_parameter::<2, _>(src)?,
-            outside_info: unmarshal_parameter::<3, _>(src)?,
-            creation_pcr: unmarshal_parameter::<4, _>(src)?,
+            in_sensitive: unmarshal_parameter::<1, _>(src, None)?,
+            in_public: unmarshal_parameter::<2, _>(src, Some(Tpm2bPublic::validate_name_alg))?,
+            outside_info: unmarshal_parameter::<3, _>(src, None)?,
+            creation_pcr: unmarshal_parameter::<4, _>(src, None)?,
         })
     }
 }
@@ -142,8 +142,8 @@ impl<'a> UnmarshalCommand<'a> for Load<'a> {
     ) -> Result<Self, TpmRc> {
         Ok(Self {
             parent_handle: unmarshal_handle::<1, _>(parent_handle)?,
-            in_private: unmarshal_parameter::<1, _>(src)?,
-            in_public: unmarshal_parameter::<2, _>(src)?,
+            in_private: unmarshal_parameter::<1, _>(src, None)?,
+            in_public: unmarshal_parameter::<2, _>(src, Some(Tpm2bPublic::validate_name_alg))?,
         })
     }
 }
@@ -231,6 +231,7 @@ impl Marshal for ReadPublicRsp<'_> {
 impl<'a> UnmarshalResponse<'a> for ReadPublicRsp<'a> {
     fn unmarshal((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(Self {
+            // The public area may have a `TPM_ALG_NULL` name algorithm.
             out_public: Unmarshal::unmarshal(src)?,
             name: Unmarshal::unmarshal(src)?,
             qualified_name: Unmarshal::unmarshal(src)?,
@@ -280,8 +281,8 @@ impl<'a> UnmarshalCommand<'a> for ActivateCredential<'a> {
         Ok(Self {
             activate_handle: unmarshal_handle::<1, _>(activate_handle)?,
             key_handle: unmarshal_handle::<2, _>(key_handle)?,
-            credential_blob: unmarshal_parameter::<1, _>(src)?,
-            secret: unmarshal_parameter::<2, _>(src)?,
+            credential_blob: unmarshal_parameter::<1, _>(src, None)?,
+            secret: unmarshal_parameter::<2, _>(src, None)?,
         })
     }
 }
@@ -343,8 +344,8 @@ impl<'a> UnmarshalCommand<'a> for MakeCredential<'a> {
     fn unmarshal(&[handle]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
             handle: unmarshal_handle::<1, _>(handle)?,
-            credential: unmarshal_parameter::<1, _>(src)?,
-            object_name: unmarshal_parameter::<2, _>(src)?,
+            credential: unmarshal_parameter::<1, _>(src, None)?,
+            object_name: unmarshal_parameter::<2, _>(src, None)?,
         })
     }
 }
@@ -467,7 +468,7 @@ impl<'a> UnmarshalCommand<'a> for ObjectChangeAuth<'a> {
         Ok(Self {
             object_handle: unmarshal_handle::<1, _>(object_handle)?,
             parent_handle: unmarshal_handle::<2, _>(parent_handle)?,
-            new_auth: unmarshal_parameter::<1, _>(src)?,
+            new_auth: unmarshal_parameter::<1, _>(src, None)?,
         })
     }
 }
@@ -530,9 +531,11 @@ impl Marshal for LoadExternal<'_> {
 impl<'a> UnmarshalCommand<'a> for LoadExternal<'a> {
     fn unmarshal(&[]: &[EntityHandle<'a>; 0], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            in_private: unmarshal_parameter::<1, _>(src)?,
-            in_public: unmarshal_parameter::<2, _>(src)?,
-            hierarchy: unmarshal_parameter::<3, _>(src)?,
+            in_private: unmarshal_parameter::<1, _>(src, None)?,
+            // The public area may have a `TPM_ALG_NULL` name algorithm.
+            in_public: unmarshal_parameter::<2, _>(src, None)?,
+            // `hierarchy` is a `TPMI_RH_HIERARCHY+` command parameter.
+            hierarchy: unmarshal_parameter::<3, _>(src, Some(Handle::validate_hierarchy))?,
         })
     }
 }

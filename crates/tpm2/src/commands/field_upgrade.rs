@@ -50,8 +50,8 @@ impl<'a> UnmarshalCommand<'a> for FieldUpgradeStart<'a> {
         Ok(Self {
             authorization: unmarshal_handle::<1, _>(authorization)?,
             key_handle: unmarshal_handle::<2, _>(key_handle)?,
-            fu_digest: unmarshal_parameter::<1, _>(src)?,
-            manifest_signature: unmarshal_parameter::<2, _>(src)?,
+            fu_digest: unmarshal_parameter::<1, _>(src, None)?,
+            manifest_signature: unmarshal_parameter::<2, _>(src, None)?,
         })
     }
 }
@@ -90,7 +90,7 @@ impl Marshal for FieldUpgradeData<'_> {
 impl<'a> UnmarshalCommand<'a> for FieldUpgradeData<'a> {
     fn unmarshal(&[]: &[EntityHandle<'a>; 0], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            fu_data: unmarshal_parameter::<1, _>(src)?,
+            fu_data: unmarshal_parameter::<1, _>(src, None)?,
         })
     }
 }
@@ -149,7 +149,7 @@ impl Marshal for FirmwareRead {
 impl<'a> UnmarshalCommand<'a> for FirmwareRead {
     fn unmarshal(&[]: &[EntityHandle<'a>; 0], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            sequence_number: unmarshal_parameter::<1, _>(src)?,
+            sequence_number: unmarshal_parameter::<1, _>(src, None)?,
         })
     }
 }

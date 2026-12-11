@@ -36,8 +36,8 @@ impl<'a> UnmarshalCommand<'a> for PPCommands {
     fn unmarshal(&[auth]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
             auth: unmarshal_handle::<1, _>(auth)?,
-            set_list: unmarshal_parameter::<1, _>(src)?,
-            clear_list: unmarshal_parameter::<2, _>(src)?,
+            set_list: unmarshal_parameter::<1, _>(src, None)?,
+            clear_list: unmarshal_parameter::<2, _>(src, None)?,
         })
     }
 }
@@ -74,7 +74,7 @@ impl<'a> UnmarshalCommand<'a> for SetAlgorithmSet {
     ) -> Result<Self, TpmRc> {
         Ok(Self {
             auth_handle: unmarshal_handle::<1, _>(auth_handle)?,
-            algorithm_set: unmarshal_parameter::<1, _>(src)?,
+            algorithm_set: unmarshal_parameter::<1, _>(src, None)?,
         })
     }
 }

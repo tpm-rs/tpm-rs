@@ -1,10 +1,15 @@
 #![cfg(feature = "sha256")]
 
-use tpm2::commands::{ContextSave, NVRead, PolicyOR, responses};
+use tpm2::commands::{
+    ContextSave, Create, CreatePrimary, EvictControl, FlushContext, Hash, HierarchyControl, Import,
+    Load, LoadExternal, NVRead, PCRSetAuthPolicy, PolicyOR, SequenceComplete, responses,
+};
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{
-    Command, EntityHandle, Handle, Marshal, Name, NvHandle, Response, SequenceHandle, Tpm2bDigest,
-    TpmlDigest, TpmtHa, UnmarshalCommand, UnmarshalResponse,
+    Alg, Command, EntityHandle, Handle, Marshal, Name, NvHandle, ObjectHandle, PublicParmsAndId,
+    Response, SequenceHandle, Tpm2b, Tpm2bData, Tpm2bDigest, Tpm2bEncryptedSecret, Tpm2bPrivate,
+    Tpm2bPublic, TpmaObject, TpmiAlgHash, TpmlDigest, TpmlPcrSelection, TpmsPcrSelect,
+    TpmsSensitiveCreate, TpmtHa, TpmtPublic, Unmarshal, UnmarshalCommand, UnmarshalResponse,
 };
 
 const DIGEST: [u8; 32] = [7; 32];
@@ -100,5 +105,285 @@ fn policy_or_requires_at_least_two_digests() {
     assert_eq!(
         PolicyOR::unmarshal(&[EntityHandle::from(NV)], &mut &buf[..n]),
         Err(TpmRc::HANDLE.with(Position::handle(1)))
+    );
+}
+
+#[test]
+fn flush_context_validates_context_handle() {
+    assert_eq!(<FlushContext as Command>::NUM_HANDLES, 0);
+    assert_eq!(
+        FlushContext::unmarshal(&[], &mut &[0x80u8, 0x00][..]),
+        Err(TpmRc::INSUFFICIENT.with(Position::parameter(1)))
+    );
+    for invalid in [
+        0x8100_0001u32,
+        Handle::RH_OWNER.0,
+        Handle::RH_NULL.0,
+        Handle::RS_PW.0,
+        0x0100_0001,
+        0x0000_0000,
+    ] {
+        let bytes = invalid.to_be_bytes();
+        assert_eq!(
+            FlushContext::unmarshal(&[], &mut &bytes[..]),
+            Err(TpmRc::VALUE.with(Position::parameter(1))),
+            "FlushContext should reject 0x{invalid:08X}"
+        );
+    }
+    for valid in [0x8000_0001u32, 0x0200_0005, 0x0300_0006] {
+        let cmd = FlushContext {
+            flush_handle: Handle(valid),
+        };
+        let mut buf = [0u8; FlushContext::MAX_SIZE];
+        let n = cmd.marshal(&mut buf);
+        let mut rest = &buf[..n];
+        assert_eq!(FlushContext::unmarshal(&[], &mut rest), Ok(cmd));
+        assert!(rest.is_empty());
+    }
+}
+
+#[test]
+fn evict_control_validates_persistent_handle() {
+    let handles = [
+        EntityHandle::OWNER,
+        EntityHandle::from(ObjectHandle {
+            handle: Handle(0x8000_0001),
+            digest: None,
+        }),
+    ];
+    for invalid in [0x8000_0001u32, Handle::RH_OWNER.0, 0x0100_0001] {
+        let bytes = invalid.to_be_bytes();
+        assert_eq!(
+            EvictControl::unmarshal(&handles, &mut &bytes[..]),
+            Err(TpmRc::VALUE.with(Position::parameter(1)))
+        );
+    }
+    let bytes = 0x8100_0001u32.to_be_bytes();
+    let mut rest = &bytes[..];
+    let cmd = EvictControl::unmarshal(&handles, &mut rest).unwrap();
+    assert_eq!(cmd.persistent_handle, Handle(0x8100_0001));
+    assert!(rest.is_empty());
+}
+
+#[test]
+fn hierarchy_control_validates_enable_handle() {
+    for invalid in [Handle::RH_NULL, Handle::RH_LOCKOUT, Handle(0x8000_0001)] {
+        let mut buf = [0u8; 5];
+        buf[0..4].copy_from_slice(&invalid.0.to_be_bytes());
+        buf[4] = 1;
+        assert_eq!(
+            HierarchyControl::unmarshal(&[EntityHandle::PLATFORM], &mut &buf[..]),
+            Err(TpmRc::VALUE.with(Position::parameter(1)))
+        );
+    }
+    for valid in [
+        Handle::RH_OWNER,
+        Handle::RH_PLATFORM,
+        Handle::RH_ENDORSEMENT,
+        Handle::RH_PLATFORM_NV,
+    ] {
+        let mut buf = [0u8; 5];
+        buf[0..4].copy_from_slice(&valid.0.to_be_bytes());
+        buf[4] = 1;
+        let mut rest = &buf[..];
+        let cmd = HierarchyControl::unmarshal(&[EntityHandle::PLATFORM], &mut rest).unwrap();
+        assert_eq!(cmd.enable, valid);
+        assert!(cmd.state);
+        assert!(rest.is_empty());
+    }
+}
+
+#[test]
+fn pcr_set_auth_policy_validates_pcr_num() {
+    let mut buf = [0u8; 8];
+    buf[0..2].copy_from_slice(&0u16.to_be_bytes()); // empty auth_policy
+    buf[2..4].copy_from_slice(&Alg::NULL.id().to_be_bytes()); // hash_alg = NULL
+
+    for invalid in [Handle::RH_NULL.0, TpmsPcrSelect::MAX_PCRS as u32] {
+        buf[4..8].copy_from_slice(&invalid.to_be_bytes());
+        assert_eq!(
+            PCRSetAuthPolicy::unmarshal(&[EntityHandle::PLATFORM], &mut &buf[..]),
+            Err(TpmRc::VALUE.with(Position::parameter(3)))
+        );
+    }
+    for valid in [0u32, (TpmsPcrSelect::MAX_PCRS - 1) as u32] {
+        buf[4..8].copy_from_slice(&valid.to_be_bytes());
+        let mut rest = &buf[..];
+        let cmd = PCRSetAuthPolicy::unmarshal(&[EntityHandle::PLATFORM], &mut rest).unwrap();
+        assert_eq!(cmd.pcr_num, Handle(valid));
+        assert!(rest.is_empty());
+    }
+}
+
+#[test]
+fn hierarchy_parameters_validated_on_unmarshal() {
+    // Hash: param 3 = hierarchy
+    let mut hash_buf = [0u8; 8];
+    hash_buf[0..2].copy_from_slice(&0u16.to_be_bytes()); // empty data
+    hash_buf[2..4].copy_from_slice(&Alg::SHA256.id().to_be_bytes());
+    hash_buf[4..8].copy_from_slice(&0x8000_0001u32.to_be_bytes());
+    assert_eq!(
+        Hash::unmarshal(&[], &mut &hash_buf[..]),
+        Err(TpmRc::VALUE.with(Position::parameter(3)))
+    );
+    hash_buf[4..8].copy_from_slice(&Handle::RH_NULL.0.to_be_bytes());
+    assert_eq!(
+        Hash::unmarshal(&[], &mut &hash_buf[..]).unwrap().hierarchy,
+        Handle::RH_NULL
+    );
+
+    // SequenceComplete: param 2 = hierarchy
+    let seq_handles = [EntityHandle::from(SequenceHandle(Handle(0x8000_0001)))];
+    let mut seq_buf = [0u8; 6];
+    seq_buf[0..2].copy_from_slice(&0u16.to_be_bytes()); // empty buffer
+    seq_buf[2..6].copy_from_slice(&0x0100_0001u32.to_be_bytes());
+    assert_eq!(
+        SequenceComplete::unmarshal(&seq_handles, &mut &seq_buf[..]),
+        Err(TpmRc::VALUE.with(Position::parameter(2)))
+    );
+    seq_buf[2..6].copy_from_slice(&Handle::RH_OWNER.0.to_be_bytes());
+    assert_eq!(
+        SequenceComplete::unmarshal(&seq_handles, &mut &seq_buf[..])
+            .unwrap()
+            .hierarchy,
+        Handle::RH_OWNER
+    );
+
+    // LoadExternal: param 2 = in_public (size 0 fails before hierarchy), param 3 = hierarchy
+    let mut le_zero_pub = [0u8; 8];
+    le_zero_pub[4..8].copy_from_slice(&0x8000_0001u32.to_be_bytes());
+    assert_eq!(
+        LoadExternal::unmarshal(&[], &mut &le_zero_pub[..]),
+        Err(TpmRc::SIZE.with(Position::parameter(2)))
+    );
+    assert_eq!(
+        LoadExternal::unmarshal(&[], &mut &le_zero_pub[..4]),
+        Err(TpmRc::SIZE.with(Position::parameter(2)))
+    );
+}
+
+#[test]
+fn nullable_public_name_alg_unmarshalling() {
+    let null_pub = Tpm2b(TpmtPublic {
+        name_alg: None,
+        object_attributes: TpmaObject::default(),
+        auth_policy: Tpm2bDigest::default(),
+        parms_and_id: PublicParmsAndId::KeyedHash(None, Tpm2bDigest::default()),
+    });
+    let mut pub_buf = [0u8; Tpm2bPublic::MAX_SIZE];
+    let pub_len = null_pub.marshal(&mut pub_buf);
+
+    // Tpm2bPublic::unmarshal accepts TPM_ALG_NULL name_alg (validated per-command).
+    assert_eq!(
+        Tpm2bPublic::unmarshal(&mut &pub_buf[..pub_len]),
+        Ok(null_pub)
+    );
+
+    // Create rejects TPM_ALG_NULL name_alg at parameter 2.
+    let parent = ObjectHandle {
+        handle: Handle(0x8000_0001),
+        digest: Some(TpmtHa::Sha256(&DIGEST)),
+    };
+    let create = Create {
+        parent_handle: parent,
+        in_sensitive: Tpm2b(TpmsSensitiveCreate::default()),
+        in_public: null_pub,
+        outside_info: Tpm2bData::default(),
+        creation_pcr: TpmlPcrSelection::default(),
+    };
+    let mut create_buf = [0u8; Create::MAX_SIZE];
+    let create_len = create.marshal(&mut create_buf);
+    assert_eq!(
+        Create::unmarshal(&create.handles(), &mut &create_buf[..create_len]),
+        Err(TpmRc::HASH.with(Position::parameter(2)))
+    );
+
+    // CreatePrimary rejects TPM_ALG_NULL name_alg at parameter 2.
+    let create_primary = CreatePrimary {
+        primary_handle: Handle::RH_OWNER,
+        in_sensitive: Tpm2b(TpmsSensitiveCreate::default()),
+        in_public: null_pub,
+        outside_info: Tpm2bData::default(),
+        creation_pcr: TpmlPcrSelection::default(),
+    };
+    let mut cp_buf = [0u8; CreatePrimary::MAX_SIZE];
+    let cp_len = create_primary.marshal(&mut cp_buf);
+    assert_eq!(
+        CreatePrimary::unmarshal(&create_primary.handles(), &mut &cp_buf[..cp_len]),
+        Err(TpmRc::HASH.with(Position::parameter(2)))
+    );
+
+    // Load rejects TPM_ALG_NULL name_alg at parameter 2.
+    let load = Load {
+        parent_handle: parent,
+        in_private: Tpm2bPrivate::default(),
+        in_public: null_pub,
+    };
+    let mut load_buf = [0u8; Load::MAX_SIZE];
+    let load_len = load.marshal(&mut load_buf);
+    assert_eq!(
+        Load::unmarshal(&load.handles(), &mut &load_buf[..load_len]),
+        Err(TpmRc::HASH.with(Position::parameter(2)))
+    );
+
+    // Import rejects TPM_ALG_NULL name_alg at parameter 2.
+    let import = Import {
+        parent_handle: parent,
+        encryption_key: Tpm2bData::default(),
+        object_public: null_pub,
+        duplicate: Tpm2bPrivate::default(),
+        in_sym_seed: Tpm2bEncryptedSecret::default(),
+        symmetric_alg: None,
+    };
+    let mut import_buf = [0u8; Import::MAX_SIZE];
+    let import_len = import.marshal(&mut import_buf);
+    assert_eq!(
+        Import::unmarshal(&import.handles(), &mut &import_buf[..import_len]),
+        Err(TpmRc::HASH.with(Position::parameter(2)))
+    );
+
+    // LoadExternal accepts TPM_ALG_NULL name_alg, and validates hierarchy at parameter 3.
+    let le = LoadExternal {
+        in_private: None,
+        in_public: null_pub,
+        hierarchy: Handle::RH_NULL,
+    };
+    let mut le_buf = [0u8; LoadExternal::MAX_SIZE];
+    let le_len = le.marshal(&mut le_buf);
+    let mut rest = &le_buf[..le_len];
+    assert_eq!(LoadExternal::unmarshal(&[], &mut rest), Ok(le));
+    assert!(rest.is_empty());
+
+    let le_bad_hierarchy = LoadExternal {
+        hierarchy: Handle(0x8000_0001),
+        ..le
+    };
+    let le_bad_len = le_bad_hierarchy.marshal(&mut le_buf);
+    assert_eq!(
+        LoadExternal::unmarshal(&[], &mut &le_buf[..le_bad_len]),
+        Err(TpmRc::VALUE.with(Position::parameter(3)))
+    );
+
+    // ReadPublicRsp accepts TPM_ALG_NULL name_alg.
+    let rsp = responses::ReadPublic {
+        out_public: null_pub,
+        name: Name::Empty,
+        qualified_name: Name::Empty,
+    };
+    let mut rsp_buf = [0u8; responses::ReadPublic::MAX_SIZE];
+    let rsp_len = rsp.marshal(&mut rsp_buf);
+    let mut rest = &rsp_buf[..rsp_len];
+    assert_eq!(responses::ReadPublic::unmarshal((), &mut rest), Ok(rsp));
+    assert!(rest.is_empty());
+
+    // Sanity check: non-null name_alg still unmarshals via default Tpm2bPublic::unmarshal.
+    let sha256_pub = Tpm2b(TpmtPublic {
+        name_alg: Some(TpmiAlgHash::Sha256),
+        ..null_pub.0
+    });
+    let sha256_len = sha256_pub.marshal(&mut pub_buf);
+    assert_eq!(
+        Tpm2bPublic::unmarshal(&mut &pub_buf[..sha256_len]),
+        Ok(sha256_pub)
     );
 }

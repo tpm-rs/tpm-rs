@@ -73,9 +73,9 @@ impl<'a> UnmarshalCommand<'a> for DictionaryAttackParameters {
     ) -> Result<Self, TpmRc> {
         Ok(Self {
             lock_handle: unmarshal_handle::<1, _>(lock_handle)?,
-            new_max_tries: unmarshal_parameter::<1, _>(src)?,
-            new_recovery_time: unmarshal_parameter::<2, _>(src)?,
-            lockout_recovery: unmarshal_parameter::<3, _>(src)?,
+            new_max_tries: unmarshal_parameter::<1, _>(src, None)?,
+            new_recovery_time: unmarshal_parameter::<2, _>(src, None)?,
+            lockout_recovery: unmarshal_parameter::<3, _>(src, None)?,
         })
     }
 }

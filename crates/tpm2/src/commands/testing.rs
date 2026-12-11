@@ -36,7 +36,7 @@ impl Marshal for SelfTest {
 impl<'a> UnmarshalCommand<'a> for SelfTest {
     fn unmarshal(&[]: &[EntityHandle<'a>; 0], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            full_test: unmarshal_parameter::<1, _>(src)?,
+            full_test: unmarshal_parameter::<1, _>(src, None)?,
         })
     }
 }
@@ -74,7 +74,7 @@ impl Marshal for IncrementalSelfTest {
 impl<'a> UnmarshalCommand<'a> for IncrementalSelfTest {
     fn unmarshal(&[]: &[EntityHandle<'a>; 0], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            to_test: unmarshal_parameter::<1, _>(src)?,
+            to_test: unmarshal_parameter::<1, _>(src, None)?,
         })
     }
 }
