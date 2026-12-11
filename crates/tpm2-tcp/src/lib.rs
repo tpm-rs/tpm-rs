@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 #[cfg(feature = "tempfile")]
 use tempfile::TempDir;
-use tpm2::Connection;
+use tpm2::{Connection, Locality};
 use zerocopy::network_endian::U32;
 use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout};
 
@@ -45,9 +45,6 @@ pub struct TcpConnection {
 
     /// TCP connection to the Platform port of the TPM simulator
     plat_tcp: TcpStream,
-
-    /// The locality to use when sending commands to the TPM
-    locality: u8,
 }
 
 impl TcpConnection {
@@ -64,7 +61,6 @@ impl TcpConnection {
         Ok(TcpConnection {
             tpm_tcp: TcpStream::connect(tpm)?,
             plat_tcp: TcpStream::connect(platform)?,
-            locality: 0,
         })
     }
 
@@ -278,11 +274,6 @@ impl TcpConnection {
         Self::check_response_end(&mut self.plat_tcp)
     }
 
-    /// Sets the locality used when issuing subsequent commands.
-    pub fn set_locality(&mut self, locality: u8) {
-        self.locality = locality;
-    }
-
     /// Ends the session with the TPM simulator. This causes the simulator to
     /// listen for new incoming connections.
     ///
@@ -363,7 +354,12 @@ impl TcpConnection {
 
 impl Connection for TcpConnection {
     type Error = std::io::Error;
-    fn transact<'a>(&mut self, command: &[u8], response: &'a mut [u8]) -> io::Result<&'a mut [u8]> {
+    fn transact<'a>(
+        &mut self,
+        locality: Locality,
+        command: &[u8],
+        response: &'a mut [u8],
+    ) -> io::Result<&'a mut [u8]> {
         let cmd_size: u32 = command
             .len()
             .try_into()
@@ -371,7 +367,7 @@ impl Connection for TcpConnection {
 
         let cmd_code = U32::new(SimulatorTpmCommandCode::SendCommand as u32);
         let cmd_hdr = &SendCommandRequestHeader {
-            locality: self.locality,
+            locality: locality.id(),
             length: U32::new(cmd_size),
         };
 

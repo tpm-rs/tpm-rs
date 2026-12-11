@@ -17,7 +17,7 @@ Start a simulator, and send it a command:
 ```rust
 use std::path::Path;
 
-use tpm2::Connection;
+use tpm2::{Connection, Locality};
 use tpm2_tcp::TcpSimulator;
 
 fn startup() -> std::io::Result<Vec<u8>> {
@@ -28,7 +28,9 @@ fn startup() -> std::io::Result<Vec<u8>> {
     // TPM2_Startup(TPM_SU_CLEAR)
     let command = [0x80, 0x01, 0, 0, 0, 0x0c, 0, 0, 0x01, 0x44, 0, 0];
     let mut response = [0u8; 4096];
-    let response = simulator.connection.transact(&command, &mut response)?;
+    let response = simulator
+        .connection
+        .transact(Locality::ZERO, &command, &mut response)?;
     Ok(response.to_vec())
 }
 ```

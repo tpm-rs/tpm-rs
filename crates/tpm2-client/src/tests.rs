@@ -17,7 +17,12 @@ impl core::error::Error for TransportError {}
 struct ErrorTpm();
 impl Connection for ErrorTpm {
     type Error = TransportError;
-    fn transact<'a>(&mut self, _: &[u8], _: &'a mut [u8]) -> Result<&'a mut [u8], TransportError> {
+    fn transact<'a>(
+        &mut self,
+        _: Locality,
+        _: &[u8],
+        _: &'a mut [u8],
+    ) -> Result<&'a mut [u8], TransportError> {
         Err(TransportError)
     }
 }
@@ -70,7 +75,13 @@ struct FakeU32LoopbackTpm {
 }
 impl Connection for FakeU32LoopbackTpm {
     type Error = !;
-    fn transact<'a>(&mut self, command: &[u8], response: &'a mut [u8]) -> Result<&'a mut [u8], !> {
+    fn transact<'a>(
+        &mut self,
+        locality: Locality,
+        command: &[u8],
+        response: &'a mut [u8],
+    ) -> Result<&'a mut [u8], !> {
+        assert_eq!(locality, Locality::ZERO);
         self.rxed_bytes = command.len();
         let mut slice = command;
         self.rxed_header = Some(CommandHeader::unmarshal(&mut slice).unwrap());
@@ -115,7 +126,12 @@ fn test_fake_command() {
 struct EvilSizeTpm();
 impl Connection for EvilSizeTpm {
     type Error = !;
-    fn transact<'a>(&mut self, _: &[u8], response: &'a mut [u8]) -> Result<&'a mut [u8], !> {
+    fn transact<'a>(
+        &mut self,
+        _: Locality,
+        _: &[u8],
+        response: &'a mut [u8],
+    ) -> Result<&'a mut [u8], !> {
         let tx_header = ResponseHeader {
             tag: tpm2::TpmiStCommandTag::NoSessions,
             size: response.len() as u32 + 2,
@@ -162,7 +178,12 @@ impl Default for FakeTpm {
 }
 impl Connection for FakeTpm {
     type Error = !;
-    fn transact<'a>(&mut self, _: &[u8], response: &'a mut [u8]) -> Result<&'a mut [u8], !> {
+    fn transact<'a>(
+        &mut self,
+        _: Locality,
+        _: &[u8],
+        response: &'a mut [u8],
+    ) -> Result<&'a mut [u8], !> {
         let off = self.header.marshal(
             (&mut response[0..ResponseHeader::MAX_SIZE])
                 .try_into()
@@ -283,7 +304,9 @@ fn test_response_handles() {
     fake_tpm.add_to_response(&object.handle);
     fake_tpm.add_to_response(&name);
     let mut resp_buf = [0u8; RESP_BUFFER_SIZE];
-    let raw_resp = fake_tpm.transact(&[], &mut resp_buf).unwrap();
+    let raw_resp = fake_tpm
+        .transact(Locality::ZERO, &[], &mut resp_buf)
+        .unwrap();
     let load_rsp: responses::Load<'_> = unmarshal_response::<_, !>(&(), raw_resp).unwrap();
     assert_eq!(load_rsp.object_handle, object.handle);
     assert_eq!(load_rsp.name, name);
@@ -292,7 +315,9 @@ fn test_response_handles() {
     let mut fake_seq_tpm = FakeTpm::default();
     fake_seq_tpm.add_to_response(&seq_handle);
     let mut seq_buf = [0u8; RESP_BUFFER_SIZE];
-    let raw_seq_resp = fake_seq_tpm.transact(&[], &mut seq_buf).unwrap();
+    let raw_seq_resp = fake_seq_tpm
+        .transact(Locality::ZERO, &[], &mut seq_buf)
+        .unwrap();
     let seq_rsp: responses::HashSequenceStart =
         unmarshal_response::<_, !>(&(), raw_seq_resp).unwrap();
     assert_eq!(seq_rsp.sequence_handle, SequenceHandle(seq_handle));

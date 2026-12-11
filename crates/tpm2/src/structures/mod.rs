@@ -9,10 +9,10 @@
 //! - [`tpm2b`]: Buffer types (`TPM2B_` prefix). Size-prefixed byte arrays which
 //!   are either used for fixed-capacity buffers (e.g. [`Tpm2bDigest`]), or to
 //!   wrap other types for encryption/decryption (e.g. [`Tpm2bPublic`]).
-//! - [`tpma`]: Attribute types (`TPMA_` prefix). Typically represented via the
-//!   `bitflags` crate (e.g., [`TpmaLocality`], [`TpmaNv`]).
+//! - [`tpma`]: Attribute types (`TPMA_` prefix). Represented via the
+//!   `bitflags` crate (e.g., [`TpmaObject`], [`TpmaNv`]).
 //! - [`tpmi`]: Interface types (`TPMI_` prefix). Constrained subsets of larger
-//!   types (e.g. [`TpmiAlgHash`], [`TpmiAlgKdf`]), which support conversion to
+//!   types (e.g. [`TpmiAlgHash`], [`TpmiAlgCipherMode`]), which support conversion to
 //!   and from the larger type.
 //! - [`tpml`]: List types (`TPML_` prefix). Counted arrays containing lists of
 //!   handles, digests, algorithms, etc... which have a fixed maximum capacity
