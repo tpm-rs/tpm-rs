@@ -3,7 +3,7 @@
 use tpm2::Locality;
 use tpm2::crypto::backend::Random;
 
-use crate::pcr::PcrBanks;
+use crate::pcr::PcrState;
 use crate::platform::Platform;
 
 /// Diagnostic data recorded when the TPM enters failure mode.
@@ -24,19 +24,29 @@ pub struct State<P: Platform> {
     /// Non-deterministic TPM RNG (not the deterministic `TPM2_CreatePrimary`
     /// DRBG, which is created per command via [`Drbg::from_seed`](tpm2::crypto::Drbg::from_seed)).
     pub(crate) rng: <P::Crypto as Random>::Rng,
-    /// Platform-defined volatile PCR banks.
-    pub pcrs: P::PcrBanks,
+    /// Platform-defined volatile PCR state.
+    pub pcrs: P::PcrState,
+}
+
+impl<P: Platform> State<P> {
+    /// Creates a [`State`] backed by `nv`, with volatile state cleared and
+    /// PCRs initialized in place for [`Locality::ZERO`].
+    pub fn new(nv: Nv<P>) -> Self {
+        let mut pcrs = P::PcrState::ZEROED;
+        pcrs.reset(Locality::ZERO);
+        Self {
+            nv,
+            failure: None,
+            startup_locality: None,
+            rng: Default::default(),
+            pcrs,
+        }
+    }
 }
 
 impl<P: Platform> Default for State<P> {
     fn default() -> Self {
-        Self {
-            nv: Nv::default(),
-            failure: None,
-            startup_locality: None,
-            rng: Default::default(),
-            pcrs: P::PcrBanks::default(),
-        }
+        Self::new(Nv::default())
     }
 }
 
@@ -81,13 +91,13 @@ pub struct OrderlyData {}
 pub struct ClearData<P: Platform> {
     /// Saved values of state-saved PCRs (`PcrAttributes::save_state`).
     #[doc(alias = "pcrSave")]
-    pub pcr_save: <P::PcrBanks as PcrBanks>::Saved,
+    pub pcr_save: <P::PcrState as PcrState>::Saved,
 }
 
 impl<P: Platform> Default for ClearData<P> {
     fn default() -> Self {
         Self {
-            pcr_save: Default::default(),
+            pcr_save: P::PcrState::ZEROED_SAVED,
         }
     }
 }

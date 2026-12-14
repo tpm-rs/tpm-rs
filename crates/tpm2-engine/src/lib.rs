@@ -20,7 +20,7 @@ use tpm2::{
     Unmarshal,
 };
 
-use crate::{dispatch::MAX_RESPONSE_BODY, platform::Platform, state::State};
+use crate::{dispatch::MAX_RESPONSE_BODY, pcr::PcrState, platform::Platform, state::State};
 
 pub use dispatch::{MAX_COMMAND_SIZE, MAX_RESPONSE_SIZE};
 
@@ -43,7 +43,7 @@ impl<'a, P: Platform> Engine<'a, P> {
         state.failure = None;
         state.startup_locality = None;
         state.rng = Default::default();
-        pcr::reset_values(&mut state.pcrs, Locality::ZERO);
+        state.pcrs.reset(Locality::ZERO);
         Self { platform, state }
     }
 

@@ -40,7 +40,7 @@ impl Platform for StubPlatform {
     type Crypto = StubCrypto;
     type IndexData = StubIndexData;
     type EvictData = StubEvictData;
-    type PcrBanks = ();
+    type PcrState = ();
 
     fn reseed(&mut self, rng: &mut StubRng) -> Result<(), CryptoError> {
         let _ = black_box(rng);

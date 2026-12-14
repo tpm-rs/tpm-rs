@@ -181,7 +181,7 @@ impl Platform for TestPlatform {
     type Crypto = TestCrypto;
     type IndexData = TestIndexData;
     type EvictData = TestEvictData;
-    type PcrBanks = ();
+    type PcrState = ();
 
     fn reseed(&mut self, rng: &mut TestRng) -> Result<(), CryptoError> {
         self.reseed_calls += 1;

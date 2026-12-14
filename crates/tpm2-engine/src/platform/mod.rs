@@ -2,7 +2,7 @@
 
 use tpm2::crypto::{Crypto, CryptoError, backend::Random};
 
-use crate::pcr::PcrBanks;
+use crate::pcr::PcrState;
 
 /// In-memory NV Index storage (placeholder until NV commands are added).
 pub trait IndexData: Default {}
@@ -22,9 +22,9 @@ pub trait Platform {
     /// Persistent object data, stored in [`Nv::evict`](crate::state::Nv::evict).
     type EvictData: EvictData;
 
-    /// PCR bank storage, PCR count, enabled banks, and per-PCR attributes,
-    /// stored in [`State::pcrs`](crate::state::State::pcrs).
-    type PcrBanks: PcrBanks;
+    /// PCR state, attributes, and backing storage, stored in
+    /// [`State::pcrs`](crate::state::State::pcrs).
+    type PcrState: PcrState;
 
     /// Reseeds the engine's non-deterministic RNG during `TPM2_Startup`.
     ///

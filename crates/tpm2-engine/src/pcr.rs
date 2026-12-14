@@ -1,25 +1,13 @@
 //! Platform-defined PCR configuration, storage, and internal helpers.
 
+use core::marker::PhantomData;
+
 use tpm2::crypto::{CryptoError, HashContext, hash};
 use tpm2::errors::{Position, TpmRc};
-use tpm2::{Handle, Locality, TpmaLocality, TpmiAlgHash, TpmsPcrSelect};
+use tpm2::{Handle, Locality, TpmaLocality, TpmiAlgHash, TpmsPcrSelect, TpmtHa};
 
 use crate::Engine;
 use crate::platform::Platform;
-
-/// Initial value assigned to a PCR on `TPM2_Startup` when it is not restored
-/// by TPM Resume (`TPM2_Startup(TPM_SU_STATE)`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum PcrInitValue {
-    /// All bytes initialized to `0x00`.
-    #[default]
-    Zero,
-    /// All bytes initialized to `0x00` except the last byte, which is set to
-    /// the boot cycle's startup locality (`HCRTM_PCR`, PCR 0 in PC Client PTP).
-    StartupLocality,
-    /// All bytes initialized to `0xFF` (DRTM PCRs 17–22 in PC Client PTP).
-    Ones,
-}
 
 /// Static attributes of a single PCR (PC Client PTP Table 14 — PCR Attributes).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -28,8 +16,6 @@ pub struct PcrAttributes {
     pub extend_locality: TpmaLocality,
     /// Localities permitted to reset this PCR via `TPM2_PCR_Reset`.
     pub reset_locality: TpmaLocality,
-    /// Initial value on `TPM2_Startup` (when not restored by TPM Resume).
-    pub init_value: PcrInitValue,
     /// Whether this PCR is saved by `TPM2_Shutdown(STATE)` and restored by
     /// `TPM2_Startup(STATE)` (TPM Resume).
     #[doc(alias = "TPM_PT_PCR_SAVE")]
@@ -42,6 +28,7 @@ pub struct PcrAttributes {
 
 const LOC_NONE: TpmaLocality = TpmaLocality(0x00);
 const LOC_ALL: TpmaLocality = TpmaLocality(0x1F); // Localities 0–4
+const PC_CLIENT_SAVED_PCRS: usize = 16;
 
 /// Standard 24-PCR attribute table from PC Client PTP Specification,
 /// Table 14 — PCR Attributes.
@@ -49,20 +36,15 @@ pub const PC_CLIENT_PCR_ATTRIBUTES: [PcrAttributes; TpmsPcrSelect::PLATFORM_PCRS
     let static_pcr = PcrAttributes {
         extend_locality: LOC_ALL,
         reset_locality: LOC_NONE,
-        init_value: PcrInitValue::Zero,
         save_state: true,
         no_increment: false,
     };
     let mut table = [static_pcr; TpmsPcrSelect::PLATFORM_PCRS];
 
-    // PCR 0: HCRTM / startup locality indicator.
-    table[0].init_value = PcrInitValue::StartupLocality;
-
     // PCR 16: Debug.
     table[16] = PcrAttributes {
         extend_locality: LOC_ALL,
         reset_locality: LOC_ALL,
-        init_value: PcrInitValue::Zero,
         save_state: false,
         no_increment: false,
     };
@@ -71,7 +53,6 @@ pub const PC_CLIENT_PCR_ATTRIBUTES: [PcrAttributes; TpmsPcrSelect::PLATFORM_PCRS
     let drtm_17_18 = PcrAttributes {
         extend_locality: TpmaLocality(0x1C),
         reset_locality: TpmaLocality(0x10),
-        init_value: PcrInitValue::Ones,
         save_state: false,
         no_increment: false,
     };
@@ -82,7 +63,6 @@ pub const PC_CLIENT_PCR_ATTRIBUTES: [PcrAttributes; TpmsPcrSelect::PLATFORM_PCRS
     table[19] = PcrAttributes {
         extend_locality: TpmaLocality(0x0C),
         reset_locality: TpmaLocality(0x10),
-        init_value: PcrInitValue::Ones,
         save_state: false,
         no_increment: false,
     };
@@ -91,7 +71,6 @@ pub const PC_CLIENT_PCR_ATTRIBUTES: [PcrAttributes; TpmsPcrSelect::PLATFORM_PCRS
     table[20] = PcrAttributes {
         extend_locality: TpmaLocality(0x0E),
         reset_locality: TpmaLocality(0x14),
-        init_value: PcrInitValue::Ones,
         save_state: false,
         no_increment: true,
     };
@@ -100,7 +79,6 @@ pub const PC_CLIENT_PCR_ATTRIBUTES: [PcrAttributes; TpmsPcrSelect::PLATFORM_PCRS
     let drtm_21_22 = PcrAttributes {
         extend_locality: TpmaLocality(0x04),
         reset_locality: TpmaLocality(0x14),
-        init_value: PcrInitValue::Ones,
         save_state: false,
         no_increment: true,
     };
@@ -111,7 +89,6 @@ pub const PC_CLIENT_PCR_ATTRIBUTES: [PcrAttributes; TpmsPcrSelect::PLATFORM_PCRS
     table[23] = PcrAttributes {
         extend_locality: LOC_ALL,
         reset_locality: LOC_ALL,
-        init_value: PcrInitValue::Zero,
         save_state: false,
         no_increment: false,
     };
@@ -119,135 +96,674 @@ pub const PC_CLIENT_PCR_ATTRIBUTES: [PcrAttributes; TpmsPcrSelect::PLATFORM_PCRS
     table
 };
 
-/// Platform-defined PCR bank storage and configuration.
+/// Platform-defined PCR state, attributes, and backing storage.
 ///
-/// Dictates the number of PCRs, their static [`PcrAttributes`], which hash
-/// banks are enabled, and the fixed-size backing storage for both volatile PCR
-/// values and state-saved PCR snapshots (`TPM2_Shutdown(STATE)` /
-/// `TPM2_Startup(STATE)`).
-pub trait PcrBanks: Default {
+/// Dictates which PCR indices exist, their static [`PcrAttributes`], which
+/// `(alg, pcr)` slots are allocated, how PCRs initialize on startup/reset, and
+/// how state-saved PCRs are persisted across `TPM2_Shutdown(STATE)` /
+/// `TPM2_Startup(STATE)`.
+pub trait PcrState: Sized {
     /// Storage for state-saved PCR values persisted in
     /// [`ClearData::pcr_save`](crate::state::ClearData::pcr_save).
-    type Saved: Default;
+    type Saved;
 
-    /// Static attributes for each implemented PCR, indexed by PCR number
-    /// (`0..Self::ATTRIBUTES.len()`).
+    /// All-zero initial value used when constructing [`State`](crate::state::State)
+    /// before calling [`PcrState::reset`] in place.
+    const ZEROED: Self;
+
+    /// All-zero initial value for [`ClearData::pcr_save`](crate::state::ClearData::pcr_save).
+    const ZEROED_SAVED: Self::Saved;
+
+    /// Returns the static attributes for `pcr`, or `None` if `pcr` is not
+    /// implemented.
     ///
-    /// Length must be at most [`TpmsPcrSelect::MAX_PCRS`] (32).
-    const ATTRIBUTES: &'static [PcrAttributes];
+    /// Implemented PCR indices must be contiguous starting at `0`, with at most
+    /// [`TpmsPcrSelect::MAX_PCRS`] (32) PCRs.
+    fn attributes(&self, pcr: usize) -> Option<PcrAttributes>;
 
-    /// Hash algorithms that have an enabled PCR bank on this platform, in
-    /// ascending algorithm-ID order.
-    ///
-    /// A platform's [`Crypto`](tpm2::crypto::Crypto) backend may support
-    /// additional hash algorithms that do not have a PCR bank.
-    const BANKS: &'static [TpmiAlgHash];
-
-    /// Returns the volatile digest slice for `(bank, pcr)`, or `None` if `bank`
-    /// is not enabled or `pcr` is out of range.
-    fn value(&self, bank: TpmiAlgHash, pcr: usize) -> Option<&[u8]>;
-
-    /// Returns a mutable volatile digest slice for `(bank, pcr)`, or `None` if
-    /// `bank` is not enabled or `pcr` is out of range.
-    fn value_mut(&mut self, bank: TpmiAlgHash, pcr: usize) -> Option<&mut [u8]>;
+    /// Resets all volatile PCR values in place to their startup initial values
+    /// for `locality`.
+    fn reset(&mut self, locality: Locality);
 
     /// Copies all `save_state` PCRs from `self` into `saved`
     /// (`TPM2_Shutdown(TPM_SU_STATE)`).
-    fn save_state(&self, saved: &mut Self::Saved);
+    fn save(&self, saved: &mut Self::Saved);
 
     /// Restores all `save_state` PCRs from `saved` into `self`
     /// (`TPM2_Startup(TPM_SU_STATE)`).
-    fn restore_state(&mut self, saved: &Self::Saved);
+    fn restore(&mut self, saved: &Self::Saved);
+
+    /// Returns a borrowed digest for `(alg, pcr)`, or `None` if that bank/PCR
+    /// is not allocated.
+    ///
+    /// When returning `Some(digest)`, `digest.hash_alg()` must equal `alg`.
+    fn read(&self, alg: TpmiAlgHash, pcr: usize) -> Option<TpmtHa<'_>>;
+
+    /// Writes `value` into `(value.hash_alg(), pcr)`, returning `true` if the
+    /// bank/PCR is allocated and updated, or `false` otherwise.
+    fn write(&mut self, pcr: usize, value: TpmtHa<'_>) -> bool;
 }
 
 /// Empty PCR configuration with 0 PCRs and 0 banks, useful for minimal
 /// platforms and test fixtures that do not exercise PCRs.
-impl PcrBanks for () {
+impl PcrState for () {
     type Saved = ();
-    const ATTRIBUTES: &'static [PcrAttributes] = &[];
-    const BANKS: &'static [TpmiAlgHash] = &[];
+    const ZEROED: Self = ();
+    const ZEROED_SAVED: Self::Saved = ();
 
-    fn value(&self, _bank: TpmiAlgHash, _pcr: usize) -> Option<&[u8]> {
+    fn attributes(&self, _pcr: usize) -> Option<PcrAttributes> {
         None
     }
 
-    fn value_mut(&mut self, _bank: TpmiAlgHash, _pcr: usize) -> Option<&mut [u8]> {
+    fn reset(&mut self, _locality: Locality) {}
+    fn save(&self, _saved: &mut ()) {}
+    fn restore(&mut self, _saved: &()) {}
+
+    fn read(&self, _alg: TpmiAlgHash, _pcr: usize) -> Option<TpmtHa<'_>> {
         None
     }
 
-    fn save_state(&self, _saved: &mut ()) {}
-    fn restore_state(&mut self, _saved: &()) {}
+    fn write(&mut self, _pcr: usize, _value: TpmtHa<'_>) -> bool {
+        false
+    }
 }
 
-/// Standard PC Client PCR configuration with 24 PCRs ([`PC_CLIENT_PCR_ATTRIBUTES`])
-/// and a single SHA-256 bank.
+/// Zero-sized hash algorithm marker types for [`PcClientBank`].
+pub mod alg {
+    /// SHA-1 hash bank marker.
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct Sha1;
+
+    /// SHA-256 hash bank marker.
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct Sha256;
+
+    /// SHA-384 hash bank marker.
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct Sha384;
+
+    /// SHA-512 hash bank marker.
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct Sha512;
+
+    /// SM3-256 hash bank marker.
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct Sm3_256;
+
+    /// SHA3-256 hash bank marker.
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct Sha3_256;
+
+    /// SHA3-384 hash bank marker.
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct Sha3_384;
+
+    /// SHA3-512 hash bank marker.
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct Sha3_512;
+}
+
+/// Binds a hash algorithm marker in [`alg`] to its [`TpmiAlgHash`] identifier,
+/// digest width `D`, unique bank bitmask, and [`TpmtHa`] conversions.
+pub trait PcrHashAlg<const D: usize> {
+    /// Hash algorithm identifier for this bank.
+    const ALG: TpmiAlgHash;
+
+    /// Unique single-bit mask used to reject duplicate hash banks in tuples at
+    /// compile time.
+    const BANK_MASK: u8;
+
+    /// Borrows a fixed-size digest array as a tagged [`TpmtHa`].
+    fn as_tpmt_ha(digest: &[u8; D]) -> TpmtHa<'_>;
+
+    /// Extracts a fixed-size digest reference if `value` has algorithm [`Self::ALG`].
+    fn from_tpmt_ha(value: TpmtHa<'_>) -> Option<&[u8; D]>;
+}
+
+impl PcrHashAlg<{ TpmiAlgHash::Sha1.digest_size() }> for alg::Sha1 {
+    const ALG: TpmiAlgHash = TpmiAlgHash::Sha1;
+    const BANK_MASK: u8 = 1 << 0;
+
+    fn as_tpmt_ha(digest: &[u8; TpmiAlgHash::Sha1.digest_size()]) -> TpmtHa<'_> {
+        TpmtHa::Sha1(digest)
+    }
+
+    fn from_tpmt_ha(value: TpmtHa<'_>) -> Option<&[u8; TpmiAlgHash::Sha1.digest_size()]> {
+        match value {
+            TpmtHa::Sha1(d) => Some(d),
+            _ => None,
+        }
+    }
+}
+
+impl PcrHashAlg<{ TpmiAlgHash::Sha256.digest_size() }> for alg::Sha256 {
+    const ALG: TpmiAlgHash = TpmiAlgHash::Sha256;
+    const BANK_MASK: u8 = 1 << 1;
+
+    fn as_tpmt_ha(digest: &[u8; TpmiAlgHash::Sha256.digest_size()]) -> TpmtHa<'_> {
+        TpmtHa::Sha256(digest)
+    }
+
+    fn from_tpmt_ha(value: TpmtHa<'_>) -> Option<&[u8; TpmiAlgHash::Sha256.digest_size()]> {
+        match value {
+            TpmtHa::Sha256(d) => Some(d),
+            _ => None,
+        }
+    }
+}
+
+impl PcrHashAlg<{ TpmiAlgHash::Sha384.digest_size() }> for alg::Sha384 {
+    const ALG: TpmiAlgHash = TpmiAlgHash::Sha384;
+    const BANK_MASK: u8 = 1 << 2;
+
+    fn as_tpmt_ha(digest: &[u8; TpmiAlgHash::Sha384.digest_size()]) -> TpmtHa<'_> {
+        TpmtHa::Sha384(digest)
+    }
+
+    fn from_tpmt_ha(value: TpmtHa<'_>) -> Option<&[u8; TpmiAlgHash::Sha384.digest_size()]> {
+        match value {
+            TpmtHa::Sha384(d) => Some(d),
+            _ => None,
+        }
+    }
+}
+
+impl PcrHashAlg<{ TpmiAlgHash::Sha512.digest_size() }> for alg::Sha512 {
+    const ALG: TpmiAlgHash = TpmiAlgHash::Sha512;
+    const BANK_MASK: u8 = 1 << 3;
+
+    fn as_tpmt_ha(digest: &[u8; TpmiAlgHash::Sha512.digest_size()]) -> TpmtHa<'_> {
+        TpmtHa::Sha512(digest)
+    }
+
+    fn from_tpmt_ha(value: TpmtHa<'_>) -> Option<&[u8; TpmiAlgHash::Sha512.digest_size()]> {
+        match value {
+            TpmtHa::Sha512(d) => Some(d),
+            _ => None,
+        }
+    }
+}
+
+impl PcrHashAlg<{ TpmiAlgHash::Sm3_256.digest_size() }> for alg::Sm3_256 {
+    const ALG: TpmiAlgHash = TpmiAlgHash::Sm3_256;
+    const BANK_MASK: u8 = 1 << 4;
+
+    fn as_tpmt_ha(digest: &[u8; TpmiAlgHash::Sm3_256.digest_size()]) -> TpmtHa<'_> {
+        TpmtHa::Sm3_256(digest)
+    }
+
+    fn from_tpmt_ha(value: TpmtHa<'_>) -> Option<&[u8; TpmiAlgHash::Sm3_256.digest_size()]> {
+        match value {
+            TpmtHa::Sm3_256(d) => Some(d),
+            _ => None,
+        }
+    }
+}
+
+impl PcrHashAlg<{ TpmiAlgHash::Sha3_256.digest_size() }> for alg::Sha3_256 {
+    const ALG: TpmiAlgHash = TpmiAlgHash::Sha3_256;
+    const BANK_MASK: u8 = 1 << 5;
+
+    fn as_tpmt_ha(digest: &[u8; TpmiAlgHash::Sha3_256.digest_size()]) -> TpmtHa<'_> {
+        TpmtHa::Sha3_256(digest)
+    }
+
+    fn from_tpmt_ha(value: TpmtHa<'_>) -> Option<&[u8; TpmiAlgHash::Sha3_256.digest_size()]> {
+        match value {
+            TpmtHa::Sha3_256(d) => Some(d),
+            _ => None,
+        }
+    }
+}
+
+impl PcrHashAlg<{ TpmiAlgHash::Sha3_384.digest_size() }> for alg::Sha3_384 {
+    const ALG: TpmiAlgHash = TpmiAlgHash::Sha3_384;
+    const BANK_MASK: u8 = 1 << 6;
+
+    fn as_tpmt_ha(digest: &[u8; TpmiAlgHash::Sha3_384.digest_size()]) -> TpmtHa<'_> {
+        TpmtHa::Sha3_384(digest)
+    }
+
+    fn from_tpmt_ha(value: TpmtHa<'_>) -> Option<&[u8; TpmiAlgHash::Sha3_384.digest_size()]> {
+        match value {
+            TpmtHa::Sha3_384(d) => Some(d),
+            _ => None,
+        }
+    }
+}
+
+impl PcrHashAlg<{ TpmiAlgHash::Sha3_512.digest_size() }> for alg::Sha3_512 {
+    const ALG: TpmiAlgHash = TpmiAlgHash::Sha3_512;
+    const BANK_MASK: u8 = 1 << 7;
+
+    fn as_tpmt_ha(digest: &[u8; TpmiAlgHash::Sha3_512.digest_size()]) -> TpmtHa<'_> {
+        TpmtHa::Sha3_512(digest)
+    }
+
+    fn from_tpmt_ha(value: TpmtHa<'_>) -> Option<&[u8; TpmiAlgHash::Sha3_512.digest_size()]> {
+        match value {
+            TpmtHa::Sha3_512(d) => Some(d),
+            _ => None,
+        }
+    }
+}
+
+/// Composable set of PC Client PCR banks backed by [`PcClientBank`] or a tuple
+/// of distinct banks.
+pub trait PcClientBankSet: Sized {
+    /// Saved storage for state-saved PCRs (`0..min(N, 16)`) across all banks in
+    /// the set.
+    type Saved;
+
+    /// Bitmask of hash algorithms present in this bank set.
+    const BANK_MASK: u8;
+
+    /// All-zero volatile storage for this bank set.
+    const ZEROED: Self;
+
+    /// All-zero saved storage for this bank set.
+    const ZEROED_SAVED: Self::Saved;
+
+    /// Resets every bank in place to PC Client initial values for `locality`.
+    fn reset(&mut self, locality: Locality);
+
+    /// Copies state-saved PCRs from `self` into `saved`.
+    fn save(&self, saved: &mut Self::Saved);
+
+    /// Restores state-saved PCRs from `saved` into `self`.
+    fn restore(&mut self, saved: &Self::Saved);
+
+    /// Reads `(alg, pcr)` if present in any bank in this set.
+    fn read(&self, alg: TpmiAlgHash, pcr: usize) -> Option<TpmtHa<'_>>;
+
+    /// Writes `value` to `(value.hash_alg(), pcr)` if present in any bank in
+    /// this set.
+    fn write(&mut self, pcr: usize, value: TpmtHa<'_>) -> bool;
+}
+
+const fn assert_valid_pc_client_bank(n: usize, saved: usize) {
+    assert!(
+        n <= TpmsPcrSelect::PLATFORM_PCRS,
+        "PC Client PCR bank cannot exceed 24 PCRs"
+    );
+    let expected_saved = if n < PC_CLIENT_SAVED_PCRS {
+        n
+    } else {
+        PC_CLIENT_SAVED_PCRS
+    };
+    assert!(
+        saved == expected_saved,
+        "PC Client PCR bank SAVED must equal min(N, 16)"
+    );
+}
+
+const fn combine_bank_masks(a: u8, b: u8) -> u8 {
+    assert!(a & b == 0, "duplicate hash bank in PC Client PCR bank set");
+    a | b
+}
+
+/// Single PC Client PCR bank for hash algorithm `H` with digest width `D`,
+/// storing `N` volatile PCRs (`0..N`) and `SAVED = min(N, 16)` state-saved PCRs.
+///
+/// Prefer the algorithm-specific aliases ([`Sha256Bank`], [`Sha384Bank`], etc.)
+/// which fill in `H` and `D` automatically.
+///
+/// # Compile-time checks
+///
+/// `N` must be at most 24 and `SAVED` must equal `min(N, 16)`:
+///
+/// ```compile_fail,E0080
+/// use tpm2_engine::pcr::{PcClientPcrs, PcrState, Sha256Bank};
+///
+/// let _ = PcClientPcrs::<Sha256Bank<25, 16>>::ZEROED;
+/// ```
+///
+/// ```compile_fail,E0080
+/// use tpm2_engine::pcr::{PcClientPcrs, PcrState, Sha384Bank};
+///
+/// let _ = PcClientPcrs::<Sha384Bank<8, 16>>::ZEROED;
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PcClientSha256Pcrs {
-    /// Volatile SHA-256 digests for PCRs 0–23.
-    pub sha256: [[u8; 32]; TpmsPcrSelect::PLATFORM_PCRS],
+pub struct PcClientBank<H, const D: usize, const N: usize = 24, const SAVED: usize = 16> {
+    /// Volatile digests for PCRs `0..N`.
+    pub digests: [[u8; D]; N],
+    _alg: PhantomData<H>,
 }
 
-impl Default for PcClientSha256Pcrs {
-    fn default() -> Self {
-        let mut pcrs = Self {
-            sha256: [[0u8; 32]; TpmsPcrSelect::PLATFORM_PCRS],
+impl<H: PcrHashAlg<D>, const D: usize, const N: usize, const SAVED: usize> PcClientBankSet
+    for PcClientBank<H, D, N, SAVED>
+{
+    type Saved = [[u8; D]; SAVED];
+
+    const BANK_MASK: u8 = {
+        assert_valid_pc_client_bank(N, SAVED);
+        H::BANK_MASK
+    };
+
+    const ZEROED: Self = {
+        let _ = Self::BANK_MASK;
+        Self {
+            digests: [[0u8; D]; N],
+            _alg: PhantomData,
+        }
+    };
+
+    const ZEROED_SAVED: Self::Saved = {
+        let _ = Self::BANK_MASK;
+        [[0u8; D]; SAVED]
+    };
+
+    fn reset(&mut self, locality: Locality) {
+        let _ = Self::BANK_MASK;
+        for slot in &mut self.digests {
+            slot.fill(0x00);
+        }
+        // PCR 0: startup locality indicator in the last byte.
+        if let Some(pcr0) = self.digests.first_mut()
+            && let Some(last) = pcr0.last_mut()
+        {
+            *last = locality.id();
+        }
+        // PCR 17–22: DRTM PCRs initialize to all 0xFF.
+        for pcr in 17..=22 {
+            if let Some(slot) = self.digests.get_mut(pcr) {
+                slot.fill(0xFF);
+            }
+        }
+    }
+
+    fn save(&self, saved: &mut Self::Saved) {
+        let _ = Self::BANK_MASK;
+        saved.copy_from_slice(&self.digests[..SAVED]);
+    }
+
+    fn restore(&mut self, saved: &Self::Saved) {
+        let _ = Self::BANK_MASK;
+        self.digests[..SAVED].copy_from_slice(saved);
+    }
+
+    fn read(&self, alg: TpmiAlgHash, pcr: usize) -> Option<TpmtHa<'_>> {
+        let _ = Self::BANK_MASK;
+        if alg != H::ALG {
+            return None;
+        }
+        self.digests.get(pcr).map(H::as_tpmt_ha)
+    }
+
+    fn write(&mut self, pcr: usize, value: TpmtHa<'_>) -> bool {
+        let _ = Self::BANK_MASK;
+        let Some(src) = H::from_tpmt_ha(value) else {
+            return false;
         };
-        reset_values(&mut pcrs, Locality::ZERO);
+        let Some(dst) = self.digests.get_mut(pcr) else {
+            return false;
+        };
+        *dst = *src;
+        true
+    }
+}
+
+/// PC Client SHA-1 PCR bank (defaults to 24 PCRs with 16 saved).
+pub type Sha1Bank<const N: usize = 24, const SAVED: usize = 16> =
+    PcClientBank<alg::Sha1, { TpmiAlgHash::Sha1.digest_size() }, N, SAVED>;
+
+/// PC Client SHA-256 PCR bank (defaults to 24 PCRs with 16 saved).
+pub type Sha256Bank<const N: usize = 24, const SAVED: usize = 16> =
+    PcClientBank<alg::Sha256, { TpmiAlgHash::Sha256.digest_size() }, N, SAVED>;
+
+/// PC Client SHA-384 PCR bank (defaults to 24 PCRs with 16 saved).
+pub type Sha384Bank<const N: usize = 24, const SAVED: usize = 16> =
+    PcClientBank<alg::Sha384, { TpmiAlgHash::Sha384.digest_size() }, N, SAVED>;
+
+/// PC Client SHA-512 PCR bank (defaults to 24 PCRs with 16 saved).
+pub type Sha512Bank<const N: usize = 24, const SAVED: usize = 16> =
+    PcClientBank<alg::Sha512, { TpmiAlgHash::Sha512.digest_size() }, N, SAVED>;
+
+/// PC Client SM3-256 PCR bank (defaults to 24 PCRs with 16 saved).
+pub type Sm3_256Bank<const N: usize = 24, const SAVED: usize = 16> =
+    PcClientBank<alg::Sm3_256, { TpmiAlgHash::Sm3_256.digest_size() }, N, SAVED>;
+
+/// PC Client SHA3-256 PCR bank (defaults to 24 PCRs with 16 saved).
+pub type Sha3_256Bank<const N: usize = 24, const SAVED: usize = 16> =
+    PcClientBank<alg::Sha3_256, { TpmiAlgHash::Sha3_256.digest_size() }, N, SAVED>;
+
+/// PC Client SHA3-384 PCR bank (defaults to 24 PCRs with 16 saved).
+pub type Sha3_384Bank<const N: usize = 24, const SAVED: usize = 16> =
+    PcClientBank<alg::Sha3_384, { TpmiAlgHash::Sha3_384.digest_size() }, N, SAVED>;
+
+/// PC Client SHA3-512 PCR bank (defaults to 24 PCRs with 16 saved).
+pub type Sha3_512Bank<const N: usize = 24, const SAVED: usize = 16> =
+    PcClientBank<alg::Sha3_512, { TpmiAlgHash::Sha3_512.digest_size() }, N, SAVED>;
+
+impl<A: PcClientBankSet, B: PcClientBankSet> PcClientBankSet for (A, B) {
+    type Saved = (A::Saved, B::Saved);
+
+    const BANK_MASK: u8 = combine_bank_masks(A::BANK_MASK, B::BANK_MASK);
+
+    const ZEROED: Self = {
+        let _ = Self::BANK_MASK;
+        (A::ZEROED, B::ZEROED)
+    };
+
+    const ZEROED_SAVED: Self::Saved = {
+        let _ = Self::BANK_MASK;
+        (A::ZEROED_SAVED, B::ZEROED_SAVED)
+    };
+
+    fn reset(&mut self, locality: Locality) {
+        let _ = Self::BANK_MASK;
+        self.0.reset(locality);
+        self.1.reset(locality);
+    }
+
+    fn save(&self, saved: &mut Self::Saved) {
+        let _ = Self::BANK_MASK;
+        self.0.save(&mut saved.0);
+        self.1.save(&mut saved.1);
+    }
+
+    fn restore(&mut self, saved: &Self::Saved) {
+        let _ = Self::BANK_MASK;
+        self.0.restore(&saved.0);
+        self.1.restore(&saved.1);
+    }
+
+    fn read(&self, alg: TpmiAlgHash, pcr: usize) -> Option<TpmtHa<'_>> {
+        let _ = Self::BANK_MASK;
+        self.0.read(alg, pcr).or_else(|| self.1.read(alg, pcr))
+    }
+
+    fn write(&mut self, pcr: usize, value: TpmtHa<'_>) -> bool {
+        let _ = Self::BANK_MASK;
+        self.0.write(pcr, value) || self.1.write(pcr, value)
+    }
+}
+
+impl<A: PcClientBankSet, B: PcClientBankSet, C: PcClientBankSet> PcClientBankSet for (A, B, C) {
+    type Saved = (A::Saved, B::Saved, C::Saved);
+
+    const BANK_MASK: u8 =
+        combine_bank_masks(combine_bank_masks(A::BANK_MASK, B::BANK_MASK), C::BANK_MASK);
+
+    const ZEROED: Self = {
+        let _ = Self::BANK_MASK;
+        (A::ZEROED, B::ZEROED, C::ZEROED)
+    };
+
+    const ZEROED_SAVED: Self::Saved = {
+        let _ = Self::BANK_MASK;
+        (A::ZEROED_SAVED, B::ZEROED_SAVED, C::ZEROED_SAVED)
+    };
+
+    fn reset(&mut self, locality: Locality) {
+        let _ = Self::BANK_MASK;
+        self.0.reset(locality);
+        self.1.reset(locality);
+        self.2.reset(locality);
+    }
+
+    fn save(&self, saved: &mut Self::Saved) {
+        let _ = Self::BANK_MASK;
+        self.0.save(&mut saved.0);
+        self.1.save(&mut saved.1);
+        self.2.save(&mut saved.2);
+    }
+
+    fn restore(&mut self, saved: &Self::Saved) {
+        let _ = Self::BANK_MASK;
+        self.0.restore(&saved.0);
+        self.1.restore(&saved.1);
+        self.2.restore(&saved.2);
+    }
+
+    fn read(&self, alg: TpmiAlgHash, pcr: usize) -> Option<TpmtHa<'_>> {
+        let _ = Self::BANK_MASK;
+        self.0
+            .read(alg, pcr)
+            .or_else(|| self.1.read(alg, pcr))
+            .or_else(|| self.2.read(alg, pcr))
+    }
+
+    fn write(&mut self, pcr: usize, value: TpmtHa<'_>) -> bool {
+        let _ = Self::BANK_MASK;
+        self.0.write(pcr, value) || self.1.write(pcr, value) || self.2.write(pcr, value)
+    }
+}
+
+impl<A: PcClientBankSet, B: PcClientBankSet, C: PcClientBankSet, D: PcClientBankSet> PcClientBankSet
+    for (A, B, C, D)
+{
+    type Saved = (A::Saved, B::Saved, C::Saved, D::Saved);
+
+    const BANK_MASK: u8 = combine_bank_masks(
+        combine_bank_masks(combine_bank_masks(A::BANK_MASK, B::BANK_MASK), C::BANK_MASK),
+        D::BANK_MASK,
+    );
+
+    const ZEROED: Self = {
+        let _ = Self::BANK_MASK;
+        (A::ZEROED, B::ZEROED, C::ZEROED, D::ZEROED)
+    };
+
+    const ZEROED_SAVED: Self::Saved = {
+        let _ = Self::BANK_MASK;
+        (
+            A::ZEROED_SAVED,
+            B::ZEROED_SAVED,
+            C::ZEROED_SAVED,
+            D::ZEROED_SAVED,
+        )
+    };
+
+    fn reset(&mut self, locality: Locality) {
+        let _ = Self::BANK_MASK;
+        self.0.reset(locality);
+        self.1.reset(locality);
+        self.2.reset(locality);
+        self.3.reset(locality);
+    }
+
+    fn save(&self, saved: &mut Self::Saved) {
+        let _ = Self::BANK_MASK;
+        self.0.save(&mut saved.0);
+        self.1.save(&mut saved.1);
+        self.2.save(&mut saved.2);
+        self.3.save(&mut saved.3);
+    }
+
+    fn restore(&mut self, saved: &Self::Saved) {
+        let _ = Self::BANK_MASK;
+        self.0.restore(&saved.0);
+        self.1.restore(&saved.1);
+        self.2.restore(&saved.2);
+        self.3.restore(&saved.3);
+    }
+
+    fn read(&self, alg: TpmiAlgHash, pcr: usize) -> Option<TpmtHa<'_>> {
+        let _ = Self::BANK_MASK;
+        self.0
+            .read(alg, pcr)
+            .or_else(|| self.1.read(alg, pcr))
+            .or_else(|| self.2.read(alg, pcr))
+            .or_else(|| self.3.read(alg, pcr))
+    }
+
+    fn write(&mut self, pcr: usize, value: TpmtHa<'_>) -> bool {
+        let _ = Self::BANK_MASK;
+        self.0.write(pcr, value)
+            || self.1.write(pcr, value)
+            || self.2.write(pcr, value)
+            || self.3.write(pcr, value)
+    }
+}
+
+/// Standard 24-PCR PC Client PCR state ([`PC_CLIENT_PCR_ATTRIBUTES`]) composed
+/// over one or more [`PcClientBank`]s.
+///
+/// # Compile-time checks
+///
+/// Duplicate hash banks in a tuple are rejected at compile time:
+///
+/// ```compile_fail,E0080
+/// use tpm2_engine::pcr::{PcClientPcrs, PcrState, Sha256Bank};
+///
+/// let _ = PcClientPcrs::<(Sha256Bank, Sha256Bank)>::ZEROED;
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PcClientPcrs<B> {
+    /// Backing storage for the configured hash banks.
+    pub banks: B,
+}
+
+impl<B: PcClientBankSet> Default for PcClientPcrs<B> {
+    fn default() -> Self {
+        let mut pcrs = Self::ZEROED;
+        pcrs.reset(Locality::ZERO);
         pcrs
     }
 }
 
-impl PcrBanks for PcClientSha256Pcrs {
-    /// Saved SHA-256 digests for state-saved PCRs 0–15.
-    type Saved = [[u8; 32]; 16];
+impl<B: PcClientBankSet> PcrState for PcClientPcrs<B> {
+    type Saved = B::Saved;
 
-    const ATTRIBUTES: &'static [PcrAttributes] = &PC_CLIENT_PCR_ATTRIBUTES;
-    const BANKS: &'static [TpmiAlgHash] = &[TpmiAlgHash::Sha256];
+    const ZEROED: Self = {
+        let _ = B::BANK_MASK;
+        Self { banks: B::ZEROED }
+    };
 
-    fn value(&self, bank: TpmiAlgHash, pcr: usize) -> Option<&[u8]> {
-        match bank {
-            TpmiAlgHash::Sha256 => self.sha256.get(pcr).map(|d| d.as_slice()),
-            _ => None,
-        }
+    const ZEROED_SAVED: Self::Saved = {
+        let _ = B::BANK_MASK;
+        B::ZEROED_SAVED
+    };
+
+    fn attributes(&self, pcr: usize) -> Option<PcrAttributes> {
+        PC_CLIENT_PCR_ATTRIBUTES.get(pcr).copied()
     }
 
-    fn value_mut(&mut self, bank: TpmiAlgHash, pcr: usize) -> Option<&mut [u8]> {
-        match bank {
-            TpmiAlgHash::Sha256 => self.sha256.get_mut(pcr).map(|d| d.as_mut_slice()),
-            _ => None,
-        }
+    fn reset(&mut self, locality: Locality) {
+        self.banks.reset(locality);
     }
 
-    fn save_state(&self, saved: &mut Self::Saved) {
-        saved.copy_from_slice(&self.sha256[..16]);
+    fn save(&self, saved: &mut Self::Saved) {
+        self.banks.save(saved);
     }
 
-    fn restore_state(&mut self, saved: &Self::Saved) {
-        self.sha256[..16].copy_from_slice(saved);
+    fn restore(&mut self, saved: &Self::Saved) {
+        self.banks.restore(saved);
     }
-}
 
-/// Resets all PCR values across all enabled banks to their configured
-/// [`PcrAttributes::init_value`] for `startup_locality`.
-pub(crate) fn reset_values<B: PcrBanks>(pcrs: &mut B, startup_locality: Locality) {
-    let loc = startup_locality.id();
-    for &bank in B::BANKS {
-        for (pcr, attrs) in B::ATTRIBUTES.iter().enumerate() {
-            if let Some(slot) = pcrs.value_mut(bank, pcr) {
-                match attrs.init_value {
-                    PcrInitValue::Zero => slot.fill(0x00),
-                    PcrInitValue::StartupLocality => {
-                        slot.fill(0x00);
-                        if let Some(last) = slot.last_mut() {
-                            *last = loc;
-                        }
-                    }
-                    PcrInitValue::Ones => slot.fill(0xFF),
-                }
-            }
-        }
+    fn read(&self, alg: TpmiAlgHash, pcr: usize) -> Option<TpmtHa<'_>> {
+        self.banks.read(alg, pcr)
+    }
+
+    fn write(&mut self, pcr: usize, value: TpmtHa<'_>) -> bool {
+        self.banks.write(pcr, value)
     }
 }
+
+/// Standard PC Client PCR configuration with 24 PCRs
+/// ([`PC_CLIENT_PCR_ATTRIBUTES`]) and a single SHA-256 bank.
+pub type PcClientSha256Pcrs = PcClientPcrs<Sha256Bank>;
 
 pub(crate) const fn map_hash_err(err: CryptoError, pos: Position) -> TpmRc {
     match err {
@@ -267,17 +783,21 @@ pub(crate) fn check_hash_supported<P: Platform>(
 }
 
 /// Validates a `TPMI_DH_PCR+` handle: either `TPM_RH_NULL` (`Ok(None)`) or an
-/// implemented PCR index `0..P::PcrBanks::ATTRIBUTES.len()` (`Ok(Some(idx))`).
-pub(crate) fn check_pcr_handle_or_null<P: Platform>(
+/// implemented PCR index `0..TpmsPcrSelect::MAX_PCRS` with attributes
+/// (`Ok(Some((idx, attrs)))`).
+pub(crate) fn check_pcr_handle_or_null<S: PcrState>(
+    pcrs: &S,
     handle: Handle,
     pos: Position,
-) -> Result<Option<usize>, TpmRc> {
+) -> Result<Option<(usize, PcrAttributes)>, TpmRc> {
     if handle == Handle::RH_NULL {
         return Ok(None);
     }
     let idx = handle.0 as usize;
-    if idx < P::PcrBanks::ATTRIBUTES.len() {
-        return Ok(Some(idx));
+    if idx < TpmsPcrSelect::MAX_PCRS
+        && let Some(attrs) = pcrs.attributes(idx)
+    {
+        return Ok(Some((idx, attrs)));
     }
     Err(TpmRc::VALUE.with(pos))
 }
@@ -288,7 +808,8 @@ impl<P: Platform> Engine<'_, P> {
     ///
     /// Overflow enters failure mode (`FATAL_ERROR_COUNTER_OVERFLOW` in `tcgtpm`).
     pub(crate) fn pcr_changed(&mut self, pcr: usize) -> Result<(), TpmRc> {
-        if !P::PcrBanks::ATTRIBUTES[pcr].no_increment {
+        let attrs = self.state.pcrs.attributes(pcr).ok_or(TpmRc::FAILURE)?;
+        if !attrs.no_increment {
             self.state.nv.reset.pcr_update_counter = self
                 .state
                 .nv
@@ -308,24 +829,20 @@ impl<P: Platform> Engine<'_, P> {
         alg: TpmiAlgHash,
         data: &[u8],
     ) -> Result<(), TpmRc> {
-        let Some(current) = self.state.pcrs.value(alg, pcr) else {
-            return Ok(());
+        let mut new_buf = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
+        let new_digest = {
+            let Some(old) = self.state.pcrs.read(alg, pcr) else {
+                return Ok(());
+            };
+            if old.hash_alg() != alg {
+                return Err(TpmRc::FAILURE);
+            }
+            hash::<P::Crypto>(alg, &[old.digest(), data], &mut new_buf)
+                .map_err(|e| map_hash_err(e, Position::parameter(1)))?
         };
-        let size = alg.digest_size();
-        if current.len() != size {
+        if !self.state.pcrs.write(pcr, new_digest) {
             return Err(TpmRc::FAILURE);
         }
-        let mut old = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
-        old[..size].copy_from_slice(current);
-
-        let mut new_buf = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
-        let new_digest = hash::<P::Crypto>(alg, &[&old[..size], data], &mut new_buf)
-            .map_err(|e| map_hash_err(e, Position::parameter(1)))?;
-        self.state
-            .pcrs
-            .value_mut(alg, pcr)
-            .ok_or(TpmRc::FAILURE)?
-            .copy_from_slice(new_digest.digest());
         self.pcr_changed(pcr)
     }
 }

@@ -1,11 +1,11 @@
 use tpm2::commands::{Shutdown, Startup};
 use tpm2::errors::{Position, TpmRc};
-use tpm2::{Locality, TpmSu};
+use tpm2::{Locality, TpmSu, TpmsPcrSelect};
 
 use crate::Engine;
 use crate::dispatch::MAX_RESPONSE_BODY;
 use crate::handler::unmarshal_command;
-use crate::pcr::{self, PcrBanks};
+use crate::pcr::PcrState;
 use crate::platform::Platform;
 use crate::state::{ClearData, OrderlyState, ResetData};
 
@@ -87,14 +87,14 @@ pub(crate) fn startup<P: Platform>(
 
     // Reinitialize PCRs: restore state-saved PCRs on TPM Resume, and
     // increment `pcr_update_counter` for every non-state-saved PCR reset.
-    pcr::reset_values(&mut engine.state.pcrs, locality);
+    engine.state.pcrs.reset(locality);
     if is_resume {
-        engine
-            .state
-            .pcrs
-            .restore_state(&engine.state.nv.clear.pcr_save);
+        engine.state.pcrs.restore(&engine.state.nv.clear.pcr_save);
     }
-    for (pcr, attrs) in P::PcrBanks::ATTRIBUTES.iter().enumerate() {
+    for pcr in 0..TpmsPcrSelect::MAX_PCRS {
+        let Some(attrs) = engine.state.pcrs.attributes(pcr) else {
+            break;
+        };
         if !(is_resume && attrs.save_state) {
             engine.pcr_changed(pcr)?;
         }
@@ -115,10 +115,7 @@ pub(crate) fn shutdown<P: Platform>(
     let cmd: Shutdown = unmarshal_command(&[], params)?;
     let startup_locality = engine.state.startup_locality.ok_or(TpmRc::INITIALIZE)?;
     if cmd.shutdown_type == TpmSu::State {
-        engine
-            .state
-            .pcrs
-            .save_state(&mut engine.state.nv.clear.pcr_save);
+        engine.state.pcrs.save(&mut engine.state.nv.clear.pcr_save);
     }
     engine.state.nv.persistent.orderly_state = Some(match cmd.shutdown_type {
         TpmSu::Clear => OrderlyState::Clear,

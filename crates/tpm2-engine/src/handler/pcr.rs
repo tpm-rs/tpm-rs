@@ -2,7 +2,7 @@
 //! and `TPM2_PCR_Extend` (`0x00000182`).
 
 use tpm2::commands::{PCREvent, PCRExtend, PCRRead, responses};
-use tpm2::crypto::{CryptoError, hash};
+use tpm2::crypto::hash;
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{
     Locality, Tpm2bDigest, TpmiAlgHash, TpmlDigest, TpmlDigestValues, TpmlElement,
@@ -12,8 +12,19 @@ use tpm2::{
 use crate::Engine;
 use crate::dispatch::MAX_RESPONSE_BODY;
 use crate::handler::{marshal_response, unmarshal_command, unmarshal_handles};
-use crate::pcr::{PcrBanks, check_hash_supported, check_pcr_handle_or_null};
+use crate::pcr::{PcrState, check_hash_supported, check_pcr_handle_or_null};
 use crate::platform::Platform;
+
+/// Returns whether `alg` has `pcr` allocated (or has at least one allocated
+/// PCR when `pcr` is `None`, i.e., `TPM_RH_NULL`).
+fn bank_present(pcrs: &impl PcrState, alg: TpmiAlgHash, pcr: Option<usize>) -> bool {
+    match pcr {
+        Some(idx) => pcrs.read(alg, idx).is_some(),
+        None => (0..TpmsPcrSelect::MAX_PCRS)
+            .take_while(|&i| pcrs.attributes(i).is_some())
+            .any(|i| pcrs.read(alg, i).is_some()),
+    }
+}
 
 /// Handles `TPM2_PCR_Read` (Part 3, Section 22.4).
 pub(crate) fn pcr_read<P: Platform>(
@@ -23,12 +34,10 @@ pub(crate) fn pcr_read<P: Platform>(
     rsp_body: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {
     let cmd: PCRRead = unmarshal_command(&[], params)?;
-    let num_pcrs = P::PcrBanks::ATTRIBUTES.len();
 
     let mut sel_out = [TpmsPcrSelection::DEFAULT; TpmlPcrSelection::CAP];
     let mut sel_count = 0usize;
-    let mut digests_buf = [[0u8; TpmiAlgHash::MAX_DIGEST_BYTES]; TpmlDigest::CAP];
-    let mut digest_lens = [0usize; TpmlDigest::CAP];
+    let mut pcr_values_arr = [Tpm2bDigest::DEFAULT; TpmlDigest::CAP];
     let mut val_count = 0usize;
     let mut full = false;
 
@@ -39,24 +48,27 @@ pub(crate) fn pcr_read<P: Platform>(
         let mut out_bits = [0u8; TpmsPcrSelect::MAX];
 
         if !full {
-            for pcr in 0..num_pcrs {
+            for pcr in 0..TpmsPcrSelect::MAX_PCRS {
+                if engine.state.pcrs.attributes(pcr).is_none() {
+                    break;
+                }
                 let byte_idx = pcr / 8;
                 let mask = 1u8 << (pcr % 8);
                 if byte_idx >= sizeof_select || (requested[byte_idx] & mask) == 0 {
                     continue;
                 }
-                let Some(value) = engine.state.pcrs.value(hash_alg, pcr) else {
+                let Some(value) = engine.state.pcrs.read(hash_alg, pcr) else {
                     continue;
                 };
+                if value.hash_alg() != hash_alg {
+                    return Err(TpmRc::FAILURE);
+                }
                 if val_count >= TpmlDigest::CAP {
                     full = true;
                     break;
                 }
-                if value.len() > TpmiAlgHash::MAX_DIGEST_BYTES {
-                    return Err(TpmRc::FAILURE);
-                }
-                digests_buf[val_count][..value.len()].copy_from_slice(value);
-                digest_lens[val_count] = value.len();
+                pcr_values_arr[val_count] =
+                    Tpm2bDigest::new(value.digest()).ok_or(TpmRc::FAILURE)?;
                 out_bits[byte_idx] |= mask;
                 val_count += 1;
             }
@@ -71,11 +83,6 @@ pub(crate) fn pcr_read<P: Platform>(
     }
 
     let pcr_selection_out = TpmlPcrSelection::new(&sel_out[..sel_count]).ok_or(TpmRc::FAILURE)?;
-    let mut pcr_values_arr = [Tpm2bDigest::DEFAULT; TpmlDigest::CAP];
-    for i in 0..val_count {
-        pcr_values_arr[i] =
-            Tpm2bDigest::new(&digests_buf[i][..digest_lens[i]]).ok_or(TpmRc::FAILURE)?;
-    }
     let pcr_values = TpmlDigest::new(&pcr_values_arr[..val_count]).ok_or(TpmRc::FAILURE)?;
 
     Ok(marshal_response(
@@ -96,7 +103,8 @@ pub(crate) fn pcr_extend<P: Platform>(
     _rsp_body: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {
     let handles = unmarshal_handles::<1>(&mut body)?;
-    let pcr = check_pcr_handle_or_null::<P>(handles[0].handle(), Position::handle(1))?;
+    let pcr =
+        check_pcr_handle_or_null(&engine.state.pcrs, handles[0].handle(), Position::handle(1))?;
     let cmd: PCRExtend<'_> = unmarshal_command(&handles, body)?;
 
     // Part 3 §22.2: validate all hash algorithms even when `pcrHandle` is
@@ -106,11 +114,10 @@ pub(crate) fn pcr_extend<P: Platform>(
         check_hash_supported::<P>(digest_val.hash_alg(), Position::parameter(1))?;
     }
 
-    let Some(pcr_idx) = pcr else {
+    let Some((pcr_idx, attrs)) = pcr else {
         return Ok(0);
     };
 
-    let attrs = P::PcrBanks::ATTRIBUTES[pcr_idx];
     if !attrs.extend_locality.contains(locality) {
         return Err(TpmRc::LOCALITY);
     }
@@ -133,56 +140,48 @@ pub(crate) fn pcr_event<P: Platform>(
     mut body: &[u8],
     rsp_body: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {
-    const {
-        assert!(
-            P::PcrBanks::BANKS.len() <= TpmlDigestValues::CAP,
-            "platform defines more PCR banks than TpmlDigestValues::CAP"
-        );
-    }
-
     let handles = unmarshal_handles::<1>(&mut body)?;
-    let pcr = check_pcr_handle_or_null::<P>(handles[0].handle(), Position::handle(1))?;
+    let pcr =
+        check_pcr_handle_or_null(&engine.state.pcrs, handles[0].handle(), Position::handle(1))?;
     let cmd: PCREvent<'_> = unmarshal_command(&handles, body)?;
 
-    if let Some(pcr_idx) = pcr
-        && !P::PcrBanks::ATTRIBUTES[pcr_idx]
-            .extend_locality
-            .contains(locality)
+    if let Some((_, attrs)) = pcr
+        && !attrs.extend_locality.contains(locality)
     {
         return Err(TpmRc::LOCALITY);
     }
 
     let event_data = cmd.event_data.as_slice();
     let mut hash_bufs = [[0u8; TpmiAlgHash::MAX_DIGEST_BYTES]; TpmlDigestValues::CAP];
-    let mut algs = [TpmiAlgHash::Sha256; TpmlDigestValues::CAP];
+    let mut algs = [None; TpmlDigestValues::CAP];
     let mut count = 0usize;
+    let pcr_idx = pcr.map(|(idx, _)| idx);
 
-    // Hash `event_data` with every enabled PCR bank before mutating
-    // `orderly_state` or PCRs; if an enabled bank's hash is unsupported by
+    // Hash `event_data` with every allocated PCR bank before mutating
+    // `orderly_state` or PCRs; if an allocated bank's hash is unsupported by
     // `P::Crypto`, enter failure mode.
-    for &alg in P::PcrBanks::BANKS {
-        match hash::<P::Crypto>(alg, &[event_data], &mut hash_bufs[count]) {
-            Ok(_) => {
-                algs[count] = alg;
-                count += 1;
-            }
-            Err(CryptoError::Unsupported | CryptoError::Internal) => return Err(TpmRc::FAILURE),
+    for &alg in TpmiAlgHash::ALL {
+        if !bank_present(&engine.state.pcrs, alg, pcr_idx) {
+            continue;
         }
+        hash::<P::Crypto>(alg, &[event_data], &mut hash_bufs[count]).map_err(|_| TpmRc::FAILURE)?;
+        algs[count] = Some(alg);
+        count += 1;
     }
 
-    if let Some(pcr_idx) = pcr {
-        if P::PcrBanks::ATTRIBUTES[pcr_idx].save_state {
+    if let Some((pcr_idx, attrs)) = pcr {
+        if attrs.save_state {
             engine.state.nv.persistent.orderly_state = None;
         }
         for i in 0..count {
-            let alg = algs[i];
+            let alg = algs[i].ok_or(TpmRc::FAILURE)?;
             engine.pcr_extend_bank(pcr_idx, alg, &hash_bufs[i][..alg.digest_size()])?;
         }
     }
 
     let mut digests_arr = [TpmtHa::DEFAULT; TpmlDigestValues::CAP];
     for i in 0..count {
-        let alg = algs[i];
+        let alg = algs[i].ok_or(TpmRc::FAILURE)?;
         digests_arr[i] =
             TpmtHa::new(alg, &hash_bufs[i][..alg.digest_size()]).ok_or(TpmRc::FAILURE)?;
     }
