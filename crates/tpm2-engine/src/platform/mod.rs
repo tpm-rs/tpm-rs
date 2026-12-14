@@ -98,6 +98,14 @@ pub trait Platform: Sized {
     /// backend-specific method here.
     fn reseed(&mut self, rng: &mut <Self::Crypto as Random>::Rng) -> Result<(), CryptoError>;
 
+    /// Returns the current reading of a monotonic platform millisecond timer.
+    ///
+    /// Used to advance TPM `Time` and `Clock` (TPM 2.0 Part 1 §33, "Timing
+    /// Components", §33.2–§33.3). On `_TPM_Init`, `Time` restarts at zero and advances by the
+    /// delta of subsequent readings; any backward jump is clamped to zero
+    /// elapsed time.
+    fn time_ms(&self) -> u64;
+
     /// Returns the 64-bit firmware version embedded in attestation structures
     /// (`(TPM_PT_FIRMWARE_VERSION_1 << 32) | TPM_PT_FIRMWARE_VERSION_2`).
     fn firmware_version(&self) -> u64 {

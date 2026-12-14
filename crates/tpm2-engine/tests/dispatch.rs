@@ -47,7 +47,7 @@ fn header_validation_and_precedence() {
         (b"\x80\x01\x00\x00\x00\x06", TpmRc::INSUFFICIENT.to_rc()),
         // Size mismatch and MAX_COMMAND_SIZE win over command code.
         (
-            &raw_cmd(NO_SESSIONS, 99, TpmCc::ReadClock, &[]),
+            &raw_cmd(NO_SESSIONS, 99, TpmCc::FieldUpgradeStart, &[]),
             TpmRc::COMMAND_SIZE,
         ),
         (
@@ -57,11 +57,11 @@ fn header_validation_and_precedence() {
         (&oversized, TpmRc::COMMAND_SIZE),
         // Unimplemented commands fail with COMMAND_CODE before INITIALIZE or AUTH_CONTEXT.
         (
-            &raw_cmd(NO_SESSIONS, 10, TpmCc::ReadClock, &[]),
+            &raw_cmd(NO_SESSIONS, 10, TpmCc::FieldUpgradeStart, &[]),
             TpmRc::COMMAND_CODE,
         ),
         (
-            &raw_cmd(SESSIONS, 10, TpmCc::ReadClock, &[]),
+            &raw_cmd(SESSIONS, 10, TpmCc::FieldUpgradeStart, &[]),
             TpmRc::COMMAND_CODE,
         ),
         (
@@ -77,6 +77,10 @@ fn header_validation_and_precedence() {
             &raw_cmd(SESSIONS, 12, TpmCc::GetRandom, &[0, 4]),
             TpmRc::INITIALIZE,
         ),
+        (
+            &raw_cmd(SESSIONS, 10, TpmCc::ReadClock, &[]),
+            TpmRc::INITIALIZE,
+        ),
     ];
     for &(cmd, expected) in pre_startup {
         assert_eq!(exec_rc(&mut engine, cmd), expected);
@@ -86,11 +90,11 @@ fn header_validation_and_precedence() {
 
     let post_startup: &[(&[u8], TpmRc)] = &[
         (
-            &raw_cmd(NO_SESSIONS, 10, TpmCc::ReadClock, &[]),
+            &raw_cmd(NO_SESSIONS, 10, TpmCc::FieldUpgradeStart, &[]),
             TpmRc::COMMAND_CODE,
         ),
         (
-            &raw_cmd(SESSIONS, 10, TpmCc::ReadClock, &[]),
+            &raw_cmd(SESSIONS, 10, TpmCc::FieldUpgradeStart, &[]),
             TpmRc::COMMAND_CODE,
         ),
         (
@@ -107,6 +111,10 @@ fn header_validation_and_precedence() {
         ),
         (
             &raw_cmd(SESSIONS, 12, TpmCc::StirRandom, &[0, 0]),
+            TpmRc::AUTH_CONTEXT,
+        ),
+        (
+            &raw_cmd(SESSIONS, 10, TpmCc::ReadClock, &[]),
             TpmRc::AUTH_CONTEXT,
         ),
     ];

@@ -1,7 +1,7 @@
 //! Shared test fixtures and helpers for `tpm2-engine` integration tests.
 #![allow(dead_code)]
 
-use tpm2::commands::{GetRandom, Shutdown, Startup, StirRandom};
+use tpm2::commands::{GetRandom, ReadClock, Shutdown, Startup, StirRandom};
 use tpm2::crypto::{
     Crypto, CryptoError, Drbg, Rng,
     backend::{Cmac, Ecc, Hash, Hmac, Mldsa, Mlkem, Random, Rsa, Symmetric},
@@ -9,7 +9,7 @@ use tpm2::crypto::{
 use tpm2::errors::TpmRc;
 use tpm2::{
     CommandHeader, Locality, Marshal, ResponseHeader, Tpm2bSensitiveData, TpmCc, TpmSt, TpmSu,
-    TpmiStCommandTag, Unmarshal,
+    TpmiStCommandTag, TpmsTimeInfo, Unmarshal,
 };
 use tpm2_client::{ClientError, run_command};
 use tpm2_engine::object::LoadedObject;
@@ -200,7 +200,7 @@ pub struct TestEvictData;
 impl EvictData for TestEvictData {}
 
 /// Fake [`Platform`] with runtime fault-injection flags copied into [`TestRng`]
-/// on [`Platform::reseed`].
+/// on [`Platform::reseed`] and a controllable virtual millisecond clock.
 #[derive(Default)]
 pub struct TestPlatform {
     pub reseed_calls: usize,
@@ -209,6 +209,7 @@ pub struct TestPlatform {
     pub fail_fill_after: usize,
     pub fail_stir: bool,
     pub stir_on_reseed: bool,
+    pub now_ms: u64,
 }
 
 impl Platform for TestPlatform {
@@ -231,6 +232,10 @@ impl Platform for TestPlatform {
             rng.stir_bytes(&[self.reseed_calls as u8])?;
         }
         Ok(())
+    }
+
+    fn time_ms(&self) -> u64 {
+        self.now_ms
     }
 }
 
@@ -340,6 +345,14 @@ pub fn stir_random(
     let in_data = Tpm2bSensitiveData::new(data).unwrap();
     run_command(&StirRandom { in_data }, engine, &mut rsp)?;
     Ok(())
+}
+
+pub fn read_clock(
+    engine: &mut Engine<'_, TestPlatform>,
+) -> Result<TpmsTimeInfo, ClientError<ResponseBufferTooSmall>> {
+    let mut rsp = [0u8; MAX_RESPONSE_SIZE];
+    let out = run_command(&ReadClock, engine, &mut rsp)?;
+    Ok(out.current_time)
 }
 
 pub fn counters(state: &State<TestPlatform>) -> (u32, u64, u32, u32, Option<OrderlyState>) {

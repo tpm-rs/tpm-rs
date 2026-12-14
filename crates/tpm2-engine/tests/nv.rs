@@ -47,6 +47,10 @@ impl Platform for CryptoPlatform {
         Ok(())
     }
 
+    fn time_ms(&self) -> u64 {
+        0
+    }
+
     fn load_nv(&mut self, _nv: &mut Nv<Self>) -> Result<(), StorageError> {
         self.load_calls += 1;
         Ok(())
@@ -1690,6 +1694,10 @@ impl Platform for SmallStoragePlatform {
     fn reseed(&mut self, _rng: &mut <Self::Crypto as Random>::Rng) -> Result<(), CryptoError> {
         Ok(())
     }
+
+    fn time_ms(&self) -> u64 {
+        0
+    }
 }
 
 #[derive(Default)]
@@ -1705,6 +1713,10 @@ impl Platform for FaultingOrderlyPlatform {
 
     fn reseed(&mut self, _rng: &mut <Self::Crypto as Random>::Rng) -> Result<(), CryptoError> {
         Ok(())
+    }
+
+    fn time_ms(&self) -> u64 {
+        0
     }
 }
 

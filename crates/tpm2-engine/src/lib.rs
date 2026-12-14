@@ -21,10 +21,13 @@ use core::{error::Error, fmt};
 use tpm2::errors::{TpmRc, UnmarshalError};
 use tpm2::{
     CommandHeader, Connection, Locality, Marshal, ResponseHeader, TpmCc, TpmiStCommandTag,
-    Unmarshal,
+    TpmsClockInfo, TpmsTimeInfo, Unmarshal,
 };
 
-use crate::{dispatch::MAX_RESPONSE_BODY, pcr::PcrState, platform::Platform, state::State};
+use crate::dispatch::MAX_RESPONSE_BODY;
+use crate::pcr::PcrState;
+use crate::platform::Platform;
+use crate::state::{NV_CLOCK_UPDATE_INTERVAL, State};
 
 pub use dispatch::{MAX_COMMAND_SIZE, MAX_RESPONSE_SIZE};
 
@@ -40,8 +43,9 @@ pub struct Engine<'a, P: Platform> {
 impl<'a, P: Platform> Engine<'a, P> {
     /// Initializes an [`Engine`] for a `_TPM_Init` indication.
     ///
-    /// Clears failure state and resets volatile state (including the RNG)
-    /// while preserving non-volatile state ([`State::nv`]).
+    /// Clears failure state and resets volatile state (including the RNG and
+    /// `Time`) while preserving non-volatile state ([`State::nv`]) and
+    /// reloading `Clock` from [`OrderlyData::clock`](state::OrderlyData::clock).
     #[doc(alias = "_TPM_Init")]
     pub fn init(platform: &'a mut P, state: &'a mut State<P>) -> Self {
         state.failure = None;
@@ -54,6 +58,9 @@ impl<'a, P: Platform> Engine<'a, P> {
         if platform.load_nv(&mut state.nv).is_err() {
             state.failure.get_or_insert_default();
         }
+        state.time_ms = 0;
+        state.clock_ms = state.nv.orderly.clock;
+        state.last_timer_ms = platform.time_ms();
         Self { platform, state }
     }
 
@@ -70,6 +77,49 @@ impl<'a, P: Platform> Engine<'a, P> {
     /// Returns a mutable reference to the engine's [`State`].
     pub fn state_mut(&mut self) -> &mut State<P> {
         self.state
+    }
+
+    /// Advances volatile `Time` and `Clock` from [`Platform::time_ms`].
+    ///
+    /// When `Clock` crosses a multiple of [`NV_CLOCK_UPDATE_INTERVAL`],
+    /// updates [`OrderlyData::clock`](state::OrderlyData::clock) and sets
+    /// [`OrderlyData::clock_safe`](state::OrderlyData::clock_safe).
+    pub(crate) fn update_time(&mut self) {
+        const CLOCK_UPDATE_MASK: u64 = NV_CLOCK_UPDATE_INTERVAL - 1;
+
+        let now = self.platform.time_ms();
+        let Some(elapsed) = now.checked_sub(self.state.last_timer_ms) else {
+            return;
+        };
+        self.state.last_timer_ms = now;
+
+        let old_clock = self.state.clock_ms;
+        self.state.time_ms = self.state.time_ms.saturating_add(elapsed);
+        let new_clock = old_clock.saturating_add(elapsed);
+        self.state.clock_ms = new_clock;
+
+        if (new_clock | CLOCK_UPDATE_MASK) > (old_clock | CLOCK_UPDATE_MASK) {
+            self.state.nv.orderly.clock = new_clock;
+            self.state.nv.orderly.clock_safe = true;
+        }
+    }
+
+    /// Returns the current [`TpmsClockInfo`] snapshot.
+    pub(crate) fn clock_info(&self) -> TpmsClockInfo {
+        TpmsClockInfo {
+            clock: self.state.clock_ms,
+            reset_count: self.state.nv.persistent.reset_count,
+            restart_count: self.state.nv.reset.restart_count,
+            safe: self.state.nv.orderly.clock_safe,
+        }
+    }
+
+    /// Returns the current [`TpmsTimeInfo`] snapshot (`Time` and `ClockInfo`).
+    pub(crate) fn time_info(&self) -> TpmsTimeInfo {
+        TpmsTimeInfo {
+            time: self.state.time_ms,
+            clock_info: self.clock_info(),
+        }
     }
 
     /// Executes a marshaled TPM command in `cmd` at `locality`, writes the response
@@ -156,9 +206,14 @@ impl<'a, P: Platform> Engine<'a, P> {
                     | TpmCc::PCRRead
                     | TpmCc::PCRExtend
                     | TpmCc::PCREvent
+                    | TpmCc::ReadClock
             )
         {
             return Err(TpmRc::AUTH_CONTEXT);
+        }
+
+        if self.state.startup_locality.is_some() {
+            self.update_time();
         }
 
         let body_len = handler(self, locality, hdr.tag, cmd, rsp_body)?;
