@@ -1,4 +1,6 @@
+pub(crate) mod policy;
 pub(crate) mod random;
+pub(crate) mod session_stub;
 pub(crate) mod startup;
 
 use tpm2::errors::TpmRc;

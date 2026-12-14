@@ -97,17 +97,28 @@ fn header_validation_and_precedence() {
             &raw_cmd(SESSIONS, 12, TpmCc::Startup, &[0, 0]),
             TpmRc::INITIALIZE,
         ),
+        // TODO(DNM): These replace the `TPM_RC_AUTH_CONTEXT` cases from before
+        // sessions, and only exercise the stand-in authorization area parsing
+        // in `hack.rs`. Upstream's session support owns these cases.
+        //
+        // With sessions, `authorizationSize` follows the (empty) handle area:
+        // too short to read, too small for a session, or past the end.
         (
             &raw_cmd(SESSIONS, 12, TpmCc::Shutdown, &[0, 0]),
-            TpmRc::AUTH_CONTEXT,
+            TpmRc::INSUFFICIENT.to_rc(),
         ),
         (
-            &raw_cmd(SESSIONS, 12, TpmCc::GetRandom, &[0, 0]),
-            TpmRc::AUTH_CONTEXT,
+            &raw_cmd(
+                SESSIONS,
+                24,
+                TpmCc::GetRandom,
+                &[0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4],
+            ),
+            TpmRc::SIZE.to_rc(),
         ),
         (
-            &raw_cmd(SESSIONS, 12, TpmCc::StirRandom, &[0, 0]),
-            TpmRc::AUTH_CONTEXT,
+            &raw_cmd(SESSIONS, 16, TpmCc::StirRandom, &[0, 0, 0, 9, 0, 0]),
+            TpmRc::SIZE.to_rc(),
         ),
     ];
     for &(cmd, expected) in post_startup {

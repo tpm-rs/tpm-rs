@@ -3,6 +3,7 @@
 use tpm2::Locality;
 use tpm2::crypto::backend::Random;
 
+use crate::hack::HackState;
 use crate::platform::Platform;
 
 /// Diagnostic data recorded when the TPM enters failure mode.
@@ -23,6 +24,9 @@ pub struct State<P: Platform> {
     /// Non-deterministic TPM RNG (not the deterministic `TPM2_CreatePrimary`
     /// DRBG, which is created per command via [`Drbg::from_seed`](tpm2::crypto::Drbg::from_seed)).
     pub(crate) rng: <P::Crypto as Random>::Rng,
+    /// HACK(DNM): The state of the stand-ins for what upstream will provide
+    /// (the session table, hierarchy policies; see `crate::hack`).
+    pub(crate) hack: HackState<P::Crypto>,
 }
 
 impl<P: Platform> Default for State<P> {
@@ -32,6 +36,7 @@ impl<P: Platform> Default for State<P> {
             failure: None,
             startup_locality: None,
             rng: Default::default(),
+            hack: HackState::default(),
         }
     }
 }

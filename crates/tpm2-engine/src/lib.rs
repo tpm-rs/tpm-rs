@@ -7,8 +7,11 @@
 #![forbid(unreachable_pub)]
 
 mod dispatch;
+mod hack;
 mod handler;
 pub mod platform;
+mod policy;
+mod session_shim;
 pub mod state;
 
 use core::{error::Error, fmt};
@@ -42,6 +45,9 @@ impl<'a, P: Platform> Engine<'a, P> {
         state.failure = None;
         state.startup_locality = None;
         state.rng = Default::default();
+        // HACK(DNM): Loaded sessions don't survive _TPM_Init (upstream's
+        // session table will do this).
+        state.hack.session = None;
         Self { platform, state }
     }
 
@@ -72,27 +78,30 @@ impl<'a, P: Platform> Engine<'a, P> {
             .unwrap();
         let rsp_body: &mut [u8; MAX_RESPONSE_BODY] = rsp_body.try_into().unwrap();
 
-        let body_len = self.try_execute(locality, cmd, rsp_body);
-        if body_len == Err(TpmRc::FAILURE) {
+        let result = self.try_execute(locality, cmd, rsp_body);
+        if result == Err(TpmRc::FAILURE) {
             self.state.failure.get_or_insert_default();
         }
 
-        let len = ResponseHeader::MAX_SIZE + body_len.unwrap_or(0);
+        let (tag, body_len) = result.unwrap_or((TpmiStCommandTag::NoSessions, 0));
+        let len = ResponseHeader::MAX_SIZE + body_len;
         ResponseHeader {
-            tag: TpmiStCommandTag::NoSessions,
+            tag,
             size: len as u32,
-            rc: body_len.map(|_| ()),
+            rc: result.map(|_| ()),
         }
         .marshal(hdr_buf);
         &mut rsp[..len]
     }
 
+    /// Runs the command, writing the response body (everything after the header)
+    /// into `rsp_body`. Returns its length and the response's tag.
     fn try_execute(
         &mut self,
         locality: Locality,
         mut cmd: &[u8],
         rsp_body: &mut [u8; MAX_RESPONSE_BODY],
-    ) -> Result<usize, TpmRc> {
+    ) -> Result<(TpmiStCommandTag, usize), TpmRc> {
         if self.state.failure.is_some() {
             // TODO: `TPM2_GetTestResult` and `TPM2_GetCapability` must still
             // execute in failure mode once implemented.
@@ -107,18 +116,36 @@ impl<'a, P: Platform> Engine<'a, P> {
         if u32::try_from(cmd_len) != Ok(hdr.size) || cmd_len > MAX_COMMAND_SIZE {
             return Err(TpmRc::COMMAND_SIZE);
         }
-        let handler = dispatch::handler(hdr.code).ok_or(TpmRc::COMMAND_CODE)?;
+        let handler = dispatch::handler::<P>(hdr.code).ok_or(TpmRc::COMMAND_CODE)?;
 
         if self.state.startup_locality.is_some() == (hdr.code == TpmCc::Startup) {
             return Err(TpmRc::INITIALIZE);
         }
 
-        // TODO: Parse session areas (`TPM2_Startup` permanently forbids sessions).
-        if hdr.tag == TpmiStCommandTag::Sessions {
+        // `TPM2_Startup` and `TPM2_FlushContext` forbid sessions.
+        // TODO: Refactor this. It won't just be two, and it's going to depend on attributes.
+        let has_sessions = hdr.tag == TpmiStCommandTag::Sessions;
+        if has_sessions && matches!(hdr.code, TpmCc::Startup | TpmCc::FlushContext) {
             return Err(TpmRc::AUTH_CONTEXT);
         }
 
-        handler(self, locality, cmd, rsp_body)
+        // HACK(DNM): Upstream's session support will parse the handle area.
+        // Until then, handlers use hard-coded handles, as this is entwined elsewhere.
+        let (params, auth) = hack::split_command(hdr.code, has_sessions, cmd)?;
+        let command = session_shim::CommandView {
+            code: hdr.code,
+            locality,
+            handles: hack::command_handles(hdr.code),
+            params,
+        };
+        let auth = session_shim::check_authorization(self.state, &command, auth)?;
+        let len = handler(self, locality, params, rsp_body)?;
+        if !has_sessions {
+            return Ok((TpmiStCommandTag::NoSessions, len));
+        }
+        // HACK(DNM): See above.
+        let len = hack::finish_response(self.state, hdr.code, &auth, len, rsp_body)?;
+        Ok((TpmiStCommandTag::Sessions, len))
     }
 }
 

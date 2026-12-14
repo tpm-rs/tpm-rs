@@ -1,7 +1,9 @@
 #![cfg(feature = "sha256")]
 
 use tpm2::errors::UnmarshalError;
-use tpm2::{EntityHandle, Handle, Name, NvHandle, ObjectHandle, SequenceHandle, TpmHt, TpmtHa};
+use tpm2::{
+    EntityHandle, Handle, Name, NvHandle, ObjectHandle, SequenceHandle, TpmHt, TpmiShPolicy, TpmtHa,
+};
 
 const DIGEST: [u8; 32] = [7; 32];
 const NV: NvHandle<'static> = NvHandle {
@@ -131,4 +133,31 @@ fn handle_from_name() {
         EntityHandle::from_name(Handle::RH_OWNER, Name::Handle(Handle::RH_PLATFORM)),
         None
     );
+}
+
+#[test]
+fn tpmi_sh_policy() {
+    for raw in [0x0300_0000, 0x0300_0001, 0x03FF_FFFF] {
+        let h = TpmiShPolicy::try_from(Handle(raw)).unwrap();
+        assert_eq!(h.handle(), Handle(raw));
+        assert_eq!(Handle::from(h), Handle(raw));
+        assert_eq!(
+            TpmiShPolicy::try_from(EntityHandle::Handle(Handle(raw))),
+            Ok(h)
+        );
+    }
+    for raw in [
+        0x0200_0001,
+        Handle::RH_OWNER.0,
+        0x0000_0001,
+        0x0100_0001,
+        0x8000_0000,
+    ] {
+        assert_eq!(
+            TpmiShPolicy::try_from(Handle(raw)),
+            Err(UnmarshalError::Value)
+        );
+    }
+    let digest = EntityHandle::Digest(Handle(0x0300_0001), TpmtHa::Sha256(&DIGEST));
+    assert_eq!(TpmiShPolicy::try_from(digest), Err(UnmarshalError::Handle));
 }

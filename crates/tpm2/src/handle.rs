@@ -177,6 +177,54 @@ impl TryFrom<EntityHandle<'_>> for SequenceHandle {
     }
 }
 
+/// `TPMI_SH_POLICY` defined in TPM 2.0 Part 2: Structures, Section 9.9
+/// (Table 55): a policy session handle (`POLICY_SESSION_FIRST` to
+/// `POLICY_SESSION_LAST`), i.e. one whose [`TpmHt`] is
+/// [`TpmHt::PolicySession`]. Its Name is the handle itself.
+///
+/// TODO: This is not yet used by the `TPM2_Policy*` command structs
+/// (whose `policySession` is a plain [`Handle`]), so it only validates
+/// the handle type; the reference implementation's
+/// `TPMI_SH_POLICY_Unmarshal()` returns `TPM_RC_VALUE`, which the handle
+/// area reports with the handle's position.
+#[doc(alias = "TPMI_SH_POLICY")]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct TpmiShPolicy(Handle);
+
+impl TpmiShPolicy {
+    /// Returns the policy session handle.
+    pub const fn handle(self) -> Handle {
+        self.0
+    }
+}
+
+/// Returns [`UnmarshalError::Value`] unless `h` is a [`TpmHt::PolicySession`]
+/// handle.
+impl TryFrom<Handle> for TpmiShPolicy {
+    type Error = UnmarshalError;
+    fn try_from(h: Handle) -> Result<Self, UnmarshalError> {
+        match h.handle_type() {
+            Some(TpmHt::PolicySession) => Ok(Self(h)),
+            _ => Err(UnmarshalError::Value),
+        }
+    }
+}
+
+/// Returns [`UnmarshalError::Handle`] unless `h` is [`EntityHandle::Handle`],
+/// and [`UnmarshalError::Value`] unless it is a policy session handle.
+impl TryFrom<EntityHandle<'_>> for TpmiShPolicy {
+    type Error = UnmarshalError;
+    fn try_from(h: EntityHandle<'_>) -> Result<Self, UnmarshalError> {
+        Handle::try_from(h)?.try_into()
+    }
+}
+
+impl From<TpmiShPolicy> for Handle {
+    fn from(h: TpmiShPolicy) -> Self {
+        h.0
+    }
+}
+
 /// An NV index handle and its Name.
 ///
 /// The Name changes when the index is written or locked, so it may need to be
