@@ -15,18 +15,20 @@ mod common;
 
 use common::{TestEvictData, TestIndexData};
 use tpm2::commands::{
-    FlushContext, GetRandom, PolicyAuthValue, PolicyCommandCode, PolicyCpHash, PolicyGetDigest,
-    PolicyLocality, PolicyNameHash, PolicyNvWritten, PolicyPCR, PolicyParameters, PolicyPassword,
-    PolicySecret, PolicyTemplate, SetPrimaryPolicy, StartAuthSession, Startup,
+    FlushContext, GetRandom, PolicyAuthValue, PolicyCapability, PolicyCommandCode,
+    PolicyCounterTimer, PolicyCpHash, PolicyGetDigest, PolicyLocality, PolicyNameHash,
+    PolicyNvWritten, PolicyPCR, PolicyParameters, PolicyPassword, PolicySecret, PolicyTemplate,
+    PolicyTicket, PolicyTransportSPDM, SetPrimaryPolicy, StartAuthSession, Startup,
 };
 use tpm2::crypto::backend::Random;
 use tpm2::crypto::{CryptoError, hash};
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{
     Command, CommandHeader, Connection, EntityHandle, Handle, Locality, Marshal, Name,
-    PolicyDigest, ResponseHeader, Tpm2bAuth, Tpm2bDigest, Tpm2bEncryptedSecret, Tpm2bNonce, TpmCc,
-    TpmSe, TpmSu, TpmaLocality, TpmaSession, TpmiAlgHash, TpmiStCommandTag, TpmlPcrSelection,
-    TpmsAuthCommand, TpmsAuthResponse, TpmsPcrSelect, TpmsPcrSelection, Unmarshal,
+    PolicyDigest, ResponseHeader, Tpm2bAuth, Tpm2bDigest, Tpm2bEncryptedSecret, Tpm2bNonce,
+    Tpm2bOperand, Tpm2bTimeout, TpmCap, TpmCc, TpmEo, TpmSe, TpmSu, TpmaLocality, TpmaSession,
+    TpmiAlgHash, TpmiStCommandTag, TpmlPcrSelection, TpmsAuthCommand, TpmsAuthResponse,
+    TpmsPcrSelect, TpmsPcrSelection, TpmtTkAuth, Unmarshal,
 };
 use tpm2_client::protocol::RESP_BUFFER_SIZE;
 use tpm2_client::sessions::{
@@ -553,6 +555,118 @@ fn policy_nv_written_needs_an_nv_index() {
             });
             assert_eq!(result, Err(TpmRc::POLICY_FAIL.with(s1())));
         }
+    });
+}
+
+#[test]
+fn policy_transport_spdm_needs_a_secure_channel() {
+    // ATTN: Without an SPDM transport, no command comes over a secure
+    // channel, so this always fails.
+    with_tpm(|tpm| {
+        let policy = policy(|p| p.policy_transport_spdm(Name::Empty, Name::Empty).unwrap());
+        let result = authorize_with(tpm, &policy, |tpm, s| {
+            run(
+                tpm,
+                &PolicyTransportSPDM {
+                    policy_session: s.handle(),
+                    req_key_name: Name::Empty,
+                    tpm_key_name: Name::Empty,
+                },
+            )
+            .unwrap();
+            s.policy_mut()
+                .policy_transport_spdm(Name::Empty, Name::Empty)
+                .unwrap();
+        });
+        assert_eq!(result, Err(TpmRc::CHANNEL.with(s1())));
+    });
+}
+
+#[test]
+fn policy_ticket_stands_in_for_policy_secret() {
+    with_tpm(|tpm| {
+        // A ticket from TPM2_PolicySecret on another session.
+        let other = start(tpm, TpmSe::Policy);
+        let cmd = PolicySecret {
+            auth_handle: EntityHandle::OWNER,
+            policy_session: other.handle(),
+            nonce_tpm: Tpm2bNonce::default(),
+            cp_hash_a: Tpm2bDigest::default(),
+            policy_ref: Tpm2bNonce::default(),
+            expiration: -10,
+        };
+        let mut rsp = [0u8; RESP_BUFFER_SIZE];
+        let out = run_command_with_sessions(&cmd, &mut password(), tpm, &mut rsp).unwrap();
+        let timeout = out.timeout.as_slice().to_vec();
+        let (hierarchy, digest) = match out.policy_ticket {
+            TpmtTkAuth::Secret(hierarchy, digest) => (hierarchy, digest.as_slice().to_vec()),
+            other => panic!("{other:?}"),
+        };
+        let ticket = TpmtTkAuth::Secret(hierarchy, d(&digest));
+
+        let result = authorize_with(tpm, &policy_secret_policy(), |tpm, s| {
+            run(
+                tpm,
+                &PolicyTicket {
+                    policy_session: s.handle(),
+                    timeout: Tpm2bTimeout::new(&timeout).unwrap(),
+                    cp_hash_a: Tpm2bDigest::default(),
+                    policy_ref: Tpm2bNonce::default(),
+                    auth_name: Name::Handle(Handle::RH_OWNER),
+                    ticket,
+                },
+            )
+            .unwrap();
+            s.policy_mut()
+                .policy_ticket(
+                    &ticket,
+                    Name::Handle(Handle::RH_OWNER),
+                    Tpm2bNonce::default(),
+                )
+                .unwrap();
+        });
+        assert_eq!(result, Ok(()));
+    });
+}
+
+#[test]
+fn policy_counter_timer_and_capability_authorize() {
+    // Neither has a check when the session authorizes.
+    with_tpm(|tpm| {
+        let reset_count = Tpm2bOperand::new(&[0, 0, 0, 1]).unwrap();
+        // The endorsement hierarchy's authPolicy is TPM_ALG_NULL.
+        let null_policy = Tpm2bOperand::new(&[0x00, 0x10]).unwrap();
+        let endorsement = Handle::RH_ENDORSEMENT.0;
+        let policy = policy(|p| {
+            p.policy_counter_timer(reset_count, 16, TpmEo::Eq).unwrap();
+            p.policy_capability(null_policy, 4, TpmEo::Eq, TpmCap::AuthPolicies, endorsement)
+                .unwrap();
+        });
+        let result = authorize_with(tpm, &policy, |tpm, s| {
+            let cmd = PolicyCounterTimer {
+                policy_session: s.handle(),
+                operand_b: reset_count,
+                offset: 16,
+                operation: TpmEo::Eq,
+            };
+            run(tpm, &cmd).unwrap();
+            s.policy_mut()
+                .policy_counter_timer(reset_count, 16, TpmEo::Eq)
+                .unwrap();
+            let cmd = PolicyCapability {
+                policy_session: s.handle(),
+                operand_b: null_policy,
+                offset: 4,
+                operation: TpmEo::Eq,
+                capability: TpmCap::AuthPolicies,
+                property: endorsement,
+            };
+            run(tpm, &cmd).unwrap();
+            s.policy_mut()
+                .policy_capability(null_policy, 4, TpmEo::Eq, TpmCap::AuthPolicies, endorsement)
+                .unwrap();
+        });
+        assert_eq!(result, Ok(()));
     });
 }
 

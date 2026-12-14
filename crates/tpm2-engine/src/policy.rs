@@ -17,8 +17,9 @@ use crate::session_shim::{CommandView, SessionRc};
 use tpm2::crypto::{Crypto, CryptoError, hash};
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{
-    Locality, Name, PolicyAuth, PolicyDigest, Tpm2bDigest, Tpm2bNonce, Tpm2bOperand, TpmCc, TpmEo,
-    TpmaLocality, TpmiAlgHash, TpmlPcrSelection, TpmtHaBuf,
+    Locality, Marshal, Name, PolicyAuth, PolicyDigest, Tpm2bDigest, Tpm2bNonce, Tpm2bOperand,
+    Tpm2bTimeout, TpmCap, TpmCc, TpmEo, TpmaLocality, TpmiAlgHash, TpmlPcrSelection, TpmtHa,
+    TpmtHaBuf, Unmarshal,
 };
 
 /// `EXPIRATION_BIT`: set in a ticket's `timeout` if it expires on TPM Reset
@@ -45,6 +46,18 @@ pub(crate) enum BoundHashKind {
 pub(crate) struct BoundHash {
     pub(crate) kind: BoundHashKind,
     pub(crate) digest: TpmtHaBuf,
+}
+
+/// What `TPM2_PolicyTransportSPDM` requires of the secure channel that the
+/// authorized command comes over (`checkSecureChannel`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SecureChannel {
+    /// `scKeyNameHash`, if either key is required.
+    key_name_hash: Option<TpmtHaBuf>,
+    /// `checkReqKey`: whether the requester's key is required.
+    req_key: bool,
+    /// `checkTpmKey`: whether the TPM's key is required.
+    tpm_key: bool,
 }
 
 /// Policy session-specific state.
@@ -76,6 +89,8 @@ pub(crate) struct PolicyState<C> {
     /// The earliest expiration (from `TPM2_PolicySecret` / `TPM2_PolicySigned`),
     /// in `g_time` (milliseconds).
     timeout: Option<u64>,
+    /// `TPM2_PolicyTransportSPDM`.
+    secure_channel: Option<SecureChannel>,
 }
 
 /// The entity a policy session authorizes, as far as its checks need it.
@@ -106,6 +121,7 @@ impl<C> PolicyState<C> {
             nv_written: None,
             pcr_counter: None,
             timeout: None,
+            secure_channel: None,
         }
     }
 
@@ -283,8 +299,38 @@ impl<C: Crypto> PolicyState<C> {
         {
             return Err(TpmRc::POLICY_FAIL.into());
         }
-        // ATTN: TPM2_PolicyTransportSPDM isn't implemented, so neither is its
-        // check (`TPM_RC_CHANNEL`, `TPM_RC_CHANNEL_KEY`).
+        // TPM2_PolicyTransportSPDM: the command must have come over a secure
+        // channel, with the required keys (`CompareScKeyNameHash()`).
+        if let Some(channel) = &self.secure_channel {
+            let Some((req_key_name, tpm_key_name)) = cmd.secure_channel else {
+                return Err(TpmRc::CHANNEL.into());
+            };
+            if channel.req_key || channel.tpm_key {
+                // Only the required keys' Names count.
+                let actual = self
+                    .digest
+                    .sc_key_name_hash(
+                        if channel.req_key {
+                            req_key_name
+                        } else {
+                            Name::Empty
+                        },
+                        if channel.tpm_key {
+                            tpm_key_name
+                        } else {
+                            Name::Empty
+                        },
+                    )
+                    .map_err(|e| SessionRc::from(crypto_rc(e)))?;
+                let matches = match (&channel.key_name_hash, &actual) {
+                    (Some(expected), Some(actual)) => C::ct_eq(expected.digest(), actual.digest()),
+                    _ => false,
+                };
+                if !matches {
+                    return Err(TpmRc::CHANNEL_KEY.into());
+                }
+            }
+        }
         Ok(())
     }
 
@@ -321,6 +367,44 @@ impl<C: Crypto> PolicyState<C> {
         self.digest
             .policy_nv(operand_b, offset, operation, nv_index_name)
             .map_err(crypto_rc)
+    }
+
+    /// The checks after `nonceTPM` that [`PolicyState::check_auth_parameters`]
+    /// shares with `TPM2_PolicyTicket`: that the authorization hasn't expired,
+    /// and that `cp_hash_a` (if any) is a digest that agrees with the session's
+    /// deferred hash check.
+    fn parameter_checks(
+        &self,
+        auth_timeout: u64,
+        cp_hash_a: Tpm2bDigest<'_>,
+        cp_hash_pos: Position,
+        expiration_pos: Position,
+        now: u64,
+        epoch: u64,
+    ) -> Result<(), TpmRc> {
+        // ATTN: Time doesn't advance while NV is unavailable, so before
+        // comparing it, the reference fails with TPM_RC_NV_UNAVAILABLE or
+        // TPM_RC_NV_RATE (`RETURN_IF_NV_IS_NOT_AVAILABLE`). Needs upstream's
+        // NV support and a clock.
+        if auth_timeout != 0 && (auth_timeout < now || epoch != self.epoch) {
+            return Err(TpmRc::EXPIRED.with(expiration_pos));
+        }
+        let cp_hash_a = cp_hash_a.as_slice();
+        if !cp_hash_a.is_empty() {
+            if cp_hash_a.len() != self.alg().digest_size() {
+                return Err(TpmRc::SIZE.with(cp_hash_pos));
+            }
+            // Compared with whatever deferred hash the session has, as the
+            // reference implementation does (`u1` is a union).
+            if self
+                .bound_hash
+                .as_ref()
+                .is_some_and(|bound| !C::ct_eq(bound.digest.digest(), cp_hash_a))
+            {
+                return Err(TpmRc::CPHASH);
+            }
+        }
+        Ok(())
     }
 
     /// Computes the authorization timeout and checks the parameters common
@@ -360,24 +444,14 @@ impl<C: Crypto> PolicyState<C> {
         if !nonce_tpm.is_empty() && !C::ct_eq(nonce_tpm, session_nonce_tpm) {
             return Err(TpmRc::NONCE.with(Position::parameter(1)));
         }
-        if auth_timeout != 0 && (auth_timeout < now || epoch != self.epoch) {
-            return Err(TpmRc::EXPIRED.with(Position::parameter(4)));
-        }
-        let cp_hash_a = cp_hash_a.as_slice();
-        if !cp_hash_a.is_empty() {
-            if cp_hash_a.len() != self.alg().digest_size() {
-                return Err(TpmRc::SIZE.with(Position::parameter(2)));
-            }
-            // Compared with whatever deferred hash the session has, as the
-            // reference implementation does (`u1` is a union).
-            if self
-                .bound_hash
-                .as_ref()
-                .is_some_and(|bound| !C::ct_eq(bound.digest.digest(), cp_hash_a))
-            {
-                return Err(TpmRc::CPHASH);
-            }
-        }
+        self.parameter_checks(
+            auth_timeout,
+            cp_hash_a,
+            Position::parameter(2),
+            Position::parameter(4),
+            now,
+            epoch,
+        )?;
         Ok(auth_timeout)
     }
 
@@ -536,6 +610,7 @@ impl<C: Crypto> PolicyState<C> {
         self.nv_written = None;
         self.pcr_counter = None;
         self.timeout = None;
+        self.secure_channel = None;
     }
 
     /// `TPM2_PolicyGetDigest`.
@@ -546,6 +621,42 @@ impl<C: Crypto> PolicyState<C> {
     /// `TPM2_PolicyPassword`.
     pub(crate) fn policy_password(&mut self) -> Result<(), TpmRc> {
         self.digest.policy_password().map_err(crypto_rc)
+    }
+
+    /// `TPM2_PolicyCounterTimer`. `time_info` is the TPM's current
+    /// `TPMS_TIME_INFO`, marshaled, and `clock_running` fails if Time and
+    /// Clock aren't advancing (while NV is unavailable).
+    ///
+    /// The offsets are checked even for a trial session, as a policy that
+    /// refers past the end of `TPMS_TIME_INFO` can never be satisfied.
+    pub(crate) fn policy_counter_timer(
+        &mut self,
+        operand_b: Tpm2bOperand<'_>,
+        offset: u16,
+        operation: TpmEo,
+        time_info: &[u8],
+        clock_running: impl FnOnce() -> Result<(), TpmRc>,
+    ) -> Result<(), TpmRc> {
+        let start = usize::from(offset);
+        if start > time_info.len() {
+            return Err(TpmRc::VALUE.with(Position::parameter(2)));
+        }
+        let operand_b_bytes = operand_b.as_slice();
+        let operand_a = time_info[start..]
+            .get(..operand_b_bytes.len())
+            .ok_or(TpmRc::RANGE.to_rc())?;
+        if !self.trial {
+            // Time and Clock are the first two 64-bit values.
+            if start < 2 * size_of::<u64>() {
+                clock_running()?;
+            }
+            if !check_condition(operation, operand_a, operand_b_bytes) {
+                return Err(TpmRc::POLICY);
+            }
+        }
+        self.digest
+            .policy_counter_timer(operand_b, offset, operation)
+            .map_err(crypto_rc)
     }
 
     /// `TPM_RC_CPHASH` unless the session has no deferred hash check, or has
@@ -612,6 +723,52 @@ impl<C: Crypto> PolicyState<C> {
         self.bind_hash(BoundHashKind::Name, name_hash.as_slice())
     }
 
+    /// `TPM2_PolicyTicket`: repeats the `TPM2_PolicySigned` (`signed` is
+    /// true) or `TPM2_PolicySecret` that produced the ticket, whose
+    /// `timeout`, `cpHashA`, `policyRef` and `authName` these are.
+    ///
+    /// `ticket_matches` recomputes the ticket from its tag and hierarchy,
+    /// the timeout (without [`EXPIRATION_BIT`]) and whether it expires on
+    /// TPM Reset (from `EXPIRATION_BIT`), and compares it with the ticket's
+    /// digest.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn policy_ticket(
+        &mut self,
+        timeout: Tpm2bTimeout<'_>,
+        cp_hash_a: Tpm2bDigest<'_>,
+        policy_ref: Tpm2bNonce<'_>,
+        auth_name: Name<'_>,
+        signed: bool,
+        now: u64,
+        epoch: u64,
+        ticket_matches: impl FnOnce(u64, bool) -> Result<bool, TpmRc>,
+    ) -> Result<(), TpmRc> {
+        // A trial session should assert what the ticket stands in for.
+        if self.trial {
+            return Err(TpmRc::ATTRIBUTES.with(Position::handle(1)));
+        }
+        // The format of the timeout is the TPM's own (see `TPM2_PolicySecret`).
+        let timeout: [u8; 8] = timeout
+            .as_slice()
+            .try_into()
+            .map_err(|_| TpmRc::SIZE.with(Position::parameter(1)))?;
+        let timeout = u64::from_be_bytes(timeout);
+        let expires_on_reset = timeout & EXPIRATION_BIT != 0;
+        let auth_timeout = timeout & !EXPIRATION_BIT;
+        self.parameter_checks(
+            auth_timeout,
+            cp_hash_a,
+            Position::parameter(2),
+            Position::parameter(1),
+            now,
+            epoch,
+        )?;
+        if !ticket_matches(auth_timeout, expires_on_reset)? {
+            return Err(TpmRc::TICKET.with(Position::parameter(5)));
+        }
+        self.policy_secret_or_signed(signed, auth_name, policy_ref, cp_hash_a, auth_timeout)
+    }
+
     /// `TPM2_PolicyDuplicationSelect`: binds the session to `TPM2_Duplicate`
     /// with the nameHash `H(objectName || newParentName)`.
     pub(crate) fn policy_duplication_select(
@@ -675,6 +832,75 @@ impl<C: Crypto> PolicyState<C> {
         self.bind_hash(BoundHashKind::Template, template_hash.as_slice())
     }
 
+    /// `TPM2_PolicyAuthorizeNV`. Unless this is a trial session,
+    /// `read_policy` checks the access to `nvIndex` (as authorized by
+    /// `authHandle`), and reads its first bytes (at most a `TPMT_HA`) into
+    /// the buffer, returning how many: they must be the session's current
+    /// policyDigest, as a `TPMT_HA`.
+    pub(crate) fn policy_authorize_nv(
+        &mut self,
+        nv_index_name: Name<'_>,
+        read_policy: impl FnOnce(&mut [u8; TpmtHa::MAX_SIZE]) -> Result<usize, TpmRc>,
+    ) -> Result<(), TpmRc> {
+        if !self.trial {
+            let mut buf = [0u8; TpmtHa::MAX_SIZE];
+            let len = read_policy(&mut buf)?;
+            // Anything after the TPMT_HA is ignored.
+            let policy = TpmtHa::unmarshal(&mut &buf[..len]).map_err(|e| e.to_rc())?;
+            if policy.hash_alg() != self.alg() {
+                return Err(TpmRc::HASH.to_rc());
+            }
+            if !C::ct_eq(policy.digest(), self.digest.digest().as_slice()) {
+                return Err(TpmRc::VALUE.to_rc());
+            }
+        }
+        self.digest
+            .policy_authorize_nv(nv_index_name)
+            .map_err(crypto_rc)
+    }
+
+    /// `TPM2_PolicyCapability`. `property` is the TPM's value of the
+    /// property, marshaled as `TPM2_GetCapability` would report it (e.g. a
+    /// `TPMS_TAGGED_POLICY`), or `None` if the TPM doesn't have it. A trial
+    /// session ignores it.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn policy_capability(
+        &mut self,
+        operand_b: Tpm2bOperand<'_>,
+        offset: u16,
+        operation: TpmEo,
+        capability: TpmCap,
+        property: u32,
+        value: Option<&[u8]>,
+    ) -> Result<(), TpmRc> {
+        if !self.trial {
+            match value {
+                // A property that doesn't exist only satisfies TPM_EO_NEQ.
+                None => {
+                    if operation != TpmEo::Neq {
+                        return Err(TpmRc::POLICY);
+                    }
+                }
+                Some(value) => {
+                    let start = usize::from(offset);
+                    if start > value.len() {
+                        return Err(TpmRc::VALUE.with(Position::parameter(2)));
+                    }
+                    let operand_b = operand_b.as_slice();
+                    let operand_a = value[start..]
+                        .get(..operand_b.len())
+                        .ok_or(TpmRc::SIZE.with(Position::parameter(1)))?;
+                    if !check_condition(operation, operand_a, operand_b) {
+                        return Err(TpmRc::POLICY);
+                    }
+                }
+            }
+        }
+        self.digest
+            .policy_capability(operand_b, offset, operation, capability, property)
+            .map_err(crypto_rc)
+    }
+
     /// `TPM2_PolicyParameters`. Like `TPM2_PolicyNameHash`, this can't be
     /// repeated.
     pub(crate) fn policy_parameters(&mut self, p_hash: Tpm2bDigest<'_>) -> Result<(), TpmRc> {
@@ -685,12 +911,60 @@ impl<C: Crypto> PolicyState<C> {
         self.digest.policy_parameters(p_hash).map_err(crypto_rc)?;
         self.bind_hash(BoundHashKind::Parameters, p_hash.as_slice())
     }
+
+    /// `TPM2_PolicyTransportSPDM`: the authorized command must come over an
+    /// SPDM secure channel, using the keys with these Names (each
+    /// [`Name::Empty`] if any key will do). This can only be asserted once.
+    ///
+    /// Unmarshaling a [`Name`] already checks that a digest Name has a
+    /// supported hash algorithm and a digest of its size.
+    pub(crate) fn policy_transport_spdm(
+        &mut self,
+        req_key_name: Name<'_>,
+        tpm_key_name: Name<'_>,
+    ) -> Result<(), TpmRc> {
+        if self.secure_channel.is_some() {
+            return Err(TpmRc::VALUE.to_rc());
+        }
+        // A key's Name is a digest Name. A handle (4 bytes) doesn't start
+        // with a hash algorithm.
+        for (name, pos) in [
+            (req_key_name, Position::parameter(1)),
+            (tpm_key_name, Position::parameter(2)),
+        ] {
+            if let Name::Handle(_) = name {
+                return Err(TpmRc::HASH.with(pos));
+            }
+        }
+        let key_name_hash = self
+            .digest
+            .sc_key_name_hash(req_key_name, tpm_key_name)
+            .map_err(crypto_rc)?;
+        self.digest
+            .policy_transport_spdm(req_key_name, tpm_key_name)
+            .map_err(crypto_rc)?;
+        self.secure_channel = Some(SecureChannel {
+            key_name_hash,
+            req_key: req_key_name != Name::Empty,
+            tpm_key: tpm_key_name != Name::Empty,
+        });
+        Ok(())
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::check_condition;
-    use tpm2::TpmEo;
+    use super::{AuthEntity, PolicyState, check_condition};
+    use crate::session_shim::{CommandView, SessionRc};
+    use tpm2::errors::TpmRc;
+    use tpm2::{
+        Handle, Locality, Marshal, Name, PolicyDigest, TpmCc, TpmEo, TpmiAlgHash, TpmtHa, TpmtHaBuf,
+    };
+    use tpm2_rustcrypto::RustCrypto;
+
+    fn state(trial: bool) -> PolicyState<RustCrypto> {
+        PolicyState::new(TpmiAlgHash::Sha256, trial, 0, 0)
+    }
 
     #[test]
     fn check_condition_unsigned_and_equality() {
@@ -735,5 +1009,144 @@ mod tests {
         // An empty operand sets and clears nothing.
         assert!(check_condition(TpmEo::BitSet, &[], &[]));
         assert!(check_condition(TpmEo::BitClear, &[], &[]));
+    }
+
+    /// An NV index's contents, for `TPM2_PolicyAuthorizeNV`.
+    fn read(contents: &[u8]) -> impl FnOnce(&mut [u8; TpmtHa::MAX_SIZE]) -> Result<usize, TpmRc> {
+        move |out| {
+            let len = contents.len().min(out.len());
+            out[..len].copy_from_slice(&contents[..len]);
+            Ok(len)
+        }
+    }
+
+    // The end-to-end tests of TPM2_PolicyAuthorizeNV need NV indices.
+    #[test]
+    fn policy_authorize_nv_compares_the_index_with_the_digest() {
+        let name = Name::Handle(Handle(0x0100_0001));
+        let mut s = state(false);
+        s.policy_auth_value().unwrap();
+        let approved = s.policy_get_digest().as_slice().to_vec();
+        let mut expected = PolicyDigest::<RustCrypto>::new(TpmiAlgHash::Sha256);
+        expected.policy_authorize_nv(name).unwrap();
+
+        // The index holds the current digest, as a TPMT_HA (and anything
+        // after it).
+        let sha256 = 0x000Bu16.to_be_bytes();
+        let contents = [&sha256[..], &approved, &[0xFF; 3]].concat();
+        s.policy_authorize_nv(name, read(&contents)).unwrap();
+        assert_eq!(s.policy_get_digest(), expected.digest());
+
+        // A different digest.
+        let mut s = state(false);
+        assert_eq!(
+            s.policy_authorize_nv(name, read(&contents)),
+            Err(TpmRc::VALUE.to_rc())
+        );
+        // The same digest, of another hash algorithm.
+        let mut s = state(false);
+        s.policy_auth_value().unwrap();
+        let sha1 = [&0x0004u16.to_be_bytes()[..], &approved[..20]].concat();
+        assert_eq!(
+            s.policy_authorize_nv(name, read(&sha1)),
+            Err(TpmRc::HASH.to_rc())
+        );
+        // Not a TPMT_HA: too short, or TPM_ALG_NULL.
+        assert_eq!(
+            s.policy_authorize_nv(name, read(&contents[..33])),
+            Err(TpmRc::INSUFFICIENT.to_rc())
+        );
+        assert_eq!(
+            s.policy_authorize_nv(name, read(&[0x00, 0x10])),
+            Err(TpmRc::HASH.to_rc())
+        );
+        // The read's errors (e.g. no read access).
+        assert_eq!(
+            s.policy_authorize_nv(name, |_| Err(TpmRc::NV_AUTHORIZATION)),
+            Err(TpmRc::NV_AUTHORIZATION)
+        );
+        assert_eq!(s.policy_get_digest().as_slice(), approved);
+
+        // A trial session doesn't read the index.
+        let mut t = state(true);
+        t.policy_authorize_nv(name, |_| panic!("read")).unwrap();
+        assert_eq!(t.policy_get_digest(), expected.digest());
+    }
+
+    // The end-to-end tests of TPM2_PolicyTransportSPDM need an SPDM
+    // transport.
+    #[test]
+    fn policy_transport_spdm_checks_the_channel_keys() {
+        let (req_digest, tpm_digest, other_digest) = ([1; 32], [2; 32], [3; 32]);
+        let req = Name::Digest(TpmtHa::Sha256(&req_digest));
+        let tpm = Name::Digest(TpmtHa::Sha256(&tpm_digest));
+        let other = Name::Digest(TpmtHa::Sha256(&other_digest));
+        let check = |s: &PolicyState<RustCrypto>, channel| {
+            let policy =
+                TpmtHaBuf::new(TpmiAlgHash::Sha256, s.policy_get_digest().as_slice()).unwrap();
+            let entity = AuthEntity {
+                auth_policy: &policy,
+                nv_written: None,
+            };
+            let cmd = CommandView {
+                code: TpmCc::GetRandom,
+                locality: Locality::ZERO,
+                handles: &[],
+                params: &[],
+                secure_channel: channel,
+            };
+            s.check_authorization(&cmd, &entity, 0, 0, 0)
+        };
+        let channel_key = Err(SessionRc::Fmt1(TpmRc::CHANNEL_KEY));
+        for (req_required, tpm_required) in
+            [(false, false), (true, false), (false, true), (true, true)]
+        {
+            let mut s = state(false);
+            s.policy_transport_spdm(
+                if req_required { req } else { Name::Empty },
+                if tpm_required { tpm } else { Name::Empty },
+            )
+            .unwrap();
+            // Not over a secure channel.
+            assert_eq!(check(&s, None), Err(SessionRc::Fmt1(TpmRc::CHANNEL)));
+            // Over one, with the required keys. The others don't matter.
+            assert_eq!(check(&s, Some((req, tpm))), Ok(()));
+            let req_used = if req_required { req } else { other };
+            let tpm_used = if tpm_required { tpm } else { other };
+            assert_eq!(check(&s, Some((req_used, tpm_used))), Ok(()));
+            // With a different key than required.
+            if req_required {
+                assert_eq!(check(&s, Some((other, tpm))), channel_key);
+                assert_eq!(check(&s, Some((Name::Empty, tpm))), channel_key);
+            }
+            if tpm_required {
+                assert_eq!(check(&s, Some((req, other))), channel_key);
+            }
+        }
+    }
+
+    #[test]
+    fn policy_transport_spdm_is_asserted_once() {
+        let digest = [1; 32];
+        let key = Name::Digest(TpmtHa::Sha256(&digest));
+        let mut s = state(false);
+        assert_eq!(
+            s.policy_transport_spdm(Name::Handle(Handle::RH_OWNER), Name::Empty),
+            Err(TpmRc::HASH.with(tpm2::errors::Position::parameter(1)))
+        );
+        assert_eq!(
+            s.policy_transport_spdm(key, Name::Handle(Handle::RH_OWNER)),
+            Err(TpmRc::HASH.with(tpm2::errors::Position::parameter(2)))
+        );
+        s.policy_transport_spdm(key, Name::Empty).unwrap();
+        let after = s.policy_get_digest().as_slice().to_vec();
+        assert_eq!(
+            s.policy_transport_spdm(Name::Empty, Name::Empty),
+            Err(TpmRc::VALUE.to_rc())
+        );
+        assert_eq!(s.policy_get_digest().as_slice(), after);
+        // ...until the policy starts over.
+        s.policy_restart();
+        s.policy_transport_spdm(Name::Empty, Name::Empty).unwrap();
     }
 }

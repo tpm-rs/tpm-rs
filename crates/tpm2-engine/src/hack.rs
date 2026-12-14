@@ -3,10 +3,11 @@
 //!
 //! The policy session code ([`crate::policy`], [`crate::session`] and the
 //! policy command handlers) depends on handle area parsing, a session table,
-//! hierarchies, objects, NV indices, PCRs, a clock and hierarchy proofs,
-//! none of which exist yet. This module is the smallest skeleton of those
-//! that lets as much of the policy code as possible run, and is to be
-//! replaced (not extended) when upstream lands them:
+//! hierarchies, objects, NV indices, PCRs, a clock, hierarchy proofs,
+//! `TPM2_GetCapability` and an SPDM transport, none of which exist yet. This
+//! module is the smallest skeleton of those that lets as much of the policy
+//! code as possible run, and is to be replaced (not extended) when upstream
+//! lands them:
 //!
 //! - There is one session slot, and every policy command is about the session
 //!   in it: the `policySession` handle is ignored.
@@ -24,9 +25,9 @@ use tpm2::commands::SetPrimaryPolicy;
 use tpm2::crypto::{Crypto, CryptoError, hmac};
 use tpm2::errors::{Fmt1, Position, TpmRc};
 use tpm2::{
-    EntityHandle, Handle, Locality, Marshal, Name, TpmCc, TpmHt, TpmSt, TpmiAlgHash,
-    TpmlPcrSelection, TpmsAuthCommand, TpmsAuthResponse, TpmtHa, TpmtHaBuf, TpmtSignature,
-    Unmarshal,
+    EntityHandle, Handle, Locality, Marshal, Name, TpmCap, TpmCc, TpmHt, TpmSt, TpmiAlgHash,
+    TpmlPcrSelection, TpmsAuthCommand, TpmsAuthResponse, TpmsClockInfo, TpmsTaggedPolicy,
+    TpmsTimeInfo, TpmtHa, TpmtHaBuf, TpmtSignature, Unmarshal,
 };
 
 use crate::Engine;
@@ -73,7 +74,8 @@ const SESSION_HANDLE: Handle = Handle(0x0300_0000);
 pub(crate) const POLICY_SESSION: EntityHandle<'static> = EntityHandle::Handle(SESSION_HANDLE);
 
 /// Every `authHandle` (`TPM2_PolicySecret`, `TPM2_PolicyNV`,
-/// `TPM2_SetPrimaryPolicy`): the owner hierarchy, whatever the command says.
+/// `TPM2_PolicyAuthorizeNV`, `TPM2_SetPrimaryPolicy`): the owner hierarchy,
+/// whatever the command says.
 pub(crate) const AUTH_HANDLE: EntityHandle<'static> = EntityHandle::OWNER;
 
 /// Every `authObject` (`TPM2_PolicySigned`): an object nobody has loaded
@@ -81,8 +83,9 @@ pub(crate) const AUTH_HANDLE: EntityHandle<'static> = EntityHandle::OWNER;
 pub(crate) const AUTH_OBJECT: EntityHandle<'static> =
     EntityHandle::Digest(Handle(0x8000_0000), TpmtHa::Sha256(&[0; 32]));
 
-/// Every `nvIndex` (`TPM2_PolicyNV`): an index nobody has defined (see
-/// [`nv_policy_read_checks`]). Needs upstream's NV support.
+/// Every `nvIndex` (`TPM2_PolicyNV`, `TPM2_PolicyAuthorizeNV`): an index
+/// nobody has defined (see [`nv_policy_read_checks`]). Needs upstream's NV
+/// support.
 pub(crate) const NV_INDEX: EntityHandle<'static> =
     EntityHandle::Digest(Handle(0x0100_0000), TpmtHa::Sha256(&[0; 32]));
 
@@ -106,7 +109,7 @@ pub(crate) fn command_handles(code: TpmCc) -> &'static [EntityHandle<'static>] {
         TpmCc::StartAuthSession => &[NO_ENTITY, NO_ENTITY],
         TpmCc::PolicySecret => &[AUTH_HANDLE, POLICY_SESSION],
         TpmCc::PolicySigned => &[AUTH_OBJECT, POLICY_SESSION],
-        TpmCc::PolicyNV => &[AUTH_HANDLE, NV_INDEX, POLICY_SESSION],
+        TpmCc::PolicyNV | TpmCc::PolicyAuthorizeNV => &[AUTH_HANDLE, NV_INDEX, POLICY_SESSION],
         TpmCc::SetPrimaryPolicy => &[AUTH_HANDLE],
         TpmCc::PolicyRestart
         | TpmCc::PolicyGetDigest
@@ -122,7 +125,11 @@ pub(crate) fn command_handles(code: TpmCc) -> &'static [EntityHandle<'static>] {
         | TpmCc::PolicyDuplicationSelect
         | TpmCc::PolicyNvWritten
         | TpmCc::PolicyPCR
-        | TpmCc::PolicyAuthorize => &[POLICY_SESSION],
+        | TpmCc::PolicyAuthorize
+        | TpmCc::PolicyCounterTimer
+        | TpmCc::PolicyTicket
+        | TpmCc::PolicyCapability
+        | TpmCc::PolicyTransportSPDM => &[POLICY_SESSION],
         _ => &[],
     }
 }
@@ -133,7 +140,10 @@ pub(crate) fn command_handles(code: TpmCc) -> &'static [EntityHandle<'static>] {
 /// implemented command has yet.
 pub(crate) fn auth_handles(code: TpmCc) -> &'static [EntityHandle<'static>] {
     match code {
-        TpmCc::PolicySecret | TpmCc::PolicyNV | TpmCc::SetPrimaryPolicy => &[AUTH_HANDLE],
+        TpmCc::PolicySecret
+        | TpmCc::PolicyNV
+        | TpmCc::PolicyAuthorizeNV
+        | TpmCc::SetPrimaryPolicy => &[AUTH_HANDLE],
         _ => &[],
     }
 }
@@ -359,8 +369,9 @@ pub(crate) fn validate_policy_signed(
     Err(TpmRc::REFERENCE_H0)
 }
 
-/// `TPM2_PolicyNV`'s lookup of `nvIndex` and the read access
-/// check for `authHandle` (`NvGetIndexInfo()` and `NvReadAccessChecks()`).
+/// The lookup of `nvIndex` and the read access check for `authHandle` of
+/// `TPM2_PolicyNV` and `TPM2_PolicyAuthorizeNV`
+/// (`NvGetIndexInfo()` and `NvReadAccessChecks()`).
 /// Returns the index's `dataSize`. Needs upstream's NV support: no index is
 /// defined, so this fails as for an undefined `nvIndex`.
 pub(crate) fn nv_policy_read_checks(_auth_handle: Handle, _nv_index: Handle) -> Result<u16, TpmRc> {
@@ -415,6 +426,115 @@ pub(crate) fn time_epoch() -> u64 {
     0
 }
 
+/// `go.clock`, the TPM's Clock in milliseconds. Needs a clock.
+fn clock() -> u64 {
+    0
+}
+
+/// `TimeGetMarshaled()`: the TPM's current `TPMS_TIME_INFO`, marshaled.
+///
+/// `resetCount` and `restartCount` are the TPM's. Time and Clock are
+/// [`time`] and [`clock`], which never advance, and Clock is always safe
+/// (`go.clockSafe`). Needs a clock.
+pub(crate) fn time_info<P: Platform>(state: &State<P>) -> [u8; TpmsTimeInfo::MAX_SIZE] {
+    let info = TpmsTimeInfo {
+        time: time(),
+        clock_info: TpmsClockInfo {
+            clock: clock(),
+            reset_count: state.nv.persistent.reset_count,
+            restart_count: state.nv.reset.restart_count,
+            safe: true,
+        },
+    };
+    let mut out = [0u8; TpmsTimeInfo::MAX_SIZE];
+    // TPMS_TIME_INFO has no variable-size fields.
+    let len = info.marshal(&mut out);
+    debug_assert_eq!(len, out.len());
+    out
+}
+
+/// `RETURN_IF_NV_IS_NOT_AVAILABLE`: Time and Clock stop while NV is
+/// unavailable (`TPM_RC_NV_UNAVAILABLE`, `TPM_RC_NV_RATE`). Needs upstream's
+/// NV support: NV is always available.
+pub(crate) fn nv_is_available() -> Result<(), TpmRc> {
+    Ok(())
+}
+
+/// The largest property [`get_one_capability`] reports: a
+/// `TPMS_TAGGED_POLICY`.
+pub(crate) const MAX_CAPABILITY_PROPERTY: usize = TpmsTaggedPolicy::MAX_SIZE;
+
+/// The one property of a capability that `TPM2_PolicyCapability` compares
+/// with (`AlgorithmCapGetOneImplemented()`, `ObjectCapGetOneLoaded()`,
+/// `PermanentHandleGetOnePolicy()` and the rest), marshaled into `out` as
+/// `TPM2_GetCapability` would report it. Returns its size, or `None` if the
+/// TPM doesn't have it.
+///
+/// Needs upstream's `TPM2_GetCapability`. Until then, this only answers what
+/// the stand-ins know:
+///
+/// - `TPM_CAP_HANDLES` for sessions (the one session slot) and transient
+///   objects (none is ever loaded).
+/// - `TPM_CAP_AUTH_POLICIES` for the hierarchies.
+///
+/// Every other capability and handle type fails as if the TPM didn't
+/// implement it (`TPM_RC_VALUE` for `capability`), rather than reporting
+/// that the property doesn't exist, which would satisfy `TPM_EO_NEQ`.
+pub(crate) fn get_one_capability<P: Platform>(
+    state: &State<P>,
+    capability: TpmCap,
+    property: u32,
+    out: &mut [u8; MAX_CAPABILITY_PROPERTY],
+) -> Result<Option<usize>, TpmRc> {
+    let not_implemented = TpmRc::VALUE.with(Position::parameter(4));
+    let handle = Handle(property);
+    let (head, rest) = out.split_first_chunk_mut::<{ Handle::MAX_SIZE }>().unwrap();
+    match capability {
+        TpmCap::Handles => {
+            let found = match handle.handle_type() {
+                Some(TpmHt::Transient) => object_is_present(handle),
+                // `SessionCapGetOneLoaded()` and `SessionCapGetOneSaved()`:
+                // whether the session slot is in use, whatever the type.
+                Some(TpmHt::HMACSession | TpmHt::PolicySession) => {
+                    handle.0 & 0x00FF_FFFF == SESSION_HANDLE.0 & 0x00FF_FFFF
+                        && state.hack.session.is_some()
+                }
+                Some(TpmHt::Persistent | TpmHt::NVIndex | TpmHt::PCR | TpmHt::Permanent) => {
+                    return Err(not_implemented);
+                }
+                _ => return Err(TpmRc::HANDLE.with(Position::parameter(5))),
+            };
+            Ok(found.then(|| handle.marshal(head)))
+        }
+        TpmCap::AuthPolicies => {
+            if handle.handle_type() != Some(TpmHt::Permanent) {
+                return Err(TpmRc::VALUE.with(Position::parameter(5)));
+            }
+            let policy = match handle {
+                Handle::RH_OWNER => state.hack.owner_policy.clone(),
+                // Nothing sets the other hierarchies' authPolicy yet (their
+                // `TPM2_SetPrimaryPolicy` is upstream's).
+                Handle::RH_ENDORSEMENT | Handle::RH_PLATFORM | Handle::RH_LOCKOUT => None,
+                // Other permanent handles have no authPolicy, and there are
+                // no ACTs.
+                _ => return Ok(None),
+            };
+            // A TPMS_TAGGED_POLICY, with TPM_ALG_NULL for no policy.
+            let rest: &mut [u8; TpmtHa::MAX_SIZE] = rest.try_into().unwrap();
+            let len = handle.marshal(head) + policy.as_ref().map(TpmtHa::from).marshal(rest);
+            Ok(Some(len))
+        }
+        _ => Err(not_implemented),
+    }
+}
+
+/// `IsSpdmSessionActive()`: the requester's and the TPM's key Names of the
+/// SPDM secure channel that the command came over. Needs an SPDM transport:
+/// no command comes over a secure channel.
+pub(crate) fn spdm_session() -> Option<(Name<'static>, Name<'static>)> {
+    None
+}
+
 /// `CONTEXT_INTEGRITY_HASH_ALG`, the HMAC algorithm of tickets.
 /// Upstream decides this with the rest of the hierarchy/context support.
 pub(crate) const TICKET_HASH_ALG: TpmiAlgHash = TpmiAlgHash::Sha256;
@@ -433,8 +553,8 @@ fn hierarchy_proof(_hierarchy: Handle) -> [u8; 32] {
 ///
 /// `timeout` is without `EXPIRATION_BIT`.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn ticket_compute_auth<P: Platform>(
-    state: &State<P>,
+pub(crate) fn ticket_compute_auth<C: Crypto>(
+    total_reset_count: u64,
     tag: TpmSt,
     hierarchy: Handle,
     timeout: u64,
@@ -448,7 +568,7 @@ pub(crate) fn ticket_compute_auth<P: Platform>(
     let tag = tag.id().to_be_bytes();
     let timeout = timeout.to_be_bytes();
     let epoch = time_epoch().to_be_bytes();
-    let total_reset_count = state.nv.persistent.total_reset_count.to_be_bytes();
+    let total_reset_count = total_reset_count.to_be_bytes();
     let mut parts: [&[u8]; 7] = [
         &tag,
         cp_hash_a,
@@ -465,7 +585,7 @@ pub(crate) fn ticket_compute_auth<P: Platform>(
         }
     }
     let proof = hierarchy_proof(hierarchy);
-    Ok(hmac::<P::Crypto>(TICKET_HASH_ALG, &proof, &parts, out)?
+    Ok(hmac::<C>(TICKET_HASH_ALG, &proof, &parts, out)?
         .digest()
         .len())
 }

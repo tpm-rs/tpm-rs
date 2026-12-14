@@ -379,6 +379,52 @@ impl<C: Crypto> PolicyDigest<C> {
     pub fn policy_parameters(&mut self, p_hash: Tpm2bDigest<'_>) -> Result<(), CryptoError> {
         self.update(TpmCc::PolicyParameters, &[p_hash.as_slice()])
     }
+
+    /// `TPM2_PolicyTransportSPDM`, where `req_key_name` and `tpm_key_name`
+    /// are the Names of the SPDM requester's and the TPM's secure channel
+    /// keys, each [`Name::Empty`] if any key will do:
+    ///
+    /// ```text
+    /// policyDigest := H(policyDigest || TPM_CC_PolicyTransportSPDM || scKeyNameHash)
+    /// ```
+    ///
+    /// where `scKeyNameHash` is [`PolicyDigest::sc_key_name_hash`], or
+    /// nothing if both Names are empty.
+    pub fn policy_transport_spdm(
+        &mut self,
+        req_key_name: Name<'_>,
+        tpm_key_name: Name<'_>,
+    ) -> Result<(), CryptoError> {
+        match self.sc_key_name_hash(req_key_name, tpm_key_name)? {
+            Some(sc_key_name_hash) => {
+                self.update(TpmCc::PolicyTransportSPDM, &[sc_key_name_hash.digest()])
+            }
+            None => self.update(TpmCc::PolicyTransportSPDM, &[]),
+        }
+    }
+
+    /// The `scKeyNameHash` of `TPM2_PolicyTransportSPDM`, or `None` if both
+    /// Names are empty:
+    ///
+    /// ```text
+    /// scKeyNameHash := H(reqKeyName.size || reqKeyName.name || tpmKeyName.size || tpmKeyName.name)
+    /// ```
+    pub fn sc_key_name_hash(
+        &self,
+        req_key_name: Name<'_>,
+        tpm_key_name: Name<'_>,
+    ) -> Result<Option<TpmtHaBuf>, CryptoError> {
+        if req_key_name == Name::Empty && tpm_key_name == Name::Empty {
+            return Ok(None);
+        }
+        // Each is a TPM2B_NAME: the size, then the Name.
+        let mut req_buf = [0u8; Name::MAX_SIZE];
+        let req_len = req_key_name.marshal(&mut req_buf);
+        let mut tpm_buf = [0u8; Name::MAX_SIZE];
+        let tpm_len = tpm_key_name.marshal(&mut tpm_buf);
+        self.hash(&[&req_buf[..req_len], &tpm_buf[..tpm_len]])
+            .map(Some)
+    }
 }
 
 /// How a policy session authorizes, which depends on whether

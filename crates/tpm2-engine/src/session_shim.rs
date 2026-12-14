@@ -105,6 +105,9 @@ pub(crate) struct CommandView<'a> {
     pub(crate) handles: &'a [EntityHandle<'a>],
     /// The command's parameter area.
     pub(crate) params: &'a [u8],
+    /// The requester's and the TPM's key Names of the SPDM secure channel
+    /// that the command came over (`IsSpdmSessionActive()`), if any.
+    pub(crate) secure_channel: Option<(Name<'a>, Name<'a>)>,
 }
 
 impl CommandView<'_> {

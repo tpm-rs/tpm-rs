@@ -137,6 +137,9 @@ impl<'a, P: Platform> Engine<'a, P> {
             locality,
             handles: hack::command_handles(hdr.code),
             params,
+            // HACK(DNM): Needs an SPDM transport. No command comes over a
+            // secure channel yet.
+            secure_channel: hack::spdm_session(),
         };
         let auth = session_shim::check_authorization(self.state, &command, auth)?;
         let len = handler(self, locality, params, rsp_body)?;

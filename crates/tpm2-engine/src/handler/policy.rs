@@ -6,10 +6,11 @@
 //! roll `nonceTPM`: `policySession` is a handle, not an authorization.
 
 use tpm2::commands::{
-    PolicyAuthValue, PolicyAuthorize, PolicyCommandCode, PolicyCpHash, PolicyDuplicationSelect,
-    PolicyGetDigest, PolicyLocality, PolicyNV, PolicyNameHash, PolicyNvWritten, PolicyOR,
-    PolicyPCR, PolicyParameters, PolicyPassword, PolicyRestart, PolicySecret, PolicySigned,
-    PolicyTemplate, responses,
+    PolicyAuthValue, PolicyAuthorize, PolicyAuthorizeNV, PolicyCapability, PolicyCommandCode,
+    PolicyCounterTimer, PolicyCpHash, PolicyDuplicationSelect, PolicyGetDigest, PolicyLocality,
+    PolicyNV, PolicyNameHash, PolicyNvWritten, PolicyOR, PolicyPCR, PolicyParameters,
+    PolicyPassword, PolicyRestart, PolicySecret, PolicySigned, PolicyTemplate, PolicyTicket,
+    PolicyTransportSPDM, responses,
 };
 use tpm2::crypto::Crypto;
 use tpm2::errors::TpmRc;
@@ -95,8 +96,8 @@ impl AuthTicket {
         let timeout = auth_timeout & !EXPIRATION_BIT;
         let mut ticket = Self::NULL;
         // ATTN: Tickets need upstream's hierarchy proofs.
-        ticket.digest_len = hack::ticket_compute_auth(
-            state,
+        ticket.digest_len = hack::ticket_compute_auth::<P::Crypto>(
+            state.nv.persistent.total_reset_count,
             tag,
             hierarchy,
             timeout,
@@ -381,6 +382,29 @@ pub(crate) fn policy_password<P: Platform>(
     Ok(0)
 }
 
+/// Handles `TPM2_PolicyCounterTimer`.
+pub(crate) fn policy_counter_timer<P: Platform>(
+    engine: &mut Engine<'_, P>,
+    _locality: Locality,
+    params: &[u8],
+    _rsp_body: &mut [u8; MAX_RESPONSE_BODY],
+) -> Result<usize, TpmRc> {
+    let cmd: PolicyCounterTimer<'_> = unmarshal_command(&[hack::POLICY_SESSION], params)?;
+    // ATTN: Needs a clock (Time and Clock never advance) and upstream's NV
+    // support (NV is always available).
+    let time_info = hack::time_info(engine.state);
+    policy_session(engine.state, 0)?
+        .policy
+        .policy_counter_timer(
+            cmd.operand_b,
+            cmd.offset,
+            cmd.operation,
+            &time_info,
+            hack::nv_is_available,
+        )?;
+    Ok(0)
+}
+
 /// Handles `TPM2_PolicyCpHash`.
 pub(crate) fn policy_cp_hash<P: Platform>(
     engine: &mut Engine<'_, P>,
@@ -420,6 +444,49 @@ pub(crate) fn policy_name_hash<P: Platform>(
     policy_session(engine.state, 0)?
         .policy
         .policy_name_hash(cmd.name_hash)?;
+    Ok(0)
+}
+
+/// Handles `TPM2_PolicyTicket`, which repeats the `TPM2_PolicySecret` or
+/// `TPM2_PolicySigned` that produced `ticket`.
+pub(crate) fn policy_ticket<P: Platform>(
+    engine: &mut Engine<'_, P>,
+    _locality: Locality,
+    params: &[u8],
+    _rsp_body: &mut [u8; MAX_RESPONSE_BODY],
+) -> Result<usize, TpmRc> {
+    let cmd: PolicyTicket<'_> = unmarshal_command(&[hack::POLICY_SESSION], params)?;
+    let total_reset_count = engine.state.nv.persistent.total_reset_count;
+    let ticket = cmd.ticket;
+    policy_session(engine.state, 0)?.policy.policy_ticket(
+        cmd.timeout,
+        cmd.cp_hash_a,
+        cmd.policy_ref,
+        cmd.auth_name,
+        matches!(ticket, TpmtTkAuth::Signed(..)),
+        hack::time(),
+        hack::time_epoch(),
+        |timeout, expires_on_reset| {
+            let mut expected = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
+            // ATTN: Tickets need upstream's hierarchy proofs (and the
+            // checks of `HierarchyGetProof()` on `ticket.hierarchy`).
+            let len = hack::ticket_compute_auth::<P::Crypto>(
+                total_reset_count,
+                ticket.tag(),
+                ticket.hierarchy(),
+                timeout,
+                expires_on_reset,
+                cmd.cp_hash_a.as_slice(),
+                cmd.policy_ref.as_slice(),
+                cmd.auth_name,
+                &mut expected,
+            )
+            .map_err(crypto_rc)?;
+            let given = ticket.digest();
+            let given = given.as_slice();
+            Ok(given.len() == len && P::Crypto::ct_eq(given, &expected[..len]))
+        },
+    )?;
     Ok(0)
 }
 
@@ -465,6 +532,66 @@ pub(crate) fn policy_template<P: Platform>(
     Ok(0)
 }
 
+/// Handles `TPM2_PolicyAuthorizeNV`. `authHandle` (which authorizes reading
+/// `nvIndex`) is authorized by the authorization area, like any other
+/// command's.
+///
+/// ATTN: `authHandle` and `nvIndex` are hard-coded ([`hack::AUTH_HANDLE`],
+/// [`hack::NV_INDEX`]), whatever the command says.
+pub(crate) fn policy_authorize_nv<P: Platform>(
+    engine: &mut Engine<'_, P>,
+    _locality: Locality,
+    params: &[u8],
+    _rsp_body: &mut [u8; MAX_RESPONSE_BODY],
+) -> Result<usize, TpmRc> {
+    let cmd: PolicyAuthorizeNV<'_> = unmarshal_command(
+        &[hack::AUTH_HANDLE, hack::NV_INDEX, hack::POLICY_SESSION],
+        params,
+    )?;
+    let auth_handle = cmd.auth_handle.handle();
+    let nv_index = cmd.nv_index.handle;
+    policy_session(engine.state, 2)?
+        .policy
+        .policy_authorize_nv(cmd.nv_index.name(), |out| {
+            // ATTN: Needs upstream's NV support.
+            let data_size = hack::nv_policy_read_checks(auth_handle, nv_index)?;
+            let len = usize::from(data_size).min(out.len());
+            hack::nv_read(nv_index, 0, &mut out[..len])?;
+            Ok(len)
+        })?;
+    Ok(0)
+}
+
+/// Handles `TPM2_PolicyCapability`.
+pub(crate) fn policy_capability<P: Platform>(
+    engine: &mut Engine<'_, P>,
+    _locality: Locality,
+    params: &[u8],
+    _rsp_body: &mut [u8; MAX_RESPONSE_BODY],
+) -> Result<usize, TpmRc> {
+    let cmd: PolicyCapability<'_> = unmarshal_command(&[hack::POLICY_SESSION], params)?;
+    // A trial session doesn't look the property up (nor fail to).
+    let trial = policy_session(engine.state, 0)?.policy.is_trial();
+    let mut buf = [0u8; hack::MAX_CAPABILITY_PROPERTY];
+    let value = if trial {
+        None
+    } else {
+        // ATTN: Needs upstream's TPM2_GetCapability, which knows every
+        // capability.
+        hack::get_one_capability(engine.state, cmd.capability, cmd.property, &mut buf)?
+            .map(|len| &buf[..len])
+    };
+    policy_session(engine.state, 0)?.policy.policy_capability(
+        cmd.operand_b,
+        cmd.offset,
+        cmd.operation,
+        cmd.capability,
+        cmd.property,
+        value,
+    )?;
+    Ok(0)
+}
+
 /// Handles `TPM2_PolicyParameters`.
 pub(crate) fn policy_parameters<P: Platform>(
     engine: &mut Engine<'_, P>,
@@ -476,5 +603,23 @@ pub(crate) fn policy_parameters<P: Platform>(
     policy_session(engine.state, 0)?
         .policy
         .policy_parameters(cmd.p_hash)?;
+    Ok(0)
+}
+
+/// Handles `TPM2_PolicyTransportSPDM`.
+///
+/// ATTN: Without an SPDM transport, no command comes over a secure channel,
+/// so a session with this assertion can't authorize anything
+/// (`TPM_RC_CHANNEL`).
+pub(crate) fn policy_transport_spdm<P: Platform>(
+    engine: &mut Engine<'_, P>,
+    _locality: Locality,
+    params: &[u8],
+    _rsp_body: &mut [u8; MAX_RESPONSE_BODY],
+) -> Result<usize, TpmRc> {
+    let cmd: PolicyTransportSPDM<'_> = unmarshal_command(&[hack::POLICY_SESSION], params)?;
+    policy_session(engine.state, 0)?
+        .policy
+        .policy_transport_spdm(cmd.req_key_name, cmd.tpm_key_name)?;
     Ok(0)
 }

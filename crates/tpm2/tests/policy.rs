@@ -235,4 +235,28 @@ fn test_policy_digest_commands() {
         digest_after(|p| p.policy_parameters(Tpm2bDigest::new(&[0x77; 32]).unwrap())),
         hex("29c3527fbb395d8116a9fae87c8a872280ba4615160ded07debcd52333fe6323")
     );
+    // Without key Names, scKeyNameHash is left out:
+    // H(0 || TPM_CC_PolicyTransportSPDM)
+    assert_eq!(
+        digest_after(|p| p.policy_transport_spdm(Name::Empty, Name::Empty)),
+        hex("f963dc07412997270cb43ff93f56d35861e1c95c3c5d07c7339b5cf5bba1582d")
+    );
+    // H(0 || TPM_CC_PolicyTransportSPDM || H(0022 || NAME_CD || 0000))
+    assert_eq!(
+        digest_after(|p| p.policy_transport_spdm(digest_name(&name_cd), Name::Empty)),
+        hex("38dfaa35c1ecf690b856218b307fc95ebd3effdf6fcd9ea659d31ddc5b4da6e7")
+    );
+    let policy: PolicyDigest = PolicyDigest::new(ALG);
+    assert_eq!(
+        policy.sc_key_name_hash(Name::Empty, Name::Empty).unwrap(),
+        None
+    );
+    assert_eq!(
+        policy
+            .sc_key_name_hash(digest_name(&name_cd), Name::Empty)
+            .unwrap()
+            .unwrap()
+            .digest(),
+        hex::<32>("3ab2b9c1d8d1b84b771dde5a7a8270019da2b11af30d6cb451b52e065e897077")
+    );
 }

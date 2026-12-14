@@ -5,20 +5,22 @@
 //! offline calculator, so the TPM and the client can't disagree.
 //!
 //! Tests that need what upstream hasn't landed yet (objects, NV indices, PCR
-//! updates, a clock) are `#[ignore]`d with an ATTN reason, but kept, so they
-//! run as soon as the glue is there. So are tests that need real handles:
-//! until upstream parses the handle area, every handle is hard-coded (one
-//! policy session, `TPM_RH_OWNER` for `authHandle`), whatever the command
-//! says.
+//! updates, a clock, hierarchy proofs, `TPM2_GetCapability`) are `#[ignore]`d
+//! with an ATTN reason, but kept, so they run as soon as the glue is there.
+//! So are tests that need real handles: until upstream parses the handle
+//! area, every handle is hard-coded (one policy session, `TPM_RH_OWNER` for
+//! `authHandle`), whatever the command says.
 
 mod common;
 
 use common::{TestEvictData, TestIndexData};
 use tpm2::commands::{
-    LoadExternal, NVDefineSpace, NVWrite, PolicyAuthValue, PolicyAuthorize, PolicyCommandCode,
-    PolicyCpHash, PolicyDuplicationSelect, PolicyGetDigest, PolicyLocality, PolicyNV,
-    PolicyNameHash, PolicyNvWritten, PolicyOR, PolicyPCR, PolicyParameters, PolicyPassword,
-    PolicyRestart, PolicySecret, PolicySigned, PolicyTemplate, StartAuthSession, Startup,
+    LoadExternal, NVDefineSpace, NVWrite, PolicyAuthValue, PolicyAuthorize, PolicyAuthorizeNV,
+    PolicyCapability, PolicyCommandCode, PolicyCounterTimer, PolicyCpHash, PolicyDuplicationSelect,
+    PolicyGetDigest, PolicyLocality, PolicyNV, PolicyNameHash, PolicyNvWritten, PolicyOR,
+    PolicyPCR, PolicyParameters, PolicyPassword, PolicyRestart, PolicySecret, PolicySigned,
+    PolicyTemplate, PolicyTicket, PolicyTransportSPDM, SetPrimaryPolicy, Shutdown,
+    StartAuthSession, Startup,
 };
 use tpm2::crypto::backend::Random;
 use tpm2::crypto::{CryptoError, EccPrivateKey, SignatureBuffer, hash};
@@ -26,10 +28,10 @@ use tpm2::errors::{Position, TpmRc};
 use tpm2::{
     AlgSym, Command, CommandHeader, EntityHandle, Handle, Locality, Marshal, Name, NameBuf,
     NvHandle, ObjectHandle, PolicyDigest, PublicParmsAndId, ResponseHeader, Tpm2b, Tpm2bAuth,
-    Tpm2bDigest, Tpm2bEncryptedSecret, Tpm2bMaxNvBuffer, Tpm2bNonce, Tpm2bOperand, TpmCc,
-    TpmEccCurve, TpmEo, TpmHt, TpmSe, TpmSu, TpmaLocality, TpmaNv, TpmaObject, TpmiAlgCipherMode,
-    TpmiAlgHash, TpmiAlgSymMode, TpmiStCommandTag, TpmlDigest, TpmlPcrSelection, TpmsEccParms,
-    TpmsNvPublic, TpmsPcrSelect, TpmsPcrSelection, TpmtEccScheme, TpmtHa, TpmtPublic,
+    Tpm2bDigest, Tpm2bEncryptedSecret, Tpm2bMaxNvBuffer, Tpm2bNonce, Tpm2bOperand, Tpm2bTimeout,
+    TpmCap, TpmCc, TpmEccCurve, TpmEo, TpmHt, TpmSe, TpmSu, TpmaLocality, TpmaNv, TpmaObject,
+    TpmiAlgCipherMode, TpmiAlgHash, TpmiAlgSymMode, TpmiStCommandTag, TpmlDigest, TpmlPcrSelection,
+    TpmsEccParms, TpmsNvPublic, TpmsPcrSelect, TpmsPcrSelection, TpmtEccScheme, TpmtHa, TpmtPublic,
     TpmtSigScheme, TpmtSignature, TpmtSymDef, TpmtSymDefObject, TpmtTkAuth, TpmtTkVerified,
     Unmarshal,
 };
@@ -423,28 +425,19 @@ fn policy_session_handle_must_be_a_policy_session() {
 }
 
 #[test]
-fn extended_policy_commands_are_not_implemented_yet() {
+fn policy_physical_presence_is_not_implemented() {
+    // Neither on the Standard nor on the Extended list, so it is an
+    // unimplemented command.
     with_tpm(|tpm| {
-        for code in [
-            TpmCc::PolicyCounterTimer,
-            TpmCc::PolicyTicket,
-            TpmCc::PolicyAuthorizeNV,
-            TpmCc::PolicyCapability,
-            TpmCc::PolicyTransportSPDM,
-            // Neither on the standard nor on the extended list.
-            TpmCc::PolicyPhysicalPresence,
-        ] {
-            assert_eq!(
-                raw_rc(
-                    tpm,
-                    TpmiStCommandTag::NoSessions,
-                    code,
-                    &0x0300_0000u32.to_be_bytes()
-                ),
-                TpmRc::COMMAND_CODE,
-                "{code:?}"
-            );
-        }
+        assert_eq!(
+            raw_rc(
+                tpm,
+                TpmiStCommandTag::NoSessions,
+                TpmCc::PolicyPhysicalPresence,
+                &0x0300_0000u32.to_be_bytes()
+            ),
+            TpmRc::COMMAND_CODE
+        );
     });
 }
 
@@ -649,7 +642,7 @@ fn policy_command_code() {
             let s = start(tpm, kind, SHA256);
             for code in [
                 TpmCc::ReadClock,
-                TpmCc::PolicyTicket,
+                TpmCc::PolicyPhysicalPresence,
                 TpmCc::new(0x0000_0100),
             ] {
                 assert_eq!(
@@ -1909,15 +1902,15 @@ fn policy_nv_needs_a_defined_index() {
     });
 }
 
-/// Defines an owner index of 8 bytes, authorized by its authValue, and
-/// writes `data` at offset 0.
-fn define_nv_index(tpm: &mut Tpm<'_>, data: &[u8; 8]) -> (Handle, NameBuf) {
+/// Defines an owner index of `data.len()` bytes, authorized by its authValue,
+/// and writes `data` at offset 0.
+fn define_nv_index(tpm: &mut Tpm<'_>, data: &[u8]) -> (Handle, NameBuf) {
     let mut public = TpmsNvPublic {
         nv_index: Handle(0x0100_0001),
         name_alg: SHA256,
         attributes: TpmaNv::AUTHREAD | TpmaNv::AUTHWRITE | TpmaNv::NO_DA,
         auth_policy: Tpm2bDigest::default(),
-        data_size: 8,
+        data_size: data.len() as u16,
     };
     let define = NVDefineSpace {
         auth_handle: Handle::RH_OWNER,
@@ -2020,6 +2013,761 @@ fn policy_nv_checks() {
         let t = start(tpm, TpmSe::Trial, SHA256);
         policy_nv(tpm, &t, &index, &[0x12, 0x35], 6, TpmEo::Eq).unwrap();
         policy_nv(tpm, &t, &index, &[0x12, 0x34, 0x00], 6, TpmEo::Eq).unwrap();
+    });
+}
+
+// TPM2_PolicyTicket
+
+/// What `TPM2_PolicyTicket` repeats: the arguments and the ticket of a
+/// `TPM2_PolicySecret` or `TPM2_PolicySigned`.
+#[derive(Clone)]
+struct TicketArgs {
+    timeout: Vec<u8>,
+    cp_hash_a: Vec<u8>,
+    policy_ref: Vec<u8>,
+    auth_name: NameBuf,
+    signed: bool,
+    hierarchy: Handle,
+    ticket: Vec<u8>,
+}
+
+/// The ticket of a `TPM2_PolicySecret` for the owner hierarchy with a
+/// negative `expiration`, bound to its session by `nonceTPM` or not.
+fn secret_ticket(
+    tpm: &mut Tpm<'_>,
+    bind_to_session: bool,
+    cp_hash_a: &[u8],
+    policy_ref: &[u8],
+    expiration: i32,
+) -> TicketArgs {
+    let s = start(tpm, TpmSe::Policy, SHA256);
+    let args = SecretArgs {
+        nonce_tpm: if bind_to_session {
+            &s.nonce_tpm[..]
+        } else {
+            &[]
+        },
+        cp_hash_a,
+        policy_ref,
+        expiration,
+        ..Default::default()
+    };
+    let rsp = policy_secret(tpm, &s, &args).unwrap();
+    TicketArgs {
+        timeout: rsp.timeout,
+        cp_hash_a: cp_hash_a.to_vec(),
+        policy_ref: policy_ref.to_vec(),
+        auth_name: NameBuf::Handle(Handle::RH_OWNER),
+        signed: rsp.signed,
+        hierarchy: rsp.hierarchy,
+        ticket: rsp.ticket,
+    }
+}
+
+impl TicketArgs {
+    fn ticket(&self) -> TpmtTkAuth<'_> {
+        if self.signed {
+            TpmtTkAuth::Signed(self.hierarchy, d(&self.ticket))
+        } else {
+            TpmtTkAuth::Secret(self.hierarchy, d(&self.ticket))
+        }
+    }
+}
+
+fn policy_ticket(tpm: &mut Tpm<'_>, s: &Session, t: &TicketArgs) -> Result<(), TpmRc> {
+    run(
+        tpm,
+        &PolicyTicket {
+            policy_session: s.handle,
+            timeout: Tpm2bTimeout::new(&t.timeout).unwrap(),
+            cp_hash_a: d(&t.cp_hash_a),
+            policy_ref: nonce(&t.policy_ref),
+            auth_name: t.auth_name.as_name(),
+            ticket: t.ticket(),
+        },
+    )
+}
+
+#[test]
+fn policy_ticket_repeats_policy_secret() {
+    with_tpm(|tpm| {
+        let cp = vec![7; SHA256.digest_size()];
+        for bind_to_session in [false, true] {
+            for (cp_hash_a, policy_ref) in [(&[][..], &[][..]), (&cp[..], &b"policy ref"[..])] {
+                let t = secret_ticket(tpm, bind_to_session, cp_hash_a, policy_ref, -100);
+                // On another session, as often as needed.
+                let s = start(tpm, TpmSe::Policy, SHA256);
+                policy_ticket(tpm, &s, &t).unwrap();
+                policy_ticket(tpm, &s, &t).unwrap();
+                let mut expected = s.expected();
+                for _ in 0..2 {
+                    expected
+                        .policy_ticket(&t.ticket(), t.auth_name.as_name(), nonce(policy_ref))
+                        .unwrap();
+                }
+                assert_digest(tpm, &s, &expected);
+            }
+        }
+    });
+}
+
+#[test]
+fn policy_ticket_checks() {
+    with_tpm(|tpm| {
+        let t = secret_ticket(tpm, false, &[], &[], -100);
+        let s = start(tpm, TpmSe::Policy, SHA256);
+        let wrong_ticket = Err(TpmRc::TICKET.with(Position::parameter(5)));
+        // Anything other than what the ticket was made for.
+        let changes: [fn(&mut TicketArgs); 7] = [
+            |t| t.ticket[0] ^= 1,
+            // Without EXPIRATION_BIT, it wouldn't expire on TPM Reset.
+            |t| t.timeout[0] ^= 0x80,
+            |t| t.timeout[7] ^= 1,
+            |t| t.cp_hash_a = vec![1; SHA256.digest_size()],
+            |t| t.policy_ref = b"other".to_vec(),
+            |t| t.auth_name = NameBuf::Handle(Handle::RH_ENDORSEMENT),
+            // A ticket for TPM2_PolicySigned.
+            |t| t.signed = true,
+        ];
+        for change in changes {
+            let mut wrong = t.clone();
+            change(&mut wrong);
+            assert_eq!(policy_ticket(tpm, &s, &wrong), wrong_ticket);
+        }
+        // timeout is the TPM's own 8 bytes (and a TPM2B_TIMEOUT holds at most 8).
+        for timeout in [vec![], t.timeout[1..].to_vec()] {
+            let wrong = TicketArgs {
+                timeout,
+                ..t.clone()
+            };
+            assert_eq!(
+                policy_ticket(tpm, &s, &wrong),
+                Err(TpmRc::SIZE.with(Position::parameter(1)))
+            );
+        }
+        // cpHashA is a digest of the session's size.
+        let wrong = TicketArgs {
+            cp_hash_a: vec![1; 20],
+            ..t.clone()
+        };
+        assert_eq!(
+            policy_ticket(tpm, &s, &wrong),
+            Err(TpmRc::SIZE.with(Position::parameter(2)))
+        );
+        assert_digest(tpm, &s, &s.expected());
+
+        // A trial session asserts what the ticket stands in for instead.
+        let trial = start(tpm, TpmSe::Trial, SHA256);
+        assert_eq!(
+            policy_ticket(tpm, &trial, &t),
+            Err(TpmRc::ATTRIBUTES.with(Position::handle(1)))
+        );
+
+        // cpHashA must agree with the session's deferred hash.
+        let cp = s.digest_of(1);
+        let t = secret_ticket(tpm, false, &cp, &[], -100);
+        let s = start(tpm, TpmSe::Policy, SHA256);
+        BoundHash::CpHash.run(tpm, &s, &s.digest_of(2)).unwrap();
+        assert_eq!(policy_ticket(tpm, &s, &t), Err(TpmRc::CPHASH));
+    });
+}
+
+#[test]
+fn policy_ticket_expires_on_tpm_reset() {
+    let mut platform = PolicyPlatform;
+    let mut state = State::default();
+    let unbound = {
+        let mut tpm = Engine::init(&mut platform, &mut state);
+        let startup = Startup {
+            startup_type: TpmSu::Clear,
+        };
+        run(&mut tpm, &startup).unwrap();
+        let unbound = secret_ticket(&mut tpm, false, &[], &[], -100);
+        let s = start(&mut tpm, TpmSe::Policy, SHA256);
+        policy_ticket(&mut tpm, &s, &unbound).unwrap();
+        let shutdown = Shutdown {
+            shutdown_type: TpmSu::Clear,
+        };
+        run(&mut tpm, &shutdown).unwrap();
+        unbound
+    };
+    let mut tpm = Engine::init(&mut platform, &mut state);
+    let startup = Startup {
+        startup_type: TpmSu::Clear,
+    };
+    run(&mut tpm, &startup).unwrap();
+    let s = start(&mut tpm, TpmSe::Policy, SHA256);
+    assert_eq!(
+        policy_ticket(&mut tpm, &s, &unbound),
+        Err(TpmRc::TICKET.with(Position::parameter(5)))
+    );
+}
+
+#[test]
+#[ignore = "ATTN: needs upstream's hierarchy proofs (one per hierarchy)"]
+fn policy_ticket_is_for_its_hierarchy() {
+    with_tpm(|tpm| {
+        let t = secret_ticket(tpm, false, &[], &[], -100);
+        let s = start(tpm, TpmSe::Policy, SHA256);
+        let wrong = TicketArgs {
+            hierarchy: Handle::RH_ENDORSEMENT,
+            ..t
+        };
+        assert_eq!(
+            policy_ticket(tpm, &s, &wrong),
+            Err(TpmRc::TICKET.with(Position::parameter(5)))
+        );
+    });
+}
+
+#[test]
+#[ignore = "ATTN: needs a clock (TPM time that advances)"]
+fn policy_ticket_expires() {
+    with_tpm(|tpm| {
+        let t = secret_ticket(tpm, false, &[], &[], -1);
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        let s = start(tpm, TpmSe::Policy, SHA256);
+        assert_eq!(
+            policy_ticket(tpm, &s, &t),
+            Err(TpmRc::EXPIRED.with(Position::parameter(1)))
+        );
+    });
+}
+
+// TPM2_PolicyCounterTimer
+
+/// Offsets into `TPMS_TIME_INFO`.
+const TIME: u16 = 0;
+const CLOCK: u16 = 8;
+const RESET_COUNT: u16 = 16;
+const RESTART_COUNT: u16 = 20;
+const SAFE: u16 = 24;
+const TIME_INFO_SIZE: u16 = 25;
+
+fn counter_timer(
+    tpm: &mut Tpm<'_>,
+    s: &Session,
+    operand_b: &[u8],
+    offset: u16,
+    operation: TpmEo,
+) -> Result<(), TpmRc> {
+    run(
+        tpm,
+        &PolicyCounterTimer {
+            policy_session: s.handle,
+            operand_b: Tpm2bOperand::new(operand_b).unwrap(),
+            offset,
+            operation,
+        },
+    )
+}
+
+#[test]
+fn policy_counter_timer_digest() {
+    with_tpm(|tpm| {
+        for alg in ALGS {
+            for kind in KINDS {
+                let s = start(tpm, kind, alg);
+                let assertions: [(&[u8], u16, TpmEo); 6] = [
+                    // The TPM has been reset once (by TPM2_Startup), and
+                    // not restarted.
+                    (&[0, 0, 0, 1], RESET_COUNT, TpmEo::Eq),
+                    (&[0; 4], RESTART_COUNT, TpmEo::Eq),
+                    (
+                        &[0, 0, 0, 0, 0, 0, 0, 2],
+                        RESET_COUNT - 4,
+                        TpmEo::UnsignedLE,
+                    ),
+                    (&[1], SAFE, TpmEo::Eq),
+                    (&[0x80], SAFE, TpmEo::BitClear),
+                    // Nothing, at the end.
+                    (&[], TIME_INFO_SIZE, TpmEo::Eq),
+                ];
+                let mut expected = s.expected();
+                for (operand_b, offset, operation) in assertions {
+                    counter_timer(tpm, &s, operand_b, offset, operation).unwrap();
+                    expected
+                        .policy_counter_timer(
+                            Tpm2bOperand::new(operand_b).unwrap(),
+                            offset,
+                            operation,
+                        )
+                        .unwrap();
+                }
+                assert_digest(tpm, &s, &expected);
+            }
+        }
+    });
+}
+
+#[test]
+fn policy_counter_timer_checks() {
+    with_tpm(|tpm| {
+        // The comparison fails.
+        let s = start(tpm, TpmSe::Policy, SHA256);
+        for (operand_b, offset, operation) in [
+            (&[0, 0, 0, 2][..], RESET_COUNT, TpmEo::Eq),
+            (&[0, 0, 0, 1], RESET_COUNT, TpmEo::UnsignedLT),
+            (&[0], SAFE, TpmEo::Eq),
+        ] {
+            assert_eq!(
+                counter_timer(tpm, &s, operand_b, offset, operation),
+                Err(TpmRc::POLICY)
+            );
+        }
+        assert_digest(tpm, &s, &s.expected());
+
+        // Out of the bounds of TPMS_TIME_INFO, even for a trial session.
+        for kind in KINDS {
+            let s = start(tpm, kind, SHA256);
+            assert_eq!(
+                counter_timer(tpm, &s, &[], TIME_INFO_SIZE + 1, TpmEo::Eq),
+                Err(TpmRc::VALUE.with(Position::parameter(2)))
+            );
+            assert_eq!(
+                counter_timer(tpm, &s, &[1, 0], SAFE, TpmEo::Eq),
+                Err(TpmRc::RANGE.to_rc())
+            );
+            assert_eq!(
+                counter_timer(tpm, &s, &[0; 26], TIME, TpmEo::Eq),
+                Err(TpmRc::RANGE.to_rc())
+            );
+            assert_digest(tpm, &s, &s.expected());
+        }
+
+        // A trial session doesn't compare.
+        let t = start(tpm, TpmSe::Trial, SHA256);
+        counter_timer(tpm, &t, &[0], SAFE, TpmEo::Eq).unwrap();
+    });
+}
+
+#[test]
+#[ignore = "ATTN: needs a clock (TPM time that advances)"]
+fn policy_counter_timer_time_advances() {
+    with_tpm(|tpm| {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        let s = start(tpm, TpmSe::Policy, SHA256);
+        counter_timer(tpm, &s, &[0; 8], TIME, TpmEo::UnsignedGT).unwrap();
+        counter_timer(tpm, &s, &[0; 8], CLOCK, TpmEo::UnsignedGT).unwrap();
+    });
+}
+
+// TPM2_PolicyCapability
+
+fn capability(
+    tpm: &mut Tpm<'_>,
+    s: &Session,
+    operand_b: &[u8],
+    offset: u16,
+    operation: TpmEo,
+    capability: TpmCap,
+    property: u32,
+) -> Result<(), TpmRc> {
+    run(
+        tpm,
+        &PolicyCapability {
+            policy_session: s.handle,
+            operand_b: Tpm2bOperand::new(operand_b).unwrap(),
+            offset,
+            operation,
+            capability,
+            property,
+        },
+    )
+}
+
+type CapabilityArgs<'a> = (&'a [u8], u16, TpmEo, TpmCap, u32);
+
+/// Asserts each capability on a new session of `kind`, and checks the
+/// digest.
+fn assert_capabilities(tpm: &mut Tpm<'_>, kind: TpmSe, assertions: &[CapabilityArgs<'_>]) {
+    let s = start(tpm, kind, SHA256);
+    let mut expected = s.expected();
+    for &(operand_b, offset, operation, cap, property) in assertions {
+        capability(tpm, &s, operand_b, offset, operation, cap, property).unwrap();
+        expected
+            .policy_capability(
+                Tpm2bOperand::new(operand_b).unwrap(),
+                offset,
+                operation,
+                cap,
+                property,
+            )
+            .unwrap();
+    }
+    assert_digest(tpm, &s, &expected);
+}
+
+const OWNER: u32 = Handle::RH_OWNER.0;
+const ALG_NULL: [u8; 2] = [0x00, 0x10];
+const ALG_SHA256: [u8; 2] = [0x00, 0x0B];
+
+#[test]
+fn policy_capability_auth_policies() {
+    with_tpm(|tpm| {
+        use TpmCap::AuthPolicies;
+        // A TPMS_TAGGED_POLICY, with TPM_ALG_NULL without a policy.
+        assert_capabilities(
+            tpm,
+            TpmSe::Policy,
+            &[
+                (&OWNER.to_be_bytes(), 0, TpmEo::Eq, AuthPolicies, OWNER),
+                (&ALG_NULL, 4, TpmEo::Eq, AuthPolicies, OWNER),
+                (&[], 6, TpmEo::Eq, AuthPolicies, OWNER),
+                (
+                    &ALG_NULL,
+                    4,
+                    TpmEo::Eq,
+                    AuthPolicies,
+                    Handle::RH_ENDORSEMENT.0,
+                ),
+                // TPM_RH_NULL has no authPolicy at all.
+                (&[], 0, TpmEo::Neq, AuthPolicies, Handle::RH_NULL.0),
+            ],
+        );
+        let policy = [0x42; 32];
+        let set = SetPrimaryPolicy {
+            auth_handle: Handle::RH_OWNER,
+            auth_policy: d(&policy),
+            hash_alg: Some(SHA256),
+        };
+        run_with_password(tpm, &set).unwrap();
+        assert_capabilities(
+            tpm,
+            TpmSe::Policy,
+            &[
+                (&ALG_SHA256, 4, TpmEo::Eq, AuthPolicies, OWNER),
+                (&policy, 6, TpmEo::Eq, AuthPolicies, OWNER),
+                (&[0x43], 37, TpmEo::UnsignedLT, AuthPolicies, OWNER),
+            ],
+        );
+
+        let s = start(tpm, TpmSe::Policy, SHA256);
+        let checks: [(CapabilityArgs<'_>, TpmRc); 5] = [
+            (
+                (&[], 0, TpmEo::Eq, AuthPolicies, Handle::RH_NULL.0),
+                TpmRc::POLICY,
+            ),
+            ((&[0x41], 37, TpmEo::Eq, AuthPolicies, OWNER), TpmRc::POLICY),
+            (
+                (&[], 39, TpmEo::Eq, AuthPolicies, OWNER),
+                TpmRc::VALUE.with(Position::parameter(2)),
+            ),
+            (
+                (&[0x42; 2], 37, TpmEo::Eq, AuthPolicies, OWNER),
+                TpmRc::SIZE.with(Position::parameter(1)),
+            ),
+            // Only permanent handles have one.
+            (
+                (&[], 0, TpmEo::Neq, AuthPolicies, 0x0100_0000),
+                TpmRc::VALUE.with(Position::parameter(5)),
+            ),
+        ];
+        for ((operand_b, offset, operation, cap, property), rc) in checks {
+            assert_eq!(
+                capability(tpm, &s, operand_b, offset, operation, cap, property),
+                Err(rc)
+            );
+        }
+        assert_digest(tpm, &s, &s.expected());
+    });
+}
+
+#[test]
+fn policy_capability_handles() {
+    with_tpm(|tpm| {
+        use TpmCap::Handles;
+        let s = start(tpm, TpmSe::Policy, SHA256);
+        let session = s.handle.0;
+        assert_eq!(
+            capability(tpm, &s, &[], 0, TpmEo::Eq, Handles, session + 1),
+            Err(TpmRc::POLICY)
+        );
+        // Not a handle type TPM_CAP_HANDLES knows.
+        for property in [0x1100_0000, 0x5000_0000, 0x9000_0000] {
+            assert_eq!(
+                capability(tpm, &s, &[], 0, TpmEo::Neq, Handles, property),
+                Err(TpmRc::HANDLE.with(Position::parameter(5)))
+            );
+        }
+        assert_digest(tpm, &s, &s.expected());
+
+        // The policy session (the next one, in the same slot).
+        assert_capabilities(
+            tpm,
+            TpmSe::Policy,
+            &[
+                (&session.to_be_bytes(), 0, TpmEo::Eq, Handles, session),
+                (&[], 0, TpmEo::Neq, Handles, session + 1),
+                // `SessionCapGetOneLoaded()` only looks at the slot, so the
+                // slot's HMAC session handle is there too.
+                (
+                    &0x0200_0000u32.to_be_bytes(),
+                    0,
+                    TpmEo::Eq,
+                    Handles,
+                    0x0200_0000,
+                ),
+                // No object.
+                (&[], 0, TpmEo::Neq, Handles, 0x8000_0000),
+            ],
+        );
+    });
+}
+
+#[test]
+fn policy_capability_pcrs_cannot_be_compared() {
+    // TPM_CAP_PCRS reports every bank at once, so there is no one property.
+    with_tpm(|tpm| {
+        let s = start(tpm, TpmSe::Policy, SHA256);
+        assert_eq!(
+            capability(tpm, &s, &[], 0, TpmEo::Neq, TpmCap::PCRs, 0),
+            Err(TpmRc::VALUE.with(Position::parameter(4)))
+        );
+    });
+}
+
+#[test]
+fn policy_capability_trial_checks_nothing() {
+    with_tpm(|tpm| {
+        assert_capabilities(
+            tpm,
+            TpmSe::Trial,
+            &[
+                (&[1], 0, TpmEo::Eq, TpmCap::Handles, 0x8000_0000),
+                (&[1], 0, TpmEo::Eq, TpmCap::Handles, 0x5000_0000),
+                (&[1], 0, TpmEo::Eq, TpmCap::PCRs, 0),
+                (&[1], 9, TpmEo::Eq, TpmCap::AuthPolicies, 0x0100_0000),
+            ],
+        );
+    });
+}
+
+#[test]
+#[ignore = "ATTN: needs upstream's TPM2_GetCapability"]
+fn policy_capability_other_capabilities() {
+    with_tpm(|tpm| {
+        assert_capabilities(
+            tpm,
+            TpmSe::Policy,
+            &[
+                // A TPMS_ALG_PROPERTY: TPM_ALG_SHA256 is a hash.
+                (&ALG_SHA256, 0, TpmEo::Eq, TpmCap::Algs, 0x000B),
+                (&[0, 0, 0, 0x04], 2, TpmEo::BitSet, TpmCap::Algs, 0x000B),
+                // A TPMA_CC, whose commandIndex is the command code.
+                (&[0x01, 0x9B], 2, TpmEo::Eq, TpmCap::Commands, 0x019B),
+                // Permanent handles, PCRs, persistent objects, NV indices.
+                (&OWNER.to_be_bytes(), 0, TpmEo::Eq, TpmCap::Handles, OWNER),
+                (&[0; 4], 0, TpmEo::Eq, TpmCap::Handles, 0),
+                (&[], 0, TpmEo::Neq, TpmCap::Handles, 0x8100_0000),
+                (&[], 0, TpmEo::Neq, TpmCap::Handles, 0x0100_0000),
+            ],
+        );
+    });
+}
+
+// TPM2_PolicyAuthorizeNV
+
+fn policy_authorize_nv(
+    tpm: &mut Tpm<'_>,
+    s: &Session,
+    index: &(Handle, NameBuf),
+) -> Result<(), TpmRc> {
+    let cmd = PolicyAuthorizeNV {
+        auth_handle: EntityHandle::OWNER,
+        nv_index: NvHandle::from_name(index.0, index.1.as_name()).unwrap(),
+        policy_session: s.handle,
+    };
+    run_with_password(tpm, &cmd)
+}
+
+/// An NV index holding `policy`, as a `TPMT_HA`.
+fn define_policy_index(tpm: &mut Tpm<'_>, policy: &Digest) -> (Handle, NameBuf) {
+    let mut alg = [0u8; 2];
+    policy.alg().marshal(&mut alg);
+    define_nv_index(tpm, &[&alg[..], policy.digest().as_slice()].concat())
+}
+
+#[test]
+#[ignore = "ATTN: nvIndex is hard-coded until upstream parses the handle area (and defines NV indices)"]
+fn policy_authorize_nv_needs_a_defined_index() {
+    with_tpm(|tpm| {
+        let s = start(tpm, TpmSe::Trial, SHA256);
+        let index = (Handle(0x0100_0001), NameBuf::Handle(Handle(0x0100_0001)));
+        let cmd = PolicyAuthorizeNV {
+            auth_handle: EntityHandle::OWNER,
+            nv_index: NvHandle {
+                handle: index.0,
+                digest: TpmtHa::Sha256(&[0; 32]),
+            },
+            policy_session: s.handle,
+        };
+        assert_eq!(
+            run_with_password(tpm, &cmd),
+            Err(TpmRc::HANDLE.with(Position::handle(2)))
+        );
+    });
+}
+
+#[test]
+#[ignore = "ATTN: needs upstream's NV support (TPM2_NV_DefineSpace, TPM2_NV_Write)"]
+fn policy_authorize_nv_digest() {
+    with_tpm(|tpm| {
+        let mut approved = Digest::new(SHA256);
+        approved.policy_auth_value().unwrap();
+        let index = define_policy_index(tpm, &approved);
+        for kind in KINDS {
+            let s = start(tpm, kind, SHA256);
+            run(
+                tpm,
+                &PolicyAuthValue {
+                    policy_session: s.handle,
+                },
+            )
+            .unwrap();
+            policy_authorize_nv(tpm, &s, &index).unwrap();
+            let mut expected = s.expected();
+            expected.policy_authorize_nv(index.1.as_name()).unwrap();
+            assert_digest(tpm, &s, &expected);
+        }
+    });
+}
+
+#[test]
+#[ignore = "ATTN: needs upstream's NV support (TPM2_NV_DefineSpace, TPM2_NV_Write)"]
+fn policy_authorize_nv_checks() {
+    with_tpm(|tpm| {
+        let mut approved = Digest::new(SHA256);
+        approved.policy_auth_value().unwrap();
+        let index = define_policy_index(tpm, &approved);
+        // The session's digest isn't the approved policy.
+        let s = start(tpm, TpmSe::Policy, SHA256);
+        assert_eq!(
+            policy_authorize_nv(tpm, &s, &index),
+            Err(TpmRc::VALUE.to_rc())
+        );
+        // Nor is its hash algorithm.
+        let s = start(tpm, TpmSe::Policy, TpmiAlgHash::Sha384);
+        assert_eq!(
+            policy_authorize_nv(tpm, &s, &index),
+            Err(TpmRc::HASH.to_rc())
+        );
+        // A trial session checks neither.
+        let t = start(tpm, TpmSe::Trial, TpmiAlgHash::Sha384);
+        policy_authorize_nv(tpm, &t, &index).unwrap();
+    });
+}
+
+// TPM2_PolicyTransportSPDM
+
+fn transport_spdm(
+    tpm: &mut Tpm<'_>,
+    s: &Session,
+    req: Name<'_>,
+    key: Name<'_>,
+) -> Result<(), TpmRc> {
+    run(
+        tpm,
+        &PolicyTransportSPDM {
+            policy_session: s.handle,
+            req_key_name: req,
+            tpm_key_name: key,
+        },
+    )
+}
+
+#[test]
+fn policy_transport_spdm_digest() {
+    with_tpm(|tpm| {
+        let req = digest_name(SHA256, 1);
+        let key = digest_name(TpmiAlgHash::Sha384, 2);
+        for kind in KINDS {
+            for (req, key) in [
+                (Name::Empty, Name::Empty),
+                (req.as_name(), Name::Empty),
+                (Name::Empty, key.as_name()),
+                (req.as_name(), key.as_name()),
+            ] {
+                let s = start(tpm, kind, SHA256);
+                transport_spdm(tpm, &s, req, key).unwrap();
+                let mut expected = s.expected();
+                expected.policy_transport_spdm(req, key).unwrap();
+                assert_digest(tpm, &s, &expected);
+            }
+        }
+    });
+}
+
+#[test]
+fn policy_transport_spdm_checks() {
+    with_tpm(|tpm| {
+        let key = digest_name(SHA256, 1);
+        for kind in KINDS {
+            // Only once...
+            let s = start(tpm, kind, SHA256);
+            transport_spdm(tpm, &s, key.as_name(), Name::Empty).unwrap();
+            assert_eq!(
+                transport_spdm(tpm, &s, Name::Empty, Name::Empty),
+                Err(TpmRc::VALUE.to_rc())
+            );
+            // ...until the policy starts over.
+            run(
+                tpm,
+                &PolicyRestart {
+                    session_handle: s.handle,
+                },
+            )
+            .unwrap();
+            transport_spdm(tpm, &s, Name::Empty, Name::Empty).unwrap();
+
+            // A key's Name is a digest Name.
+            let s = start(tpm, kind, SHA256);
+            let handle = Name::Handle(Handle(0x8000_0000));
+            assert_eq!(
+                transport_spdm(tpm, &s, handle, Name::Empty),
+                Err(TpmRc::HASH.with(Position::parameter(1)))
+            );
+            assert_eq!(
+                transport_spdm(tpm, &s, Name::Empty, handle),
+                Err(TpmRc::HASH.with(Position::parameter(2)))
+            );
+            assert_digest(tpm, &s, &s.expected());
+        }
+    });
+}
+
+#[test]
+fn policy_transport_spdm_names_are_checked_when_unmarshaled() {
+    with_tpm(|tpm| {
+        let s = start(tpm, TpmSe::Policy, SHA256);
+        let mut rest = s.handle.0.to_be_bytes().to_vec();
+        // Only a hash algorithm, without a digest.
+        let params = [&[0x00, 0x02][..], &ALG_SHA256, &[0x00, 0x00]].concat();
+        let cmd = [&rest[..], &params].concat();
+        assert_eq!(
+            raw_rc(
+                tpm,
+                TpmiStCommandTag::NoSessions,
+                TpmCc::PolicyTransportSPDM,
+                &cmd
+            ),
+            TpmRc::SIZE.with(Position::parameter(1))
+        );
+        // Not a hash algorithm.
+        // TPM_ALG_RSA.
+        let not_a_hash = [&[0x00, 0x22, 0x00, 0x01][..], &[0; 32]].concat();
+        rest.extend_from_slice(&[0x00, 0x00]);
+        rest.extend_from_slice(&not_a_hash);
+        assert_eq!(
+            raw_rc(
+                tpm,
+                TpmiStCommandTag::NoSessions,
+                TpmCc::PolicyTransportSPDM,
+                &rest
+            ),
+            TpmRc::HASH.with(Position::parameter(2))
+        );
+        assert_digest(tpm, &s, &s.expected());
     });
 }
 
