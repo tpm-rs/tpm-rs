@@ -20,6 +20,13 @@ pub const PROOF_SIZE: usize = if TpmiAlgHash::MAX_DIGEST_BYTES >= 2 * AlgSym::MA
 
 const SESSION_INDEX_MASK: u32 = 0x00FF_FFFF;
 
+/// Non-volatile clock update granularity in milliseconds (`TPM_PT_CLOCK_UPDATE`,
+/// `2^22` ms ≈ 69.9 minutes).
+///
+/// Whenever `Clock` crosses a multiple of this interval, the engine updates
+/// [`OrderlyData::clock`] and sets [`OrderlyData::clock_safe`] to `true`.
+pub const NV_CLOCK_UPDATE_INTERVAL: u64 = 1 << 22;
+
 /// Diagnostic data recorded when the TPM enters failure mode.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct FailureData {}
@@ -241,6 +248,12 @@ pub struct State<P: Platform> {
     pub sessions: SessionStore<P::SessionSlots>,
     /// Platform-defined volatile PCR state.
     pub pcrs: P::PcrState,
+    /// Elapsed milliseconds since `_TPM_Init` (`TPMS_TIME_INFO::time`).
+    pub(crate) time_ms: u64,
+    /// Current volatile TPM clock in milliseconds (`TPMS_CLOCK_INFO::clock`).
+    pub(crate) clock_ms: u64,
+    /// Last reading returned by [`Platform::time_ms`].
+    pub(crate) last_timer_ms: u64,
 }
 
 impl<P: Platform> State<P> {
@@ -258,6 +271,9 @@ impl<P: Platform> State<P> {
             objects: ObjectStore::default(),
             sessions: SessionStore::default(),
             pcrs,
+            time_ms: 0,
+            clock_ms: 0,
+            last_timer_ms: 0,
         }
     }
 
@@ -317,7 +333,9 @@ impl<P: Platform> Default for Nv<P> {
 pub struct OrderlyData {
     /// TPM clock value in milliseconds (`TPMS_CLOCK_INFO::clock`).
     pub clock: u64,
-    /// Whether `clock` is guaranteed to be greater than any previously reported value.
+    /// Whether no value of `Clock` greater than the current value has been
+    /// previously reported (`TPMS_CLOCK_INFO::safe`).
+    #[doc(alias = "clockSafe")]
     pub clock_safe: bool,
 }
 

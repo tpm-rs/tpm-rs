@@ -207,6 +207,8 @@ fn startup_failure_modes_and_recovery() {
         state.nv.reset.restart_count = 2;
         state.nv.reset.clear_count = 1;
         state.nv.reset.null_proof = sentinel_proof;
+        state.nv.orderly.clock = 1_000;
+        state.nv.orderly.clock_safe = true;
 
         let mut engine = Engine::init(&mut platform, &mut state);
         assert_eq!(
@@ -216,6 +218,8 @@ fn startup_failure_modes_and_recovery() {
         assert!(engine.state().failure.is_some());
         assert_eq!(counters(engine.state()), (3, 5, 2, 1, prev_orderly));
         assert_eq!(engine.state().nv.reset.null_proof, sentinel_proof);
+        assert_eq!(engine.state().nv.orderly.clock, 1_000);
+        assert!(engine.state().nv.orderly.clock_safe);
     }
     for (startup_type, expected_clear) in [(TpmSu::Clear, 2), (TpmSu::State, 1)] {
         let mut state = State::default();

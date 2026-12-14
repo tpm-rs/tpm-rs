@@ -14,8 +14,8 @@ use tpm2::errors::{Position, TpmRc};
 use tpm2::{
     Handle, Marshal, Name, Tpm2bData, Tpm2bEncryptedSecret, Tpm2bKemCiphertext, TpmEccCurve,
     TpmGenerated, TpmaObject, TpmiAlgHash, TpmiMlkemParms, TpmiRsaKeyBits, TpmlPcrSelection,
-    TpmsAttest, TpmsClockInfo, TpmsEccParms, TpmsEccPoint, TpmsPcrSelect, TpmsPcrSelection,
-    TpmtEccScheme, TpmtKeyedHashScheme, TpmtRsaScheme, TpmtSigScheme, TpmtSignature, Unmarshal,
+    TpmsAttest, TpmsEccParms, TpmsEccPoint, TpmsPcrSelect, TpmsPcrSelection, TpmtEccScheme,
+    TpmtKeyedHashScheme, TpmtRsaScheme, TpmtSigScheme, TpmtSignature, Unmarshal,
 };
 use zeroize::Zeroizing;
 
@@ -259,16 +259,6 @@ impl<P: Platform> Engine<'_, P> {
         .map_err(|e| e.map_unsupported(TpmRc::HASH.to_rc()))?;
         let len = mac.digest().len();
         Ok((mac_buf, len))
-    }
-
-    /// Returns the current [`TpmsClockInfo`].
-    pub(crate) fn clock_info(&self) -> TpmsClockInfo {
-        TpmsClockInfo {
-            clock: self.state.nv.orderly.clock,
-            reset_count: self.state.nv.persistent.reset_count,
-            restart_count: self.state.nv.reset.restart_count,
-            safe: self.state.nv.orderly.clock_safe,
-        }
     }
 
     /// Populates the common [`TpmsAttest`] header fields in place
