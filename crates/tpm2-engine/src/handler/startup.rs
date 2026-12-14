@@ -69,6 +69,14 @@ pub(crate) fn startup<P: Platform>(
 
     let is_reset = matches!(kind, StartupKind::Reset(_));
     let is_resume = matches!(kind, StartupKind::Resume);
+
+    // Part 1, "Clock": after a non-orderly shutdown, clear `safe` before
+    // advancing time so an NV clock boundary crossed before startup sets it
+    // again.
+    if prev_orderly.is_none() {
+        engine.state.nv.orderly.clock_safe = false;
+    }
+    engine.update_time();
     match kind {
         StartupKind::Reset(next_total_reset_count) => {
             // Draw a fresh `nullProof` before mutating NV state so an RNG
@@ -84,16 +92,9 @@ pub(crate) fn startup<P: Platform>(
             engine.state.nv.reset = ResetData::default();
             engine.state.nv.reset.null_proof = *new_null_proof;
             engine.state.nv.clear = ClearData::default();
-            if prev_orderly.is_none() {
-                engine.state.nv.orderly.clock_safe = false;
-            }
             engine.state.nv.persistent.reset_count =
                 engine.state.nv.persistent.reset_count.wrapping_add(1);
             engine.state.nv.persistent.total_reset_count = next_total_reset_count;
-            if prev_orderly.is_none() {
-                // Part 1 `ORDERLY_DATA`: `clockSafe` is cleared on unorderly startup.
-                engine.state.nv.orderly.clock_safe = false;
-            }
         }
         StartupKind::Restart => {
             engine.state.nv.clear = ClearData::default();
@@ -150,6 +151,11 @@ pub(crate) fn shutdown<P: Platform>(
     crate::nv::orderly_ram::save(&mut engine.state.nv.index).map_err(|_| TpmRc::FAILURE)?;
     if cmd.shutdown_type == TpmSu::State {
         engine.state.pcrs.save(&mut engine.state.nv.clear.pcr_save);
+    }
+    // Part 1 §33.3.3: if `Safe` is not set when `TPM2_Shutdown()` is received,
+    // `NV Clock` must not be updated from volatile `Clock`.
+    if engine.state.nv.orderly.clock_safe {
+        engine.state.nv.orderly.clock = engine.state.clock_ms;
     }
     engine.state.nv.persistent.orderly_state = Some(match cmd.shutdown_type {
         TpmSu::Clear => OrderlyState::Clear,

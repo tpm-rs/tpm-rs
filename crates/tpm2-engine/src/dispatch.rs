@@ -6,8 +6,8 @@
 use tpm2::commands::{
     ActivateCredential, Certify, CertifyCreation, GetRandom, GetSessionAuditDigest, MakeCredential,
     NVDefineSpace, NVExtend, NVIncrement, NVRead, NVReadLock, NVReadPublic, NVSetBits,
-    NVUndefineSpace, NVWrite, NVWriteLock, PCREvent, PCRExtend, PCRRead, Quote, Shutdown, Startup,
-    StirRandom,
+    NVUndefineSpace, NVWrite, NVWriteLock, PCREvent, PCRExtend, PCRRead, Quote, ReadClock,
+    Shutdown, Startup, StirRandom,
 };
 use tpm2::errors::TpmRc;
 use tpm2::{
@@ -64,6 +64,7 @@ pub const MAX_COMMAND_SIZE: usize = max(&[
     cmd_max_size::<PCREvent<'_>>(),
     cmd_max_size::<PCRRead>(),
     cmd_max_size::<PCRExtend<'_>>(),
+    cmd_max_size::<ReadClock>(),
 ]);
 
 const fn rsp_max_size<C: Command>() -> usize {
@@ -99,6 +100,7 @@ pub const MAX_RESPONSE_SIZE: usize = max(&[
     rsp_max_size::<PCREvent<'_>>(),
     rsp_max_size::<PCRRead>(),
     rsp_max_size::<PCRExtend<'_>>(),
+    rsp_max_size::<ReadClock>(),
 ]);
 
 /// Maximum response payload size following [`ResponseHeader`].
@@ -138,6 +140,7 @@ pub(crate) fn handler<P: Platform>(code: TpmCc) -> Option<Handler<P>> {
         TpmCc::PCREvent => handler::pcr::pcr_event,
         TpmCc::PCRRead => handler::pcr::pcr_read,
         TpmCc::PCRExtend => handler::pcr::pcr_extend,
+        TpmCc::ReadClock => handler::clock::read_clock,
         _ => return None,
     })
 }

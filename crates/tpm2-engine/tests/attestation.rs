@@ -1050,6 +1050,10 @@ impl Platform for CryptoPlatform {
         Ok(())
     }
 
+    fn time_ms(&self) -> u64 {
+        0
+    }
+
     fn firmware_version(&self) -> u64 {
         self.firmware_version
     }

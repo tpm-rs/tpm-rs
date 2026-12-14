@@ -43,6 +43,10 @@ impl Platform for CryptoPlatform {
     fn reseed(&mut self, _rng: &mut <Self::Crypto as Random>::Rng) -> Result<(), CryptoError> {
         Ok(())
     }
+
+    fn time_ms(&self) -> u64 {
+        0
+    }
 }
 
 /// Multi-bank PC Client platform with SHA-1 and SHA-256 enabled.
@@ -59,6 +63,10 @@ impl Platform for DualBankPlatform {
 
     fn reseed(&mut self, _rng: &mut <Self::Crypto as Random>::Rng) -> Result<(), CryptoError> {
         Ok(())
+    }
+
+    fn time_ms(&self) -> u64 {
+        0
     }
 }
 
@@ -77,6 +85,10 @@ impl Platform for QuadBankPlatform {
     fn reseed(&mut self, _rng: &mut <Self::Crypto as Random>::Rng) -> Result<(), CryptoError> {
         Ok(())
     }
+
+    fn time_ms(&self) -> u64 {
+        0
+    }
 }
 
 /// Platform whose crypto backend implements no hashes (`TestCrypto`), but which
@@ -94,6 +106,10 @@ impl Platform for NoHashPlatform {
 
     fn reseed(&mut self, _rng: &mut <Self::Crypto as Random>::Rng) -> Result<(), CryptoError> {
         Ok(())
+    }
+
+    fn time_ms(&self) -> u64 {
+        0
     }
 }
 
@@ -778,6 +794,10 @@ fn custom_platform_pcr_count_and_attributes() {
         fn reseed(&mut self, _rng: &mut <Self::Crypto as Random>::Rng) -> Result<(), CryptoError> {
             Ok(())
         }
+
+        fn time_ms(&self) -> u64 {
+            0
+        }
     }
 
     let mut platform = CustomPlatform;
@@ -1072,6 +1092,9 @@ fn remaining_bank_aliases_tri_tuple_state_new_and_misbehaving_pcr_state() {
         type PcrState = BadReadPcrs;
         fn reseed(&mut self, _rng: &mut <Self::Crypto as Random>::Rng) -> Result<(), CryptoError> {
             Ok(())
+        }
+        fn time_ms(&self) -> u64 {
+            0
         }
     }
 
