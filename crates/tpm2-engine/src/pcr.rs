@@ -26,73 +26,74 @@ pub struct PcrAttributes {
     pub no_increment: bool,
 }
 
-const LOC_NONE: TpmaLocality = TpmaLocality(0x00);
-const LOC_ALL: TpmaLocality = TpmaLocality(0x1F); // Localities 0–4
 const PC_CLIENT_SAVED_PCRS: usize = 16;
 
-/// Standard 24-PCR attribute table from PC Client PTP Specification,
-/// Table 14 — PCR Attributes.
+/// Standard 24-PCR attribute table from the TCG PC Client Platform TPM
+/// Profile (PTP) for TPM 2.0, Version 1.07, Table 14 — PCR Attributes.
+///
+/// Locality masks have bit `n` set for locality `n`. Table 14 lists
+/// localities in the order 4, 3, 2, 1, 0.
 pub const PC_CLIENT_PCR_ATTRIBUTES: [PcrAttributes; TpmsPcrSelect::PLATFORM_PCRS] = {
-    let static_pcr = PcrAttributes {
-        extend_locality: LOC_ALL,
-        reset_locality: LOC_NONE,
+    // PCR 0–15: Static RTM. Saved across TPM Resume, extended from any
+    // locality, never reset by `TPM2_PCR_Reset`.
+    let static_rtm = PcrAttributes {
+        extend_locality: TpmaLocality::ALL,
+        reset_locality: TpmaLocality::NONE,
         save_state: true,
         no_increment: false,
     };
-    let mut table = [static_pcr; TpmsPcrSelect::PLATFORM_PCRS];
+    let mut table = [static_rtm; TpmsPcrSelect::PLATFORM_PCRS];
 
-    // PCR 16: Debug.
-    table[16] = PcrAttributes {
-        extend_locality: LOC_ALL,
-        reset_locality: LOC_ALL,
+    // PCR 16 (Debug) and PCR 23 (Application Specific): extended from any
+    // locality, reset from localities 0–3, do not increment the counter.
+    let resettable = PcrAttributes {
+        extend_locality: TpmaLocality::ALL,
+        reset_locality: TpmaLocality(0b0_1111),
         save_state: false,
-        no_increment: false,
+        no_increment: true,
     };
+    table[16] = resettable;
 
-    // PCR 17–18: DRTM (extend localities 2–4, reset locality 4).
+    // PCR 17 (Locality 4) and PCR 18 (Locality 3): extended from localities
+    // 2–4, reset only by a D-RTM sequence.
     let drtm_17_18 = PcrAttributes {
-        extend_locality: TpmaLocality(0x1C),
-        reset_locality: TpmaLocality(0x10),
+        extend_locality: TpmaLocality(0b1_1100),
+        reset_locality: TpmaLocality::NONE,
         save_state: false,
         no_increment: false,
     };
     table[17] = drtm_17_18;
     table[18] = drtm_17_18;
 
-    // PCR 19: DRTM (extend localities 2–3, reset locality 4).
+    // PCR 19 (Locality 2): extended from localities 2–3, reset only by a
+    // D-RTM sequence.
     table[19] = PcrAttributes {
-        extend_locality: TpmaLocality(0x0C),
-        reset_locality: TpmaLocality(0x10),
+        extend_locality: TpmaLocality(0b0_1100),
+        reset_locality: TpmaLocality::NONE,
         save_state: false,
         no_increment: false,
     };
 
-    // PCR 20: DRTM / OS (TCB group; extend localities 1–3, reset localities 2, 4).
+    // PCR 20 (Locality 1): extended from localities 1–3, reset from
+    // localities 2–3.
     table[20] = PcrAttributes {
-        extend_locality: TpmaLocality(0x0E),
-        reset_locality: TpmaLocality(0x14),
-        save_state: false,
-        no_increment: true,
-    };
-
-    // PCR 21–22: DRTM / OS (TCB group; extend locality 2, reset localities 2, 4).
-    let drtm_21_22 = PcrAttributes {
-        extend_locality: TpmaLocality(0x04),
-        reset_locality: TpmaLocality(0x14),
-        save_state: false,
-        no_increment: true,
-    };
-    table[21] = drtm_21_22;
-    table[22] = drtm_21_22;
-
-    // PCR 23: Application support.
-    table[23] = PcrAttributes {
-        extend_locality: LOC_ALL,
-        reset_locality: LOC_ALL,
+        extend_locality: TpmaLocality(0b0_1110),
+        reset_locality: TpmaLocality(0b0_1100),
         save_state: false,
         no_increment: false,
     };
 
+    // PCR 21–22 (Dynamic OS Controlled): extended from locality 2, reset
+    // from localities 2–3, do not increment the counter.
+    let dynamic_os = PcrAttributes {
+        extend_locality: TpmaLocality(0b0_0100),
+        reset_locality: TpmaLocality(0b0_1100),
+        save_state: false,
+        no_increment: true,
+    };
+    table[21] = dynamic_os;
+    table[22] = dynamic_os;
+    table[23] = resettable;
     table
 };
 

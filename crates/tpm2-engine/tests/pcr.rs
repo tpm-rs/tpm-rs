@@ -164,9 +164,9 @@ fn pcr_read_initial_values_filtering_and_pagination() {
     let mut state = State::default();
     let mut engine = start_engine(&mut platform, &mut state, TpmSu::Clear);
 
-    // After TPM Reset: 21 non-TCB PCRs changed (0..=19, 23).
+    // After TPM Reset: 20 incrementing PCRs changed (0..=15, 17..=20).
     let (counter, pcr0) = read_pcr_sha256(&mut engine, 0);
-    assert_eq!(counter, 21);
+    assert_eq!(counter, 20);
     assert_eq!(pcr0, [0x00; 32]);
 
     // DRTM PCRs 17–22 initialize to all 0xFF; PCR 16 and 23 initialize to 0x00.
@@ -206,7 +206,7 @@ fn pcr_read_initial_values_filtering_and_pagination() {
     )
     .unwrap();
 
-    assert_eq!(rsp.pcr_update_counter, 21);
+    assert_eq!(rsp.pcr_update_counter, 20);
     assert_eq!(rsp.pcr_values.as_slice().len(), 8);
     assert_eq!(rsp.pcr_selection_out.as_slice().len(), 3);
     assert_eq!(
@@ -259,7 +259,7 @@ fn pcr_extend_hashing_null_handle_and_orderly_clear() {
         engine.state().nv.persistent.orderly_state,
         Some(OrderlyState::Clear)
     );
-    assert_eq!(read_pcr_sha256(&mut engine, 0).0, 21);
+    assert_eq!(read_pcr_sha256(&mut engine, 0).0, 20);
 
     // Extending PCR 0 computes SHA256(0^32 || d1), increments counter, and clears orderly_state.
     run_command(
@@ -276,7 +276,7 @@ fn pcr_extend_hashing_null_handle_and_orderly_clear() {
     let mut expected1 = [0u8; 32];
     hash::<RustCrypto>(TpmiAlgHash::Sha256, &[&[0u8; 32], &d1], &mut expected1).unwrap();
     let (counter, val1) = read_pcr_sha256(&mut engine, 0);
-    assert_eq!(counter, 22);
+    assert_eq!(counter, 21);
     assert_eq!(val1, expected1);
 
     // Extending an unallocated bank (SHA-1) is silently skipped (counter unchanged).
@@ -290,7 +290,7 @@ fn pcr_extend_hashing_null_handle_and_orderly_clear() {
         &mut rsp_buf,
     )
     .unwrap();
-    assert_eq!(read_pcr_sha256(&mut engine, 0), (22, expected1));
+    assert_eq!(read_pcr_sha256(&mut engine, 0), (21, expected1));
 
     // Invalid PCR handles rejected with VALUE + handle 1.
     for bad in [Handle(24), Handle::RH_OWNER] {
@@ -361,7 +361,7 @@ fn pcr_event_single_and_multi_bank_empty_data_and_null_handle() {
     assert_eq!(rsp.digests.as_slice()[0].digest(), &exp_sha1);
     assert_eq!(rsp.digests.as_slice()[1].hash_alg(), TpmiAlgHash::Sha256);
     assert_eq!(rsp.digests.as_slice()[1].digest(), &exp_sha256);
-    assert_eq!(read_pcr_sha256(&mut engine, 4), (21, [0u8; 32]));
+    assert_eq!(read_pcr_sha256(&mut engine, 4), (20, [0u8; 32]));
 
     // 2. PCR_Event on PCR 4 returns both digests and extends both banks (+2 to counter).
     let rsp = run_command(
@@ -382,7 +382,7 @@ fn pcr_event_single_and_multi_bank_empty_data_and_null_handle() {
         &mut exp_pcr4_sha256,
     )
     .unwrap();
-    assert_eq!(read_pcr_sha256(&mut engine, 4), (23, exp_pcr4_sha256));
+    assert_eq!(read_pcr_sha256(&mut engine, 4), (22, exp_pcr4_sha256));
 
     let mut exp_pcr4_sha1 = [0u8; 20];
     hash::<RustCrypto>(
@@ -406,7 +406,7 @@ fn pcr_event_single_and_multi_bank_empty_data_and_null_handle() {
     let mut empty_sha256 = [0u8; 32];
     hash::<RustCrypto>(TpmiAlgHash::Sha256, &[&[]], &mut empty_sha256).unwrap();
     assert_eq!(rsp.digests.as_slice()[1].digest(), &empty_sha256);
-    assert_eq!(read_pcr_sha256(&mut engine, 5).0, 25);
+    assert_eq!(read_pcr_sha256(&mut engine, 5).0, 24);
 }
 
 #[test]
@@ -449,9 +449,9 @@ fn pcr_locality_and_tcb_group_rules() {
         &mut rsp_buf,
     )
     .unwrap();
-    assert_eq!(read_pcr_sha256(&mut engine, 17).0, 22);
+    assert_eq!(read_pcr_sha256(&mut engine, 17).0, 21);
 
-    // PCR 20 (TCB group) requires locality 1–3; does NOT increment counter or clear orderly_state.
+    // PCR 20 requires locality 1–3, increments the counter, and does NOT clear orderly_state.
     run_command(
         &Shutdown {
             shutdown_type: TpmSu::Clear,
@@ -487,6 +487,43 @@ fn pcr_locality_and_tcb_group_rules() {
         engine.state().nv.persistent.orderly_state,
         Some(OrderlyState::Clear)
     );
+
+    // PCRs 16, 21, 22, and 23 have `no_increment` set and are not state-saved.
+    // PCR 21–22 only allow extend from locality 2.
+    let err = run_command_at(
+        &PCRExtend {
+            pcr_handle: Handle(21),
+            digests,
+        },
+        &mut engine,
+        Locality::ONE,
+        &mut rsp_buf,
+    )
+    .unwrap_err();
+    assert_eq!(err, ClientError::Tpm(TpmRc::LOCALITY));
+
+    for (pcr, loc) in [
+        (16, Locality::ZERO),
+        (21, Locality::TWO),
+        (22, Locality::TWO),
+        (23, Locality::ZERO),
+    ] {
+        run_command_at(
+            &PCRExtend {
+                pcr_handle: Handle(pcr),
+                digests,
+            },
+            &mut engine,
+            loc,
+            &mut rsp_buf,
+        )
+        .unwrap();
+        assert_eq!(read_pcr_sha256(&mut engine, pcr as usize).0, 22);
+    }
+    assert_eq!(
+        engine.state().nv.persistent.orderly_state,
+        Some(OrderlyState::Clear)
+    );
 }
 
 #[test]
@@ -497,7 +534,8 @@ fn pcr_startup_resume_restart_and_reset_lifecycle() {
     let digests = TpmlDigestValues::new(&[TpmtHa::Sha256(&d)]).unwrap();
     let mut rsp_buf = [0u8; MAX_RESPONSE_SIZE];
 
-    // Boot 1 (Reset): extend state-saved PCR 2 and volatile PCR 16, then Shutdown(State).
+    // Boot 1 (Reset): extend state-saved PCR 2 (+1) and volatile, no-increment
+    // PCR 16 (+0), then Shutdown(State).
     let expected_pcr2 = {
         let mut engine = start_engine(&mut platform, &mut state, TpmSu::Clear);
         run_command(
@@ -519,7 +557,7 @@ fn pcr_startup_resume_restart_and_reset_lifecycle() {
         )
         .unwrap();
         let (counter, val2) = read_pcr_sha256(&mut engine, 2);
-        assert_eq!(counter, 23);
+        assert_eq!(counter, 21);
         run_command(
             &Shutdown {
                 shutdown_type: TpmSu::State,
@@ -531,10 +569,10 @@ fn pcr_startup_resume_restart_and_reset_lifecycle() {
         val2
     };
 
-    // Boot 2 (Resume): PCR 2 preserved, PCR 16 reset to 0, counter += 5 (PCRs 16..=19, 23).
+    // Boot 2 (Resume): PCR 2 preserved, PCR 16 reset to 0, counter += 4 (PCRs 17..=20).
     {
         let mut engine = start_engine(&mut platform, &mut state, TpmSu::State);
-        assert_eq!(read_pcr_sha256(&mut engine, 2), (28, expected_pcr2));
+        assert_eq!(read_pcr_sha256(&mut engine, 2), (25, expected_pcr2));
         assert_eq!(read_pcr_sha256(&mut engine, 16).1, [0x00; 32]);
         run_command(
             &Shutdown {
@@ -546,16 +584,16 @@ fn pcr_startup_resume_restart_and_reset_lifecycle() {
         .unwrap();
     }
 
-    // Boot 3 (Restart): PCR 2 cleared, counter preserved + 21 (28 + 21 = 49).
+    // Boot 3 (Restart): PCR 2 cleared, counter preserved + 20 (25 + 20 = 45).
     {
         let mut engine = start_engine(&mut platform, &mut state, TpmSu::Clear);
-        assert_eq!(read_pcr_sha256(&mut engine, 2), (49, [0x00; 32]));
+        assert_eq!(read_pcr_sha256(&mut engine, 2), (45, [0x00; 32]));
     }
 
-    // Boot 4 (Reset, unorderly): counter resets to 21.
+    // Boot 4 (Reset, unorderly): counter resets to 20.
     {
         let mut engine = start_engine(&mut platform, &mut state, TpmSu::Clear);
-        assert_eq!(read_pcr_sha256(&mut engine, 2), (21, [0x00; 32]));
+        assert_eq!(read_pcr_sha256(&mut engine, 2), (20, [0x00; 32]));
     }
 }
 
@@ -592,7 +630,7 @@ fn pcr_unsupported_hash_counter_overflow_and_startup_locality() {
         let mut no_hash_engine =
             start_engine(&mut no_hash_platform, &mut no_hash_state, TpmSu::Clear);
 
-        assert_eq!(read_pcr_sha256(&mut no_hash_engine, 0), (21, [0x00; 32]));
+        assert_eq!(read_pcr_sha256(&mut no_hash_engine, 0), (20, [0x00; 32]));
 
         let d = [0x22u8; 32];
         let sha256_digests = TpmlDigestValues::new(&[TpmtHa::Sha256(&d)]).unwrap();
@@ -637,11 +675,11 @@ fn pcr_unsupported_hash_counter_overflow_and_startup_locality() {
     }
 
     // pcrUpdateCounter overflow enters sticky failure mode.
-    // Resume increments pcr_update_counter by 5 (PCRs 16..=19, 23), reaching u32::MAX.
+    // Resume increments pcr_update_counter by 4 (PCRs 17..=20), reaching u32::MAX.
     state.nv.persistent.orderly_state = Some(OrderlyState::State {
         startup_locality: Locality::ZERO,
     });
-    state.nv.reset.pcr_update_counter = u32::MAX - 5;
+    state.nv.reset.pcr_update_counter = u32::MAX - 4;
     let mut engine = start_engine(&mut platform, &mut state, TpmSu::State);
     assert_eq!(engine.state().nv.reset.pcr_update_counter, u32::MAX);
     let d = [0x11u8; 32];
@@ -832,10 +870,10 @@ fn asymmetric_sha256_and_sha384_extend_event_and_resume() {
         .unwrap();
 
         // Startup at locality 3 sets PCR 0's last byte to 3 in both banks.
-        assert_eq!(read_pcr_sha256(&mut engine, 0), (21, exp_pcr0_sha256));
+        assert_eq!(read_pcr_sha256(&mut engine, 0), (20, exp_pcr0_sha256));
         assert_eq!(
             read_pcr::<_, 48>(&mut engine, TpmiAlgHash::Sha384, 0),
-            (21, exp_pcr0_sha384)
+            (20, exp_pcr0_sha384)
         );
 
         // Requesting PCRs 8..23 in SHA-384 returns no digests with all bits cleared.
@@ -870,9 +908,22 @@ fn asymmetric_sha256_and_sha384_extend_event_and_resume() {
             &mut rsp_buf,
         )
         .unwrap();
-        assert_eq!(read_pcr_sha256(&mut engine, 4).0, 23);
+        assert_eq!(read_pcr_sha256(&mut engine, 4).0, 22);
 
-        // Extend PCR 16 with both SHA-256 and SHA-384: only SHA-256 is allocated (+1 counter).
+        // Extend PCR 8 with both SHA-256 and SHA-384: only SHA-256 is allocated (+1 counter).
+        run_command(
+            &PCRExtend {
+                pcr_handle: Handle(8),
+                digests: both_digests,
+            },
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap();
+        assert_eq!(read_pcr_sha256(&mut engine, 8).0, 23);
+
+        // Extend PCR 16 with both SHA-256 and SHA-384: only SHA-256 is allocated,
+        // and PCR 16 has `no_increment` set (+0 counter).
         run_command(
             &PCRExtend {
                 pcr_handle: Handle(16),
@@ -882,7 +933,9 @@ fn asymmetric_sha256_and_sha384_extend_event_and_resume() {
             &mut rsp_buf,
         )
         .unwrap();
-        assert_eq!(read_pcr_sha256(&mut engine, 16).0, 24);
+        let (counter, pcr16) = read_pcr_sha256(&mut engine, 16);
+        assert_eq!(counter, 23);
+        assert_ne!(pcr16, [0u8; 32]);
 
         // PCR_Event with TPM_RH_NULL returns both SHA-256 and SHA-384 (ascending alg-ID order).
         let rsp = run_command(
@@ -900,7 +953,7 @@ fn asymmetric_sha256_and_sha384_extend_event_and_resume() {
         assert_eq!(rsp.digests.as_slice()[1].hash_alg(), TpmiAlgHash::Sha384);
         assert_eq!(rsp.digests.as_slice()[1].digest(), &ev_sha384);
 
-        // PCR_Event on PCR 4 returns and extends both banks (+2 counter -> 26).
+        // PCR_Event on PCR 4 returns and extends both banks (+2 counter -> 25).
         let rsp = run_command(
             &PCREvent {
                 pcr_handle: Handle(4),
@@ -912,7 +965,7 @@ fn asymmetric_sha256_and_sha384_extend_event_and_resume() {
         .unwrap();
         assert_eq!(rsp.digests.as_slice().len(), 2);
 
-        // PCR_Event on PCR 16 returns and extends only SHA-256 (+1 counter -> 27).
+        // PCR_Event on PCR 16 returns and extends only SHA-256 (+0 counter -> 25, no_increment).
         let rsp = run_command(
             &PCREvent {
                 pcr_handle: Handle(16),
@@ -928,7 +981,7 @@ fn asymmetric_sha256_and_sha384_extend_event_and_resume() {
 
         let (counter, pcr4_256) = read_pcr_sha256(&mut engine, 4);
         let (_, pcr4_384) = read_pcr::<_, 48>(&mut engine, TpmiAlgHash::Sha384, 4);
-        assert_eq!(counter, 27);
+        assert_eq!(counter, 25);
 
         let mut step1_256 = [0u8; 32];
         let mut expected_256 = [0u8; 32];
@@ -977,10 +1030,10 @@ fn asymmetric_sha256_and_sha384_extend_event_and_resume() {
         )
         .unwrap();
 
-        assert_eq!(read_pcr_sha256(&mut engine, 0), (32, exp_pcr0_sha256));
+        assert_eq!(read_pcr_sha256(&mut engine, 0), (29, exp_pcr0_sha256));
         assert_eq!(
             read_pcr::<_, 48>(&mut engine, TpmiAlgHash::Sha384, 0),
-            (32, exp_pcr0_sha384)
+            (29, exp_pcr0_sha384)
         );
         assert_eq!(read_pcr_sha256(&mut engine, 4).1, expected_pcr4_sha256);
         assert_eq!(
@@ -1020,7 +1073,7 @@ fn quad_bank_event_order_and_resume() {
         let (_, v256) = read_pcr::<_, 32>(&mut engine, TpmiAlgHash::Sha256, 1);
         let (_, v384) = read_pcr::<_, 48>(&mut engine, TpmiAlgHash::Sha384, 1);
         let (counter, v512) = read_pcr::<_, 64>(&mut engine, TpmiAlgHash::Sha512, 1);
-        assert_eq!(counter, 25);
+        assert_eq!(counter, 24);
 
         run_command(
             &Shutdown {

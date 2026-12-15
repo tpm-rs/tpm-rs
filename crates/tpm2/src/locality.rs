@@ -102,11 +102,16 @@ impl From<Locality> for TpmaLocality {
 /// Represents either a bitmask of standard localities (`0..=4`, bits `0..=4`) or a single
 /// extended locality (`32..=255`, when any of bits `5..=7` is set).
 #[doc(alias = "TPMA_LOCALITY")]
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(transparent)]
 pub struct TpmaLocality(pub u8);
 
 impl TpmaLocality {
+    /// Select none of the localities.
+    pub const NONE: Self = Self(0);
+    /// Select all of the standard localities (`0..=4`, bits `0..=4`).
+    pub const ALL: Self = Self(0b0001_1111);
+
     #[doc(alias = "TPM_LOC_ZERO")]
     pub const ZERO: Self = Self(1 << 0);
     #[doc(alias = "TPM_LOC_ONE")]
