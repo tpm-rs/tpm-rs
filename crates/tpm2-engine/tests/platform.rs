@@ -45,7 +45,7 @@ impl CountingPlatform {
 impl Platform for CountingPlatform {
     type Crypto = FakeCrypto;
     type Timer = FakeTimer;
-    type PcrBanks = tpm2_engine::pcr::PcrState;
+    type PcrState = tpm2_engine::pcr::PlatformPcrState;
     type IndexState = Ram;
 
     fn info(&self) -> &PlatformInfo {

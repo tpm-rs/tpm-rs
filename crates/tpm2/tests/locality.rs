@@ -74,9 +74,10 @@ fn locality_ordering_matches_id() {
 
 #[test]
 fn tpma_locality_contains_and_marshal() {
-    let empty = TpmaLocality(0);
     for id in (0..=4).chain(32..=255) {
-        assert!(!empty.contains(Locality::from_id(id).unwrap()));
+        let loc = Locality::from_id(id).unwrap();
+        assert!(!TpmaLocality::NONE.contains(loc));
+        assert_eq!(TpmaLocality::ALL.contains(loc), id <= 4);
     }
 
     let mask = TpmaLocality(TpmaLocality::ONE.0 | TpmaLocality::THREE.0);

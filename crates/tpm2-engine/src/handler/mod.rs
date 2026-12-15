@@ -977,18 +977,18 @@ impl<P: Platform> Engine<'_, P> {
             let select_hash_alg = in_sel.hash();
             let selected = in_sel.pcr_select();
 
-            let num_pcrs = <P::PcrBanks as crate::pcr::PcrBanks>::ATTRIBUTES.len();
+            let num_pcrs = crate::pcr::pcr_count(&self.state.pcrs);
             for pcr in 0..num_pcrs {
                 let byte_idx = pcr / 8;
                 let bit_idx = pcr % 8;
                 if byte_idx < selected.len() && (selected[byte_idx] & (1 << bit_idx)) != 0 {
-                    use crate::pcr::PcrBanks;
-                    let digest_bytes = self
+                    use crate::pcr::PcrState;
+                    let value = self
                         .state
                         .pcrs
-                        .value(select_hash_alg, pcr)
+                        .read(select_hash_alg, pcr)
                         .ok_or(TpmRc::HASH.to_rc())?;
-                    state.update(digest_bytes).map_err(|_| TpmRc::FAILURE)?;
+                    state.update(value.digest()).map_err(|_| TpmRc::FAILURE)?;
                 }
             }
         }

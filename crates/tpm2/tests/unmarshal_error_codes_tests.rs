@@ -938,9 +938,14 @@ fn test_tpmt_public_and_tpm2b_public_null_name_alg_validation() {
     let pub_len = pub_null_alg.marshal(&mut raw_pub_buf);
     let raw_pub_slice = &raw_pub_buf[..pub_len];
 
-    // 1. Standard TpmtPublic::unmarshal must reject TPM_ALG_NULL with UnmarshalError::Hash (0x083)
+    // 1. Standard TpmtPublic::unmarshal accepts TPM_ALG_NULL as None (validated per-command)
     let mut s = raw_pub_slice;
-    assert_eq!(TpmtPublic::unmarshal(&mut s), Err(UnmarshalError::Hash));
+    assert_eq!(
+        TpmtPublic::unmarshal(&mut s)
+            .expect("nullable TPMT_PUBLIC")
+            .name_alg,
+        None
+    );
 
     // 2. Nullable TpmtPublic::unmarshal_nullable must accept TPM_ALG_NULL as None
     let mut s = raw_pub_slice;
@@ -953,9 +958,16 @@ fn test_tpmt_public_and_tpm2b_public_null_name_alg_validation() {
     let len_2b = pub_2b.marshal(&mut raw_2b_buf);
     let raw_2b_slice = &raw_2b_buf[..len_2b];
 
-    // 3. Standard Tpm2bPublic::unmarshal must reject TPM_ALG_NULL with UnmarshalError::Hash
+    // 3. Standard Tpm2bPublic::unmarshal accepts TPM_ALG_NULL as None
     let mut s = raw_2b_slice;
-    assert_eq!(Tpm2bPublic::unmarshal(&mut s), Err(UnmarshalError::Hash));
+    assert_eq!(
+        Tpm2bPublic::unmarshal(&mut s)
+            .expect("nullable TPM2B_PUBLIC")
+            .to_struct_nullable()
+            .unwrap()
+            .name_alg,
+        None
+    );
 
     // 4. Tpm2bPublic::unmarshal_nullable must accept TPM_ALG_NULL, and reject size == 0 with SIZE
     let mut s = raw_2b_slice;
@@ -1085,19 +1097,30 @@ fn test_tpmt_public_and_tpm2b_public_null_name_alg_validation() {
         None
     );
 
-    // 11. Mismatched or oversized TPM2B size prefix with inner name_alg == TPM_ALG_NULL
-    // must return UnmarshalError::Hash (not SIZE), matching C TPM TPM2B_PUBLIC_Unmarshal.
+    // 11. Mismatched or oversized TPM2B size prefix with inner name_alg == TPM_ALG_NULL:
+    // nullable Tpm2bPublic::unmarshal rejects the size mismatch with Size, while
+    // non-nullable unmarshal_with_flag(..., false) returns UnmarshalError::Hash.
     let mut oversized_2b = [0u8; 20];
     oversized_2b[0..2].copy_from_slice(&0xFFFFu16.to_be_bytes());
     oversized_2b[2..2 + pub_len].copy_from_slice(raw_pub_slice);
     let mut s = &oversized_2b[..2 + pub_len];
-    assert_eq!(Tpm2bPublic::unmarshal(&mut s), Err(UnmarshalError::Hash));
+    assert_eq!(Tpm2bPublic::unmarshal(&mut s), Err(UnmarshalError::Size));
+    let mut s = &oversized_2b[..2 + pub_len];
+    assert_eq!(
+        Tpm2bPublic::unmarshal_with_flag(&mut s, false),
+        Err(UnmarshalError::Hash)
+    );
 
     let mut undersized_2b = [0u8; 20];
     undersized_2b[0..2].copy_from_slice(&0x0002u16.to_be_bytes());
     undersized_2b[2..2 + pub_len].copy_from_slice(raw_pub_slice);
     let mut s = &undersized_2b[..2 + pub_len];
-    assert_eq!(Tpm2bPublic::unmarshal(&mut s), Err(UnmarshalError::Hash));
+    assert_eq!(Tpm2bPublic::unmarshal(&mut s), Err(UnmarshalError::Size));
+    let mut s = &undersized_2b[..2 + pub_len];
+    assert_eq!(
+        Tpm2bPublic::unmarshal_with_flag(&mut s, false),
+        Err(UnmarshalError::Hash)
+    );
 
     // 12. Tpm2bPublic::to_struct rejects null name_alg with HASH, whereas to_struct_nullable accepts it
     let pub_2b = Tpm2bPublic::from_struct(&pub_null_alg).unwrap();

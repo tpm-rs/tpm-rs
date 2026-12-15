@@ -1090,7 +1090,7 @@ impl<P: Platform> Engine<'_, P> {
                 } else if mso == 0x00 {
                     // A start handle beyond `PCR_LAST` simply yields an empty list
                     // (`PCRCapGetHandles`).
-                    let pcr_count = <P::PcrBanks as crate::pcr::PcrBanks>::ATTRIBUTES.len() as u32;
+                    let pcr_count = crate::pcr::pcr_count(&self.state.pcrs) as u32;
                     let mut item = if cmd.property < pcr_count {
                         cmd.property
                     } else {
@@ -1393,24 +1393,75 @@ impl<P: Platform> Engine<'_, P> {
                 TpmsCapabilityData::SpdmSessionInfo(list)
             }
             TpmCap::PCRProperties => {
-                // Bitmaps derived from the PCR attributes of the C reference platform
-                // (`s_initAttributes` in `PlatformPcr.c`, evaluated by `PCRGetProperty`).
+                use crate::pcr::PcrState;
+                use tpm2::Locality;
+
+                let pcr_count = crate::pcr::pcr_count(&self.state.pcrs);
+                let mut save = [0u8; 3];
+                let mut extend_l = [[0u8; 3]; 5];
+                let mut reset_l = [[0u8; 3]; 5];
+                let mut no_increment = [0u8; 3];
+                let mut drtm_reset = [0u8; 3];
+                let mut policy = [0u8; 3];
+                let mut auth = [0u8; 3];
+                let localities = [
+                    Locality::ZERO,
+                    Locality::ONE,
+                    Locality::TWO,
+                    Locality::THREE,
+                    Locality::FOUR,
+                ];
+
+                for pcr in 0..pcr_count.min(24) {
+                    let Some(attrs) = self.state.pcrs.attributes(pcr) else {
+                        break;
+                    };
+                    let byte = pcr / 8;
+                    let bit = 1u8 << (pcr % 8);
+                    if attrs.save_state {
+                        save[byte] |= bit;
+                    }
+                    if attrs.no_increment {
+                        no_increment[byte] |= bit;
+                    }
+                    for (loc_idx, &loc) in localities.iter().enumerate() {
+                        if attrs.extend_locality.contains(loc) {
+                            extend_l[loc_idx][byte] |= bit;
+                        }
+                        if loc_idx < 4 && attrs.reset_locality.contains(loc) {
+                            reset_l[loc_idx][byte] |= bit;
+                        }
+                    }
+                    // PC Client PTP v1.07 Table 14 / C reference: PCRs 17–22 report `RESET_L4`
+                    // and `DRTM_RESET` because they are reset by D-RTM locality 4.
+                    if (17..=22).contains(&pcr) {
+                        reset_l[4][byte] |= bit;
+                        drtm_reset[byte] |= bit;
+                    }
+                    if crate::pcr::pcr_belongs_policy_group(pcr as u32) {
+                        policy[byte] |= bit;
+                    }
+                    if crate::pcr::pcr_belongs_auth_group(pcr as u32) {
+                        auth[byte] |= bit;
+                    }
+                }
+
                 let pcr_props = [
-                    (tpm2::TpmPtPcr::SAVE, [0xff, 0xff, 0x00]),
-                    (tpm2::TpmPtPcr::EXTEND_L0, [0xff, 0xff, 0x81]),
-                    (tpm2::TpmPtPcr::RESET_L0, [0x00, 0x00, 0x81]),
-                    (tpm2::TpmPtPcr::EXTEND_L1, [0xff, 0xff, 0x91]),
-                    (tpm2::TpmPtPcr::RESET_L1, [0x00, 0x00, 0x81]),
-                    (tpm2::TpmPtPcr::EXTEND_L2, [0xff, 0xff, 0xff]),
-                    (tpm2::TpmPtPcr::RESET_L2, [0x00, 0x00, 0xf1]),
-                    (tpm2::TpmPtPcr::EXTEND_L3, [0xff, 0xff, 0x9f]),
-                    (tpm2::TpmPtPcr::RESET_L3, [0x00, 0x00, 0x81]),
-                    (tpm2::TpmPtPcr::EXTEND_L4, [0xff, 0xff, 0x87]),
-                    (tpm2::TpmPtPcr::RESET_L4, [0x00, 0x00, 0x7e]),
-                    (tpm2::TpmPtPcr::NO_INCREMENT, [0x00, 0x00, 0x70]),
-                    (tpm2::TpmPtPcr::DRTM_RESET, [0x00, 0x00, 0x7e]),
-                    (tpm2::TpmPtPcr::POLICY, [0x00, 0x00, 0x70]),
-                    (tpm2::TpmPtPcr::AUTH, [0x00, 0x00, 0x70]),
+                    (tpm2::TpmPtPcr::SAVE, save),
+                    (tpm2::TpmPtPcr::EXTEND_L0, extend_l[0]),
+                    (tpm2::TpmPtPcr::RESET_L0, reset_l[0]),
+                    (tpm2::TpmPtPcr::EXTEND_L1, extend_l[1]),
+                    (tpm2::TpmPtPcr::RESET_L1, reset_l[1]),
+                    (tpm2::TpmPtPcr::EXTEND_L2, extend_l[2]),
+                    (tpm2::TpmPtPcr::RESET_L2, reset_l[2]),
+                    (tpm2::TpmPtPcr::EXTEND_L3, extend_l[3]),
+                    (tpm2::TpmPtPcr::RESET_L3, reset_l[3]),
+                    (tpm2::TpmPtPcr::EXTEND_L4, extend_l[4]),
+                    (tpm2::TpmPtPcr::RESET_L4, reset_l[4]),
+                    (tpm2::TpmPtPcr::NO_INCREMENT, no_increment),
+                    (tpm2::TpmPtPcr::DRTM_RESET, drtm_reset),
+                    (tpm2::TpmPtPcr::POLICY, policy),
+                    (tpm2::TpmPtPcr::AUTH, auth),
                 ];
                 /// `TPM_PT_PCR_LAST`: the last PCR property defined by this implementation.
                 const TPM_PT_PCR_LAST: u32 = 0x14;

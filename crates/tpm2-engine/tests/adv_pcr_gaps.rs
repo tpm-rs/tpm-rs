@@ -155,11 +155,11 @@ fn test_pcr_update_counter_overflow() {
     let resp = execute_tpm_command(&mut tpm, &read_cmd, &[]).unwrap();
     assert_eq!(resp.pcr_update_counter, u32::MAX);
 
-    // Extend PCR 16 to trigger update_counter overflow -> TPM_RC_FAILURE
+    // Extend PCR 0 to trigger update_counter overflow -> TPM_RC_FAILURE
     let mut digests = TpmlDigestValues::default();
     digests.add(&TpmtHa::Sha256(&[0xdd; 32])).unwrap();
     let extend_cmd = PCRExtend {
-        pcr_handle: Handle(16),
+        pcr_handle: Handle(0),
         digests,
     };
     let err = execute_tpm_command(&mut tpm, &extend_cmd, &[pw()]).unwrap_err();

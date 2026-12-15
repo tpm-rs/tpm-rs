@@ -79,11 +79,11 @@ tpm2 = { path = "crates/tpm2", version = "0.2.0", default-features = false, feat
     "ecdsa", "ecdaa",
 ] }
 tpm2-client = { path = "crates/tpm2-client", version = "0.2.0" }
+tpm2-rustcrypto = { path = "crates/tpm2-rustcrypto", version = "0.2.0" }
 tpm2-tcp = { path = "crates/tpm2-tcp", version = "0.2.0" }
 # Without their default features (`sha512`), which each dependent forwards from its own `sha512`.
 tpm2-engine = { path = "crates/tpm2-engine", default-features = false }
 tpm2-openssl = { path = "crates/tpm2-openssl", version = "0.2.0" }
-tpm2-rustcrypto = { path = "crates/tpm2-rustcrypto", version = "0.2.0" }
 tpm2-boringssl = { path = "crates/tpm2-boringssl", version = "0.2.0" }
 
 [profile.release]

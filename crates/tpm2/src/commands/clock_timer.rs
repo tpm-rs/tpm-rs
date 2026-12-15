@@ -92,7 +92,7 @@ impl<'a> UnmarshalCommand<'a> for ClockSet {
     fn unmarshal(&[auth]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
             auth: unmarshal_handle::<1, _>(auth)?,
-            new_time: unmarshal_parameter::<1, _>(src)?,
+            new_time: unmarshal_parameter::<1, _>(src, None)?,
         })
     }
 }
@@ -126,7 +126,7 @@ impl<'a> UnmarshalCommand<'a> for ClockRateAdjust {
     fn unmarshal(&[auth]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
             auth: unmarshal_handle::<1, _>(auth)?,
-            rate_adjust: unmarshal_parameter::<1, _>(src)?,
+            rate_adjust: unmarshal_parameter::<1, _>(src, None)?,
         })
     }
 }
@@ -160,7 +160,7 @@ impl<'a> UnmarshalCommand<'a> for ACTSetTimeout {
     fn unmarshal(&[act_handle]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
             act_handle: unmarshal_handle::<1, _>(act_handle)?,
-            start_timeout: unmarshal_parameter::<1, _>(src)?,
+            start_timeout: unmarshal_parameter::<1, _>(src, None)?,
         })
     }
 }

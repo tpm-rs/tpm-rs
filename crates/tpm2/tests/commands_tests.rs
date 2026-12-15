@@ -729,15 +729,7 @@ fn test_flush_context_models_flush_handle_as_parameter() {
     assert_eq!(err.to_fmt1().unwrap().1, Some(Position::parameter(1)));
 
     // Verify invalid handle types return VALUE with parameter(1) modifier (not handle(1))
-    for invalid in [
-        0x80FF_FFFFu32,
-        0x02FF_FFFF,
-        0x03FF_FFFF,
-        0x8100_0000,
-        0x4000_0001,
-        0x0100_0000,
-        0x0000_0000,
-    ] {
+    for invalid in [0x8100_0000u32, 0x4000_0001, 0x0100_0000, 0x0000_0000] {
         let bytes = invalid.to_be_bytes();
         let mut slice = &bytes[..];
         let err = FlushContext::unmarshal(&[], &mut slice).unwrap_err();

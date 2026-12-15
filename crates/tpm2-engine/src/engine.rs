@@ -50,7 +50,7 @@ use crate::handler::{SessionState, TransientObject};
 use crate::owned::{
     OwnedAuth, OwnedAuthCommand, OwnedDigest, OwnedName, OwnedNonce, OwnedSensitiveData,
 };
-use crate::pcr::PcrBanks;
+use crate::pcr::PcrState;
 use crate::req_resp::RequestResponseCursor;
 use crate::secret_sizes::{PRIMARY_SEED_SIZE, PROOF_SIZE};
 use crate::self_test::kdfa_bits;
@@ -1691,10 +1691,11 @@ impl<P: Platform> Engine<'_, P> {
         let target_pcr: usize = if self.state.initialized {
             // PCRResetDynamics: reset PCRs 17..=22 to 0 across all banks (every implemented
             // hash, SHA-512 included).
+            let zero = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
             for pcr in 17..=22 {
                 for alg in seq.event_hash_states().iter().map(|state| state.alg) {
-                    if let Some(value) = self.state.pcrs.value_mut(alg, pcr) {
-                        value.fill(0);
+                    if let Some(ha) = tpm2::TpmtHa::new(alg, &zero[..alg.digest_size()]) {
+                        let _ = self.state.pcrs.write(pcr, ha);
                     }
                 }
             }
@@ -1713,20 +1714,22 @@ impl<P: Platform> Engine<'_, P> {
             if !is_pcr_allocated(&pcr_alloc, state.alg, target_pcr as u32) {
                 continue;
             }
-            let (digest, digest_len) = state.finalize();
-            let initialized = self.state.initialized;
-            let Some(pcr_data) = self.state.pcrs.value_mut(state.alg, target_pcr) else {
+            if self.state.pcrs.read(state.alg, target_pcr).is_none() {
                 continue;
-            };
-            pcr_data.fill(0);
-            if !initialized && let Some(last) = pcr_data.last_mut() {
-                *last = 4;
+            }
+            let (digest, digest_len) = state.finalize();
+            let mut init = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
+            let init_len = state.alg.digest_size();
+            if !self.state.initialized && init_len > 0 {
+                init[init_len - 1] = 4;
             }
             let mut h = crate::hash_state::StreamingHashState::new(state.alg);
-            h.update(pcr_data);
+            h.update(&init[..init_len]);
             h.update(&digest[..digest_len]);
             let (new_pcr, new_len) = h.finalize();
-            pcr_data.copy_from_slice(&new_pcr[..new_len]);
+            if let Some(ha) = tpm2::TpmtHa::new(state.alg, &new_pcr[..new_len]) {
+                let _ = self.state.pcrs.write(target_pcr, ha);
+            }
             self.state.nv.reset.pcr_update_counter =
                 self.state.nv.reset.pcr_update_counter.wrapping_add(1);
         }

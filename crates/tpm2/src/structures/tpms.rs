@@ -1837,7 +1837,7 @@ impl<'a> Unmarshal<'a> for TpmsContext<'a> {
 ///
 /// Creation data recorded when an object is created, including parent name and creation PCR digest.
 #[doc(alias = "TPMS_CREATION_DATA")]
-#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct TpmsCreationData<'a> {
     pub pcr_select: TpmlPcrSelection,
     pub pcr_digest: Tpm2bDigest<'a>,
@@ -1846,6 +1846,20 @@ pub struct TpmsCreationData<'a> {
     pub parent_name: Name<'a>,
     pub parent_qualified_name: Name<'a>,
     pub outside_info: Tpm2bData<'a>,
+}
+
+impl Default for TpmsCreationData<'_> {
+    fn default() -> Self {
+        Self {
+            pcr_select: Default::default(),
+            pcr_digest: Default::default(),
+            locality: TpmaLocality::NONE,
+            parent_name_alg: Default::default(),
+            parent_name: Default::default(),
+            parent_qualified_name: Default::default(),
+            outside_info: Default::default(),
+        }
+    }
 }
 
 impl Marshal for TpmsCreationData<'_> {

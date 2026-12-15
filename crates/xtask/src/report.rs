@@ -289,6 +289,87 @@ pub(crate) fn render_markdown(base_label: &str, head_label: &str, rows: &[RowRep
     out
 }
 
+const MAX_JSON_TOKEN_LEN: usize = 64;
+
+/// Renders a minimal schema-v1 JSON report containing only raw byte totals.
+///
+/// Derived deltas, warning statuses, and per-symbol diffs are omitted so the
+/// privileged GitHub Actions `size-publish` workflow ingests only strict ASCII
+/// matrix tokens (`[a-z0-9_-]{1,64}`), an optional lowercase hex `base_sha`
+/// (`[0-9a-f]{7,40}`), and unsigned integers. Returns an error if any string
+/// field violates those allowlists, mirroring `.github/scripts/size-publish.js`
+/// so no JSON string escaping is needed.
+pub(crate) fn render_json(base_sha: Option<&str>, rows: &[RowReport]) -> Result<String, String> {
+    let mut out = String::from("{\n  \"schema_version\": 1,\n  \"base_sha\": ");
+    match base_sha {
+        Some(sha) => {
+            let sha = validate_hex_sha(sha)?;
+            let _ = write!(out, "\"{sha}\"");
+        }
+        None => out.push_str("null"),
+    }
+    if rows.is_empty() {
+        out.push_str(",\n  \"rows\": []\n}\n");
+        return Ok(out);
+    }
+    out.push_str(",\n  \"rows\": [\n");
+    for (idx, row) in rows.iter().enumerate() {
+        let bin = validate_json_token("bin", row.bin)?;
+        let profile = validate_json_token("profile", row.profile)?;
+        let target = validate_json_token("target", row.target)?;
+        if idx > 0 {
+            out.push_str(",\n");
+        }
+        let _ = write!(
+            out,
+            "    {{\"bin\": \"{bin}\", \"profile\": \"{profile}\", \"target\": \"{target}\", \"head_flash\": {}, \"head_ram\": {}",
+            row.head.flash, row.head.ram
+        );
+        match &row.base {
+            BaseMeasurement::Measured { sizes, .. } => {
+                let _ = write!(
+                    out,
+                    ", \"base_flash\": {}, \"base_ram\": {}}}",
+                    sizes.flash, sizes.ram
+                );
+            }
+            BaseMeasurement::Unavailable { .. } => {
+                out.push_str(", \"base_flash\": null, \"base_ram\": null}");
+            }
+        }
+    }
+    out.push_str("\n  ]\n}\n");
+    Ok(out)
+}
+
+fn validate_json_token<'a>(field: &str, value: &'a str) -> Result<&'a str, String> {
+    let valid = (1..=MAX_JSON_TOKEN_LEN).contains(&value.len())
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'-'));
+    if valid {
+        Ok(value)
+    } else {
+        Err(format!(
+            "invalid JSON {field} token `{value}`: expected [a-z0-9_-]{{1,{MAX_JSON_TOKEN_LEN}}}"
+        ))
+    }
+}
+
+fn validate_hex_sha(sha: &str) -> Result<&str, String> {
+    let valid = (7..=40).contains(&sha.len())
+        && sha
+            .bytes()
+            .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'));
+    if valid {
+        Ok(sha)
+    } else {
+        Err(format!(
+            "invalid JSON base_sha `{sha}`: expected lowercase hex [0-9a-f]{{7,40}}"
+        ))
+    }
+}
+
 pub(crate) fn format_u64(val: u64) -> String {
     let digits = val.to_string();
     let mut out = String::with_capacity(digits.len() + digits.len() / 3);

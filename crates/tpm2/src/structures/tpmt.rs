@@ -1881,7 +1881,7 @@ impl<'a> TpmtPublic<'a> {
 
 impl<'a> Unmarshal<'a> for TpmtPublic<'a> {
     fn unmarshal(src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
-        Self::unmarshal_with_flag(src, false)
+        Self::unmarshal_with_flag(src, true)
     }
 }
 

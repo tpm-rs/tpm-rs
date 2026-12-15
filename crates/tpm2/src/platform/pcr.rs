@@ -18,6 +18,14 @@ const fn initial_pcr_bank<const N: usize>() -> [[u8; N]; 24] {
     bank
 }
 
+fn reset_bank<const N: usize>(bank: &mut [[u8; N]; 24], locality: u8) {
+    bank.fill([0x00; N]);
+    if let Some(last) = bank[0].last_mut() {
+        *last = locality;
+    }
+    bank[17..=22].fill([0xFF; N]);
+}
+
 /// Detailed PCR state supporting 24 PCRs across supported hash algorithm banks.
 #[derive(Clone, Copy, Debug)]
 pub struct PcrState {
@@ -58,31 +66,36 @@ pub struct PcrState {
 /// default allocation is a platform choice (TPM 2.0 Part 1, "PCR Allocation").
 pub const DEFAULT_PCR_BANKS: &[crate::Alg] = &[crate::Alg::SHA256, crate::Alg::SHA384];
 
-impl Default for PcrState {
-    fn default() -> Self {
-        // Every bank of an implemented hash (enabled by the Cargo features). The banks of the
-        // default allocation ([`DEFAULT_PCR_BANKS`]) have all PCRs allocated, the others none.
-        let hashes = [
-            #[cfg(feature = "sha1")]
-            crate::TpmiAlgHash::Sha1,
-            #[cfg(feature = "sha256")]
-            crate::TpmiAlgHash::Sha256,
-            #[cfg(feature = "sha384")]
-            crate::TpmiAlgHash::Sha384,
-            #[cfg(feature = "sha512")]
-            crate::TpmiAlgHash::Sha512,
-            #[cfg(feature = "sm3_256")]
-            crate::TpmiAlgHash::Sm3_256,
-            #[cfg(feature = "sha3_256")]
-            crate::TpmiAlgHash::Sha3_256,
-            #[cfg(feature = "sha3_384")]
-            crate::TpmiAlgHash::Sha3_384,
-            #[cfg(feature = "sha3_512")]
-            crate::TpmiAlgHash::Sha3_512,
-        ];
+impl PcrState {
+    /// All-zero initial value with an empty allocation (intended for in-place
+    /// initialization followed by [`Self::reset_at`]).
+    pub const ZEROED: Self = Self {
+        #[cfg(feature = "sha1")]
+        sha1: [[0; 20]; 24],
+        #[cfg(feature = "sha256")]
+        sha256: [[0; 32]; 24],
+        #[cfg(feature = "sha384")]
+        sha384: [[0; 48]; 24],
+        #[cfg(feature = "sha512")]
+        sha512: [[0; 64]; 24],
+        #[cfg(feature = "sm3_256")]
+        sm3_256: [[0; 32]; 24],
+        #[cfg(feature = "sha3_256")]
+        sha3_256: [[0; 32]; 24],
+        #[cfg(feature = "sha3_384")]
+        sha3_384: [[0; 48]; 24],
+        #[cfg(feature = "sha3_512")]
+        sha3_512: [[0; 64]; 24],
+        update_counter: 0,
+        pcr_allocation: crate::TpmlPcrSelection::new(&[]).unwrap(),
+    };
+
+    /// Returns the default persistent PCR allocation ([`DEFAULT_PCR_BANKS`]
+    /// allocated for all 24 PCRs, all other implemented banks empty).
+    pub fn default_allocation() -> crate::TpmlPcrSelection {
         let mut implemented =
             [crate::TpmsPcrSelection::default(); crate::TPM2_NUM_PCR_BANKS as usize];
-        for (selection, hash) in implemented.iter_mut().zip(hashes) {
+        for (selection, &hash) in implemented.iter_mut().zip(Self::IMPLEMENTED_BANKS) {
             let select = if DEFAULT_PCR_BANKS.contains(&crate::Alg::from(hash)) {
                 [0xFF, 0xFF, 0xFF]
             } else {
@@ -90,9 +103,12 @@ impl Default for PcrState {
             };
             *selection = crate::TpmsPcrSelection::new(hash, &select).unwrap();
         }
-        let pcr_allocation =
-            crate::TpmlPcrSelection::from_slice(&implemented[..hashes.len()]).unwrap();
+        crate::TpmlPcrSelection::from_slice(&implemented[..Self::IMPLEMENTED_BANKS.len()]).unwrap()
+    }
+}
 
+impl Default for PcrState {
+    fn default() -> Self {
         Self {
             #[cfg(feature = "sha1")]
             sha1: initial_pcr_bank(),
@@ -111,53 +127,47 @@ impl Default for PcrState {
             #[cfg(feature = "sha3_512")]
             sha3_512: initial_pcr_bank(),
             update_counter: 0,
-            pcr_allocation,
+            pcr_allocation: Self::default_allocation(),
         }
     }
 }
 
 impl PcrState {
-    /// Resets the PCR register values to their default initial values and clears the update counter,
-    /// while preserving any configured persistent PCR bank allocation (`pcr_allocation`).
+    /// Resets the PCR register values to their initial values for startup `locality`
+    /// and clears the update counter, while preserving any non-empty `pcr_allocation`
+    /// (initializing an empty `pcr_allocation` via [`Self::default_allocation`]).
     ///
     /// Per TPM 2.0 Spec Part 1 Section 14.8 and Part 3 Section 22.5 (`TPM2_PCR_Allocate`),
     /// bank allocations configured in NV persist across resets and are not wiped by `_TPM_Init`
-    /// or `TPM2_Startup(TPM_SU_CLEAR)`. Therefore, this method only resets register values
-    /// (PCR 0..=16 and 23 to `0x00`, PCR 17..=22 to `0xFF`) and sets `update_counter` to `0`.
-    pub fn reset(&mut self) {
+    /// or `TPM2_Startup(TPM_SU_CLEAR)`.
+    pub fn reset_at(&mut self, locality: u8) {
+        if self.pcr_allocation.count() == 0 {
+            self.pcr_allocation = Self::default_allocation();
+        }
         #[cfg(feature = "sha1")]
-        {
-            self.sha1 = initial_pcr_bank();
-        }
+        reset_bank(&mut self.sha1, locality);
         #[cfg(feature = "sha256")]
-        {
-            self.sha256 = initial_pcr_bank();
-        }
+        reset_bank(&mut self.sha256, locality);
         #[cfg(feature = "sha384")]
-        {
-            self.sha384 = initial_pcr_bank();
-        }
+        reset_bank(&mut self.sha384, locality);
         #[cfg(feature = "sha512")]
-        {
-            self.sha512 = initial_pcr_bank();
-        }
+        reset_bank(&mut self.sha512, locality);
         #[cfg(feature = "sm3_256")]
-        {
-            self.sm3_256 = initial_pcr_bank();
-        }
+        reset_bank(&mut self.sm3_256, locality);
         #[cfg(feature = "sha3_256")]
-        {
-            self.sha3_256 = initial_pcr_bank();
-        }
+        reset_bank(&mut self.sha3_256, locality);
         #[cfg(feature = "sha3_384")]
-        {
-            self.sha3_384 = initial_pcr_bank();
-        }
+        reset_bank(&mut self.sha3_384, locality);
         #[cfg(feature = "sha3_512")]
-        {
-            self.sha3_512 = initial_pcr_bank();
-        }
+        reset_bank(&mut self.sha3_512, locality);
         self.update_counter = 0;
+    }
+
+    /// Resets the PCR register values to their default initial values at locality 0
+    /// and clears the update counter, while preserving any configured persistent PCR
+    /// bank allocation (`pcr_allocation`).
+    pub fn reset(&mut self) {
+        self.reset_at(0);
     }
 
     /// Hash algorithms for which this build implements a PCR bank, in ascending algorithm-ID

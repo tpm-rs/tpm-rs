@@ -62,7 +62,7 @@ ALL_OPTIONAL_FEATURES := $(subst $(space),$(comma),$(strip $(OPTIONAL_FEATURES))
 # production `ibmswtpm2`). They change values that the E2E and differential tests
 # compare with the references, so `testing` does not forward them; only the tpm2-engine tests
 # run with them.
-VTPM_FEATURES := nv-memory-size-32k,context-hash-sha256,rsa-sensitive-prime-only,fixed-size-context
+VTPM_FEATURES := nv-memory-size-32k,context-hash-sha256,rsa-sensitive-prime-only,fixed-size-context,no-pcr-auth-policy-groups
 
 DIFFERENTIAL_TESTS := $(addprefix test-,$(DIFFERENTIAL_TARGETS))
 DIFFERENTIAL_CLIPPY := $(addprefix clippy-,$(DIFFERENTIAL_TARGETS))

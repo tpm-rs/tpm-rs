@@ -239,3 +239,8 @@ cc-ecc-encrypt = []
 # The command `TPM2_ECC_Decrypt` (TPM 2.0 Part 3; Part 1, "SM2 Encryption and
 # Decryption", with KDF2) (default: not implemented).
 cc-ecc-decrypt = []
+# Disables PCR authorization-value and policy groups (`TPM_PT_PCR_AUTH` and
+# `TPM_PT_PCR_POLICY` report empty bitmaps; `TPM2_PCR_SetAuthValue` /
+# `TPM2_PCR_SetAuthPolicy` reject all PCRs with `TPM_RC_VALUE`), matching
+# PC Client PTP and Google's production `ibmswtpm2` v974.
+no-pcr-auth-policy-groups = []

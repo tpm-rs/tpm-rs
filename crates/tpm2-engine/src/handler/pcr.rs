@@ -1,9 +1,9 @@
 use crate::Platform;
 use crate::handle_checks::{Tpmi, check};
 use crate::pcr::{
-    DRTM_PCR, HCRTM_PCR, PcrBanks, check_hash_supported, pcr_belongs_auth_group,
-    pcr_belongs_policy_group, pcr_filter_selection, pcr_is_allocated, pcr_is_state_saved,
-    pcr_storage_size,
+    DRTM_PCR, HCRTM_PCR, PcrState, check_hash_supported, pcr_belongs_auth_group,
+    pcr_belongs_policy_group, pcr_count, pcr_filter_selection, pcr_is_allocated,
+    pcr_is_state_saved, pcr_storage_size,
 };
 use crate::{Engine, req_resp::RequestThenResponse};
 #[allow(unused_imports)]
@@ -44,7 +44,7 @@ pub(crate) fn pcr_read<P: Platform>(
         return Err(TpmRc::SIZE.to_rc());
     }
 
-    let num_pcrs = P::PcrBanks::ATTRIBUTES.len();
+    let num_pcrs = pcr_count(&engine.state.pcrs);
     let mut pcr_selection_out = TpmlPcrSelection::default();
     let mut pcr_values = TpmlDigest::default();
     let mut full = false;
@@ -62,10 +62,13 @@ pub(crate) fn pcr_read<P: Platform>(
                 if byte_idx >= sizeof_select || out_bits[byte_idx] & mask == 0 {
                     continue;
                 }
-                let Some(value) = engine.state.pcrs.value(hash_alg, pcr) else {
+                let Some(value) = engine.state.pcrs.read(hash_alg, pcr) else {
                     out_bits[byte_idx] &= !mask;
                     continue;
                 };
+                if value.hash_alg() != hash_alg {
+                    return Err(TpmRc::FAILURE);
+                }
                 if pcr_values.count() >= tpm2::TPML_DIGEST_MAX_DIGESTS {
                     // The output list is full: clear the rest of this selection (and, below,
                     // every following selection) so `pcrSelectionOut` matches the values.
@@ -77,7 +80,7 @@ pub(crate) fn pcr_read<P: Platform>(
                     full = true;
                     break;
                 }
-                let digest = Tpm2bDigest::from_bytes(value).map_err(|_| TpmRc::FAILURE)?;
+                let digest = Tpm2bDigest::from_bytes(value.digest()).map_err(|_| TpmRc::FAILURE)?;
                 pcr_values.add(&digest)?;
             }
         }
@@ -139,7 +142,7 @@ pub(crate) fn pcr_extend<P: Platform>(
     }
 
     let pcr_idx = pcr_handle as usize;
-    if pcr_idx >= P::PcrBanks::ATTRIBUTES.len() {
+    if engine.state.pcrs.attributes(pcr_idx).is_none() {
         return Err(TpmRc::VALUE.with(Position::handle(1)));
     }
 
@@ -147,7 +150,7 @@ pub(crate) fn pcr_extend<P: Platform>(
         return Err(TpmRc::LOCALITY);
     }
 
-    if pcr_is_state_saved::<P::PcrBanks>(pcr_idx) {
+    if pcr_is_state_saved(&engine.state.pcrs, pcr_idx) {
         engine.nv_clear_orderly()?;
     }
 
@@ -174,13 +177,6 @@ pub(crate) fn pcr_event<P: Platform>(
     engine: &mut Engine<'_, P>,
     request_response: RequestThenResponse<'_, '_>,
 ) -> Result<(), TpmRc> {
-    const {
-        assert!(
-            P::PcrBanks::BANKS.len() <= TpmlDigestValues::CAP,
-            "platform defines more PCR banks than TpmlDigestValues::CAP"
-        );
-    }
-
     let mut request = request_response;
 
     let handles = request.try_unmarshal_handles::<PCREvent>()?;
@@ -198,7 +194,7 @@ pub(crate) fn pcr_event<P: Platform>(
     let extend = pcr_handle != Handle::RH_NULL.0;
     let pcr_idx = pcr_handle as usize;
     if extend {
-        if pcr_idx >= P::PcrBanks::ATTRIBUTES.len() {
+        if engine.state.pcrs.attributes(pcr_idx).is_none() {
             return Err(TpmRc::VALUE.with(Position::handle(1)));
         }
         if !engine.pcr_is_extend_allowed(pcr_idx) {
@@ -207,6 +203,7 @@ pub(crate) fn pcr_event<P: Platform>(
     }
 
     let event_data_buf = cmd.event_data.get_buffer();
+    let num_pcrs = pcr_count(&engine.state.pcrs);
 
     let mut hashes = [[0u8; TpmiAlgHash::MAX_DIGEST_BYTES]; TpmlDigestValues::CAP];
     let mut algs = [TpmiAlgHash::DEFAULT_HASH; TpmlDigestValues::CAP];
@@ -215,7 +212,15 @@ pub(crate) fn pcr_event<P: Platform>(
     // Hash `event_data` with every enabled PCR bank before mutating
     // `orderly_state` or PCRs; if an enabled bank's hash is unsupported by
     // `P::Crypto`, enter failure mode.
-    for &alg in P::PcrBanks::BANKS {
+    for &alg in TpmiAlgHash::ALL {
+        let present = if extend {
+            engine.state.pcrs.read(alg, pcr_idx).is_some()
+        } else {
+            (0..num_pcrs).any(|i| engine.state.pcrs.read(alg, i).is_some())
+        };
+        if !present {
+            continue;
+        }
         let (digest, _) = engine
             .compute_hash(alg, &[event_data_buf])
             .map_err(|_| TpmRc::FAILURE)?;
@@ -225,7 +230,7 @@ pub(crate) fn pcr_event<P: Platform>(
     }
 
     if extend {
-        if pcr_is_state_saved::<P::PcrBanks>(pcr_idx) {
+        if pcr_is_state_saved(&engine.state.pcrs, pcr_idx) {
             engine.nv_clear_orderly()?;
         }
         for i in 0..count {
@@ -273,7 +278,7 @@ pub(crate) fn pcr_reset<P: Platform>(
     }
 
     let pcr_idx = pcr_handle as usize;
-    if pcr_idx >= P::PcrBanks::ATTRIBUTES.len() {
+    if engine.state.pcrs.attributes(pcr_idx).is_none() {
         return Err(TpmRc::VALUE.with(Position::handle(1)));
     }
 
@@ -281,16 +286,18 @@ pub(crate) fn pcr_reset<P: Platform>(
         return Err(TpmRc::LOCALITY);
     }
 
-    if pcr_is_state_saved::<P::PcrBanks>(pcr_idx) {
+    if pcr_is_state_saved(&engine.state.pcrs, pcr_idx) {
         engine.nv_clear_orderly()?;
     }
 
     // `PCRSetValue(pcrHandle, 0)`: zero the PCR in every bank in which it is allocated.
-    for &alg in P::PcrBanks::BANKS {
+    let zero_buf = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
+    for &alg in TpmiAlgHash::ALL {
         if pcr_is_allocated(&engine.state.pcr_allocation, alg, pcr_idx)
-            && let Some(value) = engine.state.pcrs.value_mut(alg, pcr_idx)
+            && engine.state.pcrs.read(alg, pcr_idx).is_some()
+            && let Some(zero) = TpmtHa::new(alg, &zero_buf[..alg.digest_size()])
         {
-            value.fill(0);
+            engine.state.pcrs.write(pcr_idx, zero);
         }
     }
 
@@ -376,9 +383,9 @@ pub(crate) fn pcr_allocate<P: Platform>(
 
     let resp = responses::PCRAllocate {
         allocation_success: true,
-        max_pcr: P::PcrBanks::ATTRIBUTES.len() as u32,
+        max_pcr: pcr_count(&engine.state.pcrs) as u32,
         size_needed,
-        size_available: pcr_storage_size::<P::PcrBanks>(),
+        size_available: pcr_storage_size(&engine.state.pcrs),
     };
 
     let response = request.into_response();
@@ -408,7 +415,7 @@ pub(crate) fn pcr_set_auth_value<P: Platform>(
         return Err(TpmRc::SIZE.to_rc());
     }
 
-    if (pcr_handle as usize) >= P::PcrBanks::ATTRIBUTES.len() {
+    if engine.state.pcrs.attributes(pcr_handle as usize).is_none() {
         return Err(TpmRc::VALUE.with(Position::handle(1)));
     }
 

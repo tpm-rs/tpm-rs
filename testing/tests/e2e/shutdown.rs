@@ -46,8 +46,9 @@ fn pcr_extend_invalidates_saved_state() {
     );
 }
 
-/// `TPM2_PCR_Extend` of PCR `pcr` with a SHA-256 digest, authorized with an empty password.
-fn extend_pcr_sha256(sim: &mut Tpm, pcr: u8) -> u32 {
+/// `TPM2_PCR_Extend` of PCR `pcr` at `locality` with a SHA-256 digest, authorized with an empty
+/// password.
+fn extend_pcr_sha256_at(sim: &mut Tpm, locality: u8, pcr: u8) -> u32 {
     let mut cmd = vec![
         0x80, 0x02, // TPM_ST_SESSIONS
         0x00, 0x00, 0x00, 0x41, // size: 65 bytes
@@ -62,17 +63,18 @@ fn extend_pcr_sha256(sim: &mut Tpm, pcr: u8) -> u32 {
         0x00, 0x0b, // hashAlg: SHA256
     ];
     cmd.extend_from_slice(&[0x5A; 32]);
-    rc_of(&raw_mssim(sim, &cmd))
+    raw_rc_at(sim, locality, &cmd)
 }
 
 /// The change of the PCR update counter from a `TPM2_Shutdown(TPM_SU_STATE)` to the following
-/// `TPM2_Startup(startup_type)`, with PCR 16 (which is not state-saved, so its change does not
-/// invalidate the saved state) extended in between if `extend`.
+/// `TPM2_Startup(startup_type)`, with PCR 20 (which is not state-saved, so its change does not
+/// invalidate the saved state, and increments the update counter under PTP v1.07) extended at
+/// locality 1 in between if `extend`.
 fn update_counter_across_shutdown_state(sim: &mut Tpm, extend: bool, startup_type: u16) -> u32 {
     let before = update_counter(sim);
     assert_eq!(shutdown(sim, SU_STATE), 0);
     if extend {
-        assert_eq!(extend_pcr_sha256(sim, 16), 0);
+        assert_eq!(extend_pcr_sha256_at(sim, 1, 20), 0);
         assert!(update_counter(sim) > before);
     }
     power_cycle(sim);
@@ -82,11 +84,12 @@ fn update_counter_across_shutdown_state(sim: &mut Tpm, extend: bool, startup_typ
 
 /// The PCR update counter is part of the state that `TPM2_Shutdown(TPM_SU_STATE)` saves
 /// (`gr.pcrCounter`, which `TPM2_Startup` reads back from NV for TPM Resume and TPM Restart):
-/// an extend of PCR 16 after the shutdown is forgotten by the counter, so the counter changes
-/// across the power cycle exactly as without the extend, for both TPM Resume and TPM Restart.
+/// an extend of PCR 20 (locality 1, unmirrored) after the shutdown is forgotten by the counter,
+/// so the counter changes across the power cycle exactly as without the extend, for both TPM
+/// Resume and TPM Restart.
 #[test]
 fn pcr_update_counter_resumes_from_shutdown_state() {
-    let mut sim = Tpm::new();
+    let mut sim = Tpm::new_unmirrored();
     for startup_type in [SU_STATE, SU_CLEAR] {
         let without_extend = update_counter_across_shutdown_state(&mut sim, false, startup_type);
         let with_extend = update_counter_across_shutdown_state(&mut sim, true, startup_type);

@@ -511,8 +511,8 @@ impl<P: Platform> Engine<'_, P> {
     /// - After an H-CRTM event before Startup, the H-CRTM PCR keeps its value on TPM Reset and
     ///   TPM Restart (it still counts as changed, as in the C reference).
     fn pcr_startup(&mut self, kind: StartupKind) -> Result<(), TpmRc> {
-        use crate::pcr::{self, HCRTM_PCR, PcrBanks};
-        use tpm2::{Locality, TpmiAlgHash, TpmlDigestValues};
+        use crate::pcr::{HCRTM_PCR, PcrState, pcr_count};
+        use tpm2::{Locality, TpmiAlgHash, TpmlDigestValues, TpmtHa};
 
         if kind == StartupKind::Reset {
             self.state.nv.reset.pcr_update_counter = 0;
@@ -522,10 +522,11 @@ impl<P: Platform> Engine<'_, P> {
         let mut hcrtm_saved = [[0u8; TpmiAlgHash::MAX_DIGEST_BYTES]; TpmlDigestValues::CAP];
         let mut hcrtm_lens = [0usize; TpmlDigestValues::CAP];
         if keep_hcrtm {
-            for (i, &alg) in P::PcrBanks::BANKS.iter().enumerate() {
-                if let Some(src) = self.state.pcrs.value(alg, HCRTM_PCR) {
-                    let len = src.len().min(TpmiAlgHash::MAX_DIGEST_BYTES);
-                    hcrtm_saved[i][..len].copy_from_slice(&src[..len]);
+            for (i, &alg) in TpmiAlgHash::ALL.iter().enumerate() {
+                if let Some(src) = self.state.pcrs.read(alg, HCRTM_PCR) {
+                    let digest = src.digest();
+                    let len = digest.len().min(TpmiAlgHash::MAX_DIGEST_BYTES);
+                    hcrtm_saved[i][..len].copy_from_slice(&digest[..len]);
                     hcrtm_lens[i] = len;
                 }
             }
@@ -536,21 +537,25 @@ impl<P: Platform> Engine<'_, P> {
         } else {
             Locality::ZERO
         };
-        pcr::reset_values(&mut self.state.pcrs, startup_locality);
+        self.state.pcrs.reset(startup_locality);
         if is_resume {
-            self.state.pcrs.restore_state(&self.state.nv.clear.pcr_save);
+            self.state.pcrs.restore(&self.state.nv.clear.pcr_save);
         } else if keep_hcrtm {
-            for (i, &alg) in P::PcrBanks::BANKS.iter().enumerate() {
+            for (i, &alg) in TpmiAlgHash::ALL.iter().enumerate() {
                 let len = hcrtm_lens[i];
                 if len > 0
-                    && let Some(dst) = self.state.pcrs.value_mut(alg, HCRTM_PCR)
+                    && let Some(ha) = TpmtHa::new(alg, &hcrtm_saved[i][..len])
                 {
-                    dst[..len].copy_from_slice(&hcrtm_saved[i][..len]);
+                    let _ = self.state.pcrs.write(HCRTM_PCR, ha);
                 }
             }
         }
 
-        for (pcr, attrs) in P::PcrBanks::ATTRIBUTES.iter().enumerate() {
+        let num_pcrs = pcr_count(&self.state.pcrs);
+        for pcr in 0..num_pcrs {
+            let Some(attrs) = self.state.pcrs.attributes(pcr) else {
+                break;
+            };
             if !(is_resume && attrs.save_state) {
                 self.pcr_changed(pcr)?;
             }

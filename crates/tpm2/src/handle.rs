@@ -1,5 +1,5 @@
 //! TPM 2.0 handle types for command/response handle areas and `cpHash` calculation.
-use crate::{Marshal, Name, TpmHc, TpmtHa, Unmarshal, errors::UnmarshalError};
+use crate::{Marshal, Name, TpmHc, TpmsPcrSelect, TpmtHa, Unmarshal, errors::UnmarshalError};
 
 /// `TPM_HT` (Handle Types) defined in TPM 2.0 Part 2: Structures, Section 7.2 (Table 13).
 ///
@@ -153,6 +153,51 @@ impl Handle {
                 | Self::RH_FW_PLATFORM
                 | Self::RH_FW_NULL
         ) || (self.0 >= Self::SVN_OWNER_FIRST.0 && self.0 <= Self::SVN_NULL_LAST.0)
+    }
+
+    /// Validates `TPMI_RH_HIERARCHY+`, returning [`UnmarshalError::Value`] if invalid.
+    pub(crate) fn validate_hierarchy(&self) -> Result<(), UnmarshalError> {
+        self.is_hierarchy()
+            .then_some(())
+            .ok_or(UnmarshalError::Value)
+    }
+
+    /// Validates `TPMI_DH_CONTEXT`, defined in TPM 2.0 Part 2: Structures (v185), Section 9.11
+    /// (Table 57): an HMAC session, policy session, or transient object handle.
+    pub(crate) fn validate_context(&self) -> Result<(), UnmarshalError> {
+        matches!(
+            self.handle_type(),
+            Some(TpmHt::HMACSession | TpmHt::PolicySession | TpmHt::Transient)
+        )
+        .then_some(())
+        .ok_or(UnmarshalError::Value)
+    }
+
+    /// Validates `TPMI_DH_PERSISTENT`, defined in TPM 2.0 Part 2: Structures (v185), Section 9.5
+    /// (Table 51): a persistent object handle.
+    pub(crate) fn validate_persistent(&self) -> Result<(), UnmarshalError> {
+        (self.handle_type() == Some(TpmHt::Persistent))
+            .then_some(())
+            .ok_or(UnmarshalError::Value)
+    }
+
+    /// Validates `TPMI_DH_PCR` (without `TPM_RH_NULL`), defined in TPM 2.0 Part 2: Structures
+    /// (v185), Section 9.7 (Table 53).
+    pub(crate) fn validate_pcr(&self) -> Result<(), UnmarshalError> {
+        (self.0 < TpmsPcrSelect::MAX_PCRS as u32)
+            .then_some(())
+            .ok_or(UnmarshalError::Value)
+    }
+
+    /// Validates `TPMI_RH_ENABLES` (without `TPM_RH_NULL`), defined in TPM 2.0 Part 2: Structures
+    /// (v185), Section 9.14 (Table 60).
+    pub(crate) fn validate_enable(&self) -> Result<(), UnmarshalError> {
+        matches!(
+            *self,
+            Self::RH_OWNER | Self::RH_PLATFORM | Self::RH_ENDORSEMENT | Self::RH_PLATFORM_NV
+        )
+        .then_some(())
+        .ok_or(UnmarshalError::Value)
     }
 
     pub const HR_HANDLE_MASK: u32 = TpmHc::HR_HANDLE_MASK.0;

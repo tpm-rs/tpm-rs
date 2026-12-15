@@ -47,7 +47,7 @@ impl Marshal for VendorTcgTest<'_> {
 impl<'a> UnmarshalCommand<'a> for VendorTcgTest<'a> {
     fn unmarshal(&[]: &[EntityHandle<'a>; 0], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            input_data: unmarshal_parameter::<1, _>(src)?,
+            input_data: unmarshal_parameter::<1, _>(src, None)?,
         })
     }
 }
@@ -204,7 +204,7 @@ impl Marshal for Ntc2PreConfig {
 impl<'a> UnmarshalCommand<'a> for Ntc2PreConfig {
     fn unmarshal(&[]: &[EntityHandle<'a>; 0], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            pre_config: unmarshal_parameter::<1, _>(src)?,
+            pre_config: unmarshal_parameter::<1, _>(src, None)?,
         })
     }
 }

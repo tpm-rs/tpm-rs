@@ -70,8 +70,8 @@ impl<'a> UnmarshalCommand<'a> for ACGetCapability {
     fn unmarshal(&[ac]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
             ac: unmarshal_handle::<1, _>(ac)?,
-            capability: unmarshal_parameter::<1, _>(src)?,
-            count: unmarshal_parameter::<2, _>(src)?,
+            capability: unmarshal_parameter::<1, _>(src, None)?,
+            count: unmarshal_parameter::<2, _>(src, None)?,
         })
     }
 }
@@ -151,7 +151,7 @@ impl<'a> UnmarshalCommand<'a> for ACSend<'a> {
             send_object: unmarshal_handle::<1, _>(send_object)?,
             auth_handle,
             ac: unmarshal_handle::<3, _>(ac)?,
-            ac_in: unmarshal_parameter::<1, _>(src)?,
+            ac_in: unmarshal_parameter::<1, _>(src, None)?,
         })
     }
 }
@@ -220,10 +220,10 @@ impl<'a> UnmarshalCommand<'a> for PolicyACSendSelect<'a> {
     ) -> Result<Self, TpmRc> {
         Ok(Self {
             policy_session: unmarshal_handle::<1, _>(policy_session)?,
-            object_name: unmarshal_parameter::<1, _>(src)?,
-            auth_object_name: unmarshal_parameter::<2, _>(src)?,
-            ac_name: unmarshal_parameter::<3, _>(src)?,
-            include_object: unmarshal_parameter::<4, _>(src)?,
+            object_name: unmarshal_parameter::<1, _>(src, None)?,
+            auth_object_name: unmarshal_parameter::<2, _>(src, None)?,
+            ac_name: unmarshal_parameter::<3, _>(src, None)?,
+            include_object: unmarshal_parameter::<4, _>(src, None)?,
         })
     }
 }

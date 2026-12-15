@@ -78,20 +78,22 @@ fn read_order_unallocated_banks_and_reset_localities() {
     assert_eq!(algs, expected);
 }
 
-/// PCR resets follow the PC Client reset localities at localities 2 and 4.
+/// PCR resets follow the PC Client PTP v1.07 reset localities at localities 2, 3, and 4.
 ///
-/// PCR 20 can be reset from locality 2 (resetLocality 0x14), and as a TCB PCR its reset does not
-/// bump the update counter; PCR 17 is reset only by locality 4, which `TPM2_PCR_Reset` never
-/// accepts (DRTM). Runs on `tpm-rs` alone (`Tpm::new_unmirrored`): the differential tests send
-/// every command at locality 0.
+/// PCR 20 can be reset from localities 2–3 (resetLocality 0x0C) and increments the update
+/// counter; PCR 17 is reset only by D-RTM locality 4, which `TPM2_PCR_Reset` never accepts.
+/// Runs on `tpm-rs` alone (`Tpm::new_unmirrored`): the differential tests send every command at
+/// locality 0.
 #[test]
 fn pcr_resets_follow_reset_localities() {
     let mut sim = Tpm::new_unmirrored();
     let before = update_counter(&mut sim);
     assert_eq!(pcr_reset_at(&mut sim, 2, 20), 0);
-    assert_eq!(update_counter(&mut sim), before);
+    assert_eq!(update_counter(&mut sim), before + 1);
     let rsp = pcr_read(&mut sim, &[(ALG_SHA256, bit(20))]);
     assert_eq!(rsp.values[0], vec![0u8; 32]);
+    assert_eq!(pcr_reset_at(&mut sim, 3, 20), 0);
+    assert_eq!(update_counter(&mut sim), before + 2);
     assert_eq!(pcr_reset_at(&mut sim, 2, 17), TpmRc::LOCALITY.get());
     assert_eq!(pcr_reset_at(&mut sim, 4, 17), TpmRc::LOCALITY.get());
 }
@@ -135,26 +137,31 @@ fn sha512_bank_readable_after_allocation() {
     assert_eq!(rsp.values[0], client_hash(hash_alg, &data));
 }
 
-/// Extending/resetting TCB PCRs 20-22 does not bump the update counter.
+/// Extending/resetting TCB PCRs (16, 21, 22, 23) does not bump the update counter.
 ///
-/// Extending, event-extending or resetting a TCB PCR (20-22) does not increment the PCR update
-/// counter; a non-TCB PCR still does. PCRs 21 and 22 are extendable only from locality 2, so this
-/// runs on `tpm-rs` alone (`Tpm::new_unmirrored`): the differential tests send every command at
-/// locality 0.
+/// Extending, event-extending or resetting a TCB PCR (16, 21, 22, 23) does not increment the PCR
+/// update counter; a non-TCB PCR (e.g., PCR 20 or PCR 0) still does. PCRs 20–22 require
+/// localities 1–2, so this runs on `tpm-rs` alone (`Tpm::new_unmirrored`): the differential tests
+/// send every command at locality 0.
 #[test]
 fn tcb_pcrs_do_not_bump_update_counter() {
     let mut sim = Tpm::new_unmirrored();
     let before = update_counter(&mut sim);
+    assert_eq!(
+        pcr_extend_at(&mut sim, 0, 16, &[(ALG_SHA256, vec![7; 32])]),
+        0
+    );
     assert_eq!(
         pcr_extend_at(&mut sim, 2, 21, &[(ALG_SHA256, vec![7; 32])]),
         0
     );
     assert_eq!(pcr_event_at(&mut sim, 2, 22, b"tcb").0, 0);
     assert_eq!(pcr_reset_at(&mut sim, 2, 21), 0);
+    assert_eq!(pcr_reset_at(&mut sim, 0, 23), 0);
     assert_eq!(update_counter(&mut sim), before);
-    // A non-TCB PCR still counts.
+    // A non-TCB PCR (PCR 20) still counts.
     assert_eq!(
-        pcr_extend_at(&mut sim, 0, 16, &[(ALG_SHA256, vec![7; 32])]),
+        pcr_extend_at(&mut sim, 1, 20, &[(ALG_SHA256, vec![7; 32])]),
         0
     );
     assert_eq!(update_counter(&mut sim), before + 1);
@@ -188,8 +195,8 @@ fn set_auth_policy_needs_nv_and_pcr_properties() {
             .map(|(_, b)| b.clone())
             .unwrap_or_else(|| panic!("missing property {tag:#x}"))
     };
-    assert_eq!(get(0x08), vec![0x00, 0x00, 0x81], "RESET_L3");
-    assert_eq!(get(0x11), vec![0x00, 0x00, 0x70], "NO_INCREMENT");
+    assert_eq!(get(0x08), vec![0x00, 0x00, 0xf1], "RESET_L3");
+    assert_eq!(get(0x11), vec![0x00, 0x00, 0xe1], "NO_INCREMENT");
     assert_eq!(get(0x13), vec![0x00, 0x00, 0x70], "POLICY");
     assert_eq!(get(0x14), vec![0x00, 0x00, 0x70], "AUTH");
     // A start property beyond TPM_PT_PCR_LAST yields an empty list, not an error.

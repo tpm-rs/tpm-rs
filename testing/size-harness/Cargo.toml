@@ -109,6 +109,9 @@ name = "size-server"
 path = "src/bin/size_server.rs"
 required-features = ["server"]
 
+[workspace]
+members = ["."]
+
 [profile.release]
 opt-level = "z"
 lto = true

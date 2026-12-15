@@ -8,9 +8,9 @@ use crate::engine::{
 };
 use crate::handler::{SessionState, TransientObject};
 use crate::owned::{OwnedAuth, OwnedAuthCommand, OwnedDigest};
-use crate::pcr::PcrBanks;
+use crate::pcr::PcrState;
 use crate::physical_presence::PpList;
-use tpm2::{Handle, TpmlPcrSelection};
+use tpm2::{Handle, Locality, TpmlPcrSelection};
 
 /// The global, top-level, runtime state that commands act on and mutate.
 ///
@@ -102,8 +102,8 @@ pub struct State<P: Platform> {
     /// Platform milliseconds not yet consumed by rate-adjusted time updates
     /// (`timeNow - s_realTimePrevious` in the C platform `_plat__TimerRead()`).
     pub clock_adjust_remainder: u64,
-    /// Platform-defined volatile PCR banks.
-    pub pcrs: P::PcrBanks,
+    /// Platform-defined volatile PCR state.
+    pub pcrs: P::PcrState,
     /// Active PCR allocation selections across enabled banks.
     pub pcr_allocation: TpmlPcrSelection,
     /// Flag indicating that PCR allocation has changed and is pending a reboot.
@@ -355,12 +355,15 @@ pub struct ClearState<P: Platform> {
     pub pcr_auth_value: OwnedAuth,
     /// Saved values of state-saved PCRs (`PcrAttributes::save_state`).
     #[doc(alias = "pcrSave")]
-    pub pcr_save: <P::PcrBanks as PcrBanks>::Saved,
+    pub pcr_save: <P::PcrState as PcrState>::Saved,
 }
 
 impl<P: Platform> State<P> {
     /// The state of a new (unmanufactured) TPM whose NV data is held in `index`.
     pub fn new(index: P::IndexState) -> Self {
+        let mut pcrs = P::PcrState::ZEROED;
+        pcrs.reset(Locality::ZERO);
+        let pcr_allocation = pcrs.default_allocation();
         Self {
             initialized: false,
             locality: 0,
@@ -397,8 +400,8 @@ impl<P: Platform> State<P> {
             in_shadow_execution: false,
             clock_adjust_rate: CLOCK_NOMINAL,
             clock_adjust_remainder: 0,
-            pcrs: P::PcrBanks::default(),
-            pcr_allocation: P::PcrBanks::default_allocation(),
+            pcrs,
+            pcr_allocation,
             pcr_reconfig: false,
             command_audit_cp_hash: None,
             command_audit_alg_changed: false,
@@ -448,8 +451,9 @@ impl<P: Platform> State<P> {
         self.in_shadow_execution = false;
         self.clock_adjust_rate = CLOCK_NOMINAL;
         self.clock_adjust_remainder = 0;
-        self.pcrs = P::PcrBanks::default();
-        self.pcr_allocation = P::PcrBanks::default_allocation();
+        self.pcrs = P::PcrState::ZEROED;
+        self.pcrs.reset(Locality::ZERO);
+        self.pcr_allocation = self.pcrs.default_allocation();
         self.pcr_reconfig = false;
         self.command_audit_cp_hash = None;
         self.command_audit_alg_changed = false;
@@ -566,7 +570,7 @@ impl<P: Platform> Default for ClearState<P> {
             platform_policy: OwnedDigest::default(),
             platform_alg: None,
             pcr_auth_value: OwnedAuth::default(),
-            pcr_save: Default::default(),
+            pcr_save: P::PcrState::ZEROED_SAVED,
         }
     }
 }

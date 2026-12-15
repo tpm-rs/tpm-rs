@@ -1,5 +1,6 @@
 use crate::Platform;
 use crate::handle_checks::{Tpmi, check};
+use crate::pcr::PcrState as _;
 use crate::{Engine, req_resp::RequestThenResponse};
 use tpm2::Handle;
 #[allow(unused_imports)]
@@ -424,13 +425,13 @@ pub(crate) fn event_sequence_complete<P: Platform>(
 
     if pcr_handle != Handle::RH_NULL.0 {
         let pcr_idx = pcr_handle as usize;
-        if pcr_idx >= <P::PcrBanks as crate::pcr::PcrBanks>::ATTRIBUTES.len() {
+        if engine.state.pcrs.attributes(pcr_idx).is_none() {
             return Err(TpmRc::VALUE.with(Position::handle(1)));
         }
         if !engine.pcr_is_extend_allowed(pcr_idx) {
             return Err(TpmRc::LOCALITY);
         }
-        if crate::pcr::pcr_is_state_saved::<P::PcrBanks>(pcr_idx) {
+        if crate::pcr::pcr_is_state_saved(&engine.state.pcrs, pcr_idx) {
             engine.nv_clear_orderly()?;
         }
     }

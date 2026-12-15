@@ -317,28 +317,39 @@ fn update_counter_tracks_extend_and_reset() {
     let resp = execute_tpm_command(&mut sim, &read_cmd, &[]).unwrap();
     let initial_counter = resp.pcr_update_counter;
 
-    // 1. Extend PCR 16
+    // 1. Extend PCR 0 (incrementing static RTM PCR) -> +1
     let mut digests = TpmlDigestValues::default();
     digests.add(&TpmtHa::Sha256(&[0xdd; 32])).unwrap();
     let extend_cmd = PCRExtend {
-        pcr_handle: Handle(16),
+        pcr_handle: Handle(0),
         digests,
     };
     execute_tpm_command(&mut sim, &extend_cmd, &[pw()]).unwrap();
 
-    // Read counter again
     let resp = execute_tpm_command(&mut sim, &read_cmd, &[]).unwrap();
-    let after_extend_counter = resp.pcr_update_counter;
+    assert_eq!(resp.pcr_update_counter, initial_counter + 1);
+
+    // 2. Extend and reset PCR 20 (incrementing & resettable under PTP v1.07; requires
+    // localities 1 and 2, so run unmirrored) -> +1 each; PCR 16 has no_increment -> +0.
+    let mut sim = Tpm::new_unmirrored();
+    let initial_counter = execute_tpm_command(&mut sim, &read_cmd, &[])
+        .unwrap()
+        .pcr_update_counter;
+    assert_eq!(
+        pcr_extend_at(&mut sim, 1, 20, &[(ALG_SHA256, vec![0xdd; 32])]),
+        0
+    );
+    let after_extend_counter = execute_tpm_command(&mut sim, &read_cmd, &[])
+        .unwrap()
+        .pcr_update_counter;
     assert_eq!(after_extend_counter, initial_counter + 1);
 
-    // 2. Reset PCR 16
     let reset_cmd = PCRReset {
-        pcr_handle: Handle(16),
+        pcr_handle: Handle(20),
     };
-    execute_tpm_command(&mut sim, &reset_cmd, &[pw()]).unwrap();
-
-    // Read counter again
-    let resp = execute_tpm_command(&mut sim, &read_cmd, &[]).unwrap();
-    let after_reset_counter = resp.pcr_update_counter;
+    crate::_common::execute_at(&mut sim, 2, &reset_cmd, &[pw()]).unwrap();
+    let after_reset_counter = execute_tpm_command(&mut sim, &read_cmd, &[])
+        .unwrap()
+        .pcr_update_counter;
     assert_eq!(after_reset_counter, after_extend_counter + 1);
 }

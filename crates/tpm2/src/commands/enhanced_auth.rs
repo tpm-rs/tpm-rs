@@ -6,7 +6,7 @@ use super::{
     Command, Response, UnmarshalCommand, UnmarshalResponse, unmarshal_handle, unmarshal_parameter,
 };
 use crate::{
-    errors::{Position, TpmRc, UnmarshalError},
+    errors::{TpmRc, UnmarshalError},
     marshal::marshal_helper,
     *,
 };
@@ -67,11 +67,11 @@ impl<'a> UnmarshalCommand<'a> for PolicySigned<'a> {
         Ok(Self {
             auth_object: unmarshal_handle::<1, _>(auth_object)?,
             policy_session: unmarshal_handle::<2, _>(policy_session)?,
-            nonce_tpm: unmarshal_parameter::<1, _>(src)?,
-            cp_hash_a: unmarshal_parameter::<2, _>(src)?,
-            policy_ref: unmarshal_parameter::<3, _>(src)?,
-            expiration: unmarshal_parameter::<4, _>(src)?,
-            auth: unmarshal_parameter::<5, _>(src)?,
+            nonce_tpm: unmarshal_parameter::<1, _>(src, None)?,
+            cp_hash_a: unmarshal_parameter::<2, _>(src, None)?,
+            policy_ref: unmarshal_parameter::<3, _>(src, None)?,
+            expiration: unmarshal_parameter::<4, _>(src, None)?,
+            auth: unmarshal_parameter::<5, _>(src, None)?,
         })
     }
 }
@@ -145,10 +145,10 @@ impl<'a> UnmarshalCommand<'a> for PolicySecret<'a> {
         Ok(Self {
             auth_handle,
             policy_session: unmarshal_handle::<2, _>(policy_session)?,
-            nonce_tpm: unmarshal_parameter::<1, _>(src)?,
-            cp_hash_a: unmarshal_parameter::<2, _>(src)?,
-            policy_ref: unmarshal_parameter::<3, _>(src)?,
-            expiration: unmarshal_parameter::<4, _>(src)?,
+            nonce_tpm: unmarshal_parameter::<1, _>(src, None)?,
+            cp_hash_a: unmarshal_parameter::<2, _>(src, None)?,
+            policy_ref: unmarshal_parameter::<3, _>(src, None)?,
+            expiration: unmarshal_parameter::<4, _>(src, None)?,
         })
     }
 }
@@ -218,11 +218,11 @@ impl<'a> UnmarshalCommand<'a> for PolicyTicket<'a> {
     ) -> Result<Self, TpmRc> {
         Ok(Self {
             policy_session: unmarshal_handle::<1, _>(policy_session)?,
-            timeout: unmarshal_parameter::<1, _>(src)?,
-            cp_hash_a: unmarshal_parameter::<2, _>(src)?,
-            policy_ref: unmarshal_parameter::<3, _>(src)?,
-            auth_name: unmarshal_parameter::<4, _>(src)?,
-            ticket: unmarshal_parameter::<5, _>(src)?,
+            timeout: unmarshal_parameter::<1, _>(src, None)?,
+            cp_hash_a: unmarshal_parameter::<2, _>(src, None)?,
+            policy_ref: unmarshal_parameter::<3, _>(src, None)?,
+            auth_name: unmarshal_parameter::<4, _>(src, None)?,
+            ticket: unmarshal_parameter::<5, _>(src, None)?,
         })
     }
 }
@@ -260,7 +260,7 @@ impl<'a> UnmarshalCommand<'a> for PolicyOR<'a> {
         Ok(Self {
             policy_session: unmarshal_handle::<1, _>(policy_session)?,
             p_hash_list: TpmlDigest::unmarshal_with_min_count(src, 2)
-                .map_err(|e| e.with(Position::parameter(1)))?,
+                .map_err(|e| e.with(crate::errors::Position::parameter(1)))?,
         })
     }
 }
@@ -299,8 +299,8 @@ impl<'a> UnmarshalCommand<'a> for PolicyPCR<'a> {
     ) -> Result<Self, TpmRc> {
         Ok(Self {
             policy_session: unmarshal_handle::<1, _>(policy_session)?,
-            pcr_digest: unmarshal_parameter::<1, _>(src)?,
-            pcrs: unmarshal_parameter::<2, _>(src)?,
+            pcr_digest: unmarshal_parameter::<1, _>(src, None)?,
+            pcrs: unmarshal_parameter::<2, _>(src, None)?,
         })
     }
 }
@@ -337,7 +337,7 @@ impl<'a> UnmarshalCommand<'a> for PolicyLocality {
     ) -> Result<Self, TpmRc> {
         Ok(Self {
             policy_session: unmarshal_handle::<1, _>(policy_session)?,
-            locality: unmarshal_parameter::<1, _>(src)?,
+            locality: unmarshal_parameter::<1, _>(src, None)?,
         })
     }
 }
@@ -386,9 +386,9 @@ impl<'a> UnmarshalCommand<'a> for PolicyNV<'a> {
             auth_handle,
             nv_index: unmarshal_handle::<2, _>(nv_index)?,
             policy_session: unmarshal_handle::<3, _>(policy_session)?,
-            operand_b: unmarshal_parameter::<1, _>(src)?,
-            offset: unmarshal_parameter::<2, _>(src)?,
-            operation: unmarshal_parameter::<3, _>(src)?,
+            operand_b: unmarshal_parameter::<1, _>(src, None)?,
+            offset: unmarshal_parameter::<2, _>(src, None)?,
+            operation: unmarshal_parameter::<3, _>(src, None)?,
         })
     }
 }
@@ -429,9 +429,9 @@ impl<'a> UnmarshalCommand<'a> for PolicyCounterTimer<'a> {
     ) -> Result<Self, TpmRc> {
         Ok(Self {
             policy_session: unmarshal_handle::<1, _>(policy_session)?,
-            operand_b: unmarshal_parameter::<1, _>(src)?,
-            offset: unmarshal_parameter::<2, _>(src)?,
-            operation: unmarshal_parameter::<3, _>(src)?,
+            operand_b: unmarshal_parameter::<1, _>(src, None)?,
+            offset: unmarshal_parameter::<2, _>(src, None)?,
+            operation: unmarshal_parameter::<3, _>(src, None)?,
         })
     }
 }
@@ -468,7 +468,7 @@ impl<'a> UnmarshalCommand<'a> for PolicyCommandCode {
     ) -> Result<Self, TpmRc> {
         Ok(Self {
             policy_session: unmarshal_handle::<1, _>(policy_session)?,
-            code: unmarshal_parameter::<1, _>(src)?,
+            code: unmarshal_parameter::<1, _>(src, None)?,
         })
     }
 }
@@ -540,7 +540,7 @@ impl<'a> UnmarshalCommand<'a> for PolicyCpHash<'a> {
     ) -> Result<Self, TpmRc> {
         Ok(Self {
             policy_session: unmarshal_handle::<1, _>(policy_session)?,
-            cp_hash_a: unmarshal_parameter::<1, _>(src)?,
+            cp_hash_a: unmarshal_parameter::<1, _>(src, None)?,
         })
     }
 }
@@ -577,7 +577,7 @@ impl<'a> UnmarshalCommand<'a> for PolicyNameHash<'a> {
     ) -> Result<Self, TpmRc> {
         Ok(Self {
             policy_session: unmarshal_handle::<1, _>(policy_session)?,
-            name_hash: unmarshal_parameter::<1, _>(src)?,
+            name_hash: unmarshal_parameter::<1, _>(src, None)?,
         })
     }
 }
@@ -618,9 +618,9 @@ impl<'a> UnmarshalCommand<'a> for PolicyDuplicationSelect<'a> {
     ) -> Result<Self, TpmRc> {
         Ok(Self {
             policy_session: unmarshal_handle::<1, _>(policy_session)?,
-            object_name: unmarshal_parameter::<1, _>(src)?,
-            new_parent_name: unmarshal_parameter::<2, _>(src)?,
-            include_object: unmarshal_parameter::<3, _>(src)?,
+            object_name: unmarshal_parameter::<1, _>(src, None)?,
+            new_parent_name: unmarshal_parameter::<2, _>(src, None)?,
+            include_object: unmarshal_parameter::<3, _>(src, None)?,
         })
     }
 }
@@ -664,10 +664,10 @@ impl<'a> UnmarshalCommand<'a> for PolicyAuthorize<'a> {
     ) -> Result<Self, TpmRc> {
         Ok(Self {
             policy_session: unmarshal_handle::<1, _>(policy_session)?,
-            approved_policy: unmarshal_parameter::<1, _>(src)?,
-            policy_ref: unmarshal_parameter::<2, _>(src)?,
-            key_sign: unmarshal_parameter::<3, _>(src)?,
-            check_ticket: unmarshal_parameter::<4, _>(src)?,
+            approved_policy: unmarshal_parameter::<1, _>(src, None)?,
+            policy_ref: unmarshal_parameter::<2, _>(src, None)?,
+            key_sign: unmarshal_parameter::<3, _>(src, None)?,
+            check_ticket: unmarshal_parameter::<4, _>(src, None)?,
         })
     }
 }
@@ -834,7 +834,7 @@ impl<'a> UnmarshalCommand<'a> for PolicyNvWritten {
     ) -> Result<Self, TpmRc> {
         Ok(Self {
             policy_session: unmarshal_handle::<1, _>(policy_session)?,
-            written_set: unmarshal_parameter::<1, _>(src)?,
+            written_set: unmarshal_parameter::<1, _>(src, None)?,
         })
     }
 }
@@ -871,7 +871,7 @@ impl<'a> UnmarshalCommand<'a> for PolicyTemplate<'a> {
     ) -> Result<Self, TpmRc> {
         Ok(Self {
             policy_session: unmarshal_handle::<1, _>(policy_session)?,
-            template_hash: unmarshal_parameter::<1, _>(src)?,
+            template_hash: unmarshal_parameter::<1, _>(src, None)?,
         })
     }
 }
@@ -960,11 +960,11 @@ impl<'a> UnmarshalCommand<'a> for PolicyCapability<'a> {
     ) -> Result<Self, TpmRc> {
         Ok(Self {
             policy_session: unmarshal_handle::<1, _>(policy_session)?,
-            operand_b: unmarshal_parameter::<1, _>(src)?,
-            offset: unmarshal_parameter::<2, _>(src)?,
-            operation: unmarshal_parameter::<3, _>(src)?,
-            capability: unmarshal_parameter::<4, _>(src)?,
-            property: unmarshal_parameter::<5, _>(src)?,
+            operand_b: unmarshal_parameter::<1, _>(src, None)?,
+            offset: unmarshal_parameter::<2, _>(src, None)?,
+            operation: unmarshal_parameter::<3, _>(src, None)?,
+            capability: unmarshal_parameter::<4, _>(src, None)?,
+            property: unmarshal_parameter::<5, _>(src, None)?,
         })
     }
 }
@@ -1001,7 +1001,7 @@ impl<'a> UnmarshalCommand<'a> for PolicyParameters<'a> {
     ) -> Result<Self, TpmRc> {
         Ok(Self {
             policy_session: unmarshal_handle::<1, _>(policy_session)?,
-            p_hash: unmarshal_parameter::<1, _>(src)?,
+            p_hash: unmarshal_parameter::<1, _>(src, None)?,
         })
     }
 }
@@ -1040,8 +1040,8 @@ impl<'a> UnmarshalCommand<'a> for PolicyTransportSPDM<'a> {
     ) -> Result<Self, TpmRc> {
         Ok(Self {
             policy_session: unmarshal_handle::<1, _>(policy_session)?,
-            req_key_name: unmarshal_parameter::<1, _>(src)?,
-            tpm_key_name: unmarshal_parameter::<2, _>(src)?,
+            req_key_name: unmarshal_parameter::<1, _>(src, None)?,
+            tpm_key_name: unmarshal_parameter::<2, _>(src, None)?,
         })
     }
 }

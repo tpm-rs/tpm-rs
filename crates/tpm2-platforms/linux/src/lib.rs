@@ -350,7 +350,7 @@ impl<'a, C: Crypto, I: IndexState> LinuxPlatform<'a, C, I> {
 impl<C: Crypto, I: IndexState> Platform for LinuxPlatform<'_, C, I> {
     type Crypto = C;
     type Timer = LinuxTimer;
-    type PcrBanks = tpm2_engine::pcr::PcrState;
+    type PcrState = tpm2_engine::pcr::PlatformPcrState;
     type IndexState = I;
 
     fn info(&self) -> &PlatformInfo {

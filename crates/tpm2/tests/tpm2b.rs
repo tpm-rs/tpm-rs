@@ -221,8 +221,8 @@ fn test_try_unmarshal_tpm2b_public() {
         Err(tpm2::errors::UnmarshalError::Size)
     );
 
-    // 4. name_alg == None (TPM_ALG_NULL) fails with UnmarshalError::Hash for Tpm2bPublic,
-    //    but succeeds for Tpm2bPublic::unmarshal_nullable.
+    // 4. name_alg == None (TPM_ALG_NULL) is accepted by Tpm2bPublic::unmarshal and
+    //    Tpm2bPublic::unmarshal_nullable (per-command validation rejects it where forbidden).
     let null_alg_pub = TpmtPublic {
         name_alg: None,
         ..pub_area
@@ -230,10 +230,7 @@ fn test_try_unmarshal_tpm2b_public() {
     let wrapped_null: tpm2::Tpm2bPublic = Tpm2b(null_alg_pub);
     let len_null = wrapped_null.marshal(&mut mbuf);
     let mut slice_std = &mbuf[..len_null];
-    assert_eq!(
-        Tpm2bPublic::unmarshal(&mut slice_std),
-        Err(tpm2::errors::UnmarshalError::Hash)
-    );
+    assert_eq!(Tpm2bPublic::unmarshal(&mut slice_std), Ok(wrapped_null));
     let mut slice_null = &mbuf[..len_null];
     let unmarshaled_null = Tpm2bPublic::unmarshal_nullable(&mut slice_null).unwrap();
     assert_eq!(unmarshaled_null.to_struct_nullable().unwrap(), null_alg_pub);

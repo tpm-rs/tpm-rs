@@ -629,6 +629,11 @@ pub type Tpm2bPublic<'a> = Tpm2b<TpmtPublic<'a>>;
 impl_marshal!(Tpm2bPublic<'_>);
 
 impl<'a> Tpm2bPublic<'a> {
+    /// Validates that `name_alg` is not `TPM_ALG_NULL` (`None`).
+    pub(crate) fn validate_name_alg(&self) -> Result<(), UnmarshalError> {
+        self.0.name_alg.map(|_| ()).ok_or(UnmarshalError::Hash)
+    }
+
     /// Extracts the [`TpmtPublic`] structure, permitting `name_alg == TPM_ALG_NULL` (`None`).
     pub fn to_struct_nullable(&self) -> Result<TpmtPublic<'a>, UnmarshalError> {
         Ok(self.0)
@@ -718,7 +723,7 @@ impl<'a> Tpm2bTemplate<'a> {
     /// Unmarshals the template buffer into a standard `TpmtPublic`.
     pub fn to_struct(&self) -> Result<TpmtPublic<'a>, UnmarshalError> {
         let mut src = self.as_slice();
-        let res = TpmtPublic::unmarshal(&mut src)?;
+        let res = TpmtPublic::unmarshal_with_flag(&mut src, false)?;
         if !src.is_empty() {
             return Err(UnmarshalError::Size);
         }

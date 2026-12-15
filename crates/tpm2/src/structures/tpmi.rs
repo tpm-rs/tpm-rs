@@ -608,7 +608,8 @@ impl TpmiAlgHash {
         }
     };
 
-    const ALL: &[Self] = &[
+    /// All compile-time enabled hash algorithms, in ascending algorithm-ID order.
+    pub const ALL: &[Self] = &[
         #[cfg(feature = "sha1")]
         Self::Sha1,
         #[cfg(feature = "sha256")]
