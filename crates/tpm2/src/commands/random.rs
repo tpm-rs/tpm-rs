@@ -47,7 +47,7 @@ impl Marshal for GetRandom {
 impl<'a> UnmarshalCommand<'a> for GetRandom {
     fn unmarshal(&[]: &[EntityHandle<'a>; 0], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            bytes_requested: unmarshal_parameter::<1, _>(src)?,
+            bytes_requested: unmarshal_parameter::<1, _>(src, None)?,
         })
     }
 }
@@ -98,7 +98,7 @@ impl Marshal for StirRandom<'_> {
 impl<'a> UnmarshalCommand<'a> for StirRandom<'a> {
     fn unmarshal(&[]: &[EntityHandle<'a>; 0], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            in_data: unmarshal_parameter::<1, _>(src)?,
+            in_data: unmarshal_parameter::<1, _>(src, None)?,
         })
     }
 }

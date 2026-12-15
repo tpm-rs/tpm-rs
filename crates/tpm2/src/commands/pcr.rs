@@ -40,7 +40,7 @@ impl<'a> UnmarshalCommand<'a> for PCRExtend<'a> {
     fn unmarshal(&[pcr_handle]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
             pcr_handle: unmarshal_handle::<1, _>(pcr_handle)?,
-            digests: unmarshal_parameter::<1, _>(src)?,
+            digests: unmarshal_parameter::<1, _>(src, None)?,
         })
     }
 }
@@ -80,7 +80,7 @@ impl<'a> UnmarshalCommand<'a> for PCREvent<'a> {
     fn unmarshal(&[pcr_handle]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
             pcr_handle: unmarshal_handle::<1, _>(pcr_handle)?,
-            event_data: unmarshal_parameter::<1, _>(src)?,
+            event_data: unmarshal_parameter::<1, _>(src, None)?,
         })
     }
 }
@@ -139,7 +139,7 @@ impl Marshal for PCRRead {
 impl<'a> UnmarshalCommand<'a> for PCRRead {
     fn unmarshal(&[]: &[EntityHandle<'a>; 0], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            pcr_selection_in: unmarshal_parameter::<1, _>(src)?,
+            pcr_selection_in: unmarshal_parameter::<1, _>(src, None)?,
         })
     }
 }
@@ -208,7 +208,7 @@ impl<'a> UnmarshalCommand<'a> for PCRAllocate {
     ) -> Result<Self, TpmRc> {
         Ok(Self {
             auth_handle: unmarshal_handle::<1, _>(auth_handle)?,
-            pcr_allocation: unmarshal_parameter::<1, _>(src)?,
+            pcr_allocation: unmarshal_parameter::<1, _>(src, None)?,
         })
     }
 }
@@ -275,9 +275,11 @@ impl<'a> UnmarshalCommand<'a> for PCRSetAuthPolicy<'a> {
     ) -> Result<Self, TpmRc> {
         Ok(Self {
             auth_handle: unmarshal_handle::<1, _>(auth_handle)?,
-            auth_policy: unmarshal_parameter::<1, _>(src)?,
-            hash_alg: unmarshal_parameter::<2, _>(src)?,
-            pcr_num: unmarshal_parameter::<3, _>(src)?,
+            auth_policy: unmarshal_parameter::<1, _>(src, None)?,
+            hash_alg: unmarshal_parameter::<2, _>(src, None)?,
+            // `pcrNum` is a `TPMI_DH_PCR` command parameter (not a handle), so its
+            // range is validated here.
+            pcr_num: unmarshal_parameter::<3, _>(src, Some(Handle::validate_pcr))?,
         })
     }
 }
@@ -311,7 +313,7 @@ impl<'a> UnmarshalCommand<'a> for PCRSetAuthValue<'a> {
     fn unmarshal(&[pcr_handle]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
             pcr_handle: unmarshal_handle::<1, _>(pcr_handle)?,
-            auth: unmarshal_parameter::<1, _>(src)?,
+            auth: unmarshal_parameter::<1, _>(src, None)?,
         })
     }
 }

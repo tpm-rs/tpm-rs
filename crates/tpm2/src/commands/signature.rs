@@ -50,8 +50,8 @@ impl<'a> UnmarshalCommand<'a> for VerifySignature<'a> {
     fn unmarshal(&[key_handle]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
             key_handle: unmarshal_handle::<1, _>(key_handle)?,
-            digest: unmarshal_parameter::<1, _>(src)?,
-            signature: unmarshal_parameter::<2, _>(src)?,
+            digest: unmarshal_parameter::<1, _>(src, None)?,
+            signature: unmarshal_parameter::<2, _>(src, None)?,
         })
     }
 }
@@ -117,9 +117,9 @@ impl<'a> UnmarshalCommand<'a> for Sign<'a> {
     fn unmarshal(&[key_handle]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
             key_handle: unmarshal_handle::<1, _>(key_handle)?,
-            digest: unmarshal_parameter::<1, _>(src)?,
-            in_scheme: unmarshal_parameter::<2, _>(src)?,
-            validation: unmarshal_parameter::<3, _>(src)?,
+            digest: unmarshal_parameter::<1, _>(src, None)?,
+            in_scheme: unmarshal_parameter::<2, _>(src, None)?,
+            validation: unmarshal_parameter::<3, _>(src, None)?,
         })
     }
 }
@@ -183,7 +183,7 @@ impl<'a> UnmarshalCommand<'a> for SignSequenceComplete<'a> {
         Ok(Self {
             sequence_handle: unmarshal_handle::<1, _>(sequence_handle)?,
             key_handle: unmarshal_handle::<2, _>(key_handle)?,
-            buffer: unmarshal_parameter::<1, _>(src)?,
+            buffer: unmarshal_parameter::<1, _>(src, None)?,
         })
     }
 }
@@ -247,7 +247,7 @@ impl<'a> UnmarshalCommand<'a> for VerifySequenceComplete<'a> {
         Ok(Self {
             sequence_handle: unmarshal_handle::<1, _>(sequence_handle)?,
             key_handle: unmarshal_handle::<2, _>(key_handle)?,
-            signature: unmarshal_parameter::<1, _>(src)?,
+            signature: unmarshal_parameter::<1, _>(src, None)?,
         })
     }
 }
@@ -311,9 +311,9 @@ impl<'a> UnmarshalCommand<'a> for SignDigest<'a> {
     fn unmarshal(&[key_handle]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
             key_handle: unmarshal_handle::<1, _>(key_handle)?,
-            context: unmarshal_parameter::<1, _>(src)?,
-            digest: unmarshal_parameter::<2, _>(src)?,
-            validation: unmarshal_parameter::<3, _>(src)?,
+            context: unmarshal_parameter::<1, _>(src, None)?,
+            digest: unmarshal_parameter::<2, _>(src, None)?,
+            validation: unmarshal_parameter::<3, _>(src, None)?,
         })
     }
 }
@@ -377,9 +377,9 @@ impl<'a> UnmarshalCommand<'a> for VerifyDigestSignature<'a> {
     fn unmarshal(&[key_handle]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
             key_handle: unmarshal_handle::<1, _>(key_handle)?,
-            context: unmarshal_parameter::<1, _>(src)?,
-            digest: unmarshal_parameter::<2, _>(src)?,
-            signature: unmarshal_parameter::<3, _>(src)?,
+            context: unmarshal_parameter::<1, _>(src, None)?,
+            digest: unmarshal_parameter::<2, _>(src, None)?,
+            signature: unmarshal_parameter::<3, _>(src, None)?,
         })
     }
 }

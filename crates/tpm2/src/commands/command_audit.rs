@@ -38,9 +38,9 @@ impl<'a> UnmarshalCommand<'a> for SetCommandCodeAuditStatus {
     fn unmarshal(&[auth]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
             auth: unmarshal_handle::<1, _>(auth)?,
-            audit_alg: unmarshal_parameter::<1, _>(src)?,
-            set_list: unmarshal_parameter::<2, _>(src)?,
-            clear_list: unmarshal_parameter::<3, _>(src)?,
+            audit_alg: unmarshal_parameter::<1, _>(src, None)?,
+            set_list: unmarshal_parameter::<2, _>(src, None)?,
+            clear_list: unmarshal_parameter::<3, _>(src, None)?,
         })
     }
 }

@@ -63,10 +63,10 @@ impl<'a> UnmarshalCommand<'a> for CreatePrimary<'a> {
     ) -> Result<Self, TpmRc> {
         Ok(Self {
             primary_handle: unmarshal_handle::<1, _>(primary_handle)?,
-            in_sensitive: unmarshal_parameter::<1, _>(src)?,
-            in_public: unmarshal_parameter::<2, _>(src)?,
-            outside_info: unmarshal_parameter::<3, _>(src)?,
-            creation_pcr: unmarshal_parameter::<4, _>(src)?,
+            in_sensitive: unmarshal_parameter::<1, _>(src, None)?,
+            in_public: unmarshal_parameter::<2, _>(src, Some(Tpm2bPublic::validate_name_alg))?,
+            outside_info: unmarshal_parameter::<3, _>(src, None)?,
+            creation_pcr: unmarshal_parameter::<4, _>(src, None)?,
         })
     }
 }
@@ -139,8 +139,9 @@ impl<'a> UnmarshalCommand<'a> for HierarchyControl {
     ) -> Result<Self, TpmRc> {
         Ok(Self {
             auth_handle: unmarshal_handle::<1, _>(auth_handle)?,
-            enable: unmarshal_parameter::<1, _>(src)?,
-            state: unmarshal_parameter::<2, _>(src)?,
+            // `enable` is a `TPMI_RH_ENABLES` parameter (no `TPM_RH_NULL`).
+            enable: unmarshal_parameter::<1, _>(src, Some(Handle::validate_enable))?,
+            state: unmarshal_parameter::<2, _>(src, None)?,
         })
     }
 }
@@ -179,8 +180,8 @@ impl<'a> UnmarshalCommand<'a> for SetPrimaryPolicy<'a> {
     ) -> Result<Self, TpmRc> {
         Ok(Self {
             auth_handle: unmarshal_handle::<1, _>(auth_handle)?,
-            auth_policy: unmarshal_parameter::<1, _>(src)?,
-            hash_alg: unmarshal_parameter::<2, _>(src)?,
+            auth_policy: unmarshal_parameter::<1, _>(src, None)?,
+            hash_alg: unmarshal_parameter::<2, _>(src, None)?,
         })
     }
 }
@@ -310,7 +311,7 @@ impl<'a> UnmarshalCommand<'a> for ClearControl {
     fn unmarshal(&[auth]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
             auth: unmarshal_handle::<1, _>(auth)?,
-            disable: unmarshal_parameter::<1, _>(src)?,
+            disable: unmarshal_parameter::<1, _>(src, None)?,
         })
     }
 }
@@ -347,7 +348,7 @@ impl<'a> UnmarshalCommand<'a> for HierarchyChangeAuth<'a> {
     ) -> Result<Self, TpmRc> {
         Ok(Self {
             auth_handle: unmarshal_handle::<1, _>(auth_handle)?,
-            new_auth: unmarshal_parameter::<1, _>(src)?,
+            new_auth: unmarshal_parameter::<1, _>(src, None)?,
         })
     }
 }
@@ -384,7 +385,7 @@ impl<'a> UnmarshalCommand<'a> for ReadOnlyControl {
     ) -> Result<Self, TpmRc> {
         Ok(Self {
             auth_handle: unmarshal_handle::<1, _>(auth_handle)?,
-            state: unmarshal_parameter::<1, _>(src)?,
+            state: unmarshal_parameter::<1, _>(src, None)?,
         })
     }
 }

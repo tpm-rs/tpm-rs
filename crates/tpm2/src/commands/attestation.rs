@@ -54,8 +54,8 @@ impl<'a> UnmarshalCommand<'a> for Certify<'a> {
         Ok(Self {
             object_handle: unmarshal_handle::<1, _>(object_handle)?,
             sign_handle: unmarshal_handle::<2, _>(sign_handle)?,
-            qualifying_data: unmarshal_parameter::<1, _>(src)?,
-            in_scheme: unmarshal_parameter::<2, _>(src)?,
+            qualifying_data: unmarshal_parameter::<1, _>(src, None)?,
+            in_scheme: unmarshal_parameter::<2, _>(src, None)?,
         })
     }
 }
@@ -131,10 +131,10 @@ impl<'a> UnmarshalCommand<'a> for CertifyCreation<'a> {
         Ok(Self {
             sign_handle: unmarshal_handle::<1, _>(sign_handle)?,
             object_handle: unmarshal_handle::<2, _>(object_handle)?,
-            qualifying_data: unmarshal_parameter::<1, _>(src)?,
-            creation_hash: unmarshal_parameter::<2, _>(src)?,
-            in_scheme: unmarshal_parameter::<3, _>(src)?,
-            creation_ticket: unmarshal_parameter::<4, _>(src)?,
+            qualifying_data: unmarshal_parameter::<1, _>(src, None)?,
+            creation_hash: unmarshal_parameter::<2, _>(src, None)?,
+            in_scheme: unmarshal_parameter::<3, _>(src, None)?,
+            creation_ticket: unmarshal_parameter::<4, _>(src, None)?,
         })
     }
 }
@@ -204,9 +204,9 @@ impl<'a> UnmarshalCommand<'a> for Quote<'a> {
     ) -> Result<Self, TpmRc> {
         Ok(Self {
             sign_handle: unmarshal_handle::<1, _>(sign_handle)?,
-            qualifying_data: unmarshal_parameter::<1, _>(src)?,
-            in_scheme: unmarshal_parameter::<2, _>(src)?,
-            pcr_select: unmarshal_parameter::<3, _>(src)?,
+            qualifying_data: unmarshal_parameter::<1, _>(src, None)?,
+            in_scheme: unmarshal_parameter::<2, _>(src, None)?,
+            pcr_select: unmarshal_parameter::<3, _>(src, None)?,
         })
     }
 }
@@ -281,8 +281,8 @@ impl<'a> UnmarshalCommand<'a> for GetSessionAuditDigest<'a> {
             privacy_admin_handle: unmarshal_handle::<1, _>(privacy_admin_handle)?,
             sign_handle: unmarshal_handle::<2, _>(sign_handle)?,
             session_handle: unmarshal_handle::<3, _>(session_handle)?,
-            qualifying_data: unmarshal_parameter::<1, _>(src)?,
-            in_scheme: unmarshal_parameter::<2, _>(src)?,
+            qualifying_data: unmarshal_parameter::<1, _>(src, None)?,
+            in_scheme: unmarshal_parameter::<2, _>(src, None)?,
         })
     }
 }
@@ -354,8 +354,8 @@ impl<'a> UnmarshalCommand<'a> for GetCommandAuditDigest<'a> {
         Ok(Self {
             privacy_handle: unmarshal_handle::<1, _>(privacy_handle)?,
             sign_handle: unmarshal_handle::<2, _>(sign_handle)?,
-            qualifying_data: unmarshal_parameter::<1, _>(src)?,
-            in_scheme: unmarshal_parameter::<2, _>(src)?,
+            qualifying_data: unmarshal_parameter::<1, _>(src, None)?,
+            in_scheme: unmarshal_parameter::<2, _>(src, None)?,
         })
     }
 }
@@ -427,8 +427,8 @@ impl<'a> UnmarshalCommand<'a> for GetTime<'a> {
         Ok(Self {
             privacy_admin_handle: unmarshal_handle::<1, _>(privacy_admin_handle)?,
             sign_handle: unmarshal_handle::<2, _>(sign_handle)?,
-            qualifying_data: unmarshal_parameter::<1, _>(src)?,
-            in_scheme: unmarshal_parameter::<2, _>(src)?,
+            qualifying_data: unmarshal_parameter::<1, _>(src, None)?,
+            in_scheme: unmarshal_parameter::<2, _>(src, None)?,
         })
     }
 }

@@ -45,8 +45,8 @@ impl<'a> UnmarshalCommand<'a> for NVDefineSpace<'a> {
     ) -> Result<Self, TpmRc> {
         Ok(Self {
             auth_handle: unmarshal_handle::<1, _>(auth_handle)?,
-            auth: unmarshal_parameter::<1, _>(src)?,
-            public_info: unmarshal_parameter::<2, _>(src)?,
+            auth: unmarshal_parameter::<1, _>(src, None)?,
+            public_info: unmarshal_parameter::<2, _>(src, None)?,
         })
     }
 }
@@ -223,8 +223,8 @@ impl<'a> UnmarshalCommand<'a> for NVWrite<'a> {
         Ok(Self {
             auth_handle,
             nv_index: unmarshal_handle::<2, _>(nv_index)?,
-            data: unmarshal_parameter::<1, _>(src)?,
-            offset: unmarshal_parameter::<2, _>(src)?,
+            data: unmarshal_parameter::<1, _>(src, None)?,
+            offset: unmarshal_parameter::<2, _>(src, None)?,
         })
     }
 }
@@ -300,7 +300,7 @@ impl<'a> UnmarshalCommand<'a> for NVExtend<'a> {
         Ok(Self {
             auth_handle,
             nv_index: unmarshal_handle::<2, _>(nv_index)?,
-            data: unmarshal_parameter::<1, _>(src)?,
+            data: unmarshal_parameter::<1, _>(src, None)?,
         })
     }
 }
@@ -339,7 +339,7 @@ impl<'a> UnmarshalCommand<'a> for NVSetBits<'a> {
         Ok(Self {
             auth_handle,
             nv_index: unmarshal_handle::<2, _>(nv_index)?,
-            bits: unmarshal_parameter::<1, _>(src)?,
+            bits: unmarshal_parameter::<1, _>(src, None)?,
         })
     }
 }
@@ -455,8 +455,8 @@ impl<'a> UnmarshalCommand<'a> for NVRead<'a> {
         Ok(Self {
             auth_handle,
             nv_index: unmarshal_handle::<2, _>(nv_index)?,
-            size: unmarshal_parameter::<1, _>(src)?,
-            offset: unmarshal_parameter::<2, _>(src)?,
+            size: unmarshal_parameter::<1, _>(src, None)?,
+            offset: unmarshal_parameter::<2, _>(src, None)?,
         })
     }
 }
@@ -546,7 +546,7 @@ impl<'a> UnmarshalCommand<'a> for NVChangeAuth<'a> {
     fn unmarshal(&[nv_index]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
             nv_index: unmarshal_handle::<1, _>(nv_index)?,
-            new_auth: unmarshal_parameter::<1, _>(src)?,
+            new_auth: unmarshal_parameter::<1, _>(src, None)?,
         })
     }
 }
@@ -605,10 +605,10 @@ impl<'a> UnmarshalCommand<'a> for NVCertify<'a> {
             sign_handle: unmarshal_handle::<1, _>(sign_handle)?,
             auth_handle,
             nv_index: unmarshal_handle::<3, _>(nv_index)?,
-            qualifying_data: unmarshal_parameter::<1, _>(src)?,
-            in_scheme: unmarshal_parameter::<2, _>(src)?,
-            size: unmarshal_parameter::<3, _>(src)?,
-            offset: unmarshal_parameter::<4, _>(src)?,
+            qualifying_data: unmarshal_parameter::<1, _>(src, None)?,
+            in_scheme: unmarshal_parameter::<2, _>(src, None)?,
+            size: unmarshal_parameter::<3, _>(src, None)?,
+            offset: unmarshal_parameter::<4, _>(src, None)?,
         })
     }
 }
@@ -668,8 +668,8 @@ impl<'a> UnmarshalCommand<'a> for NVDefineSpace2<'a> {
     ) -> Result<Self, TpmRc> {
         Ok(Self {
             auth_handle: unmarshal_handle::<1, _>(auth_handle)?,
-            auth: unmarshal_parameter::<1, _>(src)?,
-            public_info: unmarshal_parameter::<2, _>(src)?,
+            auth: unmarshal_parameter::<1, _>(src, None)?,
+            public_info: unmarshal_parameter::<2, _>(src, None)?,
         })
     }
 }
