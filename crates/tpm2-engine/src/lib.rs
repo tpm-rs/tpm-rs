@@ -116,6 +116,14 @@ impl<'a, P: Platform> Engine<'a, P> {
         }
 
         // TODO: Parse session areas (`TPM2_Startup` permanently forbids sessions).
+        //
+        // Until then the engine differs from a conformant TPM in two ways:
+        // - Every command sent with `TPM_ST_SESSIONS` fails with
+        //   `TPM_RC_AUTH_CONTEXT`. Standard clients send `TPM2_PCR_Extend` and
+        //   `TPM2_PCR_Event` with an empty password session, so they fail here.
+        // - Commands whose handles require authorization (`TPM2_PCR_Extend`,
+        //   `TPM2_PCR_Event`) run when sent with `TPM_ST_NO_SESSIONS`. A
+        //   conformant TPM returns `TPM_RC_AUTH_MISSING`.
         if hdr.tag == TpmiStCommandTag::Sessions {
             return Err(TpmRc::AUTH_CONTEXT);
         }
