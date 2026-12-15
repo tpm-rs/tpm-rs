@@ -15,7 +15,8 @@ use core::panic::PanicInfo;
 
 use tpm2::crypto::CryptoError;
 use tpm2::{Connection, Locality};
-use tpm2_engine::platform::{EvictData, IndexData, Platform};
+use tpm2_engine::nv::{NvStorage, StorageError};
+use tpm2_engine::platform::{EvictData, Platform};
 use tpm2_engine::state::State;
 use tpm2_engine::{Engine, MAX_RESPONSE_SIZE};
 use tpm2_size_harness::{StubCrypto, StubRng};
@@ -29,7 +30,40 @@ fn panic(_info: &PanicInfo<'_>) -> ! {
 
 #[derive(Default)]
 struct StubIndexData;
-impl IndexData for StubIndexData {}
+
+impl NvStorage for StubIndexData {
+    fn capacity(&self) -> usize {
+        black_box(16384)
+    }
+
+    fn read_nv(&self, offset: usize, buffer: &mut [u8]) -> Result<usize, StorageError> {
+        let _ = black_box(offset);
+        if black_box(false) {
+            return Err(StorageError::HardwareError);
+        }
+        let len = buffer.len();
+        if let Some(first) = buffer.first_mut() {
+            *first = black_box(0);
+        }
+        let _ = black_box(buffer);
+        Ok(len)
+    }
+
+    fn write_nv(&mut self, offset: usize, buffer: &[u8]) -> Result<usize, StorageError> {
+        let _ = (black_box(offset), black_box(buffer));
+        if black_box(false) {
+            return Err(StorageError::HardwareError);
+        }
+        Ok(buffer.len())
+    }
+
+    fn flush(&mut self) -> Result<(), StorageError> {
+        if black_box(false) {
+            return Err(StorageError::HardwareError);
+        }
+        Ok(())
+    }
+}
 
 #[derive(Default)]
 struct StubEvictData;
