@@ -27,13 +27,14 @@ pub struct PcrAttributes {
 }
 
 const PC_CLIENT_SAVED_PCRS: usize = 16;
+const PC_CLIENT_PCRS: usize = 24;
 
 /// Standard 24-PCR attribute table from the TCG PC Client Platform TPM
 /// Profile (PTP) for TPM 2.0, Version 1.07, Table 14 — PCR Attributes.
 ///
 /// Locality masks have bit `n` set for locality `n`. Table 14 lists
 /// localities in the order 4, 3, 2, 1, 0.
-pub const PC_CLIENT_PCR_ATTRIBUTES: [PcrAttributes; TpmsPcrSelect::PLATFORM_PCRS] = {
+pub const PC_CLIENT_PCR_ATTRIBUTES: [PcrAttributes; PC_CLIENT_PCRS] = {
     // PCR 0–15: Static RTM. Saved across TPM Resume, extended from any
     // locality, never reset by `TPM2_PCR_Reset`.
     let static_rtm = PcrAttributes {
@@ -42,7 +43,7 @@ pub const PC_CLIENT_PCR_ATTRIBUTES: [PcrAttributes; TpmsPcrSelect::PLATFORM_PCRS
         save_state: true,
         no_increment: false,
     };
-    let mut table = [static_rtm; TpmsPcrSelect::PLATFORM_PCRS];
+    let mut table = [static_rtm; PC_CLIENT_PCRS];
 
     // PCR 16 (Debug) and PCR 23 (Application Specific): extended from any
     // locality, reset from localities 0–3, do not increment the counter.
@@ -352,8 +353,7 @@ impl PcrHashAlg<{ TpmiAlgHash::Sha3_512.digest_size() }> for alg::Sha3_512 {
 /// Composable set of PC Client PCR banks backed by [`PcClientBank`] or a tuple
 /// of distinct banks.
 pub trait PcClientBankSet: Sized {
-    /// Saved storage for state-saved PCRs (`0..min(N, 16)`) across all banks in
-    /// the set.
+    /// Saved storage for state-saved PCRs (`0..16`) across all banks in the set.
     type Saved;
 
     /// Bitmask of hash algorithms present in this bank set.
@@ -382,109 +382,54 @@ pub trait PcClientBankSet: Sized {
     fn write(&mut self, pcr: usize, value: TpmtHa<'_>) -> bool;
 }
 
-const fn assert_valid_pc_client_bank(n: usize, saved: usize) {
-    assert!(
-        n <= TpmsPcrSelect::PLATFORM_PCRS,
-        "PC Client PCR bank cannot exceed 24 PCRs"
-    );
-    let expected_saved = if n < PC_CLIENT_SAVED_PCRS {
-        n
-    } else {
-        PC_CLIENT_SAVED_PCRS
-    };
-    assert!(
-        saved == expected_saved,
-        "PC Client PCR bank SAVED must equal min(N, 16)"
-    );
-}
-
 const fn combine_bank_masks(a: u8, b: u8) -> u8 {
     assert!(a & b == 0, "duplicate hash bank in PC Client PCR bank set");
     a | b
 }
 
 /// Single PC Client PCR bank for hash algorithm `H` with digest width `D`,
-/// storing `N` volatile PCRs (`0..N`) and `SAVED = min(N, 16)` state-saved PCRs.
+/// storing 24 volatile PCRs (`0..24`) and 16 state-saved PCRs (`0..16`).
 ///
 /// Prefer the algorithm-specific aliases ([`Sha256Bank`], [`Sha384Bank`], etc.)
 /// which fill in `H` and `D` automatically.
-///
-/// # Compile-time checks
-///
-/// `N` must be at most 24 and `SAVED` must equal `min(N, 16)`:
-///
-/// ```compile_fail,E0080
-/// use tpm2_engine::pcr::{PcClientPcrs, PcrState, Sha256Bank};
-///
-/// let _ = PcClientPcrs::<Sha256Bank<25, 16>>::ZEROED;
-/// ```
-///
-/// ```compile_fail,E0080
-/// use tpm2_engine::pcr::{PcClientPcrs, PcrState, Sha384Bank};
-///
-/// let _ = PcClientPcrs::<Sha384Bank<8, 16>>::ZEROED;
-/// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PcClientBank<H, const D: usize, const N: usize = 24, const SAVED: usize = 16> {
-    /// Volatile digests for PCRs `0..N`.
-    pub digests: [[u8; D]; N],
+pub struct PcClientBank<H, const D: usize> {
+    /// Volatile digests for PCRs `0..24`.
+    pub digests: [[u8; D]; PC_CLIENT_PCRS],
     _alg: PhantomData<H>,
 }
 
-impl<H: PcrHashAlg<D>, const D: usize, const N: usize, const SAVED: usize> PcClientBankSet
-    for PcClientBank<H, D, N, SAVED>
-{
-    type Saved = [[u8; D]; SAVED];
+impl<H: PcrHashAlg<D>, const D: usize> PcClientBankSet for PcClientBank<H, D> {
+    type Saved = [[u8; D]; PC_CLIENT_SAVED_PCRS];
 
-    const BANK_MASK: u8 = {
-        assert_valid_pc_client_bank(N, SAVED);
-        H::BANK_MASK
+    const BANK_MASK: u8 = H::BANK_MASK;
+
+    const ZEROED: Self = Self {
+        digests: [[0u8; D]; PC_CLIENT_PCRS],
+        _alg: PhantomData,
     };
 
-    const ZEROED: Self = {
-        let _ = Self::BANK_MASK;
-        Self {
-            digests: [[0u8; D]; N],
-            _alg: PhantomData,
-        }
-    };
-
-    const ZEROED_SAVED: Self::Saved = {
-        let _ = Self::BANK_MASK;
-        [[0u8; D]; SAVED]
-    };
+    const ZEROED_SAVED: Self::Saved = [[0u8; D]; PC_CLIENT_SAVED_PCRS];
 
     fn reset(&mut self, locality: Locality) {
-        let _ = Self::BANK_MASK;
-        for slot in &mut self.digests {
-            slot.fill(0x00);
-        }
+        self.digests.fill([0x00; D]);
         // PCR 0: startup locality indicator in the last byte.
-        if let Some(pcr0) = self.digests.first_mut()
-            && let Some(last) = pcr0.last_mut()
-        {
+        if let Some(last) = self.digests[0].last_mut() {
             *last = locality.id();
         }
         // PCR 17–22: DRTM PCRs initialize to all 0xFF.
-        for pcr in 17..=22 {
-            if let Some(slot) = self.digests.get_mut(pcr) {
-                slot.fill(0xFF);
-            }
-        }
+        self.digests[17..=22].fill([0xFF; D]);
     }
 
     fn save(&self, saved: &mut Self::Saved) {
-        let _ = Self::BANK_MASK;
-        saved.copy_from_slice(&self.digests[..SAVED]);
+        saved.copy_from_slice(&self.digests[..PC_CLIENT_SAVED_PCRS]);
     }
 
     fn restore(&mut self, saved: &Self::Saved) {
-        let _ = Self::BANK_MASK;
-        self.digests[..SAVED].copy_from_slice(saved);
+        self.digests[..PC_CLIENT_SAVED_PCRS].copy_from_slice(saved);
     }
 
     fn read(&self, alg: TpmiAlgHash, pcr: usize) -> Option<TpmtHa<'_>> {
-        let _ = Self::BANK_MASK;
         if alg != H::ALG {
             return None;
         }
@@ -492,7 +437,6 @@ impl<H: PcrHashAlg<D>, const D: usize, const N: usize, const SAVED: usize> PcCli
     }
 
     fn write(&mut self, pcr: usize, value: TpmtHa<'_>) -> bool {
-        let _ = Self::BANK_MASK;
         let Some(src) = H::from_tpmt_ha(value) else {
             return false;
         };
@@ -504,37 +448,29 @@ impl<H: PcrHashAlg<D>, const D: usize, const N: usize, const SAVED: usize> PcCli
     }
 }
 
-/// PC Client SHA-1 PCR bank (defaults to 24 PCRs with 16 saved).
-pub type Sha1Bank<const N: usize = 24, const SAVED: usize = 16> =
-    PcClientBank<alg::Sha1, { TpmiAlgHash::Sha1.digest_size() }, N, SAVED>;
+/// PC Client SHA-1 PCR bank (24 PCRs, 16 saved).
+pub type Sha1Bank = PcClientBank<alg::Sha1, { TpmiAlgHash::Sha1.digest_size() }>;
 
-/// PC Client SHA-256 PCR bank (defaults to 24 PCRs with 16 saved).
-pub type Sha256Bank<const N: usize = 24, const SAVED: usize = 16> =
-    PcClientBank<alg::Sha256, { TpmiAlgHash::Sha256.digest_size() }, N, SAVED>;
+/// PC Client SHA-256 PCR bank (24 PCRs, 16 saved).
+pub type Sha256Bank = PcClientBank<alg::Sha256, { TpmiAlgHash::Sha256.digest_size() }>;
 
-/// PC Client SHA-384 PCR bank (defaults to 24 PCRs with 16 saved).
-pub type Sha384Bank<const N: usize = 24, const SAVED: usize = 16> =
-    PcClientBank<alg::Sha384, { TpmiAlgHash::Sha384.digest_size() }, N, SAVED>;
+/// PC Client SHA-384 PCR bank (24 PCRs, 16 saved).
+pub type Sha384Bank = PcClientBank<alg::Sha384, { TpmiAlgHash::Sha384.digest_size() }>;
 
-/// PC Client SHA-512 PCR bank (defaults to 24 PCRs with 16 saved).
-pub type Sha512Bank<const N: usize = 24, const SAVED: usize = 16> =
-    PcClientBank<alg::Sha512, { TpmiAlgHash::Sha512.digest_size() }, N, SAVED>;
+/// PC Client SHA-512 PCR bank (24 PCRs, 16 saved).
+pub type Sha512Bank = PcClientBank<alg::Sha512, { TpmiAlgHash::Sha512.digest_size() }>;
 
-/// PC Client SM3-256 PCR bank (defaults to 24 PCRs with 16 saved).
-pub type Sm3_256Bank<const N: usize = 24, const SAVED: usize = 16> =
-    PcClientBank<alg::Sm3_256, { TpmiAlgHash::Sm3_256.digest_size() }, N, SAVED>;
+/// PC Client SM3-256 PCR bank (24 PCRs, 16 saved).
+pub type Sm3_256Bank = PcClientBank<alg::Sm3_256, { TpmiAlgHash::Sm3_256.digest_size() }>;
 
-/// PC Client SHA3-256 PCR bank (defaults to 24 PCRs with 16 saved).
-pub type Sha3_256Bank<const N: usize = 24, const SAVED: usize = 16> =
-    PcClientBank<alg::Sha3_256, { TpmiAlgHash::Sha3_256.digest_size() }, N, SAVED>;
+/// PC Client SHA3-256 PCR bank (24 PCRs, 16 saved).
+pub type Sha3_256Bank = PcClientBank<alg::Sha3_256, { TpmiAlgHash::Sha3_256.digest_size() }>;
 
-/// PC Client SHA3-384 PCR bank (defaults to 24 PCRs with 16 saved).
-pub type Sha3_384Bank<const N: usize = 24, const SAVED: usize = 16> =
-    PcClientBank<alg::Sha3_384, { TpmiAlgHash::Sha3_384.digest_size() }, N, SAVED>;
+/// PC Client SHA3-384 PCR bank (24 PCRs, 16 saved).
+pub type Sha3_384Bank = PcClientBank<alg::Sha3_384, { TpmiAlgHash::Sha3_384.digest_size() }>;
 
-/// PC Client SHA3-512 PCR bank (defaults to 24 PCRs with 16 saved).
-pub type Sha3_512Bank<const N: usize = 24, const SAVED: usize = 16> =
-    PcClientBank<alg::Sha3_512, { TpmiAlgHash::Sha3_512.digest_size() }, N, SAVED>;
+/// PC Client SHA3-512 PCR bank (24 PCRs, 16 saved).
+pub type Sha3_512Bank = PcClientBank<alg::Sha3_512, { TpmiAlgHash::Sha3_512.digest_size() }>;
 
 impl<A: PcClientBankSet, B: PcClientBankSet> PcClientBankSet for (A, B) {
     type Saved = (A::Saved, B::Saved);
