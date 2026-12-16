@@ -78,7 +78,8 @@ pub(crate) fn resolve_attest_scheme<C: Crypto>(
     };
 
     // IsSigningObject()
-    if !signer.object_attributes.contains(TpmaObject::SIGN_ENCRYPT)
+    if signer.sequence.is_some()
+        || !signer.object_attributes.contains(TpmaObject::SIGN_ENCRYPT)
         || matches!(signer.key, ObjectKey::Sym | ObjectKey::Mlkem { .. })
     {
         return Err(TpmRc::KEY.with(sign_pos));

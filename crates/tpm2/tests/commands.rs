@@ -477,3 +477,104 @@ fn unmarshal_handles_validates_ranges() {
         Err(TpmRc::VALUE.with(Position::handle(1)))
     );
 }
+
+#[test]
+fn nv_auth_handle_rejects_external_nv_and_other_invalid_handles() {
+    use tpm2::commands::{
+        NVCertify, NVExtend, NVIncrement, NVRead, NVReadLock, NVSetBits, NVWrite, NVWriteLock,
+        PolicyAuthorizeNV, PolicyNV,
+    };
+
+    let nv_idx = 0x0100_0001u32;
+    let session = 0x0300_0000u32;
+    let invalid_auth_handles = [
+        0x1100_0000u32, // TpmHt::ExternalNV
+        0x1200_0000u32, // TpmHt::PermanentNV
+        Handle::RH_ENDORSEMENT.0,
+        Handle::RH_NULL.0,
+        Handle::RH_LOCKOUT.0,
+        0x8000_0001u32,
+    ];
+    let valid_auth_handles = [Handle::RH_OWNER.0, Handle::RH_PLATFORM.0, nv_idx];
+
+    for bad in invalid_auth_handles {
+        let two = [bad, nv_idx].map(u32::to_be_bytes).concat();
+        for (name, res) in [
+            (
+                "NVWrite",
+                NVWrite::unmarshal_handles(&mut &two[..]).map(|_| ()),
+            ),
+            (
+                "NVIncrement",
+                NVIncrement::unmarshal_handles(&mut &two[..]).map(|_| ()),
+            ),
+            (
+                "NVExtend",
+                NVExtend::unmarshal_handles(&mut &two[..]).map(|_| ()),
+            ),
+            (
+                "NVSetBits",
+                NVSetBits::unmarshal_handles(&mut &two[..]).map(|_| ()),
+            ),
+            (
+                "NVWriteLock",
+                NVWriteLock::unmarshal_handles(&mut &two[..]).map(|_| ()),
+            ),
+            (
+                "NVRead",
+                NVRead::unmarshal_handles(&mut &two[..]).map(|_| ()),
+            ),
+            (
+                "NVReadLock",
+                NVReadLock::unmarshal_handles(&mut &two[..]).map(|_| ()),
+            ),
+        ] {
+            assert_eq!(
+                res,
+                Err(TpmRc::VALUE.with(Position::handle(1))),
+                "{name} should reject auth handle 0x{bad:08x}"
+            );
+        }
+
+        let three_policy = [bad, nv_idx, session].map(u32::to_be_bytes).concat();
+        assert_eq!(
+            PolicyNV::unmarshal_handles(&mut &three_policy[..]),
+            Err(TpmRc::VALUE.with(Position::handle(1))),
+            "PolicyNV should reject auth handle 0x{bad:08x}"
+        );
+        assert_eq!(
+            PolicyAuthorizeNV::unmarshal_handles(&mut &three_policy[..]),
+            Err(TpmRc::VALUE.with(Position::handle(1))),
+            "PolicyAuthorizeNV should reject auth handle 0x{bad:08x}"
+        );
+
+        let three_certify = [Handle::RH_NULL.0, bad, nv_idx]
+            .map(u32::to_be_bytes)
+            .concat();
+        assert_eq!(
+            NVCertify::unmarshal_handles(&mut &three_certify[..]),
+            Err(TpmRc::VALUE.with(Position::handle(2))),
+            "NVCertify should reject auth handle 0x{bad:08x}"
+        );
+    }
+
+    for good in valid_auth_handles {
+        let two = [good, nv_idx].map(u32::to_be_bytes).concat();
+        assert_eq!(
+            NVWrite::unmarshal_handles(&mut &two[..]),
+            Ok([Handle(good), Handle(nv_idx)])
+        );
+        let three_policy = [good, nv_idx, session].map(u32::to_be_bytes).concat();
+        assert_eq!(
+            PolicyNV::unmarshal_handles(&mut &three_policy[..]),
+            Ok([Handle(good), Handle(nv_idx), Handle(session)])
+        );
+        let three_certify = [Handle::RH_NULL.0, good, nv_idx]
+            .map(u32::to_be_bytes)
+            .concat();
+        assert_eq!(
+            NVCertify::unmarshal_handles(&mut &three_certify[..]),
+            Ok([Handle::RH_NULL, Handle(good), Handle(nv_idx)])
+        );
+    }
+}
