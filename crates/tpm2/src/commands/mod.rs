@@ -146,7 +146,7 @@ pub trait Command: Marshal {
 /// Trait for unmarshaling a [`Command`] from its handles and parameter bytes.
 pub trait UnmarshalCommand<'a>: Command + 'a {
     /// Unmarshals and range-validates the `NUM_HANDLES` handles for this command.
-    fn unmarshal_handles(src: &mut &'a [u8]) -> Result<Self::HandleArray<Handle>, TpmRc>;
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<Self::HandleArray<Handle>, TpmRc>;
 
     /// Unmarshals the parameters from `src` and combines them with `handles`.
     ///
@@ -164,13 +164,11 @@ pub(crate) type HandleValidator = ParameterValidator<Handle>;
 /// Unmarshals a 4-byte wire handle at 1-based position `N` and runs `valid`.
 pub(crate) fn unmarshal_handle<const N: u8>(
     src: &mut &[u8],
-    valid: Option<HandleValidator>,
+    valid: HandleValidator,
 ) -> Result<Handle, TpmRc> {
     let pos = const { Position::handle(N) };
     let val = Handle::unmarshal(src).map_err(|e| e.with(pos))?;
-    if let Some(valid) = valid {
-        valid(&val).map_err(|e| e.with(pos))?;
-    }
+    valid(&val).map_err(|e| e.with(pos))?;
     Ok(val)
 }
 

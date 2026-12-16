@@ -52,8 +52,8 @@ impl Marshal for Commit<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for Commit<'a> {
-    fn unmarshal_handles(src: &mut &'a [u8]) -> Result<[Handle; 1], TpmRc> {
-        Ok([unmarshal_handle::<1>(src, Some(Handle::validate_object))?])
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Handle::validate_object)?])
     }
     fn unmarshal(
         &[sign_handle]: &[EntityHandle<'a>; 1],
@@ -126,7 +126,7 @@ impl Marshal for ECEphemeral {
     }
 }
 impl<'a> UnmarshalCommand<'a> for ECEphemeral {
-    fn unmarshal_handles(_: &mut &'a [u8]) -> Result<[Handle; 0], TpmRc> {
+    fn unmarshal_handles(_: &mut &[u8]) -> Result<[Handle; 0], TpmRc> {
         Ok([])
     }
     fn unmarshal(&[]: &[EntityHandle<'a>; 0], src: &mut &'a [u8]) -> Result<Self, TpmRc> {

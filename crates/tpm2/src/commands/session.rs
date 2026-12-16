@@ -58,10 +58,10 @@ impl Marshal for StartAuthSession<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for StartAuthSession<'a> {
-    fn unmarshal_handles(src: &mut &'a [u8]) -> Result<[Handle; 2], TpmRc> {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 2], TpmRc> {
         Ok([
-            unmarshal_handle::<1>(src, Some(Handle::validate_object_or_null))?,
-            unmarshal_handle::<2>(src, Some(Handle::validate_entity_or_null))?,
+            unmarshal_handle::<1>(src, Handle::validate_object_or_null)?,
+            unmarshal_handle::<2>(src, Handle::validate_entity_or_null)?,
         ])
     }
     fn unmarshal(
@@ -127,11 +127,8 @@ impl Marshal for PolicyRestart {
     }
 }
 impl<'a> UnmarshalCommand<'a> for PolicyRestart {
-    fn unmarshal_handles(src: &mut &'a [u8]) -> Result<[Handle; 1], TpmRc> {
-        Ok([unmarshal_handle::<1>(
-            src,
-            Some(Handle::validate_auth_session),
-        )?])
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Handle::validate_policy_session)?])
     }
     fn unmarshal(
         &[session_handle]: &[EntityHandle<'a>; 1],

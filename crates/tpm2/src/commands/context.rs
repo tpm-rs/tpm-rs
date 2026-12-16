@@ -48,8 +48,8 @@ impl Marshal for ContextSave {
     }
 }
 impl<'a> UnmarshalCommand<'a> for ContextSave {
-    fn unmarshal_handles(src: &mut &'a [u8]) -> Result<[Handle; 1], TpmRc> {
-        Ok([unmarshal_handle::<1>(src, Some(Handle::validate_context))?])
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Handle::validate_context)?])
     }
     fn unmarshal(&[save_handle]: &[EntityHandle<'a>; 1], _: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
@@ -108,7 +108,7 @@ impl Marshal for ContextLoad<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for ContextLoad<'a> {
-    fn unmarshal_handles(_: &mut &'a [u8]) -> Result<[Handle; 0], TpmRc> {
+    fn unmarshal_handles(_: &mut &[u8]) -> Result<[Handle; 0], TpmRc> {
         Ok([])
     }
     fn unmarshal(&[]: &[EntityHandle<'a>; 0], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
@@ -162,7 +162,7 @@ impl Marshal for FlushContext {
     }
 }
 impl<'a> UnmarshalCommand<'a> for FlushContext {
-    fn unmarshal_handles(_: &mut &'a [u8]) -> Result<[Handle; 0], TpmRc> {
+    fn unmarshal_handles(_: &mut &[u8]) -> Result<[Handle; 0], TpmRc> {
         Ok([])
     }
     fn unmarshal(&[]: &[EntityHandle<'a>; 0], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
@@ -201,10 +201,10 @@ impl Marshal for EvictControl<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for EvictControl<'a> {
-    fn unmarshal_handles(src: &mut &'a [u8]) -> Result<[Handle; 2], TpmRc> {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 2], TpmRc> {
         Ok([
-            unmarshal_handle::<1>(src, Some(Handle::validate_provision))?,
-            unmarshal_handle::<2>(src, Some(Handle::validate_object))?,
+            unmarshal_handle::<1>(src, Handle::validate_provision)?,
+            unmarshal_handle::<2>(src, Handle::validate_object)?,
         ])
     }
     fn unmarshal(

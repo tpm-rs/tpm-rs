@@ -48,10 +48,10 @@ impl Marshal for Certify<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for Certify<'a> {
-    fn unmarshal_handles(src: &mut &'a [u8]) -> Result<[Handle; 2], TpmRc> {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 2], TpmRc> {
         Ok([
-            unmarshal_handle::<1>(src, Some(Handle::validate_object))?,
-            unmarshal_handle::<2>(src, Some(Handle::validate_object_or_null))?,
+            unmarshal_handle::<1>(src, Handle::validate_object)?,
+            unmarshal_handle::<2>(src, Handle::validate_object_or_null)?,
         ])
     }
     fn unmarshal(
@@ -131,10 +131,10 @@ impl Marshal for CertifyCreation<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for CertifyCreation<'a> {
-    fn unmarshal_handles(src: &mut &'a [u8]) -> Result<[Handle; 2], TpmRc> {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 2], TpmRc> {
         Ok([
-            unmarshal_handle::<1>(src, Some(Handle::validate_object_or_null))?,
-            unmarshal_handle::<2>(src, Some(Handle::validate_object))?,
+            unmarshal_handle::<1>(src, Handle::validate_object_or_null)?,
+            unmarshal_handle::<2>(src, Handle::validate_object)?,
         ])
     }
     fn unmarshal(
@@ -211,11 +211,8 @@ impl Marshal for Quote<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for Quote<'a> {
-    fn unmarshal_handles(src: &mut &'a [u8]) -> Result<[Handle; 1], TpmRc> {
-        Ok([unmarshal_handle::<1>(
-            src,
-            Some(Handle::validate_object_or_null),
-        )?])
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Handle::validate_object_or_null)?])
     }
     fn unmarshal(
         &[sign_handle]: &[EntityHandle<'a>; 1],
@@ -292,11 +289,11 @@ impl Marshal for GetSessionAuditDigest<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for GetSessionAuditDigest<'a> {
-    fn unmarshal_handles(src: &mut &'a [u8]) -> Result<[Handle; 3], TpmRc> {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 3], TpmRc> {
         Ok([
-            unmarshal_handle::<1>(src, Some(Handle::validate_endorsement))?,
-            unmarshal_handle::<2>(src, Some(Handle::validate_object_or_null))?,
-            unmarshal_handle::<3>(src, Some(Handle::validate_hmac_session))?,
+            unmarshal_handle::<1>(src, Handle::validate_endorsement)?,
+            unmarshal_handle::<2>(src, Handle::validate_object_or_null)?,
+            unmarshal_handle::<3>(src, Handle::validate_hmac_session)?,
         ])
     }
     fn unmarshal(
@@ -373,10 +370,10 @@ impl Marshal for GetCommandAuditDigest<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for GetCommandAuditDigest<'a> {
-    fn unmarshal_handles(src: &mut &'a [u8]) -> Result<[Handle; 2], TpmRc> {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 2], TpmRc> {
         Ok([
-            unmarshal_handle::<1>(src, Some(Handle::validate_endorsement))?,
-            unmarshal_handle::<2>(src, Some(Handle::validate_object_or_null))?,
+            unmarshal_handle::<1>(src, Handle::validate_endorsement)?,
+            unmarshal_handle::<2>(src, Handle::validate_object_or_null)?,
         ])
     }
     fn unmarshal(
@@ -452,10 +449,10 @@ impl Marshal for GetTime<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for GetTime<'a> {
-    fn unmarshal_handles(src: &mut &'a [u8]) -> Result<[Handle; 2], TpmRc> {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 2], TpmRc> {
         Ok([
-            unmarshal_handle::<1>(src, Some(Handle::validate_endorsement))?,
-            unmarshal_handle::<2>(src, Some(Handle::validate_object_or_null))?,
+            unmarshal_handle::<1>(src, Handle::validate_endorsement)?,
+            unmarshal_handle::<2>(src, Handle::validate_object_or_null)?,
         ])
     }
     fn unmarshal(

@@ -44,10 +44,10 @@ impl Marshal for FieldUpgradeStart<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for FieldUpgradeStart<'a> {
-    fn unmarshal_handles(src: &mut &'a [u8]) -> Result<[Handle; 2], TpmRc> {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 2], TpmRc> {
         Ok([
-            unmarshal_handle::<1>(src, Some(Handle::validate_platform))?,
-            unmarshal_handle::<2>(src, Some(Handle::validate_object))?,
+            unmarshal_handle::<1>(src, Handle::validate_platform)?,
+            unmarshal_handle::<2>(src, Handle::validate_object)?,
         ])
     }
     fn unmarshal(
@@ -95,7 +95,7 @@ impl Marshal for FieldUpgradeData<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for FieldUpgradeData<'a> {
-    fn unmarshal_handles(_: &mut &'a [u8]) -> Result<[Handle; 0], TpmRc> {
+    fn unmarshal_handles(_: &mut &[u8]) -> Result<[Handle; 0], TpmRc> {
         Ok([])
     }
     fn unmarshal(&[]: &[EntityHandle<'a>; 0], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
@@ -157,7 +157,7 @@ impl Marshal for FirmwareRead {
     }
 }
 impl<'a> UnmarshalCommand<'a> for FirmwareRead {
-    fn unmarshal_handles(_: &mut &'a [u8]) -> Result<[Handle; 0], TpmRc> {
+    fn unmarshal_handles(_: &mut &[u8]) -> Result<[Handle; 0], TpmRc> {
         Ok([])
     }
     fn unmarshal(&[]: &[EntityHandle<'a>; 0], src: &mut &'a [u8]) -> Result<Self, TpmRc> {

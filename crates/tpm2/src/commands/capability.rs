@@ -45,7 +45,7 @@ impl Marshal for GetCapability {
     }
 }
 impl<'a> UnmarshalCommand<'a> for GetCapability {
-    fn unmarshal_handles(_: &mut &'a [u8]) -> Result<[Handle; 0], TpmRc> {
+    fn unmarshal_handles(_: &mut &[u8]) -> Result<[Handle; 0], TpmRc> {
         Ok([])
     }
     fn unmarshal(&[]: &[EntityHandle<'a>; 0], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
@@ -103,7 +103,7 @@ impl Marshal for TestParms {
     }
 }
 impl<'a> UnmarshalCommand<'a> for TestParms {
-    fn unmarshal_handles(_: &mut &'a [u8]) -> Result<[Handle; 0], TpmRc> {
+    fn unmarshal_handles(_: &mut &[u8]) -> Result<[Handle; 0], TpmRc> {
         Ok([])
     }
     fn unmarshal(&[]: &[EntityHandle<'a>; 0], src: &mut &'a [u8]) -> Result<Self, TpmRc> {

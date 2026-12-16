@@ -1,5 +1,6 @@
 pub(crate) mod activate_credential;
 pub(crate) mod certify;
+pub(crate) mod certify_creation;
 pub(crate) mod get_session_audit_digest;
 pub(crate) mod make_credential;
 pub(crate) mod pcr;

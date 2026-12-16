@@ -35,8 +35,8 @@ impl Marshal for PPCommands {
     }
 }
 impl<'a> UnmarshalCommand<'a> for PPCommands {
-    fn unmarshal_handles(src: &mut &'a [u8]) -> Result<[Handle; 1], TpmRc> {
-        Ok([unmarshal_handle::<1>(src, Some(Handle::validate_platform))?])
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Handle::validate_platform)?])
     }
     fn unmarshal(&[auth]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
@@ -73,8 +73,8 @@ impl Marshal for SetAlgorithmSet {
     }
 }
 impl<'a> UnmarshalCommand<'a> for SetAlgorithmSet {
-    fn unmarshal_handles(src: &mut &'a [u8]) -> Result<[Handle; 1], TpmRc> {
-        Ok([unmarshal_handle::<1>(src, Some(Handle::validate_platform))?])
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Handle::validate_platform)?])
     }
     fn unmarshal(
         &[auth_handle]: &[EntityHandle<'a>; 1],

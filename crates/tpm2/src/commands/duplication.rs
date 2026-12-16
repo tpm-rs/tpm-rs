@@ -49,10 +49,10 @@ impl Marshal for Duplicate<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for Duplicate<'a> {
-    fn unmarshal_handles(src: &mut &'a [u8]) -> Result<[Handle; 2], TpmRc> {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 2], TpmRc> {
         Ok([
-            unmarshal_handle::<1>(src, Some(Handle::validate_object))?,
-            unmarshal_handle::<2>(src, Some(Handle::validate_object_or_null))?,
+            unmarshal_handle::<1>(src, Handle::validate_object)?,
+            unmarshal_handle::<2>(src, Handle::validate_object_or_null)?,
         ])
     }
     fn unmarshal(
@@ -131,10 +131,10 @@ impl Marshal for Rewrap<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for Rewrap<'a> {
-    fn unmarshal_handles(src: &mut &'a [u8]) -> Result<[Handle; 2], TpmRc> {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 2], TpmRc> {
         Ok([
-            unmarshal_handle::<1>(src, Some(Handle::validate_object_or_null))?,
-            unmarshal_handle::<2>(src, Some(Handle::validate_object_or_null))?,
+            unmarshal_handle::<1>(src, Handle::validate_object_or_null)?,
+            unmarshal_handle::<2>(src, Handle::validate_object_or_null)?,
         ])
     }
     fn unmarshal(
@@ -216,8 +216,8 @@ impl Marshal for Import<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for Import<'a> {
-    fn unmarshal_handles(src: &mut &'a [u8]) -> Result<[Handle; 1], TpmRc> {
-        Ok([unmarshal_handle::<1>(src, Some(Handle::validate_object))?])
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Handle::validate_object)?])
     }
     fn unmarshal(
         &[parent_handle]: &[EntityHandle<'a>; 1],
