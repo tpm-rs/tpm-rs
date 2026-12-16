@@ -57,8 +57,8 @@ impl Marshal for Create<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for Create<'a> {
-    fn unmarshal_handles(src: &mut &'a [u8]) -> Result<[Handle; 1], TpmRc> {
-        Ok([unmarshal_handle::<1>(src, Some(Handle::validate_object))?])
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Handle::validate_object)?])
     }
     fn unmarshal(
         &[parent_handle]: &[EntityHandle<'a>; 1],
@@ -140,8 +140,8 @@ impl Marshal for Load<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for Load<'a> {
-    fn unmarshal_handles(src: &mut &'a [u8]) -> Result<[Handle; 1], TpmRc> {
-        Ok([unmarshal_handle::<1>(src, Some(Handle::validate_object))?])
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Handle::validate_object)?])
     }
     fn unmarshal(
         &[parent_handle]: &[EntityHandle<'a>; 1],
@@ -212,8 +212,8 @@ impl Marshal for ReadPublic<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for ReadPublic<'a> {
-    fn unmarshal_handles(src: &mut &'a [u8]) -> Result<[Handle; 1], TpmRc> {
-        Ok([unmarshal_handle::<1>(src, Some(Handle::validate_object))?])
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Handle::validate_object)?])
     }
     fn unmarshal(
         &[object_handle]: &[EntityHandle<'a>; 1],
@@ -284,10 +284,10 @@ impl Marshal for ActivateCredential<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for ActivateCredential<'a> {
-    fn unmarshal_handles(src: &mut &'a [u8]) -> Result<[Handle; 2], TpmRc> {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 2], TpmRc> {
         Ok([
-            unmarshal_handle::<1>(src, Some(Handle::validate_object))?,
-            unmarshal_handle::<2>(src, Some(Handle::validate_object))?,
+            unmarshal_handle::<1>(src, Handle::validate_object)?,
+            unmarshal_handle::<2>(src, Handle::validate_object)?,
         ])
     }
     fn unmarshal(
@@ -357,8 +357,8 @@ impl Marshal for MakeCredential<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for MakeCredential<'a> {
-    fn unmarshal_handles(src: &mut &'a [u8]) -> Result<[Handle; 1], TpmRc> {
-        Ok([unmarshal_handle::<1>(src, Some(Handle::validate_object))?])
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Handle::validate_object)?])
     }
     fn unmarshal(&[handle]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
@@ -421,8 +421,8 @@ impl Marshal for Unseal<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for Unseal<'a> {
-    fn unmarshal_handles(src: &mut &'a [u8]) -> Result<[Handle; 1], TpmRc> {
-        Ok([unmarshal_handle::<1>(src, Some(Handle::validate_object))?])
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Handle::validate_object)?])
     }
     fn unmarshal(&[item_handle]: &[EntityHandle<'a>; 1], _: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
@@ -483,10 +483,10 @@ impl Marshal for ObjectChangeAuth<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for ObjectChangeAuth<'a> {
-    fn unmarshal_handles(src: &mut &'a [u8]) -> Result<[Handle; 2], TpmRc> {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 2], TpmRc> {
         Ok([
-            unmarshal_handle::<1>(src, Some(Handle::validate_object))?,
-            unmarshal_handle::<2>(src, Some(Handle::validate_object))?,
+            unmarshal_handle::<1>(src, Handle::validate_object)?,
+            unmarshal_handle::<2>(src, Handle::validate_object)?,
         ])
     }
     fn unmarshal(
@@ -557,7 +557,7 @@ impl Marshal for LoadExternal<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for LoadExternal<'a> {
-    fn unmarshal_handles(_: &mut &'a [u8]) -> Result<[Handle; 0], TpmRc> {
+    fn unmarshal_handles(_: &mut &[u8]) -> Result<[Handle; 0], TpmRc> {
         Ok([])
     }
     fn unmarshal(&[]: &[EntityHandle<'a>; 0], src: &mut &'a [u8]) -> Result<Self, TpmRc> {

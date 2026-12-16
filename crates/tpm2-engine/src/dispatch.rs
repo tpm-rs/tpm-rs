@@ -88,7 +88,7 @@ pub(crate) fn handler<P: Platform>(code: TpmCc) -> Option<Handler<P>> {
         TpmCc::StirRandom => handler::random::stir_random,
         TpmCc::ActivateCredential => handler::activate_credential::activate_credential,
         TpmCc::Certify => handler::certify::certify,
-        TpmCc::CertifyCreation => handler::certify::certify_creation,
+        TpmCc::CertifyCreation => handler::certify_creation::certify_creation,
         TpmCc::GetSessionAuditDigest => handler::get_session_audit_digest::get_session_audit_digest,
         TpmCc::Quote => handler::quote::quote,
         TpmCc::MakeCredential => handler::make_credential::make_credential,

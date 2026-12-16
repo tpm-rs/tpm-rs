@@ -48,8 +48,8 @@ impl Marshal for VerifySignature<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for VerifySignature<'a> {
-    fn unmarshal_handles(src: &mut &'a [u8]) -> Result<[Handle; 1], TpmRc> {
-        Ok([unmarshal_handle::<1>(src, Some(Handle::validate_object))?])
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Handle::validate_object)?])
     }
     fn unmarshal(&[key_handle]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
@@ -118,8 +118,8 @@ impl Marshal for Sign<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for Sign<'a> {
-    fn unmarshal_handles(src: &mut &'a [u8]) -> Result<[Handle; 1], TpmRc> {
-        Ok([unmarshal_handle::<1>(src, Some(Handle::validate_object))?])
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Handle::validate_object)?])
     }
     fn unmarshal(&[key_handle]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
@@ -183,10 +183,10 @@ impl Marshal for SignSequenceComplete<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for SignSequenceComplete<'a> {
-    fn unmarshal_handles(src: &mut &'a [u8]) -> Result<[Handle; 2], TpmRc> {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 2], TpmRc> {
         Ok([
-            unmarshal_handle::<1>(src, Some(Handle::validate_object))?,
-            unmarshal_handle::<2>(src, Some(Handle::validate_object))?,
+            unmarshal_handle::<1>(src, Handle::validate_object)?,
+            unmarshal_handle::<2>(src, Handle::validate_object)?,
         ])
     }
     fn unmarshal(
@@ -253,10 +253,10 @@ impl Marshal for VerifySequenceComplete<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for VerifySequenceComplete<'a> {
-    fn unmarshal_handles(src: &mut &'a [u8]) -> Result<[Handle; 2], TpmRc> {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 2], TpmRc> {
         Ok([
-            unmarshal_handle::<1>(src, Some(Handle::validate_object))?,
-            unmarshal_handle::<2>(src, Some(Handle::validate_object))?,
+            unmarshal_handle::<1>(src, Handle::validate_object)?,
+            unmarshal_handle::<2>(src, Handle::validate_object)?,
         ])
     }
     fn unmarshal(
@@ -327,8 +327,8 @@ impl Marshal for SignDigest<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for SignDigest<'a> {
-    fn unmarshal_handles(src: &mut &'a [u8]) -> Result<[Handle; 1], TpmRc> {
-        Ok([unmarshal_handle::<1>(src, Some(Handle::validate_object))?])
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Handle::validate_object)?])
     }
     fn unmarshal(&[key_handle]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
@@ -396,8 +396,8 @@ impl Marshal for VerifyDigestSignature<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for VerifyDigestSignature<'a> {
-    fn unmarshal_handles(src: &mut &'a [u8]) -> Result<[Handle; 1], TpmRc> {
-        Ok([unmarshal_handle::<1>(src, Some(Handle::validate_object))?])
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Handle::validate_object)?])
     }
     fn unmarshal(&[key_handle]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {

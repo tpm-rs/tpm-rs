@@ -38,11 +38,8 @@ impl Marshal for PCRExtend<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for PCRExtend<'a> {
-    fn unmarshal_handles(src: &mut &'a [u8]) -> Result<[Handle; 1], TpmRc> {
-        Ok([unmarshal_handle::<1>(
-            src,
-            Some(Handle::validate_pcr_or_null),
-        )?])
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Handle::validate_pcr_or_null)?])
     }
     fn unmarshal(&[pcr_handle]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
@@ -84,11 +81,8 @@ impl Marshal for PCREvent<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for PCREvent<'a> {
-    fn unmarshal_handles(src: &mut &'a [u8]) -> Result<[Handle; 1], TpmRc> {
-        Ok([unmarshal_handle::<1>(
-            src,
-            Some(Handle::validate_pcr_or_null),
-        )?])
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Handle::validate_pcr_or_null)?])
     }
     fn unmarshal(&[pcr_handle]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
@@ -150,7 +144,7 @@ impl Marshal for PCRRead {
     }
 }
 impl<'a> UnmarshalCommand<'a> for PCRRead {
-    fn unmarshal_handles(_: &mut &'a [u8]) -> Result<[Handle; 0], TpmRc> {
+    fn unmarshal_handles(_: &mut &[u8]) -> Result<[Handle; 0], TpmRc> {
         Ok([])
     }
     fn unmarshal(&[]: &[EntityHandle<'a>; 0], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
@@ -218,8 +212,8 @@ impl Marshal for PCRAllocate {
     }
 }
 impl<'a> UnmarshalCommand<'a> for PCRAllocate {
-    fn unmarshal_handles(src: &mut &'a [u8]) -> Result<[Handle; 1], TpmRc> {
-        Ok([unmarshal_handle::<1>(src, Some(Handle::validate_platform))?])
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Handle::validate_platform)?])
     }
     fn unmarshal(
         &[auth_handle]: &[EntityHandle<'a>; 1],
@@ -288,8 +282,8 @@ impl Marshal for PCRSetAuthPolicy<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for PCRSetAuthPolicy<'a> {
-    fn unmarshal_handles(src: &mut &'a [u8]) -> Result<[Handle; 1], TpmRc> {
-        Ok([unmarshal_handle::<1>(src, Some(Handle::validate_platform))?])
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Handle::validate_platform)?])
     }
     fn unmarshal(
         &[auth_handle]: &[EntityHandle<'a>; 1],
@@ -332,8 +326,8 @@ impl Marshal for PCRSetAuthValue<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for PCRSetAuthValue<'a> {
-    fn unmarshal_handles(src: &mut &'a [u8]) -> Result<[Handle; 1], TpmRc> {
-        Ok([unmarshal_handle::<1>(src, Some(Handle::validate_pcr))?])
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Handle::validate_pcr)?])
     }
     fn unmarshal(&[pcr_handle]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
@@ -368,8 +362,8 @@ impl Marshal for PCRReset {
     }
 }
 impl<'a> UnmarshalCommand<'a> for PCRReset {
-    fn unmarshal_handles(src: &mut &'a [u8]) -> Result<[Handle; 1], TpmRc> {
-        Ok([unmarshal_handle::<1>(src, Some(Handle::validate_pcr))?])
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Handle::validate_pcr)?])
     }
     fn unmarshal(&[pcr_handle]: &[EntityHandle<'a>; 1], _: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {

@@ -83,7 +83,7 @@ impl Handle {
         self.0.to_be_bytes()[0].try_into().ok()
     }
 
-    /// Whether this handle is a value of `TPMI_RH_HIERARCHY+`, defined in TPM 2.0 Part 2:
+    /// Whether this handle is a value of `TPMI_RH_HIERARCHY`, defined in TPM 2.0 Part 2:
     /// Structures (v185), Section 9.13 (Table 59): a hierarchy, a firmware-limited hierarchy
     /// or an SVN-limited hierarchy, each including its NULL hierarchy.
     pub(crate) fn is_hierarchy(&self) -> bool {
@@ -136,23 +136,28 @@ impl Handle {
         }
     }
 
-    /// Validates `TPMI_RH_HIERARCHY+`, returning [`UnmarshalError::Value`] if invalid.
+    /// Validates `TPMI_RH_HIERARCHY`, defined in TPM 2.0 Part 2: Structures (v185), Section 9.13
+    /// (Table 59): a hierarchy, firmware-limited hierarchy, or SVN-limited hierarchy (including
+    /// `TPM_RH_NULL`, `TPM_RH_FW_NULL`, and SVN-limited NULL hierarchies).
     pub(crate) fn validate_hierarchy(&self) -> Result<(), UnmarshalError> {
         self.is_hierarchy()
             .then_some(())
             .ok_or(UnmarshalError::Value)
     }
 
-    /// Validates `TPMI_RH_HIERARCHY` (without `TPM_RH_NULL`), defined in TPM 2.0 Part 2:
-    /// Structures (v185), Section 9.13 (Table 59).
+    /// Validates `TPMI_RH_BASE_HIERARCHY`, defined in TPM 2.0 Part 2: Structures (v185),
+    /// Section 9.17 (Table 63): `TPM_RH_OWNER`, `TPM_RH_ENDORSEMENT`, or `TPM_RH_PLATFORM`.
     pub(crate) fn validate_base_hierarchy(&self) -> Result<(), UnmarshalError> {
-        (self.is_hierarchy() && self.normalize_hierarchy() != Self::RH_NULL)
-            .then_some(())
-            .ok_or(UnmarshalError::Value)
+        matches!(
+            *self,
+            Self::RH_OWNER | Self::RH_ENDORSEMENT | Self::RH_PLATFORM
+        )
+        .then_some(())
+        .ok_or(UnmarshalError::Value)
     }
 
-    /// Validates `TPMI_RH_HIERARCHY_AUTH` / `TPMI_RH_HIERARCHY_POLICY`, defined in TPM 2.0 Part 2:
-    /// Structures (v185), Sections 9.15–9.16 (Tables 61–62).
+    /// Validates `TPMI_RH_HIERARCHY_AUTH` (without `TPM_RH_NULL`), defined in TPM 2.0 Part 2:
+    /// Structures (v185), Section 9.15 (Table 61).
     pub(crate) fn validate_hierarchy_auth(&self) -> Result<(), UnmarshalError> {
         matches!(
             *self,
@@ -162,8 +167,17 @@ impl Handle {
         .ok_or(UnmarshalError::Value)
     }
 
-    /// Validates `TPMI_DH_OBJECT`, defined in TPM 2.0 Part 2: Structures (v185), Section 9.1
-    /// (Table 44): a transient or persistent object handle.
+    /// Validates `TPMI_RH_HIERARCHY_POLICY`, defined in TPM 2.0 Part 2: Structures (v185),
+    /// Section 9.16 (Table 62): `TPM_RH_OWNER`, `TPM_RH_ENDORSEMENT`, `TPM_RH_PLATFORM`,
+    /// `TPM_RH_LOCKOUT`, or `TPM_RH_ACT_0` through `TPM_RH_ACT_F`.
+    pub(crate) fn validate_hierarchy_policy(&self) -> Result<(), UnmarshalError> {
+        (self.validate_hierarchy_auth().is_ok() || self.validate_act().is_ok())
+            .then_some(())
+            .ok_or(UnmarshalError::Value)
+    }
+
+    /// Validates `TPMI_DH_OBJECT`, defined in TPM 2.0 Part 2: Structures (v185), Section 9.3
+    /// (Table 49): a transient or persistent object handle.
     pub(crate) fn validate_object(&self) -> Result<(), UnmarshalError> {
         matches!(
             self.handle_type(),
@@ -173,8 +187,8 @@ impl Handle {
         .ok_or(UnmarshalError::Value)
     }
 
-    /// Validates `TPMI_DH_OBJECT+`, defined in TPM 2.0 Part 2: Structures (v185), Section 9.1
-    /// (Table 44): a transient or persistent object handle, or `TPM_RH_NULL`.
+    /// Validates `TPMI_DH_OBJECT+`, defined in TPM 2.0 Part 2: Structures (v185), Section 9.3
+    /// (Table 49): a transient or persistent object handle, or `TPM_RH_NULL`.
     pub(crate) fn validate_object_or_null(&self) -> Result<(), UnmarshalError> {
         (*self == Self::RH_NULL
             || matches!(
@@ -185,40 +199,40 @@ impl Handle {
         .ok_or(UnmarshalError::Value)
     }
 
-    /// Validates `TPMI_RH_ENDORSEMENT`, defined in TPM 2.0 Part 2: Structures (v185), Section 9.21
-    /// (Table 67): `TPM_RH_ENDORSEMENT` only.
+    /// Validates `TPMI_RH_ENDORSEMENT` (without `TPM_RH_NULL`), defined in TPM 2.0 Part 2:
+    /// Structures (v185), Section 9.20 (Table 66): `TPM_RH_ENDORSEMENT` only.
     pub(crate) fn validate_endorsement(&self) -> Result<(), UnmarshalError> {
         (*self == Self::RH_ENDORSEMENT)
             .then_some(())
             .ok_or(UnmarshalError::Value)
     }
 
-    /// Validates `TPMI_RH_PLATFORM`, defined in TPM 2.0 Part 2: Structures (v185), Section 9.17
-    /// (Table 63): `TPM_RH_PLATFORM` only.
+    /// Validates `TPMI_RH_PLATFORM`, defined in TPM 2.0 Part 2: Structures (v185), Section 9.18
+    /// (Table 64): `TPM_RH_PLATFORM` only.
     pub(crate) fn validate_platform(&self) -> Result<(), UnmarshalError> {
         (*self == Self::RH_PLATFORM)
             .then_some(())
             .ok_or(UnmarshalError::Value)
     }
 
-    /// Validates `TPMI_RH_PROVISION`, defined in TPM 2.0 Part 2: Structures (v185), Section 9.22
-    /// (Table 68): `TPM_RH_OWNER` or `TPM_RH_PLATFORM`.
+    /// Validates `TPMI_RH_PROVISION`, defined in TPM 2.0 Part 2: Structures (v185), Section 9.21
+    /// (Table 67): `TPM_RH_OWNER` or `TPM_RH_PLATFORM`.
     pub(crate) fn validate_provision(&self) -> Result<(), UnmarshalError> {
         matches!(*self, Self::RH_OWNER | Self::RH_PLATFORM)
             .then_some(())
             .ok_or(UnmarshalError::Value)
     }
 
-    /// Validates `TPMI_RH_CLEAR`, defined in TPM 2.0 Part 2: Structures (v185), Section 9.20
-    /// (Table 66): `TPM_RH_LOCKOUT` or `TPM_RH_PLATFORM`.
+    /// Validates `TPMI_RH_CLEAR`, defined in TPM 2.0 Part 2: Structures (v185), Section 9.22
+    /// (Table 68): `TPM_RH_LOCKOUT` or `TPM_RH_PLATFORM`.
     pub(crate) fn validate_clear(&self) -> Result<(), UnmarshalError> {
         matches!(*self, Self::RH_LOCKOUT | Self::RH_PLATFORM)
             .then_some(())
             .ok_or(UnmarshalError::Value)
     }
 
-    /// Validates `TPMI_RH_LOCKOUT`, defined in TPM 2.0 Part 2: Structures (v185), Section 9.19
-    /// (Table 65): `TPM_RH_LOCKOUT` only.
+    /// Validates `TPMI_RH_LOCKOUT`, defined in TPM 2.0 Part 2: Structures (v185), Section 9.24
+    /// (Table 70): `TPM_RH_LOCKOUT` only.
     pub(crate) fn validate_lockout(&self) -> Result<(), UnmarshalError> {
         (*self == Self::RH_LOCKOUT)
             .then_some(())
@@ -241,28 +255,20 @@ impl Handle {
             .ok_or(UnmarshalError::Value)
     }
 
-    /// Validates `TPMI_SH_AUTH_SESSION` (without `TPM_RS_PW`), defined in TPM 2.0 Part 2:
-    /// Structures (v185), Section 9.8 (Table 54): an HMAC or policy session handle.
-    pub(crate) fn validate_auth_session(&self) -> Result<(), UnmarshalError> {
+    /// Validates `TPMI_RH_NV_INDEX`, defined in TPM 2.0 Part 2: Structures (v185), Section 9.25
+    /// (Table 71): an NV index, external NV index, or permanent NV index handle.
+    pub(crate) fn validate_nv_index(&self) -> Result<(), UnmarshalError> {
         matches!(
             self.handle_type(),
-            Some(TpmHt::HMACSession | TpmHt::PolicySession)
+            Some(TpmHt::NVIndex | TpmHt::ExternalNV | TpmHt::PermanentNV)
         )
         .then_some(())
         .ok_or(UnmarshalError::Value)
     }
 
-    /// Validates `TPMI_RH_NV_INDEX`, defined in TPM 2.0 Part 2: Structures (v185), Section 9.18
-    /// (Table 64): an NV index handle.
-    pub(crate) fn validate_nv_index(&self) -> Result<(), UnmarshalError> {
-        (self.handle_type() == Some(TpmHt::NVIndex))
-            .then_some(())
-            .ok_or(UnmarshalError::Value)
-    }
-
-    /// Validates `TPMI_RH_NV_EXP_INDEX`, defined in TPM 2.0 Part 2: Structures (v185), Section 9.18:
-    /// a legacy NV index or external NV index handle.
-    pub(crate) fn validate_nv_exp_index(&self) -> Result<(), UnmarshalError> {
+    /// Validates `TPMI_RH_NV_DEFINED_INDEX`, defined in TPM 2.0 Part 2: Structures (v185),
+    /// Section 9.26 (Table 72): an NV index or external NV index handle.
+    pub(crate) fn validate_defined_nv_index(&self) -> Result<(), UnmarshalError> {
         matches!(self.handle_type(), Some(TpmHt::NVIndex | TpmHt::ExternalNV))
             .then_some(())
             .ok_or(UnmarshalError::Value)
@@ -278,28 +284,29 @@ impl Handle {
     }
 
     /// Validates `TPMI_DH_ENTITY` (without `TPM_RH_NULL`), defined in TPM 2.0 Part 2:
-    /// Structures (v185), Section 9.3 (Table 46).
+    /// Structures (v185), Section 9.6 (Table 52).
     pub(crate) fn validate_entity(&self) -> Result<(), UnmarshalError> {
         (matches!(
             self.handle_type(),
-            Some(TpmHt::Transient | TpmHt::Persistent | TpmHt::NVIndex | TpmHt::ExternalNV)
+            Some(TpmHt::Transient | TpmHt::Persistent | TpmHt::NVIndex)
         ) || self.validate_pcr().is_ok()
             || self.validate_base_hierarchy().is_ok()
-            || *self == Self::RH_LOCKOUT)
-            .then_some(())
-            .ok_or(UnmarshalError::Value)
+            || *self == Self::RH_LOCKOUT
+            || (Self::RH_AUTH_00.0..=Self::RH_AUTH_FF.0).contains(&self.0))
+        .then_some(())
+        .ok_or(UnmarshalError::Value)
     }
 
-    /// Validates `TPMI_DH_ENTITY+`, defined in TPM 2.0 Part 2: Structures (v185), Section 9.3
-    /// (Table 46): any entity or `TPM_RH_NULL`.
+    /// Validates `TPMI_DH_ENTITY+`, defined in TPM 2.0 Part 2: Structures (v185), Section 9.6
+    /// (Table 52): any entity or `TPM_RH_NULL`.
     pub(crate) fn validate_entity_or_null(&self) -> Result<(), UnmarshalError> {
-        (self.validate_entity().is_ok() || self.is_hierarchy())
+        (self.validate_entity().is_ok() || *self == Self::RH_NULL)
             .then_some(())
             .ok_or(UnmarshalError::Value)
     }
 
-    /// Validates `TPMI_RH_ACT`, defined in TPM 2.0 Part 2: Structures (v185), Section 9.25:
-    /// `TPM_RH_ACT_0` through `TPM_RH_ACT_F`.
+    /// Validates `TPMI_RH_ACT`, defined in TPM 2.0 Part 2: Structures (v185), Section 9.30
+    /// (Table 76): `TPM_RH_ACT_0` through `TPM_RH_ACT_F`.
     pub(crate) fn validate_act(&self) -> Result<(), UnmarshalError> {
         (Self::RH_ACT_0.0..=Self::RH_ACT_F.0)
             .contains(&self.0)
@@ -366,6 +373,8 @@ impl Handle {
     pub const RH_ENDORSEMENT: Handle = Handle(0x4000000B);
     pub const RH_PLATFORM: Handle = Handle(0x4000000C);
     pub const RH_PLATFORM_NV: Handle = Handle(0x4000000D);
+    pub const RH_AUTH_00: Handle = Handle(0x40000010);
+    pub const RH_AUTH_FF: Handle = Handle(0x4000010F);
     pub const RH_ACT_0: Handle = Handle(0x40000110);
     pub const RH_ACT_1: Handle = Handle(0x40000111);
     pub const RH_ACT_2: Handle = Handle(0x40000112);

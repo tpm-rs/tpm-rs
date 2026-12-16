@@ -32,8 +32,8 @@ impl Marshal for DictionaryAttackLockReset {
     }
 }
 impl<'a> UnmarshalCommand<'a> for DictionaryAttackLockReset {
-    fn unmarshal_handles(src: &mut &'a [u8]) -> Result<[Handle; 1], TpmRc> {
-        Ok([unmarshal_handle::<1>(src, Some(Handle::validate_lockout))?])
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Handle::validate_lockout)?])
     }
     fn unmarshal(&[lock_handle]: &[EntityHandle<'a>; 1], _: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
@@ -72,8 +72,8 @@ impl Marshal for DictionaryAttackParameters {
     }
 }
 impl<'a> UnmarshalCommand<'a> for DictionaryAttackParameters {
-    fn unmarshal_handles(src: &mut &'a [u8]) -> Result<[Handle; 1], TpmRc> {
-        Ok([unmarshal_handle::<1>(src, Some(Handle::validate_lockout))?])
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Handle::validate_lockout)?])
     }
     fn unmarshal(
         &[lock_handle]: &[EntityHandle<'a>; 1],
