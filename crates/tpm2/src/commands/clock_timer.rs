@@ -3,7 +3,8 @@
 //! This module implements the "Clocks and Timers" commands defined in
 //! **Section 29** of the TPM 2.0 Specification.
 use super::{
-    Command, Response, UnmarshalCommand, UnmarshalResponse, unmarshal_handle, unmarshal_parameter,
+    Command, Response, UnmarshalCommand, UnmarshalResponse, try_from_entity_handle,
+    unmarshal_handle, unmarshal_parameter,
 };
 use crate::{
     errors::{TpmRc, UnmarshalError},
@@ -39,6 +40,9 @@ impl Marshal for ReadClock {
     }
 }
 impl<'a> UnmarshalCommand<'a> for ReadClock {
+    fn unmarshal_handles(_: &mut &'a [u8]) -> Result<[Handle; 0], TpmRc> {
+        Ok([])
+    }
     fn unmarshal(&[]: &[EntityHandle<'a>; 0], _: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self)
     }
@@ -89,9 +93,15 @@ impl Marshal for ClockSet {
     }
 }
 impl<'a> UnmarshalCommand<'a> for ClockSet {
+    fn unmarshal_handles(src: &mut &'a [u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(
+            src,
+            Some(Handle::validate_provision),
+        )?])
+    }
     fn unmarshal(&[auth]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            auth: unmarshal_handle::<1, _>(auth)?,
+            auth: try_from_entity_handle::<1, _>(auth)?,
             new_time: unmarshal_parameter::<1, _>(src, None)?,
         })
     }
@@ -123,9 +133,15 @@ impl Marshal for ClockRateAdjust {
     }
 }
 impl<'a> UnmarshalCommand<'a> for ClockRateAdjust {
+    fn unmarshal_handles(src: &mut &'a [u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(
+            src,
+            Some(Handle::validate_provision),
+        )?])
+    }
     fn unmarshal(&[auth]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            auth: unmarshal_handle::<1, _>(auth)?,
+            auth: try_from_entity_handle::<1, _>(auth)?,
             rate_adjust: unmarshal_parameter::<1, _>(src, None)?,
         })
     }
@@ -157,9 +173,12 @@ impl Marshal for ACTSetTimeout {
     }
 }
 impl<'a> UnmarshalCommand<'a> for ACTSetTimeout {
+    fn unmarshal_handles(src: &mut &'a [u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Some(Handle::validate_act))?])
+    }
     fn unmarshal(&[act_handle]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            act_handle: unmarshal_handle::<1, _>(act_handle)?,
+            act_handle: try_from_entity_handle::<1, _>(act_handle)?,
             start_timeout: unmarshal_parameter::<1, _>(src, None)?,
         })
     }

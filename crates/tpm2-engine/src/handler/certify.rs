@@ -5,15 +5,13 @@ use tpm2::crypto::{Crypto, MAX_SIGNATURE_BYTES, SignatureBuffer};
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{
     Locality, Marshal, Name, Ticket, Tpm2b, TpmsAttest, TpmsCertifyInfo, TpmsCreationInfo,
-    TpmtSigScheme, TpmuAttest,
+    TpmtSigScheme, TpmuAttest, UnmarshalCommand,
 };
 
 use crate::Engine;
 use crate::attest::resolve_attest_scheme;
 use crate::dispatch::MAX_RESPONSE_BODY;
-use crate::handler::{
-    HandleKind, check_handle, marshal_response, unmarshal_command, unmarshal_handles,
-};
+use crate::handler::{marshal_response, to_entity_handles, unmarshal_command};
 use crate::platform::Platform;
 
 /// Handles `TPM2_Certify` (Part 3, Section 18.1).
@@ -23,17 +21,7 @@ pub(crate) fn certify<P: Platform>(
     mut body: &[u8],
     rsp_body: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {
-    let handles = unmarshal_handles::<2>(&mut body)?;
-    check_handle(
-        handles[0].handle(),
-        HandleKind::DhObject,
-        Position::handle(1),
-    )?;
-    check_handle(
-        handles[1].handle(),
-        HandleKind::DhObjectOrNull,
-        Position::handle(2),
-    )?;
+    let handles = to_entity_handles(Certify::unmarshal_handles(&mut body)?);
     let cmd: Certify<'_> = unmarshal_command(&handles, body)?;
 
     let object_handle = cmd.object_handle.handle;
@@ -100,17 +88,7 @@ pub(crate) fn certify_creation<P: Platform>(
     mut body: &[u8],
     rsp_body: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {
-    let handles = unmarshal_handles::<2>(&mut body)?;
-    check_handle(
-        handles[0].handle(),
-        HandleKind::DhObjectOrNull,
-        Position::handle(1),
-    )?;
-    check_handle(
-        handles[1].handle(),
-        HandleKind::DhObject,
-        Position::handle(2),
-    )?;
+    let handles = to_entity_handles(CertifyCreation::unmarshal_handles(&mut body)?);
     let cmd: CertifyCreation<'_> = unmarshal_command(&handles, body)?;
 
     let sign_handle = cmd.sign_handle.map(|h| h.handle);

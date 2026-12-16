@@ -2,7 +2,9 @@
 //!
 //! This module implements the "Dictionary Attack Functions" commands defined in
 //! **Section 25** of the TPM 2.0 Specification.
-use super::{Command, UnmarshalCommand, unmarshal_handle, unmarshal_parameter};
+use super::{
+    Command, UnmarshalCommand, try_from_entity_handle, unmarshal_handle, unmarshal_parameter,
+};
 use crate::{errors::TpmRc, marshal::marshal_helper, *};
 
 /// TPM2_DictionaryAttackLockReset (Command)
@@ -30,9 +32,12 @@ impl Marshal for DictionaryAttackLockReset {
     }
 }
 impl<'a> UnmarshalCommand<'a> for DictionaryAttackLockReset {
+    fn unmarshal_handles(src: &mut &'a [u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Some(Handle::validate_lockout))?])
+    }
     fn unmarshal(&[lock_handle]: &[EntityHandle<'a>; 1], _: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            lock_handle: unmarshal_handle::<1, _>(lock_handle)?,
+            lock_handle: try_from_entity_handle::<1, _>(lock_handle)?,
         })
     }
 }
@@ -67,12 +72,15 @@ impl Marshal for DictionaryAttackParameters {
     }
 }
 impl<'a> UnmarshalCommand<'a> for DictionaryAttackParameters {
+    fn unmarshal_handles(src: &mut &'a [u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Some(Handle::validate_lockout))?])
+    }
     fn unmarshal(
         &[lock_handle]: &[EntityHandle<'a>; 1],
         src: &mut &'a [u8],
     ) -> Result<Self, TpmRc> {
         Ok(Self {
-            lock_handle: unmarshal_handle::<1, _>(lock_handle)?,
+            lock_handle: try_from_entity_handle::<1, _>(lock_handle)?,
             new_max_tries: unmarshal_parameter::<1, _>(src, None)?,
             new_recovery_time: unmarshal_parameter::<2, _>(src, None)?,
             lockout_recovery: unmarshal_parameter::<3, _>(src, None)?,
