@@ -4,11 +4,12 @@
 use tpm2::crypto::Crypto;
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{
-    Handle, Marshal, Response, Tpm2bAuth, Tpm2bData, Tpm2bNonce, TpmaSession, TpmiStCommandTag,
-    TpmsAuthCommand, TpmsAuthResponse, Unmarshal,
+    Handle, Marshal, Response, Tpm2bAuth, Tpm2bData, Tpm2bNonce, TpmaObject, TpmaSession,
+    TpmiStCommandTag, TpmsAuthCommand, TpmsAuthResponse, Unmarshal,
 };
 
 use crate::dispatch::MAX_RESPONSE_BODY;
+use crate::object::LoadedObject;
 
 /// Maximum number of authorization sessions per command (`MAX_SESSION_NUM`).
 pub(crate) const MAX_SESSIONS: usize = 3;
@@ -115,8 +116,31 @@ pub(crate) fn verify_password_auth<C: Crypto>(
         let expected = strip_trailing_zeros(expected_auth);
         C::ct_eq(expected, provided)
     } else {
-        true
+        false
     }
+}
+
+/// Authorizes USER-role password access to a loaded object (`signHandle`, etc.)
+/// on `session_pos`.
+pub(crate) fn authorize_object_user<C: Crypto>(
+    obj: &LoadedObject<C>,
+    auth: &TpmsAuthCommand<'_>,
+    session_pos: Position,
+) -> Result<(), TpmRc> {
+    if obj.sequence.is_none()
+        && (!obj.key.has_private() || !obj.object_attributes.contains(TpmaObject::USER_WITH_AUTH))
+    {
+        return Err(TpmRc::AUTH_UNAVAILABLE);
+    }
+    if !verify_password_auth::<C>(auth, obj.auth_value.as_slice()) {
+        let rc = if obj.object_attributes.contains(TpmaObject::NO_DA) {
+            TpmRc::BAD_AUTH
+        } else {
+            TpmRc::AUTH_FAIL
+        };
+        return Err(rc.with(session_pos));
+    }
+    Ok(())
 }
 
 /// Marshals a zero-handle response parameter area and (when `sessions.tag` is
@@ -184,4 +208,134 @@ fn write_response_bytes(
     }
 
     Ok(offset)
+}
+
+#[cfg(test)]
+mod tests {
+    use tpm2::crypto::{
+        Crypto, CryptoError, Drbg, Rng,
+        backend::{Cmac, Ecc, Hash, Hmac, Mldsa, Mlkem, Random, Rsa, Symmetric},
+    };
+    use tpm2::{Handle, Tpm2bAuth, Tpm2bNonce, TpmaSession, TpmsAuthCommand};
+
+    use super::verify_password_auth;
+
+    #[derive(Default)]
+    struct DummyRng;
+    impl Rng for DummyRng {
+        fn fill_bytes(&mut self, _out: &mut [u8]) -> Result<(), CryptoError> {
+            Ok(())
+        }
+        fn stir_bytes(&mut self, _data: &[u8]) -> Result<(), CryptoError> {
+            Ok(())
+        }
+    }
+    impl Drbg for DummyRng {
+        fn from_seed(_seed: &[u8]) -> Result<Self, CryptoError> {
+            Ok(Self)
+        }
+    }
+
+    struct DummyCrypto;
+    impl Random for DummyCrypto {
+        type Rng = DummyRng;
+        type Drbg = DummyRng;
+    }
+    impl Hash for DummyCrypto {
+        type Sha1 = !;
+        type Sha256 = !;
+        type Sha384 = !;
+        type Sha512 = !;
+        type Sm3_256 = !;
+        type Sha3_256 = !;
+        type Sha3_384 = !;
+        type Sha3_512 = !;
+    }
+    impl Hmac for DummyCrypto {
+        type Sha1 = !;
+        type Sha256 = !;
+        type Sha384 = !;
+        type Sha512 = !;
+        type Sm3_256 = !;
+        type Sha3_256 = !;
+        type Sha3_384 = !;
+        type Sha3_512 = !;
+    }
+    impl Cmac for DummyCrypto {
+        type Aes128 = !;
+        type Aes192 = !;
+        type Aes256 = !;
+        type Sm4_128 = !;
+        type Camellia128 = !;
+        type Camellia192 = !;
+        type Camellia256 = !;
+    }
+    impl Symmetric for DummyCrypto {
+        type Aes128 = !;
+        type Aes192 = !;
+        type Aes256 = !;
+        type Sm4_128 = !;
+        type Camellia128 = !;
+        type Camellia192 = !;
+        type Camellia256 = !;
+    }
+    impl Rsa for DummyCrypto {
+        type Rsa1024 = !;
+        type Rsa2048 = !;
+        type Rsa3072 = !;
+        type Rsa4096 = !;
+    }
+    impl Ecc for DummyCrypto {
+        type NistP192 = !;
+        type NistP224 = !;
+        type NistP256 = !;
+        type NistP384 = !;
+        type NistP521 = !;
+        type BNP256 = !;
+        type BNP638 = !;
+        type SM2P256 = !;
+        type BpP256R1 = !;
+        type BpP384R1 = !;
+        type BpP512R1 = !;
+        type Ed25519 = !;
+        type Ed448 = !;
+        type X25519 = !;
+        type X448 = !;
+    }
+    impl Mldsa for DummyCrypto {
+        type Mldsa44 = !;
+        type Mldsa65 = !;
+        type Mldsa87 = !;
+    }
+    impl Mlkem for DummyCrypto {
+        type Mlkem512 = !;
+        type Mlkem768 = !;
+        type Mlkem1024 = !;
+    }
+    impl Crypto for DummyCrypto {
+        fn ct_eq(a: &[u8], b: &[u8]) -> bool {
+            a == b
+        }
+    }
+
+    #[test]
+    fn verify_password_auth_rejects_non_pw_session_handle() {
+        let non_pw = TpmsAuthCommand {
+            session_handle: Handle(0x0200_0000),
+            nonce: Tpm2bNonce::default(),
+            session_attributes: TpmaSession(0),
+            hmac: Tpm2bAuth::default(),
+        };
+        assert!(!verify_password_auth::<DummyCrypto>(&non_pw, &[]));
+        assert!(!verify_password_auth::<DummyCrypto>(&non_pw, b"secret"));
+
+        let pw = TpmsAuthCommand {
+            session_handle: Handle::RS_PW,
+            nonce: Tpm2bNonce::default(),
+            session_attributes: TpmaSession(0),
+            hmac: Tpm2bAuth::new(b"secret\0").unwrap(),
+        };
+        assert!(verify_password_auth::<DummyCrypto>(&pw, b"secret\0\0"));
+        assert!(!verify_password_auth::<DummyCrypto>(&pw, b"wrong"));
+    }
 }

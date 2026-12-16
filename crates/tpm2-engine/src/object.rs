@@ -17,6 +17,7 @@ use zeroize::Zeroize;
 
 use crate::Engine;
 use crate::platform::{Platform, SlotStorage};
+use crate::state::AuthBuf;
 
 /// Kind of active sequence object (Part 3, Section 17 and v185
 /// signing/verification sequences).
@@ -89,6 +90,18 @@ impl<C: Crypto> ObjectKey<C> {
         )
     }
 
+    /// Returns whether this object has private/sensitive material loaded.
+    pub const fn has_private(&self) -> bool {
+        match self {
+            Self::KeyedHash { .. } | Self::Sym => true,
+            Self::Rsa { private, .. } => private.is_some(),
+            Self::Ecc { private, .. } => private.is_some(),
+            Self::Mldsa { private, .. } => private.is_some(),
+            Self::HashMldsa { private, .. } => private.is_some(),
+            Self::Mlkem { private, .. } => private.is_some(),
+        }
+    }
+
     /// Returns the symmetric protection parameters of an asymmetric
     /// storage/protector key.
     pub const fn symmetric_params(&self) -> Option<TpmtSymDefObject> {
@@ -128,11 +141,19 @@ pub struct LoadedObject<C: Crypto> {
     pub name: NameBuf,
     /// Object Qualified Name.
     pub qualified_name: NameBuf,
+    /// Authorization value for USER-role authorization.
+    pub auth_value: AuthBuf,
     /// Active sequence kind if this object is a sequence object, or `None` for
     /// a regular loaded object.
     pub sequence: Option<SequenceType>,
     /// Key parameters and backend key handles.
     pub key: ObjectKey<C>,
+}
+
+impl<C: Crypto> Drop for LoadedObject<C> {
+    fn drop(&mut self) {
+        self.auth_value.zeroize();
+    }
 }
 
 /// Platform-sized table of loaded objects in volatile TPM state.

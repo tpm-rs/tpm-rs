@@ -12,6 +12,60 @@ use crate::platform::Platform;
 /// sized to the largest enabled hash digest.
 pub const PROOF_SIZE: usize = TpmiAlgHash::MAX_DIGEST_BYTES;
 
+/// Fixed-capacity buffer storing an authorization value (`TPM2B_AUTH`) up to
+/// [`PROOF_SIZE`] bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AuthBuf {
+    bytes: [u8; PROOF_SIZE],
+    len: usize,
+}
+
+impl Default for AuthBuf {
+    fn default() -> Self {
+        Self {
+            bytes: [0u8; PROOF_SIZE],
+            len: 0,
+        }
+    }
+}
+
+impl AuthBuf {
+    /// Creates an [`AuthBuf`] from `src`, returning `None` if `src.len() > PROOF_SIZE`.
+    pub fn from_slice(src: &[u8]) -> Option<Self> {
+        if src.len() > PROOF_SIZE {
+            return None;
+        }
+        let mut bytes = [0u8; PROOF_SIZE];
+        bytes[..src.len()].copy_from_slice(src);
+        Some(Self {
+            bytes,
+            len: src.len(),
+        })
+    }
+
+    /// Returns the stored authorization bytes.
+    pub fn as_slice(&self) -> &[u8] {
+        &self.bytes[..self.len]
+    }
+
+    /// Returns `true` if the authorization value is empty.
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    /// Resets the authorization value to empty and zeroes the backing buffer.
+    pub fn clear(&mut self) {
+        self.zeroize();
+    }
+}
+
+impl Zeroize for AuthBuf {
+    fn zeroize(&mut self) {
+        self.bytes.zeroize();
+        self.len = 0;
+    }
+}
+
 /// Diagnostic data recorded when the TPM enters failure mode.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct FailureData {}

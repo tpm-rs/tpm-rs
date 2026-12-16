@@ -22,8 +22,8 @@ use tpm2::errors::{Position, TpmRc};
 use tpm2::limits::MAX_NV_BUFFER_SIZE;
 use tpm2::{
     Handle, Locality, Marshal, Name, Tpm2b, Tpm2bAuth, Tpm2bDigest, Tpm2bMaxNvBuffer, TpmHt, TpmNt,
-    TpmaNv, TpmaObject, TpmiAlgHash, TpmiStCommandTag, TpmsAttest, TpmsNvCertifyInfo,
-    TpmsNvDigestCertifyInfo, TpmtSigScheme, TpmuAttest, Unmarshal, UnmarshalCommand,
+    TpmaNv, TpmiAlgHash, TpmiStCommandTag, TpmsAttest, TpmsNvCertifyInfo, TpmsNvDigestCertifyInfo,
+    TpmtSigScheme, TpmuAttest, Unmarshal, UnmarshalCommand,
 };
 
 use crate::Engine;
@@ -38,8 +38,8 @@ use crate::nv::record::{NV_INDEX_HEADER_BUF_SIZE, NvIndexRecord, encode_nv_index
 use crate::nv::{IndexState, StorageError, nv_capacity, orderly_ram};
 use crate::platform::Platform;
 use crate::session::{
-    ParsedSessions, marshal_empty_response_with_sessions, marshal_response_with_sessions,
-    parse_sessions, strip_trailing_zeros, verify_password_auth,
+    ParsedSessions, authorize_object_user, marshal_empty_response_with_sessions,
+    marshal_response_with_sessions, parse_sessions, strip_trailing_zeros, verify_password_auth,
 };
 
 /// Resolves `auth_handle` (H1) and `nv_index` (H2) in handle order and
@@ -518,14 +518,10 @@ pub(crate) fn nv_certify<P: Platform>(
     let Some(sign_auth) = sessions.as_slice().first() else {
         return Err(TpmRc::AUTH_MISSING);
     };
-    if !verify_password_auth::<P::Crypto>(sign_auth, &[]) {
-        let da_exempt = signer.is_none_or(|s| s.object_attributes.contains(TpmaObject::NO_DA));
-        let rc = if da_exempt {
-            TpmRc::BAD_AUTH
-        } else {
-            TpmRc::AUTH_FAIL
-        };
-        return Err(rc.with(Position::session(1)));
+    if let Some(signer) = signer {
+        authorize_object_user::<P::Crypto>(signer, sign_auth, Position::session(1))?;
+    } else if !verify_password_auth::<P::Crypto>(sign_auth, &[]) {
+        return Err(TpmRc::BAD_AUTH.with(Position::session(1)));
     }
     engine.authorize_nv_handle(
         &sessions,
@@ -646,6 +642,7 @@ mod tests {
         CryptoError, EccCoordBuffer, EccPrivateKey, EccPublicKey, MAX_ECC_COORD_BYTES,
         MldsaPrivateKey, MldsaPublicKey, backend::Random, hash,
     };
+    use tpm2::errors::{Position, TpmRc};
     use tpm2::{
         EntityHandle, Handle, Marshal, Name, NameBuf, NvHandle, ObjectHandle, Tpm2b, Tpm2bAuth,
         Tpm2bData, Tpm2bDigest, Tpm2bMaxNvBuffer, TpmEccCurve, TpmNt, TpmSu, TpmaNv, TpmaObject,
@@ -653,13 +650,13 @@ mod tests {
         TpmuAttest,
     };
     use tpm2_client::sessions::PasswordSession;
-    use tpm2_client::{run_command, run_command_with_sessions};
+    use tpm2_client::{ClientError, run_command, run_command_with_sessions};
     use tpm2_rustcrypto::RustCrypto;
 
     use crate::nv::ram_storage_mock::RamStorageMock;
     use crate::object::{LoadedObject, ObjectKey};
     use crate::platform::{EvictData, FixedSlots, Platform};
-    use crate::state::State;
+    use crate::state::{AuthBuf, State};
     use crate::{Engine, MAX_RESPONSE_SIZE};
 
     #[derive(Default)]
@@ -764,10 +761,13 @@ mod tests {
             .insert(LoadedObject {
                 handle: ecc_handle,
                 hierarchy: Handle::RH_ENDORSEMENT,
-                object_attributes: TpmaObject::SIGN_ENCRYPT | TpmaObject::RESTRICTED,
+                object_attributes: TpmaObject::SIGN_ENCRYPT
+                    | TpmaObject::RESTRICTED
+                    | TpmaObject::USER_WITH_AUTH,
                 name_alg: Some(TpmiAlgHash::Sha256),
                 name: sha256_name(b"ecc-ak"),
                 qualified_name: sha256_name(b"ecc-ak-q"),
+                auth_value: AuthBuf::from_slice(b"ecc-ak-pass\0").unwrap(),
                 sequence: None,
                 key: ObjectKey::Ecc {
                     parms: TpmsEccParms {
@@ -799,10 +799,13 @@ mod tests {
             .insert(LoadedObject {
                 handle: mldsa_handle,
                 hierarchy: Handle::RH_ENDORSEMENT,
-                object_attributes: TpmaObject::SIGN_ENCRYPT | TpmaObject::RESTRICTED,
+                object_attributes: TpmaObject::SIGN_ENCRYPT
+                    | TpmaObject::RESTRICTED
+                    | TpmaObject::USER_WITH_AUTH,
                 name_alg: Some(TpmiAlgHash::Sha256),
                 name: sha256_name(b"mldsa-ak"),
                 qualified_name: sha256_name(b"mldsa-ak-q"),
+                auth_value: AuthBuf::from_slice(b"mldsa-ak-pass").unwrap(),
                 sequence: None,
                 key: ObjectKey::Mldsa {
                     parms: TpmiMldsaParms::Mldsa44,
@@ -812,7 +815,29 @@ mod tests {
             })
             .unwrap();
 
-        let two_pw = (PasswordSession::default(), PasswordSession::default());
+        let wrong_pw = (PasswordSession::default(), PasswordSession::default());
+        let err = run_command_with_sessions(
+            &NVCertify {
+                sign_handle: Some(ObjectHandle {
+                    handle: ecc_handle,
+                    digest: None,
+                }),
+                auth_handle: EntityHandle::OWNER,
+                nv_index: nv_h,
+                qualifying_data: Tpm2bData::new(b"nonce1").unwrap(),
+                in_scheme: None,
+                size: 6,
+                offset: 4,
+            },
+            wrong_pw,
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap_err();
+        assert_eq!(
+            err,
+            ClientError::Tpm(TpmRc::AUTH_FAIL.with(Position::session(1)))
+        );
 
         // 1. TPM_ST_ATTEST_NV (offset=4, size=6) signed by ECC P-256.
         let rsp = run_command_with_sessions(
@@ -828,7 +853,10 @@ mod tests {
                 size: 6,
                 offset: 4,
             },
-            two_pw,
+            (
+                PasswordSession::new(b"ecc-ak-pass").unwrap(),
+                PasswordSession::default(),
+            ),
             &mut engine,
             &mut rsp_buf,
         )
@@ -868,7 +896,10 @@ mod tests {
                 size: 0,
                 offset: 0,
             },
-            two_pw,
+            (
+                PasswordSession::new(b"mldsa-ak-pass\0").unwrap(),
+                PasswordSession::default(),
+            ),
             &mut engine,
             &mut rsp_buf,
         )
@@ -885,6 +916,231 @@ mod tests {
             mldsa_verify
                 .verify_message(&[], &[&wire[..len]], rsp.signature.unwrap())
                 .unwrap()
+        );
+    }
+
+    #[test]
+    fn nv_certify_signer_auth_enforcement() {
+        let mut platform = CryptoPlatform;
+        let mut state = State::default();
+        let mut engine = Engine::init(&mut platform, &mut state);
+        let mut rsp_buf = [0u8; MAX_RESPONSE_SIZE];
+        run_command(
+            &Startup {
+                startup_type: TpmSu::Clear,
+            },
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap();
+
+        let idx = Handle(0x0100_0031);
+        static ZERO: [u8; 32] = [0u8; 32];
+        let nv_h = NvHandle {
+            handle: idx,
+            digest: TpmtHa::Sha256(&ZERO),
+        };
+        run_command_with_sessions(
+            &NVDefineSpace {
+                auth_handle: Handle::RH_OWNER,
+                auth: Tpm2bAuth::new(b"").unwrap(),
+                public_info: Tpm2b(TpmsNvPublic {
+                    nv_index: idx,
+                    name_alg: TpmiAlgHash::Sha256,
+                    attributes: TpmaNv::from(TpmNt::Ordinary)
+                        | TpmaNv::OWNERWRITE
+                        | TpmaNv::OWNERREAD,
+                    auth_policy: Tpm2bDigest::new(b"").unwrap(),
+                    data_size: 8,
+                }),
+            },
+            PasswordSession::default(),
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap();
+        run_command_with_sessions(
+            &NVWrite {
+                auth_handle: EntityHandle::OWNER,
+                nv_index: nv_h,
+                data: Tpm2bMaxNvBuffer::new(b"12345678").unwrap(),
+                offset: 0,
+            },
+            PasswordSession::default(),
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap();
+
+        let mut rng = <RustCrypto as Random>::Rng::default();
+        let ecc_scheme = Some(TpmtEccScheme::Ecdsa(TpmiAlgHash::Sha256));
+        let ecc_priv =
+            EccPrivateKey::<RustCrypto>::generate(&mut rng, TpmEccCurve::NistP256, ecc_scheme)
+                .unwrap();
+        let mut x_buf: EccCoordBuffer = [0u8; MAX_ECC_COORD_BYTES];
+        let mut y_buf: EccCoordBuffer = [0u8; MAX_ECC_COORD_BYTES];
+        let pt = ecc_priv.point(&mut x_buf, &mut y_buf).unwrap();
+        let ecc_pub_only = EccPublicKey::<RustCrypto>::load(TpmEccCurve::NistP256, ecc_scheme, pt)
+            .unwrap()
+            .unwrap();
+        let ecc_pub_no_user =
+            EccPublicKey::<RustCrypto>::load(TpmEccCurve::NistP256, ecc_scheme, pt)
+                .unwrap()
+                .unwrap();
+        let ecc_pub_noda = EccPublicKey::<RustCrypto>::load(TpmEccCurve::NistP256, ecc_scheme, pt)
+            .unwrap()
+            .unwrap();
+
+        // 1. Signer missing USER_WITH_AUTH returns AUTH_UNAVAILABLE even with matching empty auth.
+        let no_user_handle = Handle(0x8000_0010);
+        engine
+            .state
+            .objects
+            .insert(LoadedObject {
+                handle: no_user_handle,
+                hierarchy: Handle::RH_ENDORSEMENT,
+                object_attributes: TpmaObject::SIGN_ENCRYPT | TpmaObject::RESTRICTED,
+                name_alg: Some(TpmiAlgHash::Sha256),
+                name: sha256_name(b"no-user"),
+                qualified_name: sha256_name(b"no-user-q"),
+                auth_value: AuthBuf::default(),
+                sequence: None,
+                key: ObjectKey::Ecc {
+                    parms: TpmsEccParms {
+                        symmetric: None,
+                        scheme: ecc_scheme,
+                        curve_id: TpmEccCurve::NistP256,
+                        kdf: None,
+                    },
+                    public: ecc_pub_no_user,
+                    private: Some(ecc_priv),
+                },
+            })
+            .unwrap();
+        let err = run_command_with_sessions(
+            &NVCertify {
+                sign_handle: Some(ObjectHandle {
+                    handle: no_user_handle,
+                    digest: None,
+                }),
+                auth_handle: EntityHandle::OWNER,
+                nv_index: nv_h,
+                qualifying_data: Tpm2bData::new(b"").unwrap(),
+                in_scheme: None,
+                size: 4,
+                offset: 0,
+            },
+            (PasswordSession::default(), PasswordSession::default()),
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap_err();
+        assert_eq!(err, ClientError::Tpm(TpmRc::AUTH_UNAVAILABLE));
+
+        // 2. Public-only signer (private: None) returns AUTH_UNAVAILABLE even with USER_WITH_AUTH.
+        let pub_only_handle = Handle(0x8000_0011);
+        engine
+            .state
+            .objects
+            .insert(LoadedObject {
+                handle: pub_only_handle,
+                hierarchy: Handle::RH_ENDORSEMENT,
+                object_attributes: TpmaObject::SIGN_ENCRYPT
+                    | TpmaObject::RESTRICTED
+                    | TpmaObject::USER_WITH_AUTH,
+                name_alg: Some(TpmiAlgHash::Sha256),
+                name: sha256_name(b"pub-only"),
+                qualified_name: sha256_name(b"pub-only-q"),
+                auth_value: AuthBuf::default(),
+                sequence: None,
+                key: ObjectKey::Ecc {
+                    parms: TpmsEccParms {
+                        symmetric: None,
+                        scheme: ecc_scheme,
+                        curve_id: TpmEccCurve::NistP256,
+                        kdf: None,
+                    },
+                    public: ecc_pub_only,
+                    private: None,
+                },
+            })
+            .unwrap();
+        let err = run_command_with_sessions(
+            &NVCertify {
+                sign_handle: Some(ObjectHandle {
+                    handle: pub_only_handle,
+                    digest: None,
+                }),
+                auth_handle: EntityHandle::OWNER,
+                nv_index: nv_h,
+                qualifying_data: Tpm2bData::new(b"").unwrap(),
+                in_scheme: None,
+                size: 4,
+                offset: 0,
+            },
+            (PasswordSession::default(), PasswordSession::default()),
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap_err();
+        assert_eq!(err, ClientError::Tpm(TpmRc::AUTH_UNAVAILABLE));
+
+        // 3. NO_DA signer with non-empty auth_value returns BAD_AUTH + S1 on mismatch.
+        let noda_handle = Handle(0x8000_0012);
+        let noda_priv =
+            EccPrivateKey::<RustCrypto>::generate(&mut rng, TpmEccCurve::NistP256, ecc_scheme)
+                .unwrap();
+        engine
+            .state
+            .objects
+            .insert(LoadedObject {
+                handle: noda_handle,
+                hierarchy: Handle::RH_ENDORSEMENT,
+                object_attributes: TpmaObject::SIGN_ENCRYPT
+                    | TpmaObject::RESTRICTED
+                    | TpmaObject::USER_WITH_AUTH
+                    | TpmaObject::NO_DA,
+                name_alg: Some(TpmiAlgHash::Sha256),
+                name: sha256_name(b"noda"),
+                qualified_name: sha256_name(b"noda-q"),
+                auth_value: AuthBuf::from_slice(b"noda-secret").unwrap(),
+                sequence: None,
+                key: ObjectKey::Ecc {
+                    parms: TpmsEccParms {
+                        symmetric: None,
+                        scheme: ecc_scheme,
+                        curve_id: TpmEccCurve::NistP256,
+                        kdf: None,
+                    },
+                    public: ecc_pub_noda,
+                    private: Some(noda_priv),
+                },
+            })
+            .unwrap();
+        let err = run_command_with_sessions(
+            &NVCertify {
+                sign_handle: Some(ObjectHandle {
+                    handle: noda_handle,
+                    digest: None,
+                }),
+                auth_handle: EntityHandle::OWNER,
+                nv_index: nv_h,
+                qualifying_data: Tpm2bData::new(b"").unwrap(),
+                in_scheme: None,
+                size: 4,
+                offset: 0,
+            },
+            (
+                PasswordSession::new(b"wrong").unwrap(),
+                PasswordSession::default(),
+            ),
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap_err();
+        assert_eq!(
+            err,
+            ClientError::Tpm(TpmRc::BAD_AUTH.with(Position::session(1)))
         );
     }
 }
