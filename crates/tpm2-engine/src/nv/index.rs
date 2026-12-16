@@ -1,15 +1,16 @@
 //! NV Index header decoding, access/attribute validation, and per-boot
 //! lifecycle operations for [`Engine`].
 
+use tpm2::crypto::check_hash_supported;
 use tpm2::errors::{Position, TpmRc};
 use tpm2::limits::MAX_NV_BUFFER_SIZE;
 use tpm2::{
     Handle, Tpm2b, Tpm2bAuth, Tpm2bDigest, Tpm2bNvPublic, TpmHt, TpmNt, TpmaNv, TpmiAlgHash,
     TpmsNvPublic,
 };
+use zeroize::Zeroize;
 
 use crate::Engine;
-use crate::attest::check_hash_supported;
 use crate::nv::record::{NV_INDEX_HEADER_BUF_SIZE, NvIndexRecord, encode_nv_index_header};
 use crate::nv::{IndexState, orderly_ram};
 use crate::platform::Platform;
@@ -23,7 +24,7 @@ pub(crate) const MAX_NV_INDEX_SIZE: u16 = 2048;
 pub(crate) const MAX_ORDERLY_COUNT: u64 = (1 << 8) - 1;
 
 /// Owned copy of a decoded NV Index header (`TPM2B_AUTH || TPM2B_NV_PUBLIC`).
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(crate) struct NvIndexHeader {
     pub(crate) metadata_size: u16,
     pub(crate) nv_index: Handle,
@@ -79,6 +80,13 @@ impl NvIndexHeader {
     }
 }
 
+impl Drop for NvIndexHeader {
+    fn drop(&mut self) {
+        self.auth.zeroize();
+        self.auth_len = 0;
+    }
+}
+
 /// Extracts the `TPM_NT` index type from `attributes`, returning `TPM_RC_ATTRIBUTES`
 /// if the 4-bit type field is not a valid [`TpmNt`].
 pub(crate) fn index_type(attributes: TpmaNv, pos: Option<Position>) -> Result<TpmNt, TpmRc> {
@@ -94,9 +102,6 @@ pub(crate) fn nv_write_access_checks(
     nv_index: Handle,
     attributes: TpmaNv,
 ) -> Result<(), TpmRc> {
-    if attributes.contains(TpmaNv::WRITELOCKED) {
-        return Err(TpmRc::NV_LOCKED);
-    }
     let allowed = if auth_handle == Handle::RH_OWNER {
         attributes.contains(TpmaNv::OWNERWRITE)
     } else if auth_handle == Handle::RH_PLATFORM {
@@ -107,6 +112,9 @@ pub(crate) fn nv_write_access_checks(
     if !allowed {
         return Err(TpmRc::NV_AUTHORIZATION);
     }
+    if attributes.contains(TpmaNv::WRITELOCKED) {
+        return Err(TpmRc::NV_LOCKED);
+    }
     Ok(())
 }
 
@@ -116,9 +124,6 @@ pub(crate) fn nv_read_access_checks(
     nv_index: Handle,
     attributes: TpmaNv,
 ) -> Result<(), TpmRc> {
-    if attributes.contains(TpmaNv::READLOCKED) {
-        return Err(TpmRc::NV_LOCKED);
-    }
     let allowed = if auth_handle == Handle::RH_OWNER {
         attributes.contains(TpmaNv::OWNERREAD)
     } else if auth_handle == Handle::RH_PLATFORM {
@@ -129,6 +134,9 @@ pub(crate) fn nv_read_access_checks(
     if !allowed {
         return Err(TpmRc::NV_AUTHORIZATION);
     }
+    if attributes.contains(TpmaNv::READLOCKED) {
+        return Err(TpmRc::NV_LOCKED);
+    }
     if !attributes.contains(TpmaNv::WRITTEN) {
         return Err(TpmRc::NV_UNINITIALIZED);
     }
@@ -136,25 +144,46 @@ pub(crate) fn nv_read_access_checks(
 }
 
 impl<P: Platform> Engine<'_, P> {
+    /// Checks whether a hierarchy `auth_handle` (`RH_OWNER` or `RH_PLATFORM`) is
+    /// enabled for NV commands (`shEnable` / `phEnableNV`).
+    pub(crate) fn check_nv_hierarchy_enabled(
+        &self,
+        auth_handle: Handle,
+        pos: Position,
+    ) -> Result<(), TpmRc> {
+        let enabled = match auth_handle {
+            Handle::RH_OWNER => self.state.nv.clear.sh_enable,
+            Handle::RH_PLATFORM => self.state.nv.clear.ph_enable_nv,
+            _ => true,
+        };
+        if !enabled {
+            return Err(TpmRc::HIERARCHY.with(pos));
+        }
+        Ok(())
+    }
+
     /// Verifies authorization for an NV command handle (`RH_OWNER`, `RH_PLATFORM`,
     /// or an NV Index authorizing itself) using session `session_idx` (0-based).
+    ///
+    /// When `auth_handle` is an NV Index, `auth_header` must be that index's
+    /// accessible header.
     pub(crate) fn authorize_nv_handle(
         &self,
         sessions: &ParsedSessions<'_>,
         session_idx: usize,
         auth_handle: Handle,
-        header: Option<&NvIndexHeader>,
+        auth_header: Option<&NvIndexHeader>,
         write: bool,
     ) -> Result<(), TpmRc> {
         let Some(auth_cmd) = sessions.as_slice().get(session_idx) else {
             return Err(TpmRc::AUTH_MISSING);
         };
         let session_pos = Position::session((session_idx + 1) as u8);
-        let expected: &[u8] = if auth_handle == Handle::RH_OWNER {
-            self.state.nv.persistent.owner_auth()
+        let (expected, da_exempt): (&[u8], bool) = if auth_handle == Handle::RH_OWNER {
+            (self.state.nv.persistent.owner_auth(), true)
         } else if auth_handle == Handle::RH_PLATFORM {
-            self.state.nv.clear.platform_auth()
-        } else if let Some(hdr) = header
+            (self.state.nv.clear.platform_auth(), true)
+        } else if let Some(hdr) = auth_header
             && auth_handle == hdr.nv_index
         {
             let attr_needed = if write {
@@ -169,13 +198,20 @@ impl<P: Platform> Engine<'_, P> {
             if !hdr.attributes.contains(attr_needed) && (write || !is_pin) {
                 return Err(TpmRc::AUTH_UNAVAILABLE);
             }
-            &hdr.auth[..hdr.auth_len]
+            (
+                &hdr.auth[..hdr.auth_len],
+                hdr.attributes.contains(TpmaNv::NO_DA),
+            )
         } else {
-            // Mismatched NV handle will be rejected by `nv_{read,write}_access_checks`.
-            return Ok(());
+            return Err(TpmRc::FAILURE);
         };
-        if !verify_password_auth(auth_cmd, expected) {
-            return Err(TpmRc::AUTH_FAIL.with(session_pos));
+        if !verify_password_auth::<P::Crypto>(auth_cmd, expected) {
+            let rc = if da_exempt {
+                TpmRc::BAD_AUTH
+            } else {
+                TpmRc::AUTH_FAIL
+            };
+            return Err(rc.with(session_pos));
         }
         Ok(())
     }
@@ -394,14 +430,14 @@ pub(crate) fn validate_nv_public_attributes<P: Platform>(
     nv_public: &TpmsNvPublic<'_>,
     auth_handle: Handle,
     auth: &[u8],
-    ph_enable_nv: bool,
 ) -> Result<(), TpmRc> {
     let blame_public = Position::parameter(2);
     let blame_auth = Position::parameter(1);
     let blame_auth_handle = Position::handle(1);
 
     // Reject unsupported `nameAlg` before inspecting sizes derived from it.
-    check_hash_supported::<P::Crypto>(nv_public.name_alg, blame_public)?;
+    check_hash_supported::<P::Crypto>(nv_public.name_alg)
+        .map_err(|e| e.map_unsupported(TpmRc::HASH.with(blame_public)))?;
 
     // Only `TPM_HT_NV_INDEX` handles are supported by `TPM2_NV_DefineSpace`.
     match nv_public.nv_index.handle_type() {
@@ -421,10 +457,6 @@ pub(crate) fn validate_nv_public_attributes<P: Platform>(
     // `auth` (without trailing zeros) must not exceed `nameAlg`'s digest size.
     if strip_trailing_zeros(auth).len() > usize::from(name_size) {
         return Err(TpmRc::SIZE.with(blame_auth));
-    }
-
-    if auth_handle == Handle::RH_PLATFORM && !ph_enable_nv {
-        return Err(TpmRc::HIERARCHY.with(blame_auth_handle));
     }
 
     let nv_type = index_type(attributes, Some(blame_public))?;

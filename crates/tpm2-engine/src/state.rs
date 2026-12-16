@@ -2,13 +2,15 @@
 
 use tpm2::crypto::backend::Random;
 use tpm2::{Locality, TpmiAlgHash};
+use zeroize::Zeroize;
 
 use crate::object::ObjectStore;
+use crate::pcr::PcrState;
 use crate::platform::Platform;
 
 /// Byte length of hierarchy proofs (`shProof`, `ehProof`, `phProof`, `nullProof`),
-/// matching `CONTEXT_INTEGRITY_HASH_ALG` (`SHA-256`).
-pub const PROOF_SIZE: usize = TpmiAlgHash::Sha256.digest_size();
+/// sized to the largest enabled hash digest.
+pub const PROOF_SIZE: usize = TpmiAlgHash::MAX_DIGEST_BYTES;
 
 /// Diagnostic data recorded when the TPM enters failure mode.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -29,21 +31,31 @@ pub struct State<P: Platform> {
     /// DRBG, which is created per command via [`Drbg::from_seed`](tpm2::crypto::Drbg::from_seed)).
     pub(crate) rng: <P::Crypto as Random>::Rng,
     /// Loaded transient and persistent objects (used as signers by `TPM2_NV_Certify`).
-    pub objects: ObjectStore<P::Crypto>,
-    /// Volatile hierarchy proof for `TPM_RH_NULL`.
-    pub null_proof: [u8; PROOF_SIZE],
+    pub objects: ObjectStore<P::ObjectSlots>,
+    /// Platform-defined volatile PCR state.
+    pub pcrs: P::PcrState,
 }
 
-impl<P: Platform> Default for State<P> {
-    fn default() -> Self {
+impl<P: Platform> State<P> {
+    /// Creates a [`State`] backed by `nv`, with volatile state cleared and
+    /// PCRs initialized in place for [`Locality::ZERO`].
+    pub fn new(nv: Nv<P>) -> Self {
+        let mut pcrs = P::PcrState::ZEROED;
+        pcrs.reset(Locality::ZERO);
         Self {
-            nv: Nv::default(),
+            nv,
             failure: None,
             startup_locality: None,
             rng: Default::default(),
             objects: ObjectStore::default(),
-            null_proof: [0u8; PROOF_SIZE],
+            pcrs,
         }
+    }
+}
+
+impl<P: Platform> Default for State<P> {
+    fn default() -> Self {
+        Self::new(Nv::default())
     }
 }
 
@@ -58,7 +70,7 @@ pub struct Nv<P: Platform> {
     /// State saved on any `TPM2_Shutdown`.
     pub orderly: OrderlyData,
     /// State saved by `TPM2_Shutdown(STATE)` and cleared on TPM Reset or TPM Restart.
-    pub clear: ClearData,
+    pub clear: ClearData<P>,
     /// State saved by `TPM2_Shutdown(STATE)` and cleared on TPM Reset.
     pub reset: ResetData,
     /// Immediately persisted data always present in the TPM.
@@ -90,8 +102,7 @@ pub struct OrderlyData {
 
 /// Data saved by `TPM2_Shutdown(STATE)` and cleared on TPM Reset or TPM Restart.
 #[doc(alias("STATE_CLEAR_DATA", "gc"))]
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ClearData {
+pub struct ClearData<P: Platform> {
     /// Storage hierarchy enable (`shEnable`, defaults to `true`).
     #[doc(alias = "shEnable")]
     pub sh_enable: bool,
@@ -103,29 +114,40 @@ pub struct ClearData {
     pub platform_auth: [u8; TpmiAlgHash::MAX_DIGEST_BYTES],
     /// Active byte length of [`Self::platform_auth`].
     pub platform_auth_len: usize,
+    /// Saved values of state-saved PCRs (`PcrAttributes::save_state`).
+    #[doc(alias = "pcrSave")]
+    pub pcr_save: <P::PcrState as PcrState>::Saved,
 }
 
-impl Default for ClearData {
+impl<P: Platform> Default for ClearData<P> {
     fn default() -> Self {
         Self {
             sh_enable: true,
             ph_enable_nv: true,
             platform_auth: [0u8; TpmiAlgHash::MAX_DIGEST_BYTES],
             platform_auth_len: 0,
+            pcr_save: P::PcrState::ZEROED_SAVED,
         }
     }
 }
 
-impl ClearData {
+impl<P: Platform> ClearData<P> {
     /// Returns the active slice of [`Self::platform_auth`].
     pub fn platform_auth(&self) -> &[u8] {
         &self.platform_auth[..self.platform_auth_len]
     }
 }
 
+impl<P: Platform> Drop for ClearData<P> {
+    fn drop(&mut self) {
+        self.platform_auth.zeroize();
+        self.platform_auth_len = 0;
+    }
+}
+
 /// Data saved by `TPM2_Shutdown(STATE)` and cleared on TPM Reset.
 #[doc(alias("STATE_RESET_DATA", "gr"))]
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ResetData {
     /// Incremented on TPM Restart or TPM Resume; reset to zero on TPM Reset.
     #[doc(alias = "restartCount")]
@@ -133,6 +155,30 @@ pub struct ResetData {
     /// Incremented on TPM Restart; reset to zero on TPM Reset.
     #[doc(alias = "clearCount")]
     pub clear_count: u32,
+    /// Incremented whenever a PCR without `no_increment` is updated; reset to
+    /// zero on TPM Reset.
+    #[doc(alias = "pcrUpdateCounter")]
+    pub pcr_update_counter: u32,
+    /// Hierarchy proof for `TPM_RH_NULL` (`nullProof`), cleared on TPM Reset.
+    #[doc(alias = "nullProof")]
+    pub null_proof: [u8; PROOF_SIZE],
+}
+
+impl Default for ResetData {
+    fn default() -> Self {
+        Self {
+            restart_count: 0,
+            clear_count: 0,
+            pcr_update_counter: 0,
+            null_proof: [0u8; PROOF_SIZE],
+        }
+    }
+}
+
+impl Drop for ResetData {
+    fn drop(&mut self) {
+        self.null_proof.zeroize();
+    }
 }
 
 /// State recorded by `TPM2_Shutdown` for the next `TPM2_Startup`.
@@ -198,5 +244,15 @@ impl PersistentData {
     /// Returns the active slice of [`Self::owner_auth`].
     pub fn owner_auth(&self) -> &[u8] {
         &self.owner_auth[..self.owner_auth_len]
+    }
+}
+
+impl Drop for PersistentData {
+    fn drop(&mut self) {
+        self.sh_proof.zeroize();
+        self.eh_proof.zeroize();
+        self.ph_proof.zeroize();
+        self.owner_auth.zeroize();
+        self.owner_auth_len = 0;
     }
 }

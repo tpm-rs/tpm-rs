@@ -11,6 +11,7 @@ mod dispatch;
 mod handler;
 pub mod nv;
 pub mod object;
+pub mod pcr;
 pub mod platform;
 mod session;
 pub mod state;
@@ -23,7 +24,7 @@ use tpm2::{
     Unmarshal,
 };
 
-use crate::{dispatch::MAX_RESPONSE_BODY, platform::Platform, state::State};
+use crate::{dispatch::MAX_RESPONSE_BODY, pcr::PcrState, platform::Platform, state::State};
 
 pub use dispatch::{MAX_COMMAND_SIZE, MAX_RESPONSE_SIZE};
 
@@ -47,7 +48,7 @@ impl<'a, P: Platform> Engine<'a, P> {
         state.startup_locality = None;
         state.rng = Default::default();
         state.objects.clear();
-        state.null_proof = [0u8; state::PROOF_SIZE];
+        state.pcrs.reset(Locality::ZERO);
         platform.load_nv(&mut state.nv);
         Self { platform, state }
     }
@@ -59,6 +60,11 @@ impl<'a, P: Platform> Engine<'a, P> {
 
     /// Returns a shared reference to the engine's [`State`].
     pub fn state(&self) -> &State<P> {
+        self.state
+    }
+
+    /// Returns a mutable reference to the engine's [`State`].
+    pub fn state_mut(&mut self) -> &mut State<P> {
         self.state
     }
 
@@ -126,12 +132,23 @@ impl<'a, P: Platform> Engine<'a, P> {
             return Err(TpmRc::INITIALIZE);
         }
 
-        // `TPM2_Startup` permanently forbids sessions; other 0-auth commands
-        // reject sessions until audit/parameter-encryption sessions land.
+        // Only commands that explicitly parse the authorization session area
+        // accept `TPM_ST_SESSIONS`; all others reject it with `TPM_RC_AUTH_CONTEXT`
+        // until session support is wired into them.
         if hdr.tag == TpmiStCommandTag::Sessions
-            && matches!(
+            && !matches!(
                 hdr.code,
-                TpmCc::Startup | TpmCc::Shutdown | TpmCc::GetRandom | TpmCc::StirRandom
+                TpmCc::NVUndefineSpace
+                    | TpmCc::NVDefineSpace
+                    | TpmCc::NVIncrement
+                    | TpmCc::NVSetBits
+                    | TpmCc::NVExtend
+                    | TpmCc::NVWrite
+                    | TpmCc::NVWriteLock
+                    | TpmCc::NVRead
+                    | TpmCc::NVReadLock
+                    | TpmCc::NVReadPublic
+                    | TpmCc::NVCertify
             )
         {
             return Err(TpmRc::AUTH_CONTEXT);

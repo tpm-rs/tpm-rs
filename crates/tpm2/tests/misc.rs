@@ -23,3 +23,35 @@ fn test_attributes_field() {
     assert_eq!(TpmaNv::try_from(TpmaNvExp::from(nv)), Ok(nv));
     assert!(TpmaNv::try_from(nv_exp).is_err());
 }
+
+#[test]
+fn test_sig_scheme_hash_and_crypto_error_map() {
+    use tpm2::crypto::CryptoError;
+    use tpm2::errors::TpmRc;
+
+    assert_eq!(
+        CryptoError::Unsupported.map_unsupported(TpmRc::HASH.to_rc()),
+        TpmRc::HASH.to_rc()
+    );
+    assert_eq!(
+        CryptoError::Internal.map_unsupported(TpmRc::HASH.to_rc()),
+        TpmRc::FAILURE
+    );
+
+    #[cfg(feature = "sha256")]
+    {
+        assert_eq!(
+            TpmtSigScheme::Hmac(TpmiAlgHash::Sha256).hash_alg(),
+            Some(TpmiAlgHash::Sha256)
+        );
+        #[cfg(feature = "ecdsa")]
+        assert_eq!(
+            TpmtSigScheme::Ecdsa(TpmiAlgHash::Sha256).hash_alg(),
+            Some(TpmiAlgHash::Sha256)
+        );
+        #[cfg(feature = "mldsa")]
+        assert_eq!(TpmtSigScheme::Mldsa.hash_alg(), None);
+        #[cfg(feature = "eddsa")]
+        assert_eq!(TpmtSigScheme::Eddsa.hash_alg(), None);
+    }
+}

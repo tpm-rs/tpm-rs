@@ -16,7 +16,8 @@ use core::panic::PanicInfo;
 use tpm2::crypto::CryptoError;
 use tpm2::{Connection, Locality};
 use tpm2_engine::nv::{NvStorage, StorageError};
-use tpm2_engine::platform::{EvictData, Platform};
+use tpm2_engine::object::LoadedObject;
+use tpm2_engine::platform::{EvictData, FixedSlots, Platform};
 use tpm2_engine::state::State;
 use tpm2_engine::{Engine, MAX_RESPONSE_SIZE};
 use tpm2_size_harness::{StubCrypto, StubRng};
@@ -74,6 +75,8 @@ impl Platform for StubPlatform {
     type Crypto = StubCrypto;
     type IndexData = StubIndexData;
     type EvictData = StubEvictData;
+    type PcrState = ();
+    type ObjectSlots = FixedSlots<LoadedObject<Self::Crypto>, 4>;
 
     fn reseed(&mut self, rng: &mut StubRng) -> Result<(), CryptoError> {
         let _ = black_box(rng);

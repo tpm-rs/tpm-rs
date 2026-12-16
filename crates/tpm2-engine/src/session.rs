@@ -1,6 +1,7 @@
 //! Authorization session area parsing, password verification, and session
 //! response marshaling (TPM 2.0 Part 1 §18–19, ported from `exp`).
 
+use tpm2::crypto::Crypto;
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{
     Handle, Marshal, Response, Tpm2bAuth, Tpm2bData, Tpm2bNonce, TpmaSession, TpmiStCommandTag,
@@ -28,10 +29,12 @@ impl<'a> ParsedSessions<'a> {
 }
 
 /// Parses the authorization area following the handle area when `tag` is
-/// [`TpmiStCommandTag::Sessions`].
+/// [`TpmiStCommandTag::Sessions`], validating that any `TPM_RS_PW` session
+/// corresponds to one of the command's `n_auth` authorized handles.
 pub(crate) fn parse_sessions<'a>(
     tag: TpmiStCommandTag,
     body: &mut &'a [u8],
+    n_auth: usize,
 ) -> Result<ParsedSessions<'a>, TpmRc> {
     let empty_auth = TpmsAuthCommand {
         session_handle: Handle::RS_PW,
@@ -75,6 +78,12 @@ pub(crate) fn parse_sessions<'a>(
             if (auth.session_attributes.0 & !0x01) != 0 {
                 return Err(TpmRc::ATTRIBUTES.with(Position::session(session_num)));
             }
+            // Part 3 §5.5 item 4.4.2 / Part 1 §18.6.2: a session not used for
+            // authorization must have `decrypt`, `encrypt`, or `audit` set;
+            // `TPM_RS_PW` cannot carry any of those attributes.
+            if usize::from(session_num) > n_auth {
+                return Err(TpmRc::ATTRIBUTES.with(Position::session(session_num)));
+            }
         } else {
             // HMAC and policy session tables are not yet implemented.
             return Err(TpmRc::HANDLE.with(Position::session(session_num)));
@@ -95,25 +104,16 @@ pub(crate) fn strip_trailing_zeros(mut bytes: &[u8]) -> &[u8] {
     bytes
 }
 
-/// Constant-time byte-slice equality.
-fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
-    let mut diff = 0u8;
-    for (&x, &y) in a.iter().zip(b.iter()) {
-        diff |= x ^ y;
-    }
-    diff == 0
-}
-
 /// Verifies password authorization (`TPM_RS_PW`) in constant time after
 /// stripping trailing zeros from both values.
-pub(crate) fn verify_password_auth(auth: &TpmsAuthCommand<'_>, expected_auth: &[u8]) -> bool {
+pub(crate) fn verify_password_auth<C: Crypto>(
+    auth: &TpmsAuthCommand<'_>,
+    expected_auth: &[u8],
+) -> bool {
     if auth.session_handle == Handle::RS_PW {
         let provided = strip_trailing_zeros(auth.hmac.as_slice());
         let expected = strip_trailing_zeros(expected_auth);
-        constant_time_eq(expected, provided)
+        C::ct_eq(expected, provided)
     } else {
         true
     }

@@ -2,19 +2,20 @@ mod common;
 
 use tpm2::commands::{
     NVCertify, NVDefineSpace, NVExtend, NVIncrement, NVRead, NVReadLock, NVReadPublic, NVSetBits,
-    NVUndefineSpace, NVWrite, NVWriteLock, Shutdown, Startup,
+    NVUndefineSpace, NVWrite, NVWriteLock, PCRExtend, PCRRead, Shutdown, Startup,
 };
 use tpm2::crypto::{CryptoError, backend::Random, hash};
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{
     EntityHandle, Handle, Marshal, Name, NvHandle, Tpm2b, Tpm2bAuth, Tpm2bData, Tpm2bDigest,
-    Tpm2bMaxNvBuffer, TpmNt, TpmSu, TpmaNv, TpmiAlgHash, TpmsNvPublic, TpmtHa, TpmtSigScheme,
-    TpmuAttest,
+    Tpm2bMaxNvBuffer, TpmNt, TpmSu, TpmaNv, TpmiAlgHash, TpmlDigestValues, TpmlPcrSelection,
+    TpmsNvPublic, TpmtHa, TpmtSigScheme, TpmuAttest,
 };
 use tpm2_client::sessions::PasswordSession;
 use tpm2_client::{ClientError, run_command, run_command_with_sessions};
 use tpm2_engine::nv::ram_storage_mock::RamStorageMock;
-use tpm2_engine::platform::{EvictData, Platform};
+use tpm2_engine::object::LoadedObject;
+use tpm2_engine::platform::{EvictData, FixedSlots, Platform};
 use tpm2_engine::state::{Nv, State};
 use tpm2_engine::{Engine, MAX_RESPONSE_SIZE};
 use tpm2_rustcrypto::RustCrypto;
@@ -33,6 +34,8 @@ impl Platform for CryptoPlatform {
     type Crypto = RustCrypto;
     type IndexData = RamStorageMock<16384>;
     type EvictData = DummyEvictData;
+    type PcrState = ();
+    type ObjectSlots = FixedSlots<LoadedObject<Self::Crypto>, 4>;
 
     fn reseed(&mut self, _rng: &mut <Self::Crypto as Random>::Rng) -> Result<(), CryptoError> {
         Ok(())
@@ -884,7 +887,7 @@ fn nv_session_authorization() {
     .unwrap_err();
     assert_eq!(err, ClientError::Tpm(TpmRc::AUTH_MISSING));
 
-    // 2. Wrong owner password returns AUTH_FAIL + S1.
+    // 2. Wrong owner password returns BAD_AUTH + S1 (TPM_RH_OWNER is DA-exempt).
     let err = run_command_with_sessions(
         &NVDefineSpace {
             auth_handle: Handle::RH_OWNER,
@@ -904,7 +907,7 @@ fn nv_session_authorization() {
     .unwrap_err();
     assert_eq!(
         err,
-        ClientError::Tpm(TpmRc::AUTH_FAIL.with(Position::session(1)))
+        ClientError::Tpm(TpmRc::BAD_AUTH.with(Position::session(1)))
     );
 
     // 3. Define index with custom authValue (with trailing zeros stripped per spec).
@@ -1039,4 +1042,379 @@ fn nv_session_authorization() {
     )
     .unwrap_err();
     assert_eq!(err, ClientError::Tpm(TpmRc::AUTH_UNAVAILABLE));
+}
+
+#[test]
+fn nv_protocol_edge_cases_sessions_da_hierarchy_and_mismatched_auth() {
+    let mut platform = CryptoPlatform::default();
+    let mut state = State::default();
+    state.nv.persistent.owner_auth[..5].copy_from_slice(b"owner");
+    state.nv.persistent.owner_auth_len = 5;
+    state.nv.clear.platform_auth[..4].copy_from_slice(b"plat");
+    state.nv.clear.platform_auth_len = 4;
+    let mut engine = start_engine(&mut platform, &mut state, TpmSu::Clear);
+    let mut rsp_buf = [0u8; MAX_RESPONSE_SIZE];
+
+    let idx_a = Handle(0x0100_0050);
+    let idx_b = Handle(0x0100_0051);
+    let idx_noda = Handle(0x0100_0052);
+    let missing_idx = Handle(0x0100_005F);
+
+    // Define idx_a (DA-protected, AUTHWRITE|AUTHREAD|WRITEDEFINE|READ_STCLEAR),
+    // idx_b (OWNERWRITE|OWNERREAD|WRITEDEFINE|READ_STCLEAR),
+    // idx_noda (NO_DA|AUTHWRITE|AUTHREAD).
+    for (idx, attrs, auth) in [
+        (
+            idx_a,
+            TpmaNv::AUTHWRITE | TpmaNv::AUTHREAD | TpmaNv::WRITEDEFINE | TpmaNv::READ_STCLEAR,
+            b"passA".as_slice(),
+        ),
+        (
+            idx_b,
+            TpmaNv::OWNERWRITE | TpmaNv::OWNERREAD | TpmaNv::WRITEDEFINE | TpmaNv::READ_STCLEAR,
+            b"".as_slice(),
+        ),
+        (
+            idx_noda,
+            TpmaNv::NO_DA | TpmaNv::AUTHWRITE | TpmaNv::AUTHREAD,
+            b"passN".as_slice(),
+        ),
+    ] {
+        run_command_with_sessions(
+            &NVDefineSpace {
+                auth_handle: Handle::RH_OWNER,
+                auth: Tpm2bAuth::new(auth).unwrap(),
+                public_info: Tpm2b(TpmsNvPublic {
+                    nv_index: idx,
+                    name_alg: TpmiAlgHash::Sha256,
+                    attributes: attrs,
+                    auth_policy: Tpm2bDigest::new(b"").unwrap(),
+                    data_size: 8,
+                }),
+            },
+            PasswordSession::new(b"owner").unwrap(),
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap();
+    }
+
+    // 1. DA-exempt handles (RH_PLATFORM, NO_DA index, NVCertify RH_NULL signer) return BAD_AUTH,
+    //    whereas DA-enabled index returns AUTH_FAIL.
+    let err = run_command_with_sessions(
+        &NVDefineSpace {
+            auth_handle: Handle::RH_PLATFORM,
+            auth: Tpm2bAuth::new(b"").unwrap(),
+            public_info: Tpm2b(TpmsNvPublic {
+                nv_index: Handle(0x0180_0001),
+                name_alg: TpmiAlgHash::Sha256,
+                attributes: TpmaNv::PLATFORMCREATE | TpmaNv::PPWRITE | TpmaNv::PPREAD,
+                auth_policy: Tpm2bDigest::new(b"").unwrap(),
+                data_size: 8,
+            }),
+        },
+        PasswordSession::new(b"wrong").unwrap(),
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap_err();
+    assert_eq!(
+        err,
+        ClientError::Tpm(TpmRc::BAD_AUTH.with(Position::session(1)))
+    );
+
+    let err = run_command_with_sessions(
+        &NVWrite {
+            auth_handle: EntityHandle::Handle(idx_noda),
+            nv_index: nv_handle(idx_noda),
+            data: Tpm2bMaxNvBuffer::new(b"12345678").unwrap(),
+            offset: 0,
+        },
+        PasswordSession::new(b"wrong").unwrap(),
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap_err();
+    assert_eq!(
+        err,
+        ClientError::Tpm(TpmRc::BAD_AUTH.with(Position::session(1)))
+    );
+
+    let err = run_command_with_sessions(
+        &NVCertify {
+            sign_handle: None,
+            auth_handle: EntityHandle::OWNER,
+            nv_index: nv_handle(idx_b),
+            qualifying_data: Tpm2bData::new(b"").unwrap(),
+            in_scheme: Some(TpmtSigScheme::Ecdsa(TpmiAlgHash::Sha256)),
+            size: 4,
+            offset: 0,
+        },
+        (
+            PasswordSession::new(b"nonempty").unwrap(),
+            PasswordSession::new(b"owner").unwrap(),
+        ),
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap_err();
+    assert_eq!(
+        err,
+        ClientError::Tpm(TpmRc::BAD_AUTH.with(Position::session(1)))
+    );
+
+    // 2. Extraneous TPM_RS_PW sessions return TPM_RC_ATTRIBUTES + Sx across 0-, 1-, and 2-auth commands.
+    let err = run_command_with_sessions(
+        &NVReadPublic {
+            nv_index: nv_handle(idx_a),
+        },
+        PasswordSession::default(),
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap_err();
+    assert_eq!(
+        err,
+        ClientError::Tpm(TpmRc::ATTRIBUTES.with(Position::session(1)))
+    );
+
+    let err = run_command_with_sessions(
+        &NVWrite {
+            auth_handle: EntityHandle::Handle(idx_a),
+            nv_index: nv_handle(idx_a),
+            data: Tpm2bMaxNvBuffer::new(b"12345678").unwrap(),
+            offset: 0,
+        },
+        (
+            PasswordSession::new(b"passA").unwrap(),
+            PasswordSession::default(),
+        ),
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap_err();
+    assert_eq!(
+        err,
+        ClientError::Tpm(TpmRc::ATTRIBUTES.with(Position::session(2)))
+    );
+
+    let err = run_command_with_sessions(
+        &NVCertify {
+            sign_handle: None,
+            auth_handle: EntityHandle::OWNER,
+            nv_index: nv_handle(idx_b),
+            qualifying_data: Tpm2bData::new(b"").unwrap(),
+            in_scheme: Some(TpmtSigScheme::Ecdsa(TpmiAlgHash::Sha256)),
+            size: 4,
+            offset: 0,
+        },
+        (
+            PasswordSession::default(),
+            PasswordSession::new(b"owner").unwrap(),
+            PasswordSession::default(),
+        ),
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap_err();
+    assert_eq!(
+        err,
+        ClientError::Tpm(TpmRc::ATTRIBUTES.with(Position::session(3)))
+    );
+
+    // Non-NV commands reject TPM_ST_SESSIONS with TPM_RC_AUTH_CONTEXT (not parameter garbage).
+    let err = run_command_with_sessions(
+        &PCRRead {
+            pcr_selection_in: TpmlPcrSelection::default(),
+        },
+        PasswordSession::default(),
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap_err();
+    assert_eq!(err, ClientError::Tpm(TpmRc::AUTH_CONTEXT));
+
+    let err = run_command_with_sessions(
+        &PCRExtend {
+            pcr_handle: Handle::RH_NULL,
+            digests: TpmlDigestValues::default(),
+        },
+        PasswordSession::default(),
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap_err();
+    assert_eq!(err, ClientError::Tpm(TpmRc::AUTH_CONTEXT));
+
+    // 3. Mismatched NV authHandle checks existence, password, and authorization even on locked indices.
+    run_command_with_sessions(
+        &NVWriteLock {
+            auth_handle: EntityHandle::OWNER,
+            nv_index: nv_handle(idx_b),
+        },
+        PasswordSession::new(b"owner").unwrap(),
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap();
+    run_command_with_sessions(
+        &NVReadLock {
+            auth_handle: EntityHandle::OWNER,
+            nv_index: nv_handle(idx_b),
+        },
+        PasswordSession::new(b"owner").unwrap(),
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap();
+
+    for lock_write in [true, false] {
+        // Non-existent mismatched authHandle -> HANDLE + H1.
+        let err = if lock_write {
+            run_command_with_sessions(
+                &NVWriteLock {
+                    auth_handle: EntityHandle::Handle(missing_idx),
+                    nv_index: nv_handle(idx_b),
+                },
+                PasswordSession::default(),
+                &mut engine,
+                &mut rsp_buf,
+            )
+            .unwrap_err()
+        } else {
+            run_command_with_sessions(
+                &NVReadLock {
+                    auth_handle: EntityHandle::Handle(missing_idx),
+                    nv_index: nv_handle(idx_b),
+                },
+                PasswordSession::default(),
+                &mut engine,
+                &mut rsp_buf,
+            )
+            .unwrap_err()
+        };
+        assert_eq!(
+            err,
+            ClientError::Tpm(TpmRc::HANDLE.with(Position::handle(1)))
+        );
+
+        // Wrong password for accessible mismatched authHandle -> AUTH_FAIL + S1.
+        let err = if lock_write {
+            run_command_with_sessions(
+                &NVWriteLock {
+                    auth_handle: EntityHandle::Handle(idx_a),
+                    nv_index: nv_handle(idx_b),
+                },
+                PasswordSession::new(b"wrong").unwrap(),
+                &mut engine,
+                &mut rsp_buf,
+            )
+            .unwrap_err()
+        } else {
+            run_command_with_sessions(
+                &NVReadLock {
+                    auth_handle: EntityHandle::Handle(idx_a),
+                    nv_index: nv_handle(idx_b),
+                },
+                PasswordSession::new(b"wrong").unwrap(),
+                &mut engine,
+                &mut rsp_buf,
+            )
+            .unwrap_err()
+        };
+        assert_eq!(
+            err,
+            ClientError::Tpm(TpmRc::AUTH_FAIL.with(Position::session(1)))
+        );
+
+        // Correct password for mismatched authHandle on already-locked idx_b -> NV_AUTHORIZATION.
+        let err = if lock_write {
+            run_command_with_sessions(
+                &NVWriteLock {
+                    auth_handle: EntityHandle::Handle(idx_a),
+                    nv_index: nv_handle(idx_b),
+                },
+                PasswordSession::new(b"passA").unwrap(),
+                &mut engine,
+                &mut rsp_buf,
+            )
+            .unwrap_err()
+        } else {
+            run_command_with_sessions(
+                &NVReadLock {
+                    auth_handle: EntityHandle::Handle(idx_a),
+                    nv_index: nv_handle(idx_b),
+                },
+                PasswordSession::new(b"passA").unwrap(),
+                &mut engine,
+                &mut rsp_buf,
+            )
+            .unwrap_err()
+        };
+        assert_eq!(err, ClientError::Tpm(TpmRc::NV_AUTHORIZATION));
+    }
+
+    // 4. sh_enable == false rejects RH_OWNER with HIERARCHY + Hx before session auth.
+    engine.state_mut().nv.clear.sh_enable = false;
+    let err = run_command_with_sessions(
+        &NVDefineSpace {
+            auth_handle: Handle::RH_OWNER,
+            auth: Tpm2bAuth::new(b"").unwrap(),
+            public_info: Tpm2b(TpmsNvPublic {
+                nv_index: Handle(0x0100_0060),
+                name_alg: TpmiAlgHash::Sha256,
+                attributes: TpmaNv::OWNERWRITE | TpmaNv::OWNERREAD,
+                auth_policy: Tpm2bDigest::new(b"").unwrap(),
+                data_size: 8,
+            }),
+        },
+        PasswordSession::new(b"wrong").unwrap(),
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap_err();
+    assert_eq!(
+        err,
+        ClientError::Tpm(TpmRc::HIERARCHY.with(Position::handle(1)))
+    );
+
+    let err = run_command_with_sessions(
+        &NVWrite {
+            auth_handle: EntityHandle::OWNER,
+            nv_index: nv_handle(idx_b),
+            data: Tpm2bMaxNvBuffer::new(b"12345678").unwrap(),
+            offset: 0,
+        },
+        PasswordSession::new(b"wrong").unwrap(),
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap_err();
+    assert_eq!(
+        err,
+        ClientError::Tpm(TpmRc::HIERARCHY.with(Position::handle(1)))
+    );
+
+    let err = run_command_with_sessions(
+        &NVCertify {
+            sign_handle: None,
+            auth_handle: EntityHandle::OWNER,
+            nv_index: nv_handle(idx_b),
+            qualifying_data: Tpm2bData::new(b"").unwrap(),
+            in_scheme: Some(TpmtSigScheme::Ecdsa(TpmiAlgHash::Sha256)),
+            size: 4,
+            offset: 0,
+        },
+        (
+            PasswordSession::default(),
+            PasswordSession::new(b"wrong").unwrap(),
+        ),
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap_err();
+    assert_eq!(
+        err,
+        ClientError::Tpm(TpmRc::HIERARCHY.with(Position::handle(2)))
+    );
 }

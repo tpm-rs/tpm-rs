@@ -2,7 +2,9 @@
 //!
 //! This module implements the "Miscellaneous Management Functions" commands defined in
 //! **Section 26** of the TPM 2.0 Specification.
-use super::{Command, UnmarshalCommand, unmarshal_handle, unmarshal_parameter};
+use super::{
+    Command, UnmarshalCommand, try_from_entity_handle, unmarshal_handle, unmarshal_parameter,
+};
 use crate::{errors::TpmRc, marshal::marshal_helper, *};
 
 /// TPM2_PP_Commands (Command)
@@ -33,9 +35,12 @@ impl Marshal for PPCommands {
     }
 }
 impl<'a> UnmarshalCommand<'a> for PPCommands {
+    fn unmarshal_handles(src: &mut &'a [u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Some(Handle::validate_platform))?])
+    }
     fn unmarshal(&[auth]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            auth: unmarshal_handle::<1, _>(auth)?,
+            auth: try_from_entity_handle::<1, _>(auth)?,
             set_list: unmarshal_parameter::<1, _>(src, None)?,
             clear_list: unmarshal_parameter::<2, _>(src, None)?,
         })
@@ -68,12 +73,15 @@ impl Marshal for SetAlgorithmSet {
     }
 }
 impl<'a> UnmarshalCommand<'a> for SetAlgorithmSet {
+    fn unmarshal_handles(src: &mut &'a [u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Some(Handle::validate_platform))?])
+    }
     fn unmarshal(
         &[auth_handle]: &[EntityHandle<'a>; 1],
         src: &mut &'a [u8],
     ) -> Result<Self, TpmRc> {
         Ok(Self {
-            auth_handle: unmarshal_handle::<1, _>(auth_handle)?,
+            auth_handle: try_from_entity_handle::<1, _>(auth_handle)?,
             algorithm_set: unmarshal_parameter::<1, _>(src, None)?,
         })
     }

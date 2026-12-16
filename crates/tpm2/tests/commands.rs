@@ -387,3 +387,93 @@ fn nullable_public_name_alg_unmarshalling() {
         Ok(sha256_pub)
     );
 }
+
+#[test]
+fn unmarshal_handles_validates_ranges() {
+    use tpm2::commands::{
+        ActivateCredential, Certify, GetRandom, GetSessionAuditDigest, HierarchyControl,
+        NVDefineSpace, PCRExtend, PolicyRestart, PolicySecret,
+    };
+
+    // Zero-handle command consumes nothing.
+    let mut empty: &[u8] = &[0xAA];
+    assert_eq!(GetRandom::unmarshal_handles(&mut empty), Ok([]));
+    assert_eq!(empty, &[0xAA]);
+
+    // Object handles accept transient/persistent, reject others with position.
+    let mut raw = [0u8; 8];
+    raw[..4].copy_from_slice(&0x8000_0001u32.to_be_bytes());
+    raw[4..].copy_from_slice(&0x8100_0002u32.to_be_bytes());
+    let mut cursor = &raw[..];
+    assert_eq!(
+        ActivateCredential::unmarshal_handles(&mut cursor),
+        Ok([Handle(0x8000_0001), Handle(0x8100_0002)])
+    );
+    assert!(cursor.is_empty());
+
+    raw[4..].copy_from_slice(&Handle::RH_NULL.0.to_be_bytes());
+    assert_eq!(
+        ActivateCredential::unmarshal_handles(&mut &raw[..]),
+        Err(TpmRc::VALUE.with(Position::handle(2)))
+    );
+
+    // Certify allows TPM_RH_NULL on handle 2 (TPMI_DH_OBJECT+), rejects on handle 1.
+    assert_eq!(
+        Certify::unmarshal_handles(&mut &raw[..]),
+        Ok([Handle(0x8000_0001), Handle::RH_NULL])
+    );
+
+    // GetSessionAuditDigest checks endorsement, object+, and HMAC session.
+    let mut gsad = [0u8; 12];
+    gsad[..4].copy_from_slice(&Handle::RH_ENDORSEMENT.0.to_be_bytes());
+    gsad[4..8].copy_from_slice(&Handle::RH_NULL.0.to_be_bytes());
+    gsad[8..].copy_from_slice(&0x0200_0001u32.to_be_bytes());
+    assert_eq!(
+        GetSessionAuditDigest::unmarshal_handles(&mut &gsad[..]),
+        Ok([Handle::RH_ENDORSEMENT, Handle::RH_NULL, Handle(0x0200_0001)])
+    );
+    gsad[8..].copy_from_slice(&0x0300_0001u32.to_be_bytes());
+    assert_eq!(
+        GetSessionAuditDigest::unmarshal_handles(&mut &gsad[..]),
+        Err(TpmRc::VALUE.with(Position::handle(3)))
+    );
+
+    // Truncated handle area reports INSUFFICIENT with handle position.
+    assert_eq!(
+        GetSessionAuditDigest::unmarshal_handles(&mut &gsad[..6]),
+        Err(TpmRc::INSUFFICIENT.with(Position::handle(2)))
+    );
+
+    // Spot-check other handle interface types.
+    assert_eq!(
+        PCRExtend::unmarshal_handles(&mut &Handle::RH_NULL.0.to_be_bytes()[..]),
+        Ok([Handle::RH_NULL])
+    );
+    assert_eq!(
+        PCRExtend::unmarshal_handles(&mut &32u32.to_be_bytes()[..]),
+        Err(TpmRc::VALUE.with(Position::handle(1)))
+    );
+    assert_eq!(
+        HierarchyControl::unmarshal_handles(&mut &Handle::RH_NULL.0.to_be_bytes()[..]),
+        Err(TpmRc::VALUE.with(Position::handle(1)))
+    );
+    assert_eq!(
+        NVDefineSpace::unmarshal_handles(&mut &Handle::RH_OWNER.0.to_be_bytes()[..]),
+        Ok([Handle::RH_OWNER])
+    );
+    assert_eq!(
+        NVDefineSpace::unmarshal_handles(&mut &Handle::RH_ENDORSEMENT.0.to_be_bytes()[..]),
+        Err(TpmRc::VALUE.with(Position::handle(1)))
+    );
+    assert_eq!(
+        PolicyRestart::unmarshal_handles(&mut &0x0300_0000u32.to_be_bytes()[..]),
+        Ok([Handle(0x0300_0000)])
+    );
+    let mut ps = [0u8; 8];
+    ps[..4].copy_from_slice(&Handle::RH_NULL.0.to_be_bytes());
+    ps[4..].copy_from_slice(&0x0300_0000u32.to_be_bytes());
+    assert_eq!(
+        PolicySecret::unmarshal_handles(&mut &ps[..]),
+        Err(TpmRc::VALUE.with(Position::handle(1)))
+    );
+}

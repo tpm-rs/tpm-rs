@@ -1,100 +1,45 @@
 //! Loaded TPM object representations for command handlers.
 //!
-//! Provides fixed-capacity, allocation-free storage for loaded objects until
+//! Provides platform-sized, allocation-free storage for loaded objects until
 //! the full object/context management subsystem lands.
 
 use tpm2::crypto::{
     Crypto, EccPrivateKey, EccPublicKey, MldsaPrivateKey, MldsaPublicKey, MlkemPrivateKey,
     MlkemPublicKey, RsaPrivateKey, RsaPublicKey,
 };
-use tpm2::errors::TpmRc;
+use tpm2::errors::{Position, TpmRc};
+use tpm2::limits::{SensitiveData, Tag};
 use tpm2::{
-    Handle, Name, TpmaObject, TpmiAlgHash, TpmiMldsaParms, TpmsEccParms, TpmsHashMldsaParms,
-    TpmsMlkemParms, TpmsRsaParms, TpmtKeyedHashScheme, TpmtSymDefObject, Unmarshal,
+    Handle, NameBuf, TpmaObject, TpmiAlgHash, TpmiMldsaParms, TpmsEccParms, TpmsHashMldsaParms,
+    TpmsMlkemParms, TpmsRsaParms, TpmtKeyedHashScheme, TpmtSymDefObject,
 };
+use zeroize::Zeroize;
 
-/// Maximum number of simultaneously loaded objects stored in [`ObjectStore`].
-pub const MAX_LOADED_OBJECTS: usize = 4;
+use crate::Engine;
+use crate::platform::{Platform, SlotStorage};
 
-/// Maximum byte length of a keyed-hash secret key (matches `TPM2_MAX_SYM_DATA`).
-pub const MAX_KEYED_HASH_SECRET: usize = 128;
-
-/// Fixed-capacity buffer holding a marshaled `TPM2B_NAME` payload (excluding
-/// the 2-byte length prefix).
+/// Kind of active sequence object (Part 3, Section 17 and v185
+/// signing/verification sequences).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct NameBuf {
-    bytes: [u8; Name::MAX_BYTES],
-    len: usize,
+pub enum SequenceType {
+    /// Plain hash sequence (`TPM2_HashSequenceStart`).
+    Hash,
+    /// HMAC/MAC sequence (`TPM2_HMAC_Start` / `TPM2_MAC_Start`).
+    Hmac,
+    /// PCR event sequence (`TPM2_HashSequenceStart` with `TPM_ALG_NULL`).
+    Event,
+    /// Signing sequence (`TPM2_SignSequenceStart`, v185).
+    Sign,
+    /// Verification sequence (`TPM2_VerifySequenceStart`, v185).
+    Verify,
 }
 
-impl Default for NameBuf {
-    fn default() -> Self {
-        Self {
-            bytes: [0u8; Name::MAX_BYTES],
-            len: 0,
-        }
-    }
-}
-
-impl NameBuf {
-    /// Creates a [`NameBuf`] from raw name bytes (without the 2-byte size prefix).
-    ///
-    /// Returns `None` if `src.len() > Name::MAX_BYTES`.
-    pub fn from_bytes(src: &[u8]) -> Option<Self> {
-        if src.len() > Name::MAX_BYTES {
-            return None;
-        }
-        let mut bytes = [0u8; Name::MAX_BYTES];
-        bytes[..src.len()].copy_from_slice(src);
-        Some(Self {
-            bytes,
-            len: src.len(),
-        })
-    }
-
-    /// Creates a [`NameBuf`] from a [`Name`].
-    pub fn from_name(name: Name<'_>) -> Self {
-        let mut bytes = [0u8; Name::MAX_BYTES];
-        let slice = name.to_bytes(&mut bytes);
-        let len = slice.len();
-        Self { bytes, len }
-    }
-
-    /// Returns the raw name bytes (without the 2-byte size prefix).
-    pub fn as_bytes(&self) -> &[u8] {
-        &self.bytes[..self.len]
-    }
-
-    /// Views these bytes as a [`Name`].
-    ///
-    /// Returns [`Name::Empty`] if empty or if the stored bytes cannot be parsed
-    /// as a valid [`Name`].
-    pub fn as_name(&self) -> Name<'_> {
-        if self.len == 0 {
-            return Name::Empty;
-        }
-        if self.len == 4 {
-            let mut s = &self.bytes[..4];
-            if let Ok(h) = Handle::unmarshal(&mut s) {
-                return Name::Handle(h);
-            }
-        }
-        let mut s = &self.bytes[..self.len];
-        if let Ok(ha) = tpm2::TpmtHa::unmarshal(&mut s)
-            && s.is_empty()
-        {
-            return Name::Digest(ha);
-        }
-        Name::Empty
-    }
-}
-
-/// Key parameters and validated backend key handles for a [`LoadedObject`].
+/// Key parameters and backend key handles for a [`LoadedObject`].
 pub enum ObjectKey<C: Crypto> {
     /// Keyed-hash object (HMAC signing or sealing).
     KeyedHash {
         scheme: Option<TpmtKeyedHashScheme>,
-        secret: [u8; MAX_KEYED_HASH_SECRET],
+        secret: [u8; SensitiveData::CAP],
         secret_len: usize,
     },
     /// Symmetric cipher object (cannot sign or protect credentials).
@@ -144,13 +89,26 @@ impl<C: Crypto> ObjectKey<C> {
         )
     }
 
-    /// Returns the symmetric protection parameters of an asymmetric storage/protector key.
-    pub const fn symmetric(&self) -> Option<TpmtSymDefObject> {
+    /// Returns the symmetric protection parameters of an asymmetric
+    /// storage/protector key.
+    pub const fn symmetric_params(&self) -> Option<TpmtSymDefObject> {
         match self {
             Self::Rsa { parms, .. } => parms.symmetric,
             Self::Ecc { parms, .. } => parms.symmetric,
             Self::Mlkem { parms, .. } => parms.symmetric,
             _ => None,
+        }
+    }
+}
+
+impl<C: Crypto> Drop for ObjectKey<C> {
+    fn drop(&mut self) {
+        if let Self::KeyedHash {
+            secret, secret_len, ..
+        } = self
+        {
+            secret.zeroize();
+            *secret_len = 0;
         }
     }
 }
@@ -170,29 +128,31 @@ pub struct LoadedObject<C: Crypto> {
     pub name: NameBuf,
     /// Object Qualified Name.
     pub qualified_name: NameBuf,
-    /// Whether this object is an active hash/HMAC/sign sequence object.
-    pub is_sequence: bool,
-    /// Key parameters and validated backend key handles.
+    /// Active sequence kind if this object is a sequence object, or `None` for
+    /// a regular loaded object.
+    pub sequence: Option<SequenceType>,
+    /// Key parameters and backend key handles.
     pub key: ObjectKey<C>,
 }
 
-/// Fixed-capacity table of loaded objects in volatile TPM state.
-pub struct ObjectStore<C: Crypto> {
-    slots: [Option<LoadedObject<C>>; MAX_LOADED_OBJECTS],
+/// Platform-sized table of loaded objects in volatile TPM state.
+pub struct ObjectStore<S> {
+    slots: S,
 }
 
-impl<C: Crypto> Default for ObjectStore<C> {
+impl<S: SlotStorage> Default for ObjectStore<S> {
     fn default() -> Self {
-        Self {
-            slots: [const { None }; MAX_LOADED_OBJECTS],
-        }
+        Self { slots: S::empty() }
     }
 }
 
-impl<C: Crypto> ObjectStore<C> {
-    /// Clears all loaded objects.
+impl<C: Crypto, S: SlotStorage<Item = LoadedObject<C>>> ObjectStore<S> {
+    /// Clears all loaded objects, dropping every slot in place so sensitive
+    /// key material is zeroized.
     pub fn clear(&mut self) {
-        self.slots = [const { None }; MAX_LOADED_OBJECTS];
+        for slot in self.slots.as_mut_slice() {
+            *slot = None;
+        }
     }
 
     /// Inserts or replaces the object with `obj.handle`.
@@ -200,23 +160,42 @@ impl<C: Crypto> ObjectStore<C> {
     /// Returns [`TpmRc::OBJECT_MEMORY`] if the table is full and no slot
     /// matches `obj.handle`.
     pub fn insert(&mut self, obj: LoadedObject<C>) -> Result<(), TpmRc> {
-        if let Some(slot) = self
-            .slots
-            .iter_mut()
-            .find(|s| s.as_ref().is_some_and(|o| o.handle == obj.handle))
-        {
-            *slot = Some(obj);
-            return Ok(());
+        let mut empty = None;
+        for slot in self.slots.as_mut_slice() {
+            match slot {
+                Some(existing) if existing.handle == obj.handle => {
+                    *slot = Some(obj);
+                    return Ok(());
+                }
+                None if empty.is_none() => empty = Some(slot),
+                _ => {}
+            }
         }
-        if let Some(slot) = self.slots.iter_mut().find(|s| s.is_none()) {
-            *slot = Some(obj);
-            return Ok(());
-        }
-        Err(TpmRc::OBJECT_MEMORY)
+        *empty.ok_or(TpmRc::OBJECT_MEMORY)? = Some(obj);
+        Ok(())
     }
 
     /// Looks up a loaded object by `handle`.
     pub fn get(&self, handle: Handle) -> Option<&LoadedObject<C>> {
-        self.slots.iter().flatten().find(|o| o.handle == handle)
+        self.slots
+            .as_slice()
+            .iter()
+            .flatten()
+            .find(|o| o.handle == handle)
+    }
+}
+
+impl<P: Platform> Engine<'_, P> {
+    /// Looks up a loaded object by `handle`, returning `TPM_RC_HANDLE + pos` if
+    /// not loaded.
+    pub(crate) fn resolve_object(
+        &self,
+        handle: Handle,
+        pos: Position,
+    ) -> Result<&LoadedObject<P::Crypto>, TpmRc> {
+        self.state
+            .objects
+            .get(handle)
+            .ok_or_else(|| TpmRc::HANDLE.with(pos))
     }
 }

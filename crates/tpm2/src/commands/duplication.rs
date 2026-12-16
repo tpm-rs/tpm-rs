@@ -3,7 +3,8 @@
 //! This module implements the "Duplication Commands" commands defined in
 //! **Section 13** of the TPM 2.0 Specification.
 use super::{
-    Command, Response, UnmarshalCommand, UnmarshalResponse, unmarshal_handle, unmarshal_parameter,
+    Command, Response, UnmarshalCommand, UnmarshalResponse, try_from_entity_handle,
+    unmarshal_handle, unmarshal_parameter,
 };
 use crate::{
     errors::{TpmRc, UnmarshalError},
@@ -48,13 +49,19 @@ impl Marshal for Duplicate<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for Duplicate<'a> {
+    fn unmarshal_handles(src: &mut &'a [u8]) -> Result<[Handle; 2], TpmRc> {
+        Ok([
+            unmarshal_handle::<1>(src, Some(Handle::validate_object))?,
+            unmarshal_handle::<2>(src, Some(Handle::validate_object_or_null))?,
+        ])
+    }
     fn unmarshal(
         &[object_handle, new_parent_handle]: &[EntityHandle<'a>; 2],
         src: &mut &'a [u8],
     ) -> Result<Self, TpmRc> {
         Ok(Self {
-            object_handle: unmarshal_handle::<1, _>(object_handle)?,
-            new_parent_handle: unmarshal_handle::<2, _>(new_parent_handle)?,
+            object_handle: try_from_entity_handle::<1, _>(object_handle)?,
+            new_parent_handle: try_from_entity_handle::<2, _>(new_parent_handle)?,
             encryption_key_in: unmarshal_parameter::<1, _>(src, None)?,
             symmetric_alg: unmarshal_parameter::<2, _>(src, None)?,
         })
@@ -124,13 +131,19 @@ impl Marshal for Rewrap<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for Rewrap<'a> {
+    fn unmarshal_handles(src: &mut &'a [u8]) -> Result<[Handle; 2], TpmRc> {
+        Ok([
+            unmarshal_handle::<1>(src, Some(Handle::validate_object_or_null))?,
+            unmarshal_handle::<2>(src, Some(Handle::validate_object_or_null))?,
+        ])
+    }
     fn unmarshal(
         &[old_parent, new_parent]: &[EntityHandle<'a>; 2],
         src: &mut &'a [u8],
     ) -> Result<Self, TpmRc> {
         Ok(Self {
-            old_parent: unmarshal_handle::<1, _>(old_parent)?,
-            new_parent: unmarshal_handle::<2, _>(new_parent)?,
+            old_parent: try_from_entity_handle::<1, _>(old_parent)?,
+            new_parent: try_from_entity_handle::<2, _>(new_parent)?,
             in_duplicate: unmarshal_parameter::<1, _>(src, None)?,
             name: unmarshal_parameter::<2, _>(src, None)?,
             in_sym_seed: unmarshal_parameter::<3, _>(src, None)?,
@@ -203,12 +216,15 @@ impl Marshal for Import<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for Import<'a> {
+    fn unmarshal_handles(src: &mut &'a [u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Some(Handle::validate_object))?])
+    }
     fn unmarshal(
         &[parent_handle]: &[EntityHandle<'a>; 1],
         src: &mut &'a [u8],
     ) -> Result<Self, TpmRc> {
         Ok(Self {
-            parent_handle: unmarshal_handle::<1, _>(parent_handle)?,
+            parent_handle: try_from_entity_handle::<1, _>(parent_handle)?,
             encryption_key: unmarshal_parameter::<1, _>(src, None)?,
             object_public: unmarshal_parameter::<2, _>(src, Some(Tpm2bPublic::validate_name_alg))?,
             duplicate: unmarshal_parameter::<3, _>(src, None)?,

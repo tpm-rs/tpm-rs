@@ -132,3 +132,38 @@ fn handle_from_name() {
         None
     );
 }
+
+#[test]
+fn normalize_hierarchy_handles() {
+    assert_eq!(Handle::RH_OWNER.normalize_hierarchy(), Handle::RH_OWNER);
+    assert_eq!(Handle::RH_FW_OWNER.normalize_hierarchy(), Handle::RH_OWNER);
+    assert_eq!(
+        Handle::RH_FW_ENDORSEMENT.normalize_hierarchy(),
+        Handle::RH_ENDORSEMENT
+    );
+    assert_eq!(
+        Handle::RH_FW_PLATFORM.normalize_hierarchy(),
+        Handle::RH_PLATFORM
+    );
+    assert_eq!(Handle::RH_FW_NULL.normalize_hierarchy(), Handle::RH_NULL);
+
+    for (base, expected) in [
+        (Handle::RH_SVN_OWNER_BASE, Handle::RH_OWNER),
+        (Handle::RH_SVN_ENDORSEMENT_BASE, Handle::RH_ENDORSEMENT),
+        (Handle::RH_SVN_PLATFORM_BASE, Handle::RH_PLATFORM),
+        (Handle::RH_SVN_NULL_BASE, Handle::RH_NULL),
+    ] {
+        assert_eq!(base.normalize_hierarchy(), expected);
+        assert_eq!(Handle(base.0 + 1).normalize_hierarchy(), expected);
+        assert_eq!(
+            Handle(base.0 + Handle::SVN_MAX).normalize_hierarchy(),
+            expected
+        );
+    }
+
+    // Just outside SVN ranges stays unchanged.
+    let past_null = Handle(Handle::RH_SVN_NULL_BASE.0 + Handle::SVN_MAX + 1);
+    assert_eq!(past_null.normalize_hierarchy(), past_null);
+    let transient = Handle(0x8000_0001);
+    assert_eq!(transient.normalize_hierarchy(), transient);
+}

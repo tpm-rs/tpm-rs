@@ -12,7 +12,8 @@ use tpm2::{
     TpmiStCommandTag, Unmarshal,
 };
 use tpm2_client::{ClientError, run_command};
-use tpm2_engine::platform::{EvictData, Platform};
+use tpm2_engine::object::LoadedObject;
+use tpm2_engine::platform::{EvictData, FixedSlots, Platform};
 use tpm2_engine::state::{OrderlyState, State};
 use tpm2_engine::{Engine, MAX_RESPONSE_SIZE, ResponseBufferTooSmall};
 
@@ -205,6 +206,8 @@ impl Platform for TestPlatform {
     type Crypto = TestCrypto;
     type IndexData = TestIndexData;
     type EvictData = TestEvictData;
+    type PcrState = ();
+    type ObjectSlots = FixedSlots<LoadedObject<Self::Crypto>, 4>;
 
     fn reseed(&mut self, rng: &mut TestRng) -> Result<(), CryptoError> {
         self.reseed_calls += 1;

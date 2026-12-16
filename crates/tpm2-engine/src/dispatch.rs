@@ -5,7 +5,8 @@
 
 use tpm2::commands::{
     GetRandom, NVCertify, NVDefineSpace, NVExtend, NVIncrement, NVRead, NVReadLock, NVReadPublic,
-    NVSetBits, NVUndefineSpace, NVWrite, NVWriteLock, Shutdown, Startup, StirRandom,
+    NVSetBits, NVUndefineSpace, NVWrite, NVWriteLock, PCREvent, PCRExtend, PCRRead, Shutdown,
+    Startup, StirRandom,
 };
 use tpm2::errors::TpmRc;
 use tpm2::{
@@ -54,6 +55,9 @@ pub const MAX_COMMAND_SIZE: usize = max(&[
     cmd_max_size::<NVReadLock<'_>>(),
     cmd_max_size::<NVReadPublic<'_>>(),
     cmd_max_size::<NVCertify<'_>>(),
+    cmd_max_size::<PCREvent<'_>>(),
+    cmd_max_size::<PCRRead>(),
+    cmd_max_size::<PCRExtend<'_>>(),
 ]);
 
 const fn rsp_max_size<C: Command>() -> usize {
@@ -81,6 +85,9 @@ pub const MAX_RESPONSE_SIZE: usize = max(&[
     rsp_max_size::<NVReadLock<'_>>(),
     rsp_max_size::<NVReadPublic<'_>>(),
     rsp_max_size::<NVCertify<'_>>(),
+    rsp_max_size::<PCREvent<'_>>(),
+    rsp_max_size::<PCRRead>(),
+    rsp_max_size::<PCRExtend<'_>>(),
 ]);
 
 /// Maximum response payload size following [`ResponseHeader`].
@@ -112,6 +119,9 @@ pub(crate) fn handler<P: Platform>(code: TpmCc) -> Option<Handler<P>> {
         TpmCc::NVReadLock => handler::nv::nv_read_lock,
         TpmCc::NVReadPublic => handler::nv::nv_read_public,
         TpmCc::NVCertify => handler::nv::nv_certify,
+        TpmCc::PCREvent => handler::pcr::pcr_event,
+        TpmCc::PCRRead => handler::pcr::pcr_read,
+        TpmCc::PCRExtend => handler::pcr::pcr_extend,
         _ => return None,
     })
 }
