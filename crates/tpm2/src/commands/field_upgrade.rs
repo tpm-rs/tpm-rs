@@ -3,7 +3,8 @@
 //! This module implements the "Field Upgrade" commands defined in
 //! **Section 27** of the TPM 2.0 Specification.
 use super::{
-    Command, Response, UnmarshalCommand, UnmarshalResponse, unmarshal_handle, unmarshal_parameter,
+    Command, Response, UnmarshalCommand, UnmarshalResponse, try_from_entity_handle,
+    unmarshal_handle, unmarshal_parameter,
 };
 use crate::{
     errors::{TpmRc, UnmarshalError},
@@ -43,13 +44,19 @@ impl Marshal for FieldUpgradeStart<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for FieldUpgradeStart<'a> {
+    fn unmarshal_handles(src: &mut &'a [u8]) -> Result<[Handle; 2], TpmRc> {
+        Ok([
+            unmarshal_handle::<1>(src, Some(Handle::validate_platform))?,
+            unmarshal_handle::<2>(src, Some(Handle::validate_object))?,
+        ])
+    }
     fn unmarshal(
         &[authorization, key_handle]: &[EntityHandle<'a>; 2],
         src: &mut &'a [u8],
     ) -> Result<Self, TpmRc> {
         Ok(Self {
-            authorization: unmarshal_handle::<1, _>(authorization)?,
-            key_handle: unmarshal_handle::<2, _>(key_handle)?,
+            authorization: try_from_entity_handle::<1, _>(authorization)?,
+            key_handle: try_from_entity_handle::<2, _>(key_handle)?,
             fu_digest: unmarshal_parameter::<1, _>(src, None)?,
             manifest_signature: unmarshal_parameter::<2, _>(src, None)?,
         })
@@ -88,6 +95,9 @@ impl Marshal for FieldUpgradeData<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for FieldUpgradeData<'a> {
+    fn unmarshal_handles(_: &mut &'a [u8]) -> Result<[Handle; 0], TpmRc> {
+        Ok([])
+    }
     fn unmarshal(&[]: &[EntityHandle<'a>; 0], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
             fu_data: unmarshal_parameter::<1, _>(src, None)?,
@@ -147,6 +157,9 @@ impl Marshal for FirmwareRead {
     }
 }
 impl<'a> UnmarshalCommand<'a> for FirmwareRead {
+    fn unmarshal_handles(_: &mut &'a [u8]) -> Result<[Handle; 0], TpmRc> {
+        Ok([])
+    }
     fn unmarshal(&[]: &[EntityHandle<'a>; 0], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
             sequence_number: unmarshal_parameter::<1, _>(src, None)?,

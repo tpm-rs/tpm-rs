@@ -5,14 +5,13 @@ use tpm2::crypto::{MAX_SIGNATURE_BYTES, SignatureBuffer};
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{
     Locality, Marshal, Tpm2b, Tpm2bDigest, TpmsAttest, TpmsSessionAuditInfo, TpmuAttest, Unmarshal,
+    UnmarshalCommand,
 };
 
 use crate::Engine;
 use crate::attest::resolve_attest_scheme;
 use crate::dispatch::MAX_RESPONSE_BODY;
-use crate::handler::{
-    HandleKind, check_handle, marshal_response, unmarshal_command, unmarshal_handles,
-};
+use crate::handler::{marshal_response, to_entity_handles, unmarshal_command};
 use crate::platform::Platform;
 use crate::state::SessionKind;
 
@@ -23,18 +22,7 @@ pub(crate) fn get_session_audit_digest<P: Platform>(
     mut body: &[u8],
     rsp_body: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {
-    let handles = unmarshal_handles::<3>(&mut body)?;
-    check_handle(
-        handles[0].handle(),
-        HandleKind::RhEndorsement,
-        Position::handle(1),
-    )?;
-    check_handle(
-        handles[1].handle(),
-        HandleKind::DhObjectOrNull,
-        Position::handle(2),
-    )?;
-    check_handle(handles[2].handle(), HandleKind::ShHmac, Position::handle(3))?;
+    let handles = to_entity_handles(GetSessionAuditDigest::unmarshal_handles(&mut body)?);
     let cmd: GetSessionAuditDigest<'_> = unmarshal_command(&handles, body)?;
 
     let sign_handle = cmd.sign_handle.map(|h| h.handle);

@@ -3,7 +3,8 @@
 //! This module implements the "Object Commands" commands defined in
 //! **Section 12** of the TPM 2.0 Specification.
 use super::{
-    Command, Response, UnmarshalCommand, UnmarshalResponse, unmarshal_handle, unmarshal_parameter,
+    Command, Response, UnmarshalCommand, UnmarshalResponse, try_from_entity_handle,
+    unmarshal_handle, unmarshal_parameter,
 };
 use crate::{
     errors::{TpmRc, UnmarshalError},
@@ -56,12 +57,15 @@ impl Marshal for Create<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for Create<'a> {
+    fn unmarshal_handles(src: &mut &'a [u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Some(Handle::validate_object))?])
+    }
     fn unmarshal(
         &[parent_handle]: &[EntityHandle<'a>; 1],
         src: &mut &'a [u8],
     ) -> Result<Self, TpmRc> {
         Ok(Self {
-            parent_handle: unmarshal_handle::<1, _>(parent_handle)?,
+            parent_handle: try_from_entity_handle::<1, _>(parent_handle)?,
             in_sensitive: unmarshal_parameter::<1, _>(src, None)?,
             in_public: unmarshal_parameter::<2, _>(src, Some(Tpm2bPublic::validate_name_alg))?,
             outside_info: unmarshal_parameter::<3, _>(src, None)?,
@@ -136,12 +140,15 @@ impl Marshal for Load<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for Load<'a> {
+    fn unmarshal_handles(src: &mut &'a [u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Some(Handle::validate_object))?])
+    }
     fn unmarshal(
         &[parent_handle]: &[EntityHandle<'a>; 1],
         src: &mut &'a [u8],
     ) -> Result<Self, TpmRc> {
         Ok(Self {
-            parent_handle: unmarshal_handle::<1, _>(parent_handle)?,
+            parent_handle: try_from_entity_handle::<1, _>(parent_handle)?,
             in_private: unmarshal_parameter::<1, _>(src, None)?,
             in_public: unmarshal_parameter::<2, _>(src, Some(Tpm2bPublic::validate_name_alg))?,
         })
@@ -205,12 +212,15 @@ impl Marshal for ReadPublic<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for ReadPublic<'a> {
+    fn unmarshal_handles(src: &mut &'a [u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Some(Handle::validate_object))?])
+    }
     fn unmarshal(
         &[object_handle]: &[EntityHandle<'a>; 1],
         _: &mut &'a [u8],
     ) -> Result<Self, TpmRc> {
         Ok(Self {
-            object_handle: unmarshal_handle::<1, _>(object_handle)?,
+            object_handle: try_from_entity_handle::<1, _>(object_handle)?,
         })
     }
 }
@@ -274,13 +284,19 @@ impl Marshal for ActivateCredential<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for ActivateCredential<'a> {
+    fn unmarshal_handles(src: &mut &'a [u8]) -> Result<[Handle; 2], TpmRc> {
+        Ok([
+            unmarshal_handle::<1>(src, Some(Handle::validate_object))?,
+            unmarshal_handle::<2>(src, Some(Handle::validate_object))?,
+        ])
+    }
     fn unmarshal(
         &[activate_handle, key_handle]: &[EntityHandle<'a>; 2],
         src: &mut &'a [u8],
     ) -> Result<Self, TpmRc> {
         Ok(Self {
-            activate_handle: unmarshal_handle::<1, _>(activate_handle)?,
-            key_handle: unmarshal_handle::<2, _>(key_handle)?,
+            activate_handle: try_from_entity_handle::<1, _>(activate_handle)?,
+            key_handle: try_from_entity_handle::<2, _>(key_handle)?,
             credential_blob: unmarshal_parameter::<1, _>(src, None)?,
             secret: unmarshal_parameter::<2, _>(src, None)?,
         })
@@ -341,9 +357,12 @@ impl Marshal for MakeCredential<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for MakeCredential<'a> {
+    fn unmarshal_handles(src: &mut &'a [u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Some(Handle::validate_object))?])
+    }
     fn unmarshal(&[handle]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            handle: unmarshal_handle::<1, _>(handle)?,
+            handle: try_from_entity_handle::<1, _>(handle)?,
             credential: unmarshal_parameter::<1, _>(src, None)?,
             object_name: unmarshal_parameter::<2, _>(src, None)?,
         })
@@ -402,9 +421,12 @@ impl Marshal for Unseal<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for Unseal<'a> {
+    fn unmarshal_handles(src: &mut &'a [u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Some(Handle::validate_object))?])
+    }
     fn unmarshal(&[item_handle]: &[EntityHandle<'a>; 1], _: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            item_handle: unmarshal_handle::<1, _>(item_handle)?,
+            item_handle: try_from_entity_handle::<1, _>(item_handle)?,
         })
     }
 }
@@ -461,13 +483,19 @@ impl Marshal for ObjectChangeAuth<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for ObjectChangeAuth<'a> {
+    fn unmarshal_handles(src: &mut &'a [u8]) -> Result<[Handle; 2], TpmRc> {
+        Ok([
+            unmarshal_handle::<1>(src, Some(Handle::validate_object))?,
+            unmarshal_handle::<2>(src, Some(Handle::validate_object))?,
+        ])
+    }
     fn unmarshal(
         &[object_handle, parent_handle]: &[EntityHandle<'a>; 2],
         src: &mut &'a [u8],
     ) -> Result<Self, TpmRc> {
         Ok(Self {
-            object_handle: unmarshal_handle::<1, _>(object_handle)?,
-            parent_handle: unmarshal_handle::<2, _>(parent_handle)?,
+            object_handle: try_from_entity_handle::<1, _>(object_handle)?,
+            parent_handle: try_from_entity_handle::<2, _>(parent_handle)?,
             new_auth: unmarshal_parameter::<1, _>(src, None)?,
         })
     }
@@ -529,6 +557,9 @@ impl Marshal for LoadExternal<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for LoadExternal<'a> {
+    fn unmarshal_handles(_: &mut &'a [u8]) -> Result<[Handle; 0], TpmRc> {
+        Ok([])
+    }
     fn unmarshal(&[]: &[EntityHandle<'a>; 0], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
             in_private: unmarshal_parameter::<1, _>(src, None)?,

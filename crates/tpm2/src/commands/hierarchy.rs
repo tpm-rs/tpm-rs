@@ -3,7 +3,8 @@
 //! This module implements the "Hierarchy Commands" commands defined in
 //! **Section 24** of the TPM 2.0 Specification.
 use super::{
-    Command, Response, UnmarshalCommand, UnmarshalResponse, unmarshal_handle, unmarshal_parameter,
+    Command, Response, UnmarshalCommand, UnmarshalResponse, try_from_entity_handle,
+    unmarshal_handle, unmarshal_parameter,
 };
 use crate::{
     errors::{TpmRc, UnmarshalError},
@@ -57,12 +58,18 @@ impl Marshal for CreatePrimary<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for CreatePrimary<'a> {
+    fn unmarshal_handles(src: &mut &'a [u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(
+            src,
+            Some(Handle::validate_hierarchy),
+        )?])
+    }
     fn unmarshal(
         &[primary_handle]: &[EntityHandle<'a>; 1],
         src: &mut &'a [u8],
     ) -> Result<Self, TpmRc> {
         Ok(Self {
-            primary_handle: unmarshal_handle::<1, _>(primary_handle)?,
+            primary_handle: try_from_entity_handle::<1, _>(primary_handle)?,
             in_sensitive: unmarshal_parameter::<1, _>(src, None)?,
             in_public: unmarshal_parameter::<2, _>(src, Some(Tpm2bPublic::validate_name_alg))?,
             outside_info: unmarshal_parameter::<3, _>(src, None)?,
@@ -133,12 +140,18 @@ impl Marshal for HierarchyControl {
     }
 }
 impl<'a> UnmarshalCommand<'a> for HierarchyControl {
+    fn unmarshal_handles(src: &mut &'a [u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(
+            src,
+            Some(Handle::validate_base_hierarchy),
+        )?])
+    }
     fn unmarshal(
         &[auth_handle]: &[EntityHandle<'a>; 1],
         src: &mut &'a [u8],
     ) -> Result<Self, TpmRc> {
         Ok(Self {
-            auth_handle: unmarshal_handle::<1, _>(auth_handle)?,
+            auth_handle: try_from_entity_handle::<1, _>(auth_handle)?,
             // `enable` is a `TPMI_RH_ENABLES` parameter (no `TPM_RH_NULL`).
             enable: unmarshal_parameter::<1, _>(src, Some(Handle::validate_enable))?,
             state: unmarshal_parameter::<2, _>(src, None)?,
@@ -174,12 +187,18 @@ impl Marshal for SetPrimaryPolicy<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for SetPrimaryPolicy<'a> {
+    fn unmarshal_handles(src: &mut &'a [u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(
+            src,
+            Some(Handle::validate_hierarchy_auth),
+        )?])
+    }
     fn unmarshal(
         &[auth_handle]: &[EntityHandle<'a>; 1],
         src: &mut &'a [u8],
     ) -> Result<Self, TpmRc> {
         Ok(Self {
-            auth_handle: unmarshal_handle::<1, _>(auth_handle)?,
+            auth_handle: try_from_entity_handle::<1, _>(auth_handle)?,
             auth_policy: unmarshal_parameter::<1, _>(src, None)?,
             hash_alg: unmarshal_parameter::<2, _>(src, None)?,
         })
@@ -211,9 +230,12 @@ impl Marshal for ChangePPS {
     }
 }
 impl<'a> UnmarshalCommand<'a> for ChangePPS {
+    fn unmarshal_handles(src: &mut &'a [u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Some(Handle::validate_platform))?])
+    }
     fn unmarshal(&[auth_handle]: &[EntityHandle<'a>; 1], _: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            auth_handle: unmarshal_handle::<1, _>(auth_handle)?,
+            auth_handle: try_from_entity_handle::<1, _>(auth_handle)?,
         })
     }
 }
@@ -243,9 +265,12 @@ impl Marshal for ChangeEPS {
     }
 }
 impl<'a> UnmarshalCommand<'a> for ChangeEPS {
+    fn unmarshal_handles(src: &mut &'a [u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Some(Handle::validate_platform))?])
+    }
     fn unmarshal(&[auth_handle]: &[EntityHandle<'a>; 1], _: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            auth_handle: unmarshal_handle::<1, _>(auth_handle)?,
+            auth_handle: try_from_entity_handle::<1, _>(auth_handle)?,
         })
     }
 }
@@ -275,9 +300,12 @@ impl Marshal for Clear {
     }
 }
 impl<'a> UnmarshalCommand<'a> for Clear {
+    fn unmarshal_handles(src: &mut &'a [u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Some(Handle::validate_clear))?])
+    }
     fn unmarshal(&[auth_handle]: &[EntityHandle<'a>; 1], _: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            auth_handle: unmarshal_handle::<1, _>(auth_handle)?,
+            auth_handle: try_from_entity_handle::<1, _>(auth_handle)?,
         })
     }
 }
@@ -308,9 +336,12 @@ impl Marshal for ClearControl {
     }
 }
 impl<'a> UnmarshalCommand<'a> for ClearControl {
+    fn unmarshal_handles(src: &mut &'a [u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Some(Handle::validate_clear))?])
+    }
     fn unmarshal(&[auth]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            auth: unmarshal_handle::<1, _>(auth)?,
+            auth: try_from_entity_handle::<1, _>(auth)?,
             disable: unmarshal_parameter::<1, _>(src, None)?,
         })
     }
@@ -342,12 +373,18 @@ impl Marshal for HierarchyChangeAuth<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for HierarchyChangeAuth<'a> {
+    fn unmarshal_handles(src: &mut &'a [u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(
+            src,
+            Some(Handle::validate_hierarchy_auth),
+        )?])
+    }
     fn unmarshal(
         &[auth_handle]: &[EntityHandle<'a>; 1],
         src: &mut &'a [u8],
     ) -> Result<Self, TpmRc> {
         Ok(Self {
-            auth_handle: unmarshal_handle::<1, _>(auth_handle)?,
+            auth_handle: try_from_entity_handle::<1, _>(auth_handle)?,
             new_auth: unmarshal_parameter::<1, _>(src, None)?,
         })
     }
@@ -379,12 +416,15 @@ impl Marshal for ReadOnlyControl {
     }
 }
 impl<'a> UnmarshalCommand<'a> for ReadOnlyControl {
+    fn unmarshal_handles(src: &mut &'a [u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Some(Handle::validate_platform))?])
+    }
     fn unmarshal(
         &[auth_handle]: &[EntityHandle<'a>; 1],
         src: &mut &'a [u8],
     ) -> Result<Self, TpmRc> {
         Ok(Self {
-            auth_handle: unmarshal_handle::<1, _>(auth_handle)?,
+            auth_handle: try_from_entity_handle::<1, _>(auth_handle)?,
             state: unmarshal_parameter::<1, _>(src, None)?,
         })
     }

@@ -5,15 +5,13 @@ use tpm2::crypto::{Block, CipherInput, Direction, SymmetricKey, hmac, kdfa};
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{
     AlgSym, Locality, Marshal, Name, Tpm2bDigest, Tpm2bEncryptedSecret, Tpm2bIdObject, TpmaObject,
-    TpmiAlgHash,
+    TpmiAlgHash, UnmarshalCommand,
 };
 use zeroize::Zeroizing;
 
 use crate::Engine;
 use crate::dispatch::MAX_RESPONSE_BODY;
-use crate::handler::{
-    HandleKind, check_handle, marshal_response, unmarshal_command, unmarshal_handles,
-};
+use crate::handler::{marshal_response, to_entity_handles, unmarshal_command};
 use crate::platform::Platform;
 
 /// Handles `TPM2_MakeCredential` (Part 3, Section 12.6).
@@ -23,12 +21,7 @@ pub(crate) fn make_credential<P: Platform>(
     mut body: &[u8],
     rsp_body: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {
-    let handles = unmarshal_handles::<1>(&mut body)?;
-    check_handle(
-        handles[0].handle(),
-        HandleKind::DhObject,
-        Position::handle(1),
-    )?;
+    let handles = to_entity_handles(MakeCredential::unmarshal_handles(&mut body)?);
     let cmd: MakeCredential<'_> = unmarshal_command(&handles, body)?;
 
     let handle = cmd.handle.handle;

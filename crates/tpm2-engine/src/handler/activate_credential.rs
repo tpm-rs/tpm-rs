@@ -5,14 +5,13 @@ use tpm2::crypto::{Block, CipherInput, Crypto, Direction, SymmetricKey, hmac, kd
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{
     AlgSym, Locality, Name, Tpm2bDigest, Tpm2bIdObject, TpmaObject, TpmiAlgHash, Unmarshal,
+    UnmarshalCommand,
 };
 use zeroize::Zeroizing;
 
 use crate::Engine;
 use crate::dispatch::MAX_RESPONSE_BODY;
-use crate::handler::{
-    HandleKind, check_handle, marshal_response, unmarshal_command, unmarshal_handles,
-};
+use crate::handler::{marshal_response, to_entity_handles, unmarshal_command};
 use crate::platform::Platform;
 
 /// Handles `TPM2_ActivateCredential` (Part 3, Section 12.5).
@@ -22,17 +21,7 @@ pub(crate) fn activate_credential<P: Platform>(
     mut body: &[u8],
     rsp_body: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {
-    let handles = unmarshal_handles::<2>(&mut body)?;
-    check_handle(
-        handles[0].handle(),
-        HandleKind::DhObject,
-        Position::handle(1),
-    )?;
-    check_handle(
-        handles[1].handle(),
-        HandleKind::DhObject,
-        Position::handle(2),
-    )?;
+    let handles = to_entity_handles(ActivateCredential::unmarshal_handles(&mut body)?);
     let cmd: ActivateCredential<'_> = unmarshal_command(&handles, body)?;
 
     let activate_handle = cmd.activate_handle.handle;
