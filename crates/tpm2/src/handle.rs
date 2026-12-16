@@ -272,7 +272,7 @@ impl Handle {
     /// (Table 69): `TPM_RH_OWNER`, `TPM_RH_PLATFORM`, or an NV index handle.
     pub(crate) fn validate_nv_auth(&self) -> Result<(), UnmarshalError> {
         (matches!(*self, Self::RH_OWNER | Self::RH_PLATFORM)
-            || matches!(self.handle_type(), Some(TpmHt::NVIndex | TpmHt::ExternalNV)))
+            || self.handle_type() == Some(TpmHt::NVIndex))
         .then_some(())
         .ok_or(UnmarshalError::Value)
     }

@@ -61,6 +61,7 @@ fn resolve_and_authorize_nv<P: Platform>(
         sessions,
         0,
         auth_handle,
+        Position::handle(1),
         Some(auth_header.as_ref().unwrap_or(&header)),
         write,
     )?;
@@ -79,7 +80,14 @@ pub(crate) fn nv_define_space<P: Platform>(
     let sessions = parse_sessions(tag, &mut body, 1)?;
     let cmd: NVDefineSpace<'_> = unmarshal_command(&handles, body)?;
     engine.check_nv_hierarchy_enabled(cmd.auth_handle, Position::handle(1))?;
-    engine.authorize_nv_handle(&sessions, 0, cmd.auth_handle, None, true)?;
+    engine.authorize_nv_handle(
+        &sessions,
+        0,
+        cmd.auth_handle,
+        Position::handle(1),
+        None,
+        true,
+    )?;
 
     let nv_public = &cmd.public_info.0;
     validate_nv_public_attributes::<P>(nv_public, cmd.auth_handle, cmd.auth.as_slice())?;
@@ -152,7 +160,14 @@ pub(crate) fn nv_undefine_space<P: Platform>(
     let nv_index = cmd.nv_index.handle;
     engine.check_nv_hierarchy_enabled(cmd.auth_handle, Position::handle(1))?;
     let header = engine.nv_accessible_index_header(nv_index, Position::handle(2))?;
-    engine.authorize_nv_handle(&sessions, 0, cmd.auth_handle, None, true)?;
+    engine.authorize_nv_handle(
+        &sessions,
+        0,
+        cmd.auth_handle,
+        Position::handle(1),
+        None,
+        true,
+    )?;
 
     if header.attributes.contains(TpmaNv::POLICY_DELETE) {
         return Err(TpmRc::ATTRIBUTES.with(Position::handle(2)));
@@ -527,6 +542,7 @@ pub(crate) fn nv_certify<P: Platform>(
         &sessions,
         1,
         auth_handle,
+        Position::handle(2),
         Some(auth_header.as_ref().unwrap_or(&header)),
         false,
     )?;
@@ -1141,6 +1157,78 @@ mod tests {
         assert_eq!(
             err,
             ClientError::Tpm(TpmRc::BAD_AUTH.with(Position::session(1)))
+        );
+    }
+
+    #[test]
+    fn authorize_nv_handle_rejects_unexpected_handle_without_failure() {
+        let mut platform = CryptoPlatform;
+        let mut state = State::default();
+        let mut engine = Engine::init(&mut platform, &mut state);
+        let mut rsp_buf = [0u8; MAX_RESPONSE_SIZE];
+        run_command(
+            &Startup {
+                startup_type: TpmSu::Clear,
+            },
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap();
+
+        let idx = Handle(0x0100_0031);
+        run_command_with_sessions(
+            &NVDefineSpace {
+                auth_handle: Handle::RH_OWNER,
+                auth: Tpm2bAuth::new(b"").unwrap(),
+                public_info: Tpm2b(TpmsNvPublic {
+                    nv_index: idx,
+                    name_alg: TpmiAlgHash::Sha256,
+                    attributes: TpmaNv::OWNERWRITE | TpmaNv::OWNERREAD,
+                    auth_policy: Tpm2bDigest::new(b"").unwrap(),
+                    data_size: 4,
+                }),
+            },
+            PasswordSession::default(),
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap();
+
+        let header = engine
+            .nv_accessible_index_header(idx, Position::handle(2))
+            .unwrap();
+        let empty_auth = tpm2::TpmsAuthCommand {
+            session_handle: Handle::RS_PW,
+            nonce: tpm2::Tpm2bNonce::default(),
+            session_attributes: tpm2::TpmaSession(0),
+            hmac: Tpm2bAuth::default(),
+        };
+        let sessions = crate::session::ParsedSessions {
+            tag: tpm2::TpmiStCommandTag::Sessions,
+            auths: [empty_auth; crate::session::MAX_SESSIONS],
+            count: 1,
+        };
+        assert_eq!(
+            engine.authorize_nv_handle(
+                &sessions,
+                0,
+                Handle(0x1100_0000),
+                Position::handle(1),
+                Some(&header),
+                false,
+            ),
+            Err(TpmRc::VALUE.with(Position::handle(1)))
+        );
+        assert_eq!(
+            engine.authorize_nv_handle(
+                &sessions,
+                0,
+                Handle(0x1100_0000),
+                Position::handle(2),
+                None,
+                true,
+            ),
+            Err(TpmRc::VALUE.with(Position::handle(2)))
         );
     }
 }

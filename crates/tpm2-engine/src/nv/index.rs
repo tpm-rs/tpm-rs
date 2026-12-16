@@ -172,6 +172,7 @@ impl<P: Platform> Engine<'_, P> {
         sessions: &ParsedSessions<'_>,
         session_idx: usize,
         auth_handle: Handle,
+        auth_pos: Position,
         auth_header: Option<&NvIndexHeader>,
         write: bool,
     ) -> Result<(), TpmRc> {
@@ -203,7 +204,7 @@ impl<P: Platform> Engine<'_, P> {
                 hdr.attributes.contains(TpmaNv::NO_DA),
             )
         } else {
-            return Err(TpmRc::FAILURE);
+            return Err(TpmRc::VALUE.with(auth_pos));
         };
         if !verify_password_auth::<P::Crypto>(auth_cmd, expected) {
             let rc = if da_exempt {

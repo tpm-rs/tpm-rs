@@ -1418,3 +1418,173 @@ fn nv_protocol_edge_cases_sessions_da_hierarchy_and_mismatched_auth() {
         ClientError::Tpm(TpmRc::HIERARCHY.with(Position::handle(2)))
     );
 }
+
+#[test]
+fn external_nv_auth_handle_rejected_without_failure_mode() {
+    let mut platform = CryptoPlatform::default();
+    let mut state = State::default();
+    let mut engine = start_engine(&mut platform, &mut state, TpmSu::Clear);
+    let mut rsp_buf = [0u8; MAX_RESPONSE_SIZE];
+
+    let idx = Handle(0x0100_0070);
+    define_index(
+        &mut engine,
+        Handle::RH_OWNER,
+        idx,
+        TpmNt::Ordinary,
+        TpmaNv::OWNERWRITE | TpmaNv::OWNERREAD | TpmaNv::WRITEDEFINE | TpmaNv::READ_STCLEAR,
+        8,
+    )
+    .unwrap();
+
+    let external_nv = EntityHandle::Handle(Handle(0x1100_0000));
+
+    let results = [
+        (
+            "NVWrite",
+            run_command_with_sessions(
+                &NVWrite {
+                    auth_handle: external_nv,
+                    nv_index: nv_handle(idx),
+                    data: Tpm2bMaxNvBuffer::new(b"12345678").unwrap(),
+                    offset: 0,
+                },
+                PasswordSession::default(),
+                &mut engine,
+                &mut rsp_buf,
+            )
+            .unwrap_err(),
+            Position::handle(1),
+        ),
+        (
+            "NVIncrement",
+            run_command_with_sessions(
+                &NVIncrement {
+                    auth_handle: external_nv,
+                    nv_index: nv_handle(idx),
+                },
+                PasswordSession::default(),
+                &mut engine,
+                &mut rsp_buf,
+            )
+            .unwrap_err(),
+            Position::handle(1),
+        ),
+        (
+            "NVExtend",
+            run_command_with_sessions(
+                &NVExtend {
+                    auth_handle: external_nv,
+                    nv_index: nv_handle(idx),
+                    data: Tpm2bMaxNvBuffer::new(b"abcd").unwrap(),
+                },
+                PasswordSession::default(),
+                &mut engine,
+                &mut rsp_buf,
+            )
+            .unwrap_err(),
+            Position::handle(1),
+        ),
+        (
+            "NVSetBits",
+            run_command_with_sessions(
+                &NVSetBits {
+                    auth_handle: external_nv,
+                    nv_index: nv_handle(idx),
+                    bits: 1,
+                },
+                PasswordSession::default(),
+                &mut engine,
+                &mut rsp_buf,
+            )
+            .unwrap_err(),
+            Position::handle(1),
+        ),
+        (
+            "NVWriteLock",
+            run_command_with_sessions(
+                &NVWriteLock {
+                    auth_handle: external_nv,
+                    nv_index: nv_handle(idx),
+                },
+                PasswordSession::default(),
+                &mut engine,
+                &mut rsp_buf,
+            )
+            .unwrap_err(),
+            Position::handle(1),
+        ),
+        (
+            "NVRead",
+            run_command_with_sessions(
+                &NVRead {
+                    auth_handle: external_nv,
+                    nv_index: nv_handle(idx),
+                    size: 4,
+                    offset: 0,
+                },
+                PasswordSession::default(),
+                &mut engine,
+                &mut rsp_buf,
+            )
+            .unwrap_err(),
+            Position::handle(1),
+        ),
+        (
+            "NVReadLock",
+            run_command_with_sessions(
+                &NVReadLock {
+                    auth_handle: external_nv,
+                    nv_index: nv_handle(idx),
+                },
+                PasswordSession::default(),
+                &mut engine,
+                &mut rsp_buf,
+            )
+            .unwrap_err(),
+            Position::handle(1),
+        ),
+        (
+            "NVCertify",
+            run_command_with_sessions(
+                &NVCertify {
+                    sign_handle: None,
+                    auth_handle: external_nv,
+                    nv_index: nv_handle(idx),
+                    qualifying_data: Tpm2bData::new(b"").unwrap(),
+                    in_scheme: Some(TpmtSigScheme::Ecdsa(TpmiAlgHash::Sha256)),
+                    size: 4,
+                    offset: 0,
+                },
+                (PasswordSession::default(), PasswordSession::default()),
+                &mut engine,
+                &mut rsp_buf,
+            )
+            .unwrap_err(),
+            Position::handle(2),
+        ),
+    ];
+
+    for (name, err, pos) in results {
+        assert_eq!(
+            err,
+            ClientError::Tpm(TpmRc::VALUE.with(pos)),
+            "{name} should reject ExternalNV with VALUE"
+        );
+        assert!(
+            engine.state().failure.is_none(),
+            "{name} must not latch sticky failure mode"
+        );
+    }
+
+    // Confirm the engine continues executing normal commands afterwards.
+    let pub_rsp = run_command(
+        &NVReadPublic {
+            nv_index: nv_handle(idx),
+        },
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap();
+    assert_eq!(pub_rsp.nv_public.0.nv_index, idx);
+}
