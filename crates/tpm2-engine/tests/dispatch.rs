@@ -6,7 +6,7 @@ use tpm2::{
     CommandHeader, Connection, Locality, Marshal, ResponseHeader, Tpm2bSensitiveData, TpmCc, TpmSt,
     TpmSu,
 };
-use tpm2_engine::state::State;
+use tpm2_engine::state::{PROOF_SIZE, State};
 use tpm2_engine::{Engine, MAX_COMMAND_SIZE, MAX_RESPONSE_SIZE, ResponseBufferTooSmall};
 
 #[test]
@@ -186,8 +186,19 @@ fn transact_rejects_too_small_response_buffers() {
         Err(ResponseBufferTooSmall)
     );
 
-    // Rejected calls must not advance RNG state.
+    // Rejected calls must not advance RNG state beyond `Startup(Clear)`'s `null_proof` draw.
+    let next = (PROOF_SIZE as u8).wrapping_add(1);
     let mut full = [0u8; MAX_RESPONSE_SIZE];
     let out = engine.transact(Locality::ZERO, &req, &mut full).unwrap();
-    assert_eq!(&out[ResponseHeader::MAX_SIZE..], &[0x00, 0x04, 1, 2, 3, 4]);
+    assert_eq!(
+        &out[ResponseHeader::MAX_SIZE..],
+        &[
+            0x00,
+            0x04,
+            next,
+            next.wrapping_add(1),
+            next.wrapping_add(2),
+            next.wrapping_add(3),
+        ]
+    );
 }

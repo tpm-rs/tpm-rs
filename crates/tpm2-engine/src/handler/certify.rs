@@ -4,7 +4,7 @@ use tpm2::commands::{Certify, responses};
 use tpm2::crypto::{MAX_SIGNATURE_BYTES, SignatureBuffer};
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{
-    Locality, Marshal, Name, Tpm2b, TpmsAttest, TpmsCertifyInfo, TpmtSigScheme, TpmuAttest,
+    Handle, Locality, Marshal, Name, Tpm2b, TpmsAttest, TpmsCertifyInfo, TpmtSigScheme, TpmuAttest,
     UnmarshalCommand,
 };
 
@@ -21,17 +21,26 @@ pub(crate) fn certify<P: Platform>(
     mut body: &[u8],
     rsp_body: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {
-    let handles = to_entity_handles(Certify::unmarshal_handles(&mut body)?);
-    let cmd: Certify<'_> = unmarshal_command(&handles, body)?;
+    let raw_handles = Certify::unmarshal_handles(&mut body)?;
+    let [object_handle, raw_sign_handle] = raw_handles;
+    let sign_handle = (raw_sign_handle != Handle::RH_NULL).then_some(raw_sign_handle);
 
-    let object_handle = cmd.object_handle.handle;
-    let sign_handle = cmd.sign_handle.map(|h| h.handle);
-
-    // 1. Validate signer key and scheme first (matching TCG reference order).
+    // Handle area load-status checks in wire order (Part 3 §5.4) before parameter unmarshaling.
+    let certified = engine.resolve_object(object_handle, Position::handle(1))?;
     let signer = match sign_handle {
         None => None,
         Some(h) => Some(engine.resolve_object(h, Position::handle(2))?),
     };
+
+    let handles = to_entity_handles(raw_handles);
+    let cmd: Certify<'_> = unmarshal_command(&handles, body)?;
+
+    // `objectHandle` requires authorization, which is unavailable for public-only objects.
+    if !certified.key.has_private() {
+        return Err(TpmRc::AUTH_UNAVAILABLE);
+    }
+
+    // 1. Validate signer key and scheme first (matching TCG reference order).
     let actual_scheme = resolve_attest_scheme(
         signer,
         cmd.in_scheme,
@@ -40,7 +49,6 @@ pub(crate) fn certify<P: Platform>(
     )?;
 
     // 2. Validate certified object (cannot be a sequence object).
-    let certified = engine.resolve_object(object_handle, Position::handle(1))?;
     if certified.sequence.is_some() {
         return Err(TpmRc::TYPE.with(Position::handle(1)));
     }

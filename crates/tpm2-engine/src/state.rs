@@ -307,7 +307,7 @@ pub struct ResetData {
     /// zero on TPM Reset.
     #[doc(alias = "pcrUpdateCounter")]
     pub pcr_update_counter: u32,
-    /// Hierarchy proof for `TPM_RH_NULL` (`nullProof`), cleared on TPM Reset.
+    /// Hierarchy proof for `TPM_RH_NULL` (`nullProof`), regenerated from the RNG on TPM Reset.
     #[doc(alias = "nullProof")]
     pub null_proof: [u8; PROOF_SIZE],
 }

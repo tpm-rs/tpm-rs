@@ -21,13 +21,16 @@ pub(crate) fn make_credential<P: Platform>(
     mut body: &[u8],
     rsp_body: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {
-    let handles = to_entity_handles(MakeCredential::unmarshal_handles(&mut body)?);
+    let raw_handles = MakeCredential::unmarshal_handles(&mut body)?;
+    let [handle] = raw_handles;
+
+    // Handle area load-status check (Part 3 §5.4) before parameter unmarshaling.
+    let protector = engine.resolve_object(handle, Position::handle(1))?;
+
+    let handles = to_entity_handles(raw_handles);
     let cmd: MakeCredential<'_> = unmarshal_command(&handles, body)?;
 
-    let handle = cmd.handle.handle;
-
     // 1. Validate protector key: must be asymmetric, restricted decryption key.
-    let protector = engine.resolve_object(handle, Position::handle(1))?;
     if protector.sequence.is_some() {
         return Err(TpmRc::TYPE.with(Position::handle(1)));
     }

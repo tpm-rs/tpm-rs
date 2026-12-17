@@ -4,7 +4,7 @@ use tpm2::commands::{CertifyCreation, responses};
 use tpm2::crypto::{Crypto, MAX_SIGNATURE_BYTES, SignatureBuffer};
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{
-    Locality, Marshal, Name, Ticket, Tpm2b, TpmsAttest, TpmsCreationInfo, TpmuAttest,
+    Handle, Locality, Marshal, Name, Ticket, Tpm2b, TpmsAttest, TpmsCreationInfo, TpmuAttest,
     UnmarshalCommand,
 };
 
@@ -21,18 +21,21 @@ pub(crate) fn certify_creation<P: Platform>(
     mut body: &[u8],
     rsp_body: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {
-    let handles = to_entity_handles(CertifyCreation::unmarshal_handles(&mut body)?);
-    let cmd: CertifyCreation<'_> = unmarshal_command(&handles, body)?;
+    let raw_handles = CertifyCreation::unmarshal_handles(&mut body)?;
+    let [raw_sign_handle, object_handle] = raw_handles;
+    let sign_handle = (raw_sign_handle != Handle::RH_NULL).then_some(raw_sign_handle);
 
-    let sign_handle = cmd.sign_handle.map(|h| h.handle);
-    let object_handle = cmd.object_handle.handle;
-
-    // 1. Resolve signer and certified objects, rejecting a sequence object as `objectHandle`.
+    // Handle area load-status checks in wire order (Part 3 §5.4) before parameter unmarshaling.
     let signer = match sign_handle {
         None => None,
         Some(h) => Some(engine.resolve_object(h, Position::handle(1))?),
     };
     let certified = engine.resolve_object(object_handle, Position::handle(2))?;
+
+    let handles = to_entity_handles(raw_handles);
+    let cmd: CertifyCreation<'_> = unmarshal_command(&handles, body)?;
+
+    // 1. Reject sequence objects as `objectHandle`.
     if certified.sequence.is_some() {
         return Err(TpmRc::TYPE.with(Position::handle(2)));
     }

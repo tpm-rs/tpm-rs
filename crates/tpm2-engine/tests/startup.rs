@@ -7,7 +7,7 @@ use common::{
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{Locality, TpmCc, TpmSu};
 use tpm2_client::ClientError;
-use tpm2_engine::state::{OrderlyState, State};
+use tpm2_engine::state::{OrderlyState, PROOF_SIZE, State};
 use tpm2_engine::{Engine, MAX_RESPONSE_SIZE};
 
 #[test]
@@ -77,7 +77,17 @@ fn startup_reset_restart_and_resume_lifecycle() {
             startup(&mut engine, TpmSu::State),
             Err(ClientError::Tpm(TpmRc::INITIALIZE))
         );
-        assert_eq!(get_random(&mut engine, 4).unwrap(), &[1, 2, 3, 4]);
+        // `Startup(Clear)` (Reset) drew `PROOF_SIZE` bytes for `null_proof`.
+        let next = (PROOF_SIZE as u8).wrapping_add(1);
+        assert_eq!(
+            get_random(&mut engine, 4).unwrap(),
+            &[
+                next,
+                next.wrapping_add(1),
+                next.wrapping_add(2),
+                next.wrapping_add(3),
+            ]
+        );
     }
 
     // Boot 2 (Resume): Shutdown(State) -> _TPM_Init -> Startup(State).
@@ -177,6 +187,49 @@ fn startup_failure_modes_and_recovery() {
         );
     }
 
+    // RNG `fill_bytes` failure on TPM Reset latches FAILURE without mutating NV,
+    // while Restart and Resume do not draw a new `null_proof` and succeed.
+    let mut platform = TestPlatform {
+        fail_fill: true,
+        ..Default::default()
+    };
+    let sentinel_proof = [0xA5u8; PROOF_SIZE];
+    for prev_orderly in [None, Some(OrderlyState::Clear)] {
+        let mut state = State::default();
+        state.nv.persistent.orderly_state = prev_orderly;
+        state.nv.persistent.reset_count = 3;
+        state.nv.persistent.total_reset_count = 5;
+        state.nv.reset.restart_count = 2;
+        state.nv.reset.clear_count = 1;
+        state.nv.reset.null_proof = sentinel_proof;
+
+        let mut engine = Engine::init(&mut platform, &mut state);
+        assert_eq!(
+            startup(&mut engine, TpmSu::Clear),
+            Err(ClientError::Tpm(TpmRc::FAILURE))
+        );
+        assert!(engine.state().failure.is_some());
+        assert_eq!(counters(engine.state()), (3, 5, 2, 1, prev_orderly));
+        assert_eq!(engine.state().nv.reset.null_proof, sentinel_proof);
+    }
+    for (startup_type, expected_clear) in [(TpmSu::Clear, 2), (TpmSu::State, 1)] {
+        let mut state = State::default();
+        state.nv.persistent.orderly_state = Some(OrderlyState::State {
+            startup_locality: Locality::ZERO,
+        });
+        state.nv.persistent.reset_count = 3;
+        state.nv.persistent.total_reset_count = 5;
+        state.nv.reset.restart_count = 2;
+        state.nv.reset.clear_count = 1;
+        state.nv.reset.null_proof = sentinel_proof;
+
+        let mut engine = Engine::init(&mut platform, &mut state);
+        startup(&mut engine, startup_type).unwrap();
+        assert!(engine.state().failure.is_none());
+        assert_eq!(counters(engine.state()), (3, 5, 3, expected_clear, None));
+        assert_eq!(engine.state().nv.reset.null_proof, sentinel_proof);
+    }
+
     // `total_reset_count` overflow enters failure mode before reseed without wrapping.
     let mut platform = TestPlatform::default();
     let mut state = State::default();
@@ -196,6 +249,61 @@ fn startup_failure_modes_and_recovery() {
     let engine = Engine::init(&mut platform, &mut state);
     assert!(engine.state().failure.is_none());
     assert_eq!(counters(engine.state()), (10, u64::MAX, 0, 0, None));
+}
+
+#[test]
+fn startup_regenerates_null_proof_on_reset_only() {
+    let mut platform = TestPlatform {
+        stir_on_reseed: true,
+        ..Default::default()
+    };
+    let mut state = State::<TestPlatform>::default();
+
+    // Boot 1 (cold Reset): generates a fresh non-zero `null_proof`.
+    let proof_boot_1 = {
+        let mut engine = Engine::init(&mut platform, &mut state);
+        startup(&mut engine, TpmSu::Clear).unwrap();
+        let proof = engine.state().nv.reset.null_proof;
+        assert_ne!(proof, [0u8; PROOF_SIZE]);
+        shutdown(&mut engine, TpmSu::State).unwrap();
+        proof
+    };
+
+    // Boot 2 (Resume): preserves `null_proof`.
+    {
+        let mut engine = Engine::init(&mut platform, &mut state);
+        startup(&mut engine, TpmSu::State).unwrap();
+        assert_eq!(engine.state().nv.reset.null_proof, proof_boot_1);
+        shutdown(&mut engine, TpmSu::State).unwrap();
+    }
+
+    // Boot 3 (Restart): preserves `null_proof`.
+    {
+        let mut engine = Engine::init(&mut platform, &mut state);
+        startup(&mut engine, TpmSu::Clear).unwrap();
+        assert_eq!(engine.state().nv.reset.null_proof, proof_boot_1);
+        shutdown(&mut engine, TpmSu::Clear).unwrap();
+    }
+
+    // Boot 4 (Reset after Shutdown(Clear)): regenerates a distinct non-zero `null_proof`.
+    let proof_boot_4 = {
+        let mut engine = Engine::init(&mut platform, &mut state);
+        startup(&mut engine, TpmSu::Clear).unwrap();
+        let proof = engine.state().nv.reset.null_proof;
+        assert_ne!(proof, [0u8; PROOF_SIZE]);
+        assert_ne!(proof, proof_boot_1);
+        proof
+    };
+
+    // Boot 5 (unorderly Reset): regenerates another distinct non-zero `null_proof`.
+    {
+        let mut engine = Engine::init(&mut platform, &mut state);
+        startup(&mut engine, TpmSu::Clear).unwrap();
+        let proof = engine.state().nv.reset.null_proof;
+        assert_ne!(proof, [0u8; PROOF_SIZE]);
+        assert_ne!(proof, proof_boot_1);
+        assert_ne!(proof, proof_boot_4);
+    }
 }
 
 #[test]
