@@ -34,7 +34,7 @@ struct StubIndexData;
 
 impl NvStorage for StubIndexData {
     fn capacity(&self) -> usize {
-        black_box(16384)
+        black_box(tpm2_engine::nv::nv_capacity::NV_MEMORY_SIZE as usize)
     }
 
     fn read_nv(&self, offset: usize, buffer: &mut [u8]) -> Result<usize, StorageError> {

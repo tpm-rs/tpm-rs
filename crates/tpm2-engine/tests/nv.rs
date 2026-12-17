@@ -1,19 +1,25 @@
 mod common;
 
+use common::{SESSIONS, parse_error_response, raw_cmd};
 use tpm2::commands::{
     NVCertify, NVDefineSpace, NVExtend, NVIncrement, NVRead, NVReadLock, NVReadPublic, NVSetBits,
-    NVUndefineSpace, NVWrite, NVWriteLock, PCRExtend, PCRRead, Shutdown, Startup,
+    NVUndefineSpace, NVWrite, NVWriteLock, PCREvent, PCRExtend, PCRRead, Shutdown, Startup,
 };
 use tpm2::crypto::{CryptoError, backend::Random, hash};
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{
-    EntityHandle, Handle, Marshal, Name, NvHandle, Tpm2b, Tpm2bAuth, Tpm2bData, Tpm2bDigest,
-    Tpm2bMaxNvBuffer, TpmNt, TpmSu, TpmaNv, TpmiAlgHash, TpmlDigestValues, TpmlPcrSelection,
-    TpmsNvPublic, TpmtHa, TpmtSigScheme, TpmuAttest,
+    CommandHeader, EntityHandle, Handle, Locality, Marshal, Name, NvHandle, Tpm2b, Tpm2bAuth,
+    Tpm2bData, Tpm2bDigest, Tpm2bMaxNvBuffer, TpmCc, TpmNt, TpmSu, TpmaNv, TpmiAlgHash,
+    TpmlDigestValues, TpmlPcrSelection, TpmsNvPublic, TpmtHa, TpmtSigScheme, TpmuAttest,
 };
 use tpm2_client::sessions::PasswordSession;
 use tpm2_client::{ClientError, run_command, run_command_with_sessions};
+use tpm2_engine::nv::manager::{RESERVED_SIZE, TOC_SIZE};
+use tpm2_engine::nv::nv_capacity::NV_MEMORY_SIZE;
 use tpm2_engine::nv::ram_storage_mock::RamStorageMock;
+use tpm2_engine::nv::record::ORDERLY_RAM_HANDLE;
+use tpm2_engine::nv::types::ItemMetadata;
+use tpm2_engine::nv::{IndexState, StorageError};
 use tpm2_engine::object::LoadedObject;
 use tpm2_engine::platform::{EvictData, FixedSlots, Platform};
 use tpm2_engine::state::{Nv, State};
@@ -32,7 +38,7 @@ struct CryptoPlatform {
 
 impl Platform for CryptoPlatform {
     type Crypto = RustCrypto;
-    type IndexData = RamStorageMock<16384>;
+    type IndexData = RamStorageMock<{ NV_MEMORY_SIZE as usize }>;
     type EvictData = DummyEvictData;
     type PcrState = ();
     type ObjectSlots = FixedSlots<LoadedObject<Self::Crypto>, 4>;
@@ -1246,6 +1252,18 @@ fn nv_protocol_edge_cases_sessions_da_hierarchy_and_mismatched_auth() {
     .unwrap_err();
     assert_eq!(err, ClientError::Tpm(TpmRc::AUTH_CONTEXT));
 
+    let err = run_command_with_sessions(
+        &PCREvent {
+            pcr_handle: Handle::RH_NULL,
+            event_data: tpm2::Tpm2bEvent::default(),
+        },
+        PasswordSession::default(),
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap_err();
+    assert_eq!(err, ClientError::Tpm(TpmRc::AUTH_CONTEXT));
+
     // 3. Mismatched NV authHandle checks existence, password, and authorization even on locked indices.
     run_command_with_sessions(
         &NVWriteLock {
@@ -1587,4 +1605,878 @@ fn external_nv_auth_handle_rejected_without_failure_mode() {
     )
     .unwrap();
     assert_eq!(pub_rsp.nv_public.0.nv_index, idx);
+}
+
+fn seed_raw_nv_index(
+    storage: &mut impl IndexState,
+    nv_index: Handle,
+    attributes: TpmaNv,
+    auth: &[u8],
+    data: &[u8],
+) {
+    let auth_2b = Tpm2bAuth::new(auth).unwrap();
+    let pub_info = Tpm2b(TpmsNvPublic {
+        nv_index,
+        name_alg: TpmiAlgHash::Sha256,
+        attributes,
+        auth_policy: Tpm2bDigest::new(b"").unwrap(),
+        data_size: data.len() as u16,
+    });
+    let mut auth_buf = [0u8; Tpm2bAuth::MAX_SIZE];
+    let auth_len = auth_2b.marshal(&mut auth_buf);
+    let mut pub_buf = [0u8; tpm2::Tpm2bNvPublic::MAX_SIZE];
+    let pub_len = pub_info.marshal(&mut pub_buf);
+    let total = auth_len + pub_len + data.len();
+
+    storage
+        .define_space(nv_index.0, total as u16, attributes.bits())
+        .unwrap();
+    storage
+        .write_item(nv_index.0, 0, &auth_buf[..auth_len])
+        .unwrap();
+    storage
+        .write_item(nv_index.0, auth_len as u16, &pub_buf[..pub_len])
+        .unwrap();
+    storage
+        .write_item(nv_index.0, (auth_len + pub_len) as u16, data)
+        .unwrap();
+}
+
+#[test]
+fn nv_define_space_rejects_pin_indices_and_blocks_pin_self_auth() {
+    let mut platform = CryptoPlatform::default();
+    let mut state = State::default();
+    let mut engine = start_engine(&mut platform, &mut state, TpmSu::Clear);
+    let mut rsp_buf = [0u8; MAX_RESPONSE_SIZE];
+
+    // 1. Both PinFail and PinPass are rejected with ATTRIBUTES + P2 per TCG v185
+    //    `NV_spt.c` (gated on `CC_PolicySecret`), even if `data_size != 8`.
+    for (nt, extra, data_size, idx) in [
+        (
+            TpmNt::PinFail,
+            TpmaNv::NO_DA | TpmaNv::OWNERWRITE | TpmaNv::OWNERREAD | TpmaNv::READ_STCLEAR,
+            8,
+            Handle(0x0100_0080),
+        ),
+        (
+            TpmNt::PinPass,
+            TpmaNv::OWNERWRITE | TpmaNv::OWNERREAD | TpmaNv::READ_STCLEAR,
+            8,
+            Handle(0x0100_0081),
+        ),
+        (
+            TpmNt::PinFail,
+            TpmaNv::NO_DA | TpmaNv::OWNERWRITE | TpmaNv::AUTHREAD,
+            4,
+            Handle(0x0100_0082),
+        ),
+        (
+            TpmNt::PinPass,
+            TpmaNv::OWNERWRITE | TpmaNv::AUTHREAD,
+            4,
+            Handle(0x0100_0083),
+        ),
+    ] {
+        let err =
+            define_index(&mut engine, Handle::RH_OWNER, idx, nt, extra, data_size).unwrap_err();
+        assert_eq!(
+            err,
+            ClientError::Tpm(TpmRc::ATTRIBUTES.with(Position::parameter(2))),
+            "expected ATTRIBUTES + P2 for {nt:?} (data_size={data_size})"
+        );
+    }
+
+    // 2. Defense-in-depth: even if a pre-populated NV image contains a PinFail or
+    //    PinPass index (unwritten or written/exhausted, with or without AUTHREAD),
+    //    self-authorization fails closed with AUTH_UNAVAILABLE before password
+    //    comparison or lock persistence.
+    let cases = [
+        (
+            Handle(0x0100_0084),
+            TpmaNv::from(TpmNt::PinFail)
+                | TpmaNv::NO_DA
+                | TpmaNv::OWNERWRITE
+                | TpmaNv::READ_STCLEAR,
+        ),
+        (
+            Handle(0x0100_0085),
+            TpmaNv::from(TpmNt::PinFail)
+                | TpmaNv::NO_DA
+                | TpmaNv::OWNERWRITE
+                | TpmaNv::AUTHREAD
+                | TpmaNv::WRITTEN
+                | TpmaNv::READ_STCLEAR,
+        ),
+        (
+            Handle(0x0100_0086),
+            TpmaNv::from(TpmNt::PinPass) | TpmaNv::OWNERWRITE | TpmaNv::READ_STCLEAR,
+        ),
+        (
+            Handle(0x0100_0087),
+            TpmaNv::from(TpmNt::PinPass)
+                | TpmaNv::OWNERWRITE
+                | TpmaNv::AUTHREAD
+                | TpmaNv::WRITTEN
+                | TpmaNv::READ_STCLEAR,
+        ),
+    ];
+
+    for (idx, attrs) in cases {
+        // Exhausted pinCount == pinLimit == 0 (`[0u8; 8]`).
+        seed_raw_nv_index(
+            &mut engine.state_mut().nv.index,
+            idx,
+            attrs,
+            b"pin-secret",
+            &[0u8; 8],
+        );
+
+        for pw in [b"pin-secret".as_slice(), b"wrong".as_slice()] {
+            let err = run_command_with_sessions(
+                &NVRead {
+                    auth_handle: EntityHandle::Handle(idx),
+                    nv_index: nv_handle(idx),
+                    size: 8,
+                    offset: 0,
+                },
+                PasswordSession::new(pw).unwrap(),
+                &mut engine,
+                &mut rsp_buf,
+            )
+            .unwrap_err();
+            assert_eq!(err, ClientError::Tpm(TpmRc::AUTH_UNAVAILABLE));
+
+            let err = run_command_with_sessions(
+                &NVReadLock {
+                    auth_handle: EntityHandle::Handle(idx),
+                    nv_index: nv_handle(idx),
+                },
+                PasswordSession::new(pw).unwrap(),
+                &mut engine,
+                &mut rsp_buf,
+            )
+            .unwrap_err();
+            assert_eq!(err, ClientError::Tpm(TpmRc::AUTH_UNAVAILABLE));
+
+            let err = run_command_with_sessions(
+                &NVCertify {
+                    sign_handle: None,
+                    auth_handle: EntityHandle::Handle(idx),
+                    nv_index: nv_handle(idx),
+                    qualifying_data: Tpm2bData::new(b"").unwrap(),
+                    in_scheme: Some(TpmtSigScheme::Ecdsa(TpmiAlgHash::Sha256)),
+                    size: 8,
+                    offset: 0,
+                },
+                (
+                    PasswordSession::default(),
+                    PasswordSession::new(pw).unwrap(),
+                ),
+                &mut engine,
+                &mut rsp_buf,
+            )
+            .unwrap_err();
+            assert_eq!(err, ClientError::Tpm(TpmRc::AUTH_UNAVAILABLE));
+        }
+
+        // Verify NV_ReadLock did not persist READLOCKED.
+        let pub_rsp = run_command(
+            &NVReadPublic {
+                nv_index: nv_handle(idx),
+            },
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap();
+        assert!(!pub_rsp.nv_public.0.attributes.contains(TpmaNv::READLOCKED));
+    }
+}
+
+#[test]
+fn nv_define_space_supports_max_nv_index_size_on_empty_tpm() {
+    let mut platform = CryptoPlatform::default();
+    let mut state = State::default();
+    let mut engine = start_engine(&mut platform, &mut state, TpmSu::Clear);
+    let mut rsp_buf = [0u8; MAX_RESPONSE_SIZE];
+
+    let idx = Handle(0x0100_0090);
+    let attrs = TpmaNv::OWNERWRITE | TpmaNv::OWNERREAD;
+
+    // 2049 bytes exceeds MAX_NV_INDEX_SIZE (2048) -> SIZE + P2.
+    let err = define_index(
+        &mut engine,
+        Handle::RH_OWNER,
+        idx,
+        TpmNt::Ordinary,
+        attrs,
+        2049,
+    )
+    .unwrap_err();
+    assert_eq!(
+        err,
+        ClientError::Tpm(TpmRc::SIZE.with(Position::parameter(2)))
+    );
+
+    // Full 2048-byte Ordinary index must fit on an empty TPM.
+    define_index(
+        &mut engine,
+        Handle::RH_OWNER,
+        idx,
+        TpmNt::Ordinary,
+        attrs,
+        2048,
+    )
+    .unwrap();
+
+    let first_half = [0xA5u8; 1024];
+    let second_half = [0x5Au8; 1024];
+    run_command_with_sessions(
+        &NVWrite {
+            auth_handle: EntityHandle::OWNER,
+            nv_index: nv_handle(idx),
+            data: Tpm2bMaxNvBuffer::new(&first_half).unwrap(),
+            offset: 0,
+        },
+        PasswordSession::default(),
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap();
+    run_command_with_sessions(
+        &NVWrite {
+            auth_handle: EntityHandle::OWNER,
+            nv_index: nv_handle(idx),
+            data: Tpm2bMaxNvBuffer::new(&second_half).unwrap(),
+            offset: 1024,
+        },
+        PasswordSession::default(),
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap();
+
+    let r0 = run_command_with_sessions(
+        &NVRead {
+            auth_handle: EntityHandle::OWNER,
+            nv_index: nv_handle(idx),
+            size: 1024,
+            offset: 0,
+        },
+        PasswordSession::default(),
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap();
+    assert_eq!(r0.data.as_slice(), &first_half);
+
+    let r1 = run_command_with_sessions(
+        &NVRead {
+            auth_handle: EntityHandle::OWNER,
+            nv_index: nv_handle(idx),
+            size: 1024,
+            offset: 1024,
+        },
+        PasswordSession::default(),
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap();
+    assert_eq!(r1.data.as_slice(), &second_half);
+}
+
+#[derive(Default)]
+struct SmallStoragePlatform;
+
+impl Platform for SmallStoragePlatform {
+    type Crypto = RustCrypto;
+    // Enough for an NV index (~34 bytes), but not enough for the 512-byte ORDERLY_RAM_HANDLE.
+    type IndexData = RamStorageMock<{ RESERVED_SIZE + TOC_SIZE + 256 }>;
+    type EvictData = DummyEvictData;
+    type PcrState = ();
+    type ObjectSlots = FixedSlots<LoadedObject<Self::Crypto>, 4>;
+
+    fn reseed(&mut self, _rng: &mut <Self::Crypto as Random>::Rng) -> Result<(), CryptoError> {
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+struct FaultingOrderlyRamStorage {
+    inner: RamStorageMock<{ NV_MEMORY_SIZE as usize }>,
+}
+
+impl IndexState for FaultingOrderlyRamStorage {
+    fn nv_capacity(&self) -> usize {
+        self.inner.nv_capacity()
+    }
+
+    fn read_reserved(&self, offset: usize, buf: &mut [u8]) -> Result<(), StorageError> {
+        self.inner.read_reserved(offset, buf)
+    }
+
+    fn write_reserved(&mut self, offset: usize, data: &[u8]) -> Result<(), StorageError> {
+        self.inner.write_reserved(offset, data)
+    }
+
+    fn items(&self) -> Result<[ItemMetadata; tpm2_engine::nv::manager::MAX_ITEMS], StorageError> {
+        self.inner.items()
+    }
+
+    fn define_space(
+        &mut self,
+        handle: u32,
+        size: u16,
+        attributes: u32,
+    ) -> Result<(), StorageError> {
+        if handle == ORDERLY_RAM_HANDLE {
+            return Err(StorageError::HardwareError);
+        }
+        self.inner.define_space(handle, size, attributes)
+    }
+
+    fn undefine_space(&mut self, handle: u32) -> Result<(), StorageError> {
+        self.inner.undefine_space(handle)
+    }
+
+    fn resize_item(&mut self, handle: u32, new_size: u16) -> Result<(), StorageError> {
+        self.inner.resize_item(handle, new_size)
+    }
+
+    fn write_item(&mut self, handle: u32, offset: u16, data: &[u8]) -> Result<(), StorageError> {
+        self.inner.write_item(handle, offset, data)
+    }
+
+    fn read_item(&self, handle: u32, offset: u16, buf: &mut [u8]) -> Result<(), StorageError> {
+        self.inner.read_item(handle, offset, buf)
+    }
+
+    fn get_metadata(&self, handle: u32) -> Result<ItemMetadata, StorageError> {
+        self.inner.get_metadata(handle)
+    }
+}
+
+#[derive(Default)]
+struct FaultingOrderlyPlatform;
+
+impl Platform for FaultingOrderlyPlatform {
+    type Crypto = RustCrypto;
+    type IndexData = FaultingOrderlyRamStorage;
+    type EvictData = DummyEvictData;
+    type PcrState = ();
+    type ObjectSlots = FixedSlots<LoadedObject<Self::Crypto>, 4>;
+
+    fn reseed(&mut self, _rng: &mut <Self::Crypto as Random>::Rng) -> Result<(), CryptoError> {
+        Ok(())
+    }
+}
+
+#[test]
+fn nv_define_space_orderly_save_failure_rolls_back_and_maps_out_of_bounds() {
+    // 1. StorageError::OutOfBounds in orderly_ram::save rolls back the new index
+    //    and returns NV_SPACE without latching sticky failure mode.
+    let mut platform = SmallStoragePlatform;
+    let mut state = State::default();
+    let mut engine = Engine::init(&mut platform, &mut state);
+    let mut rsp_buf = [0u8; MAX_RESPONSE_SIZE];
+    run_command(
+        &Startup {
+            startup_type: TpmSu::Clear,
+        },
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap();
+
+    let orderly_idx = Handle(0x0100_0091);
+    let err = run_command_with_sessions(
+        &NVDefineSpace {
+            auth_handle: Handle::RH_OWNER,
+            auth: Tpm2bAuth::new(b"").unwrap(),
+            public_info: Tpm2b(TpmsNvPublic {
+                nv_index: orderly_idx,
+                name_alg: TpmiAlgHash::Sha256,
+                attributes: TpmaNv::OWNERWRITE | TpmaNv::OWNERREAD | TpmaNv::ORDERLY,
+                auth_policy: Tpm2bDigest::new(b"").unwrap(),
+                data_size: 16,
+            }),
+        },
+        PasswordSession::default(),
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap_err();
+    assert_eq!(err, ClientError::Tpm(TpmRc::NV_SPACE));
+    assert!(engine.state().failure.is_none());
+    assert_eq!(
+        engine.state().nv.index.get_metadata(orderly_idx.0),
+        Err(StorageError::AccessDenied)
+    );
+
+    // Non-orderly index and Shutdown(Clear) continue working cleanly on the
+    // constrained backing store.
+    let plain_idx = Handle(0x0100_0092);
+    run_command_with_sessions(
+        &NVDefineSpace {
+            auth_handle: Handle::RH_OWNER,
+            auth: Tpm2bAuth::new(b"").unwrap(),
+            public_info: Tpm2b(TpmsNvPublic {
+                nv_index: plain_idx,
+                name_alg: TpmiAlgHash::Sha256,
+                attributes: TpmaNv::OWNERWRITE | TpmaNv::OWNERREAD,
+                auth_policy: Tpm2bDigest::new(b"").unwrap(),
+                data_size: 16,
+            }),
+        },
+        PasswordSession::default(),
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap();
+    run_command(
+        &Shutdown {
+            shutdown_type: TpmSu::Clear,
+        },
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap();
+
+    // 2. StorageError::HardwareError in orderly_ram::save still rolls back the
+    //    newly defined index while returning FAILURE and latching failure mode.
+    let mut fault_platform = FaultingOrderlyPlatform;
+    let mut fault_state = State::default();
+    let mut fault_engine = Engine::init(&mut fault_platform, &mut fault_state);
+    run_command(
+        &Startup {
+            startup_type: TpmSu::Clear,
+        },
+        &mut fault_engine,
+        &mut rsp_buf,
+    )
+    .unwrap();
+
+    let err = run_command_with_sessions(
+        &NVDefineSpace {
+            auth_handle: Handle::RH_OWNER,
+            auth: Tpm2bAuth::new(b"").unwrap(),
+            public_info: Tpm2b(TpmsNvPublic {
+                nv_index: orderly_idx,
+                name_alg: TpmiAlgHash::Sha256,
+                attributes: TpmaNv::OWNERWRITE | TpmaNv::OWNERREAD | TpmaNv::ORDERLY,
+                auth_policy: Tpm2bDigest::new(b"").unwrap(),
+                data_size: 16,
+            }),
+        },
+        PasswordSession::default(),
+        &mut fault_engine,
+        &mut rsp_buf,
+    )
+    .unwrap_err();
+    assert_eq!(err, ClientError::Tpm(TpmRc::FAILURE));
+    assert!(fault_engine.state().failure.is_some());
+    assert_eq!(
+        fault_engine.state().nv.index.get_metadata(orderly_idx.0),
+        Err(StorageError::AccessDenied)
+    );
+}
+
+#[test]
+fn nv_certify_unloaded_signer_and_pre_unmarshal_order() {
+    use tpm2::ObjectHandle;
+
+    let mut platform = CryptoPlatform::default();
+    let mut state = State::default();
+    let mut engine = start_engine(&mut platform, &mut state, TpmSu::Clear);
+    let mut rsp_buf = [0u8; MAX_RESPONSE_SIZE];
+
+    let idx = Handle(0x0100_0080);
+    define_index(
+        &mut engine,
+        Handle::RH_OWNER,
+        idx,
+        TpmNt::Ordinary,
+        TpmaNv::OWNERWRITE | TpmaNv::OWNERREAD,
+        8,
+    )
+    .unwrap();
+
+    let unloaded_transient = Handle(0x8000_0099);
+    let unloaded_persistent = Handle(0x8100_0099);
+    let make_obj_handle = |handle| ObjectHandle {
+        handle,
+        digest: None,
+    };
+
+    // Unloaded transient signer -> REFERENCE_H0 (0x0910).
+    let err = run_command_with_sessions(
+        &NVCertify {
+            sign_handle: Some(make_obj_handle(unloaded_transient)),
+            auth_handle: EntityHandle::OWNER,
+            nv_index: nv_handle(idx),
+            qualifying_data: Tpm2bData::new(b"").unwrap(),
+            in_scheme: None,
+            size: 4,
+            offset: 0,
+        },
+        (PasswordSession::default(), PasswordSession::default()),
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap_err();
+    assert_eq!(err, ClientError::Tpm(TpmRc::REFERENCE_H0));
+
+    // Unloaded persistent signer -> HANDLE + H1 (0x018B).
+    let err = run_command_with_sessions(
+        &NVCertify {
+            sign_handle: Some(make_obj_handle(unloaded_persistent)),
+            auth_handle: EntityHandle::OWNER,
+            nv_index: nv_handle(idx),
+            qualifying_data: Tpm2bData::new(b"").unwrap(),
+            in_scheme: None,
+            size: 4,
+            offset: 0,
+        },
+        (PasswordSession::default(), PasswordSession::default()),
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap_err();
+    assert_eq!(
+        err,
+        ClientError::Tpm(TpmRc::HANDLE.with(Position::handle(1)))
+    );
+
+    // Handle load-status check precedes session parsing and parameter unmarshaling:
+    // send NO_SESSIONS + truncated parameter area with unloaded transient signer.
+    let mut body = Vec::new();
+    for h in [unloaded_transient, Handle::RH_OWNER, idx] {
+        body.extend_from_slice(&h.0.to_be_bytes());
+    }
+    let raw = common::raw_cmd(
+        common::NO_SESSIONS,
+        (CommandHeader::MAX_SIZE + body.len()) as u32,
+        TpmCc::NVCertify,
+        &body,
+    );
+    let rc =
+        common::parse_error_response(engine.execute_command(Locality::ZERO, &raw, &mut rsp_buf));
+    assert_eq!(rc, TpmRc::REFERENCE_H0);
+
+    // Same with SESSIONS tag and invalid authorizationSize=0 / malformed params.
+    let mut body_sess = body.clone();
+    body_sess.extend_from_slice(&0u32.to_be_bytes());
+    body_sess.extend_from_slice(&[0xFF, 0xFF]);
+    let raw_sess = common::raw_cmd(
+        common::SESSIONS,
+        (CommandHeader::MAX_SIZE + body_sess.len()) as u32,
+        TpmCc::NVCertify,
+        &body_sess,
+    );
+    let rc_sess = common::parse_error_response(engine.execute_command(
+        Locality::ZERO,
+        &raw_sess,
+        &mut rsp_buf,
+    ));
+    assert_eq!(rc_sess, TpmRc::REFERENCE_H0);
+}
+
+#[test]
+fn nv_session_area_validation_rcs() {
+    let mut platform = CryptoPlatform::default();
+    let mut state = State::default();
+    let mut engine = start_engine(&mut platform, &mut state, TpmSu::Clear);
+
+    let nv_idx = Handle(0x0100_0070);
+    let mut rsp_buf = [0u8; MAX_RESPONSE_SIZE];
+    run_command_with_sessions(
+        &NVDefineSpace {
+            auth_handle: Handle::RH_OWNER,
+            auth: Tpm2bAuth::new(b"").unwrap(),
+            public_info: Tpm2b(TpmsNvPublic {
+                nv_index: nv_idx,
+                name_alg: TpmiAlgHash::Sha256,
+                attributes: TpmaNv::OWNERWRITE | TpmaNv::OWNERREAD | TpmaNv::WRITEDEFINE,
+                auth_policy: Tpm2bDigest::new(b"").unwrap(),
+                data_size: 8,
+            }),
+        },
+        PasswordSession::default(),
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap();
+
+    let exec_nv_write_lock_raw = |engine: &mut Engine<'_, CryptoPlatform>, session_tail: &[u8]| {
+        let mut body = Vec::with_capacity(8 + session_tail.len());
+        body.extend_from_slice(&Handle::RH_OWNER.0.to_be_bytes());
+        body.extend_from_slice(&nv_idx.0.to_be_bytes());
+        body.extend_from_slice(session_tail);
+        let cmd = raw_cmd(
+            SESSIONS,
+            (CommandHeader::MAX_SIZE + body.len()) as u32,
+            TpmCc::NVWriteLock,
+            &body,
+        );
+        let mut rsp = [0u8; MAX_RESPONSE_SIZE];
+        parse_error_response(engine.execute_command(Locality::ZERO, &cmd, &mut rsp))
+    };
+
+    // 1. Truncated authorizationSize -> bare INSUFFICIENT.
+    assert_eq!(
+        exec_nv_write_lock_raw(&mut engine, &[0x00, 0x00]),
+        TpmRc::INSUFFICIENT.to_rc()
+    );
+
+    // 2. authorizationSize < 9 (0, 4, 8) or exceeding remaining bytes -> AUTHSIZE.
+    for bad_size in [0u32, 4, 8] {
+        let mut tail = bad_size.to_be_bytes().to_vec();
+        tail.resize(4 + bad_size as usize, 0);
+        assert_eq!(exec_nv_write_lock_raw(&mut engine, &tail), TpmRc::AUTHSIZE);
+    }
+    assert_eq!(
+        exec_nv_write_lock_raw(&mut engine, &9u32.to_be_bytes()),
+        TpmRc::AUTHSIZE
+    );
+
+    // 3. Invalid session handle type -> VALUE + S1.
+    let mut bad_handle = Vec::new();
+    bad_handle.extend_from_slice(&9u32.to_be_bytes());
+    bad_handle.extend_from_slice(&0x8000_0000u32.to_be_bytes());
+    bad_handle.extend_from_slice(&[0, 0, 0, 0, 0]);
+    assert_eq!(
+        exec_nv_write_lock_raw(&mut engine, &bad_handle),
+        TpmRc::VALUE.with(Position::session(1))
+    );
+
+    // 4. Unloaded HMAC / policy session handles -> REFERENCE_S0 (S1) / REFERENCE_S1 (S2).
+    for handle in [0x0200_0000u32, 0x0300_0000u32] {
+        let mut unloaded_s1 = Vec::new();
+        unloaded_s1.extend_from_slice(&9u32.to_be_bytes());
+        unloaded_s1.extend_from_slice(&handle.to_be_bytes());
+        unloaded_s1.extend_from_slice(&[0, 0, 0, 0, 0]);
+        assert_eq!(
+            exec_nv_write_lock_raw(&mut engine, &unloaded_s1),
+            TpmRc::REFERENCE_S0
+        );
+
+        let mut unloaded_s2 = Vec::new();
+        unloaded_s2.extend_from_slice(&18u32.to_be_bytes());
+        unloaded_s2.extend_from_slice(&Handle::RS_PW.0.to_be_bytes());
+        unloaded_s2.extend_from_slice(&[0, 0, 0, 0, 0]);
+        unloaded_s2.extend_from_slice(&handle.to_be_bytes());
+        unloaded_s2.extend_from_slice(&[0, 0, 0, 0, 0]);
+        assert_eq!(
+            exec_nv_write_lock_raw(&mut engine, &unloaded_s2),
+            TpmRc::REFERENCE_S1
+        );
+    }
+
+    // 5. Reserved TPMA_SESSION bits 3-4 -> RESERVED_BITS + S1.
+    for reserved in [0x08u8, 0x10u8] {
+        let mut tail = Vec::new();
+        tail.extend_from_slice(&9u32.to_be_bytes());
+        tail.extend_from_slice(&Handle::RS_PW.0.to_be_bytes());
+        tail.extend_from_slice(&[0, 0, reserved, 0, 0]);
+        assert_eq!(
+            exec_nv_write_lock_raw(&mut engine, &tail),
+            TpmRc::RESERVED_BITS.with(Position::session(1))
+        );
+    }
+
+    // 6. Non-empty TPM_RS_PW nonce -> NONCE + S1.
+    let mut bad_nonce = Vec::new();
+    bad_nonce.extend_from_slice(&10u32.to_be_bytes());
+    bad_nonce.extend_from_slice(&Handle::RS_PW.0.to_be_bytes());
+    bad_nonce.extend_from_slice(&[0, 1, 0xFF, 0, 0, 0]);
+    assert_eq!(
+        exec_nv_write_lock_raw(&mut engine, &bad_nonce),
+        TpmRc::NONCE.with(Position::session(1))
+    );
+
+    // 7. Invalid TPM_RS_PW attribute bits -> ATTRIBUTES + S1.
+    let mut bad_attrs = Vec::new();
+    bad_attrs.extend_from_slice(&9u32.to_be_bytes());
+    bad_attrs.extend_from_slice(&Handle::RS_PW.0.to_be_bytes());
+    bad_attrs.extend_from_slice(&[0, 0, 0x20, 0, 0]);
+    assert_eq!(
+        exec_nv_write_lock_raw(&mut engine, &bad_attrs),
+        TpmRc::ATTRIBUTES.with(Position::session(1))
+    );
+
+    // 8. More than 3 sessions -> AUTHSIZE.
+    let mut four_pw = Vec::new();
+    four_pw.extend_from_slice(&36u32.to_be_bytes());
+    for _ in 0..4 {
+        four_pw.extend_from_slice(&Handle::RS_PW.0.to_be_bytes());
+        four_pw.extend_from_slice(&[0, 0, 0, 0, 0]);
+    }
+    assert_eq!(
+        exec_nv_write_lock_raw(&mut engine, &four_pw),
+        TpmRc::AUTHSIZE
+    );
+}
+
+#[test]
+fn nv_undefine_zeroes_secrets_and_orderly_define_initializes_to_zero() {
+    use tpm2_engine::nv::NvStorage;
+
+    let mut platform = CryptoPlatform::default();
+    let mut state = State::default();
+    let mut engine = start_engine(&mut platform, &mut state, TpmSu::Clear);
+    let mut rsp_buf = [0u8; MAX_RESPONSE_SIZE];
+
+    let owner_idx = Handle(0x0100_0090);
+    let plat_idx = Handle(0x0140_0091);
+    let secret_auth = b"super-secret-plat-auth";
+    let secret_payload = b"top-secret-platform-payload-0123";
+
+    // Define an Owner index followed by a Platform index with secret auth + data.
+    define_index(
+        &mut engine,
+        Handle::RH_OWNER,
+        owner_idx,
+        TpmNt::Ordinary,
+        TpmaNv::OWNERWRITE | TpmaNv::OWNERREAD,
+        16,
+    )
+    .unwrap();
+
+    run_command_with_sessions(
+        &NVDefineSpace {
+            auth_handle: Handle::RH_PLATFORM,
+            auth: Tpm2bAuth::new(secret_auth).unwrap(),
+            public_info: Tpm2b(TpmsNvPublic {
+                nv_index: plat_idx,
+                name_alg: TpmiAlgHash::Sha256,
+                attributes: TpmaNv::PLATFORMCREATE
+                    | TpmaNv::PPWRITE
+                    | TpmaNv::PPREAD
+                    | TpmaNv::AUTHWRITE
+                    | TpmaNv::AUTHREAD,
+                auth_policy: Tpm2bDigest::new(b"").unwrap(),
+                data_size: secret_payload.len() as u16,
+            }),
+        },
+        PasswordSession::default(),
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap();
+
+    run_command_with_sessions(
+        &NVWrite {
+            auth_handle: EntityHandle::PLATFORM,
+            nv_index: nv_handle(plat_idx),
+            data: Tpm2bMaxNvBuffer::new(secret_payload).unwrap(),
+            offset: 0,
+        },
+        PasswordSession::default(),
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap();
+
+    // Undefine the preceding Owner index (shifting the live Platform index down).
+    run_command_with_sessions(
+        &NVUndefineSpace {
+            auth_handle: Handle::RH_OWNER,
+            nv_index: nv_handle(owner_idx),
+        },
+        PasswordSession::default(),
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap();
+
+    // Reclaimed tail after the shifted live Platform index must be all zero.
+    let items = engine.state().nv.index.items().unwrap();
+    let used: usize = RESERVED_SIZE
+        + TOC_SIZE
+        + items
+            .iter()
+            .take_while(|it| it.in_use != 0)
+            .map(|it| usize::from(it.data_size))
+            .sum::<usize>();
+    let mut tail = vec![0xAAu8; 256];
+    engine.state().nv.index.read_nv(used, &mut tail).unwrap();
+    assert!(
+        tail.iter().all(|&b| b == 0),
+        "reclaimed NV tail after shifting live Platform index must be zeroed"
+    );
+
+    // Undefine the Platform index itself: neither auth nor payload may remain anywhere in NV.
+    run_command_with_sessions(
+        &NVUndefineSpace {
+            auth_handle: Handle::RH_PLATFORM,
+            nv_index: nv_handle(plat_idx),
+        },
+        PasswordSession::default(),
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap();
+
+    let mut raw_data = vec![0xAAu8; 512];
+    engine
+        .state()
+        .nv
+        .index
+        .read_nv(RESERVED_SIZE + TOC_SIZE, &mut raw_data)
+        .unwrap();
+    assert!(
+        raw_data.iter().all(|&b| b == 0),
+        "NV data area must be zeroed after undefining Platform index"
+    );
+
+    // Define an ORDERLY index after pre-dirtying unallocated NV bytes:
+    // its data and ORDERLY_RAM_HANDLE snapshot must contain 0x00, never stale bytes.
+    engine
+        .state_mut()
+        .nv
+        .index
+        .write_nv(RESERVED_SIZE + TOC_SIZE, &[0xDE; 256])
+        .unwrap();
+
+    let orderly_idx = Handle(0x0100_0092);
+    define_index(
+        &mut engine,
+        Handle::RH_OWNER,
+        orderly_idx,
+        TpmNt::Ordinary,
+        TpmaNv::OWNERWRITE | TpmaNv::OWNERREAD | TpmaNv::ORDERLY,
+        16,
+    )
+    .unwrap();
+
+    let meta = engine.state().nv.index.get_metadata(orderly_idx.0).unwrap();
+    let mut item_bytes = vec![0xAAu8; usize::from(meta.data_size)];
+    engine
+        .state()
+        .nv
+        .index
+        .read_item(orderly_idx.0, 0, &mut item_bytes)
+        .unwrap();
+    assert_eq!(
+        &item_bytes[item_bytes.len() - 16..],
+        &[0u8; 16],
+        "ORDERLY index data must initialize to 0x00"
+    );
+
+    let ram_meta = engine
+        .state()
+        .nv
+        .index
+        .get_metadata(ORDERLY_RAM_HANDLE)
+        .unwrap();
+    let mut ram_bytes = vec![0xAAu8; usize::from(ram_meta.data_size)];
+    engine
+        .state()
+        .nv
+        .index
+        .read_item(ORDERLY_RAM_HANDLE, 0, &mut ram_bytes)
+        .unwrap();
+    assert!(
+        !ram_bytes.windows(4).any(|w| w == [0xDE; 4]),
+        "ORDERLY_RAM_HANDLE must not capture stale uninitialized NV bytes"
+    );
 }

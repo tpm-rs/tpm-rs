@@ -126,7 +126,10 @@ pub fn write_saved_image(
             storage.undefine_space(ORDERLY_RAM_HANDLE)?;
             storage.define_space(ORDERLY_RAM_HANDLE, RAM_INDEX_SPACE as u16, 0)?;
         }
-        Err(_) => storage.define_space(ORDERLY_RAM_HANDLE, RAM_INDEX_SPACE as u16, 0)?,
+        Err(StorageError::AccessDenied) => {
+            storage.define_space(ORDERLY_RAM_HANDLE, RAM_INDEX_SPACE as u16, 0)?;
+        }
+        Err(err) => return Err(err),
     }
     storage.write_item(ORDERLY_RAM_HANDLE, 0, image)
 }
@@ -134,6 +137,14 @@ pub fn write_saved_image(
 /// Saves the orderly-Index RAM area to its NV copy (`NvUpdateIndexOrderlyData`).
 pub fn save(storage: &mut (impl IndexState + ?Sized)) -> Result<(), StorageError> {
     let image = ram_image(storage)?;
+    if entries(&image).next().is_none()
+        && matches!(
+            storage.get_metadata(ORDERLY_RAM_HANDLE),
+            Err(StorageError::AccessDenied)
+        )
+    {
+        return Ok(());
+    }
     write_saved_image(storage, &image)
 }
 
@@ -160,4 +171,119 @@ pub fn restore(storage: &mut (impl IndexState + ?Sized)) -> Result<(), StorageEr
         storage.write_item(handle, layout.data_at as u16, data)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::nv::manager::{RESERVED_SIZE, TOC_SIZE};
+    use crate::nv::nv_capacity::NV_MEMORY_SIZE;
+    use crate::nv::ram_storage_mock::RamStorageMock;
+
+    type TestRam = RamStorageMock<{ NV_MEMORY_SIZE as usize }>;
+
+    fn define<const N: usize>(
+        storage: &mut RamStorageMock<N>,
+        handle: u32,
+        attributes: u32,
+        data: &[u8],
+    ) {
+        let mut item = [0u8; 2 + 2 + 14 + 32];
+        let mut at = 2;
+        item[at..at + 2].copy_from_slice(&14u16.to_be_bytes());
+        at += 2;
+        item[at..at + 4].copy_from_slice(&handle.to_be_bytes());
+        item[at + 4..at + 6].copy_from_slice(&0x000Bu16.to_be_bytes());
+        item[at + 6..at + 10].copy_from_slice(&attributes.to_be_bytes());
+        item[at + 12..at + 14].copy_from_slice(&(data.len() as u16).to_be_bytes());
+        at += 14;
+        item[at..at + data.len()].copy_from_slice(data);
+        let len = at + data.len();
+        storage.define_space(handle, len as u16, 0).unwrap();
+        storage.write_item(handle, 0, &item[..len]).unwrap();
+    }
+
+    fn data_of(storage: &TestRam, handle: u32) -> ([u8; 8], u32) {
+        let layout = index_layout(storage, handle).unwrap();
+        let mut data = [0u8; 8];
+        storage
+            .read_item(
+                handle,
+                layout.data_at as u16,
+                &mut data[..usize::from(layout.data_size)],
+            )
+            .unwrap();
+        (data, layout.attributes)
+    }
+
+    #[test]
+    fn save_and_restore_revert_orderly_indices_only() {
+        let mut storage = TestRam::new();
+        let orderly = (TpmaNv::ORDERLY | TpmaNv::AUTHWRITE | TpmaNv::AUTHREAD).bits();
+        define(&mut storage, 0x0100_0001, orderly, &[1; 8]);
+        define(&mut storage, 0x0100_0002, TpmaNv::AUTHWRITE.bits(), &[2; 4]);
+        define(&mut storage, 0x0100_0003, orderly, &[3; 2]);
+        save(&mut storage).unwrap();
+
+        let image = saved_image(&storage).unwrap();
+        let listed: [(u32, u32, usize); 2] = {
+            let mut it = entries(&image).map(|(h, a, d)| (h, a, d.len()));
+            [it.next().unwrap(), it.next().unwrap()]
+        };
+        assert_eq!(
+            listed,
+            [(0x0100_0001, orderly, 8), (0x0100_0003, orderly, 2)]
+        );
+        assert_eq!(entries(&image).count(), 2);
+
+        let written = orderly | TpmaNv::WRITTEN.bits();
+        for handle in [0x0100_0001, 0x0100_0002, 0x0100_0003] {
+            let layout = index_layout(&storage, handle).unwrap();
+            let attributes = layout.attributes | TpmaNv::WRITTEN.bits();
+            storage
+                .write_item(
+                    handle,
+                    layout.attributes_at as u16,
+                    &attributes.to_be_bytes(),
+                )
+                .unwrap();
+            storage
+                .write_item(handle, layout.data_at as u16, &[9; 2])
+                .unwrap();
+        }
+        assert_eq!(data_of(&storage, 0x0100_0001).1, written);
+        restore(&mut storage).unwrap();
+        assert_eq!(data_of(&storage, 0x0100_0001), ([1; 8], orderly));
+        assert_eq!(
+            data_of(&storage, 0x0100_0003),
+            ([3, 3, 0, 0, 0, 0, 0, 0], orderly)
+        );
+        assert_eq!(
+            data_of(&storage, 0x0100_0002),
+            (
+                [9, 9, 2, 2, 0, 0, 0, 0],
+                (TpmaNv::AUTHWRITE | TpmaNv::WRITTEN).bits()
+            )
+        );
+    }
+
+    #[test]
+    fn restore_without_a_saved_copy_changes_nothing() {
+        let mut storage = TestRam::new();
+        define(&mut storage, 0x0100_0001, TpmaNv::ORDERLY.bits(), &[1; 8]);
+        restore(&mut storage).unwrap();
+        assert_eq!(
+            data_of(&storage, 0x0100_0001),
+            ([1; 8], TpmaNv::ORDERLY.bits())
+        );
+        assert!(saved_image(&storage).is_none());
+    }
+
+    #[test]
+    fn save_without_orderly_indices_skips_allocating_ram_record() {
+        let mut storage = RamStorageMock::<{ RESERVED_SIZE + TOC_SIZE + 64 }>::new();
+        define(&mut storage, 0x0100_0001, TpmaNv::AUTHWRITE.bits(), &[7; 8]);
+        save(&mut storage).unwrap();
+        assert!(saved_image(&storage).is_none());
+    }
 }

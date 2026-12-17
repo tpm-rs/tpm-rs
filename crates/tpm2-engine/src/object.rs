@@ -10,8 +10,8 @@ use tpm2::crypto::{
 use tpm2::errors::{Position, TpmRc};
 use tpm2::limits::{SensitiveData, Tag};
 use tpm2::{
-    Handle, NameBuf, TpmaObject, TpmiAlgHash, TpmiMldsaParms, TpmsEccParms, TpmsHashMldsaParms,
-    TpmsMlkemParms, TpmsRsaParms, TpmtKeyedHashScheme, TpmtSymDefObject,
+    Handle, NameBuf, TpmHt, TpmaObject, TpmiAlgHash, TpmiMldsaParms, TpmsEccParms,
+    TpmsHashMldsaParms, TpmsMlkemParms, TpmsRsaParms, TpmtKeyedHashScheme, TpmtSymDefObject,
 };
 use zeroize::Zeroize;
 
@@ -206,17 +206,87 @@ impl<C: Crypto, S: SlotStorage<Item = LoadedObject<C>>> ObjectStore<S> {
     }
 }
 
+const fn reference_handle_rc(pos: Position) -> TpmRc {
+    match pos.handle_num() {
+        Some(1) => TpmRc::REFERENCE_H0,
+        Some(2) => TpmRc::REFERENCE_H1,
+        Some(3) => TpmRc::REFERENCE_H2,
+        Some(4) => TpmRc::REFERENCE_H3,
+        Some(5) => TpmRc::REFERENCE_H4,
+        Some(6) => TpmRc::REFERENCE_H5,
+        Some(7) => TpmRc::REFERENCE_H6,
+        _ => TpmRc::HANDLE.with(pos),
+    }
+}
+
+/// Validates that `handle` is a `TPMI_DH_OBJECT` (transient or persistent)
+/// and returns the response code to emit if it is not loaded.
+fn missing_object_rc(handle: Handle, pos: Position) -> Result<TpmRc, TpmRc> {
+    match handle.handle_type() {
+        Some(TpmHt::Transient) => Ok(reference_handle_rc(pos)),
+        Some(TpmHt::Persistent) => Ok(TpmRc::HANDLE.with(pos)),
+        _ => Err(TpmRc::VALUE.with(pos)),
+    }
+}
+
 impl<P: Platform> Engine<'_, P> {
-    /// Looks up a loaded object by `handle`, returning `TPM_RC_HANDLE + pos` if
-    /// not loaded.
+    /// Validates that `handle` is a `TPMI_DH_OBJECT` (transient or persistent)
+    /// and looks up the loaded object in `state.objects`.
+    ///
+    /// Matches TPM 2.0 Part 3 §5.4 response codes:
+    /// - Non-object handle type -> `TPM_RC_VALUE + pos`.
+    /// - Unloaded transient object -> `TPM_RC_REFERENCE_H0..H6`.
+    /// - Unloaded persistent object -> `TPM_RC_HANDLE + pos`.
     pub(crate) fn resolve_object(
         &self,
         handle: Handle,
         pos: Position,
     ) -> Result<&LoadedObject<P::Crypto>, TpmRc> {
-        self.state
-            .objects
-            .get(handle)
-            .ok_or_else(|| TpmRc::HANDLE.with(pos))
+        let missing_rc = missing_object_rc(handle, pos)?;
+        self.state.objects.get(handle).ok_or(missing_rc)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_object_rc_matches_spec() {
+        let transient = Handle(0x8000_0001);
+        let persistent = Handle(0x8100_0001);
+        let expected_refs = [
+            TpmRc::REFERENCE_H0,
+            TpmRc::REFERENCE_H1,
+            TpmRc::REFERENCE_H2,
+            TpmRc::REFERENCE_H3,
+            TpmRc::REFERENCE_H4,
+            TpmRc::REFERENCE_H5,
+            TpmRc::REFERENCE_H6,
+        ];
+
+        for (idx, expected) in expected_refs.iter().enumerate() {
+            let pos = Position::handle((idx + 1) as u8);
+            assert_eq!(missing_object_rc(transient, pos), Ok(*expected));
+            assert_eq!(
+                missing_object_rc(persistent, pos),
+                Ok(TpmRc::HANDLE.with(pos))
+            );
+        }
+
+        for non_object in [
+            Handle::RH_NULL,
+            Handle::RH_OWNER,
+            Handle(0x0000_0000),
+            Handle(0x0100_0001),
+            Handle(0x0200_0001),
+            Handle(0x0300_0001),
+        ] {
+            let pos = Position::handle(2);
+            assert_eq!(
+                missing_object_rc(non_object, pos),
+                Err(TpmRc::VALUE.with(pos))
+            );
+        }
     }
 }

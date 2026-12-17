@@ -158,7 +158,9 @@ impl Crypto for TestCrypto {
 #[derive(Default)]
 pub struct TestIndexData {
     pub marker: u32,
-    storage: tpm2_engine::nv::ram_storage_mock::RamStorageMock<16384>,
+    storage: tpm2_engine::nv::ram_storage_mock::RamStorageMock<
+        { tpm2_engine::nv::nv_capacity::NV_MEMORY_SIZE as usize },
+    >,
 }
 
 impl tpm2_engine::nv::NvStorage for TestIndexData {

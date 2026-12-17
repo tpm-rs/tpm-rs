@@ -126,11 +126,16 @@ pub(crate) fn nv_define_space<P: Platform>(
         let _ = storage.undefine_space(nv_index.0);
         return Err(TpmRc::FAILURE);
     }
-    if !nv_public.attributes.contains(TpmaNv::ORDERLY) && nv_public.data_size > 0 {
-        let erased = [0xFFu8; MAX_NV_INDEX_SIZE as usize];
-        let len = usize::from(nv_public.data_size).min(erased.len());
+    if nv_public.data_size > 0 {
+        let fill = if nv_public.attributes.contains(TpmaNv::ORDERLY) {
+            0x00u8
+        } else {
+            0xFFu8
+        };
+        let init = [fill; MAX_NV_INDEX_SIZE as usize];
+        let len = usize::from(nv_public.data_size).min(init.len());
         if storage
-            .write_item(nv_index.0, header_len as u16, &erased[..len])
+            .write_item(nv_index.0, header_len as u16, &init[..len])
             .is_err()
         {
             let _ = storage.undefine_space(nv_index.0);
@@ -138,8 +143,14 @@ pub(crate) fn nv_define_space<P: Platform>(
         }
     }
 
-    if nv_public.attributes.contains(TpmaNv::ORDERLY) {
-        orderly_ram::save(&mut engine.state.nv.index).map_err(|_| TpmRc::FAILURE)?;
+    if nv_public.attributes.contains(TpmaNv::ORDERLY)
+        && let Err(err) = orderly_ram::save(&mut engine.state.nv.index)
+    {
+        let _ = engine.state.nv.index.undefine_space(nv_index.0);
+        return Err(match err {
+            StorageError::OutOfBounds => TpmRc::NV_SPACE,
+            StorageError::AccessDenied | StorageError::HardwareError => TpmRc::FAILURE,
+        });
     }
 
     marshal_empty_response_with_sessions(&sessions, rsp_body)
@@ -507,15 +518,12 @@ pub(crate) fn nv_certify<P: Platform>(
     mut body: &[u8],
     rsp_body: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {
-    let handles = to_entity_handles(NVCertify::unmarshal_handles(&mut body)?);
-    let sessions = parse_sessions(tag, &mut body, 2)?;
-    let cmd: NVCertify<'_> = unmarshal_command(&handles, body)?;
+    let raw_handles = NVCertify::unmarshal_handles(&mut body)?;
+    let [raw_sign_handle, auth_handle, nv_index] = raw_handles;
+    let sign_handle = (raw_sign_handle != Handle::RH_NULL).then_some(raw_sign_handle);
 
-    let sign_handle = cmd.sign_handle.map(|h| h.handle);
-    let auth_handle = cmd.auth_handle.handle();
-    let nv_index = cmd.nv_index.handle;
-
-    // 1. Resolve signer, NV auth handle, and target NV Index in handle order.
+    // 1. Resolve signer, NV auth handle, and target NV Index in handle order
+    //    (Part 3 §5.4) before session parsing and parameter unmarshaling.
     let signer = match sign_handle {
         None => None,
         Some(h) => Some(engine.resolve_object(h, Position::handle(1))?),
@@ -526,6 +534,8 @@ pub(crate) fn nv_certify<P: Platform>(
     .then(|| engine.nv_accessible_index_header(auth_handle, Position::handle(2)))
     .transpose()?;
     let header = engine.nv_accessible_index_header(nv_index, Position::handle(3))?;
+
+    let sessions = parse_sessions(tag, &mut body, 2)?;
 
     // 2. Authorize `signHandle` (session 1) and `authHandle` (session 2).
     //    Per Part 1 §18.2 / Part 3 §18.4, both `@signHandle` (even when
@@ -546,6 +556,9 @@ pub(crate) fn nv_certify<P: Platform>(
         Some(auth_header.as_ref().unwrap_or(&header)),
         false,
     )?;
+
+    let handles = to_entity_handles(raw_handles);
+    let cmd: NVCertify<'_> = unmarshal_command(&handles, body)?;
 
     // 3. Validate signing key and scheme before NV access checks.
     let actual_scheme = resolve_attest_scheme(
@@ -684,7 +697,7 @@ mod tests {
 
     impl Platform for CryptoPlatform {
         type Crypto = RustCrypto;
-        type IndexData = RamStorageMock<16384>;
+        type IndexData = RamStorageMock<{ crate::nv::nv_capacity::NV_MEMORY_SIZE as usize }>;
         type EvictData = DummyEvictData;
         type PcrState = ();
         type ObjectSlots = FixedSlots<LoadedObject<Self::Crypto>, 4>;

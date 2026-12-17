@@ -132,23 +132,19 @@ impl<'a, P: Platform> Engine<'a, P> {
             return Err(TpmRc::INITIALIZE);
         }
 
-        // Only commands that explicitly parse the authorization session area
-        // accept `TPM_ST_SESSIONS`; all others reject it with `TPM_RC_AUTH_CONTEXT`
-        // until session support is wired into them.
+        // `TPM2_Startup` permanently forbids sessions; other commands without
+        // session parsing wired yet reject `TPM_ST_SESSIONS` with
+        // `TPM_RC_AUTH_CONTEXT`.
         if hdr.tag == TpmiStCommandTag::Sessions
-            && !matches!(
+            && matches!(
                 hdr.code,
-                TpmCc::NVUndefineSpace
-                    | TpmCc::NVDefineSpace
-                    | TpmCc::NVIncrement
-                    | TpmCc::NVSetBits
-                    | TpmCc::NVExtend
-                    | TpmCc::NVWrite
-                    | TpmCc::NVWriteLock
-                    | TpmCc::NVRead
-                    | TpmCc::NVReadLock
-                    | TpmCc::NVReadPublic
-                    | TpmCc::NVCertify
+                TpmCc::Startup
+                    | TpmCc::Shutdown
+                    | TpmCc::GetRandom
+                    | TpmCc::StirRandom
+                    | TpmCc::PCRRead
+                    | TpmCc::PCRExtend
+                    | TpmCc::PCREvent
             )
         {
             return Err(TpmRc::AUTH_CONTEXT);

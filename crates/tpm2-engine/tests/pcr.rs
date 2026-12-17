@@ -20,7 +20,7 @@ use tpm2_engine::state::{Nv, OrderlyState, State};
 use tpm2_engine::{Engine, MAX_RESPONSE_SIZE, ResponseBufferTooSmall};
 use tpm2_rustcrypto::RustCrypto;
 
-type DummyIndexData = RamStorageMock<16384>;
+type DummyIndexData = RamStorageMock<{ tpm2_engine::nv::nv_capacity::NV_MEMORY_SIZE as usize }>;
 
 #[derive(Default)]
 struct DummyEvictData;

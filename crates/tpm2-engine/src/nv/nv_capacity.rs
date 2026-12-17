@@ -3,8 +3,10 @@
 
 use super::{IndexState, StorageError};
 
-/// `NV_MEMORY_SIZE`: 16 KiB default reference NV image.
-pub const NV_MEMORY_SIZE: u32 = 16384;
+/// `NV_MEMORY_SIZE`: 32 KiB NV image (sufficient for PQC `SIZEOF_OBJECT`
+/// reservations plus multiple `MAX_NV_INDEX_SIZE` ordinary indices while
+/// keeping `MAX_ITEMS` and the stack-allocated TOC compact for `no_std`).
+pub const NV_MEMORY_SIZE: u32 = 32768;
 
 /// Whether SHA-512 is enabled (enlarging digest-sized fields from 48 to 64 bytes).
 const SHA512: bool = tpm2::TpmiAlgHash::MAX_DIGEST_BYTES == 64;
@@ -33,15 +35,15 @@ pub const SIZEOF_UINT64: u32 = 8;
 /// `sizeof(OBJECT)`: dynamic space of an evict object.
 pub const SIZEOF_OBJECT: u32 = {
     let rsa_bytes = tpm2::TpmiRsaKeyBits::MAX_PUB_KEY_BITS as u32 / 8;
-    let classical = match rsa_bytes * 8 {
-        4096 => 2176,
-        3072 => 1728,
-        _ => 1280,
-    } - if SHA512 { 0 } else { 80 };
-    // `tpm2` enables `mldsa` and `mlkem` by default (2592-byte ML-DSA unique).
-    let unique = 2592u32;
-    if unique > rsa_bytes {
-        classical + unique - rsa_bytes
+    let (classical_base, baseline_unique) = match rsa_bytes * 8 {
+        4096 => (2176, 512),
+        3072 => (1728, 384),
+        _ => (1280, 256),
+    };
+    let classical = classical_base - if SHA512 { 0 } else { 80 };
+    let unique = tpm2::PublicParmsAndId::MAX_UNIQUE_BYTES as u32;
+    if unique > baseline_unique {
+        classical + unique - baseline_unique
     } else {
         classical
     }
@@ -67,6 +69,18 @@ pub const NV_EVICT_OBJECT_SIZE: u32 = SIZEOF_UINT32 + SIZEOF_TPM_HANDLE + SIZEOF
 
 /// `NV_INDEX_COUNTER_SIZE`: dynamic space of one counter Index.
 pub const NV_INDEX_COUNTER_SIZE: u32 = SIZEOF_UINT32 + SIZEOF_NV_INDEX + SIZEOF_UINT64;
+
+// Guarantee that an empty TPM can always define at least one `MAX_NV_INDEX_SIZE`
+// non-orderly Ordinary index alongside the reserved evict objects and counters.
+const _: () = {
+    let free = NV_USER_DYNAMIC_END - NV_USER_DYNAMIC;
+    let reserved = SIZEOF_UINT32
+        + SIZEOF_NV_LIST_TERMINATOR
+        + MIN_EVICT_OBJECTS * NV_EVICT_OBJECT_SIZE
+        + MIN_COUNTER_INDICES * NV_INDEX_COUNTER_SIZE;
+    assert!(free > reserved + SIZEOF_NV_INDEX);
+    assert!(free - reserved - SIZEOF_NV_INDEX >= crate::nv::index::MAX_NV_INDEX_SIZE as u32);
+};
 
 const TPMA_NV_ORDERLY: u32 = 1 << 26;
 const TPMA_NV_TPM_NT_SHIFT: u32 = 4;
@@ -225,4 +239,132 @@ pub fn scan(storage: &(impl IndexState + ?Sized)) -> Result<NvUsage, StorageErro
         }
     }
     Ok(usage)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::nv::index::MAX_NV_INDEX_SIZE;
+
+    /// Free dynamic area of an empty TPM.
+    const FREE: u32 = NV_USER_DYNAMIC_END - NV_USER_DYNAMIC;
+
+    /// Persistent objects that fit into empty NV after reserving counter space.
+    const PERSISTENT: u32 = (FREE
+        - SIZEOF_UINT32
+        - SIZEOF_NV_LIST_TERMINATOR
+        - MIN_COUNTER_INDICES * NV_INDEX_COUNTER_SIZE)
+        / NV_EVICT_OBJECT_SIZE;
+
+    #[test]
+    fn persistent_objects_fit_into_empty_nv() {
+        let mut usage = NvUsage::default();
+        for _ in 0..PERSISTENT {
+            assert!(usage.can_add_evict_object());
+            usage.add_evict_object();
+        }
+        assert!(!usage.can_add_evict_object());
+        assert_eq!(usage.free_bytes(), FREE - PERSISTENT * NV_EVICT_OBJECT_SIZE);
+    }
+
+    #[test]
+    fn index_reservations_and_orderly_ram() {
+        let ordinary = 0u32;
+        let counter = TPM_NT_COUNTER << TPMA_NV_TPM_NT_SHIFT;
+        let usage = NvUsage::default();
+        let reserved = SIZEOF_UINT32
+            + SIZEOF_NV_LIST_TERMINATOR
+            + MIN_EVICT_OBJECTS * NV_EVICT_OBJECT_SIZE
+            + MIN_COUNTER_INDICES * NV_INDEX_COUNTER_SIZE;
+        let max_ordinary = u16::try_from(FREE - reserved - SIZEOF_NV_INDEX).unwrap();
+        assert!(max_ordinary >= MAX_NV_INDEX_SIZE);
+        assert!(usage.can_define_index(ordinary, MAX_NV_INDEX_SIZE));
+        assert!(usage.can_define_index(ordinary, max_ordinary));
+        assert!(!usage.can_define_index(ordinary, max_ordinary + 1));
+
+        // A counter reserves no counter space.
+        assert!(usage.can_define_index(counter, 8));
+
+        let mut orderly = NvUsage::default();
+        assert!(orderly.can_define_index(TPMA_NV_ORDERLY, 500));
+        assert!(!orderly.can_define_index(TPMA_NV_ORDERLY, 501));
+        orderly.add_index(TPMA_NV_ORDERLY, 100);
+        assert_eq!(orderly.dynamic_bytes, SIZEOF_UINT32 + SIZEOF_NV_INDEX);
+        assert_eq!(orderly.orderly_ram_bytes, SIZEOF_NV_RAM_HEADER + 100);
+        assert!(!orderly.can_define_index(TPMA_NV_ORDERLY, 389));
+        assert!(orderly.can_define_index(TPMA_NV_ORDERLY, 388));
+    }
+
+    #[test]
+    fn availability_estimates_match_the_reference() {
+        let counters = |usage: &NvUsage, ram: u32| {
+            let mut avail = usage.free_bytes() - SIZEOF_NV_LIST_TERMINATOR;
+            if usage.persistent < MIN_EVICT_OBJECTS {
+                avail = avail
+                    .saturating_sub((MIN_EVICT_OBJECTS - usage.persistent) * NV_EVICT_OBJECT_SIZE);
+            }
+            (avail / NV_INDEX_COUNTER_SIZE).min(ram)
+        };
+        let mut usage = NvUsage::default();
+        assert_eq!(
+            (usage.persistent_avail(), usage.counter_avail()),
+            (PERSISTENT, counters(&usage, 25))
+        );
+        assert_eq!(usage.counter_avail(), 25);
+
+        usage.add_index(
+            TPMA_NV_ORDERLY | (TPM_NT_COUNTER << TPMA_NV_TPM_NT_SHIFT),
+            8,
+        );
+        assert_eq!(
+            (usage.persistent_avail(), usage.counter_avail()),
+            (PERSISTENT, counters(&usage, 24))
+        );
+
+        let first = PERSISTENT.min(3);
+        for _ in 0..first {
+            usage.add_evict_object();
+        }
+        assert_eq!(
+            (usage.persistent_avail(), usage.counter_avail()),
+            (PERSISTENT - first, counters(&usage, 24))
+        );
+
+        for _ in 0..PERSISTENT - first {
+            usage.add_evict_object();
+        }
+        assert_eq!(usage.persistent_avail(), 0);
+    }
+
+    #[test]
+    fn counts_reduce_reservations() {
+        let mut usage = NvUsage::default();
+        for _ in 0..MIN_COUNTER_INDICES {
+            usage.add_index(TPM_NT_COUNTER << TPMA_NV_TPM_NT_SHIFT, 8);
+        }
+        for _ in 0..MIN_EVICT_OBJECTS {
+            usage.add_evict_object();
+        }
+        assert_eq!(
+            (usage.counters, usage.persistent),
+            (MIN_COUNTER_INDICES, MIN_EVICT_OBJECTS)
+        );
+        let free = usage.free_bytes();
+        assert!(usage.test_space(free - 16, true, false));
+        assert!(!usage.test_space(free - 15, true, false));
+    }
+
+    #[test]
+    fn index_records_parse() {
+        // TPM2B_AUTH (2 bytes) || TPM2B_NV_PUBLIC (16 bytes: nvIndex, nameAlg, attributes,
+        // empty authPolicy, dataSize 32).
+        let record: [u8; 22] = [
+            0, 2, 0xAA, 0xBB, 0, 16, 0x01, 0x50, 0, 0, 0x00, 0x0B, 0x04, 0x06, 0x00, 0x04, 0, 0, 0,
+            32, 0xEE, 0xEE,
+        ];
+        assert_eq!(parse_index_record(&record), Some((0x0406_0004, 32)));
+        assert_eq!(parse_index_record(&record[..19]), None);
+        assert!(is_orderly(0x0406_0004));
+        assert!(!is_counter(0x0406_0004));
+    }
 }

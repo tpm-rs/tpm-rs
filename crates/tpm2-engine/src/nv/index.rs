@@ -187,16 +187,20 @@ impl<P: Platform> Engine<'_, P> {
         } else if let Some(hdr) = auth_header
             && auth_handle == hdr.nv_index
         {
+            // PIN indices require `pinCount < pinLimit` validation and counter
+            // updates during session processing, which are not yet implemented.
+            if matches!(
+                hdr.attributes.get_index_type(),
+                Some(TpmNt::PinFail | TpmNt::PinPass)
+            ) {
+                return Err(TpmRc::AUTH_UNAVAILABLE);
+            }
             let attr_needed = if write {
                 TpmaNv::AUTHWRITE
             } else {
                 TpmaNv::AUTHREAD
             };
-            let is_pin = matches!(
-                hdr.attributes.get_index_type(),
-                Some(TpmNt::PinFail | TpmNt::PinPass)
-            );
-            if !hdr.attributes.contains(attr_needed) && (write || !is_pin) {
+            if !hdr.attributes.contains(attr_needed) {
                 return Err(TpmRc::AUTH_UNAVAILABLE);
             }
             (
@@ -462,28 +466,23 @@ pub(crate) fn validate_nv_public_attributes<P: Platform>(
 
     let nv_type = index_type(attributes, Some(blame_public))?;
 
+    // Per TCG TPM 2.0 v185 `NV_spt.c`, `TPM_NT_PIN_FAIL` and `TPM_NT_PIN_PASS`
+    // are gated on `CC_PolicySecret` and session PIN counter handling, which
+    // are not yet implemented.
     let size_ok = match nv_type {
         TpmNt::Ordinary => nv_public.data_size <= MAX_NV_INDEX_SIZE,
         TpmNt::Extend => nv_public.data_size == name_size,
-        TpmNt::Counter | TpmNt::Bits | TpmNt::PinFail | TpmNt::PinPass => nv_public.data_size == 8,
+        TpmNt::Counter | TpmNt::Bits => nv_public.data_size == 8,
+        TpmNt::PinFail | TpmNt::PinPass => {
+            return Err(TpmRc::ATTRIBUTES.with(blame_public));
+        }
     };
     if !size_ok {
         return Err(TpmRc::SIZE.with(blame_public));
     }
 
-    match nv_type {
-        TpmNt::Counter if attributes.contains(TpmaNv::CLEAR_STCLEAR) => {
-            return Err(TpmRc::ATTRIBUTES.with(blame_public));
-        }
-        TpmNt::PinFail | TpmNt::PinPass => {
-            if nv_type == TpmNt::PinFail && !attributes.contains(TpmaNv::NO_DA) {
-                return Err(TpmRc::ATTRIBUTES.with(blame_public));
-            }
-            if attributes.intersects(TpmaNv::AUTHWRITE | TpmaNv::GLOBALLOCK | TpmaNv::WRITEDEFINE) {
-                return Err(TpmRc::ATTRIBUTES.with(blame_public));
-            }
-        }
-        _ => {}
+    if nv_type == TpmNt::Counter && attributes.contains(TpmaNv::CLEAR_STCLEAR) {
+        return Err(TpmRc::ATTRIBUTES.with(blame_public));
     }
 
     if attributes.intersects(TpmaNv::WRITTEN | TpmaNv::WRITELOCKED | TpmaNv::READLOCKED) {

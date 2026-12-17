@@ -76,6 +76,22 @@ pub enum PublicParmsAndId<'a> {
 }
 
 impl PublicParmsAndId<'_> {
+    /// Maximum byte size of the public key material in `TPMU_PUBLIC_ID` across
+    /// all enabled algorithms (digest, RSA modulus, ECC coordinates, ML-DSA, ML-KEM).
+    #[doc(alias = "TPMU_PUBLIC_ID")]
+    pub const MAX_UNIQUE_BYTES: usize = max!(
+        TpmiAlgHash::MAX_DIGEST_BYTES,
+        #[cfg(feature = "rsa")]
+        TpmiRsaKeyBits::MAX_PUB_KEY_BYTES,
+        #[cfg(feature = "ecc")]
+        crate::TpmEccCurve::MAX_ECC_KEY_BYTES
+            * 2,
+        #[cfg(feature = "mldsa")]
+        TpmiMldsaParms::MAX_PUB_KEY_BYTES,
+        #[cfg(feature = "mlkem")]
+        TpmiMlkemParms::MAX_PUB_KEY_BYTES,
+    );
+
     pub const fn parms(self) -> TpmtPublicParms {
         match self {
             Self::KeyedHash(p, _) => TpmtPublicParms::KeyedHash(p),

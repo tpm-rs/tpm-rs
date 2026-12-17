@@ -1,7 +1,7 @@
 //! Command dispatch and maximum wire-buffer sizes.
 //!
-//! Buffer sizes are computed from the headers, handle areas, and parameter
-//! areas of the implemented commands (session areas are not yet supported).
+//! Buffer sizes are computed from the headers, handle areas, session areas, and
+//! parameter areas of the implemented commands.
 
 use tpm2::commands::{
     GetRandom, NVCertify, NVDefineSpace, NVExtend, NVIncrement, NVRead, NVReadLock, NVReadPublic,

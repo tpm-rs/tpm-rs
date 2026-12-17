@@ -75,6 +75,8 @@ impl<S: NvStorage + ?Sized> IndexState for S {
             return Err(StorageError::OutOfBounds);
         }
 
+        zero_range(self, current_usage, current_usage + usize::from(size))?;
+
         toc[free_idx] = ItemMetadata {
             handle,
             data_size: size,
@@ -103,6 +105,7 @@ impl<S: NvStorage + ?Sized> IndexState for S {
             shift_src += bytes_to_copy;
             shift_dst += bytes_to_copy;
         }
+        zero_range(self, shift_dst, end_of_data)?;
 
         for i in idx..(MAX_ITEMS - 1) {
             toc[i] = toc[i + 1];
@@ -137,6 +140,7 @@ impl<S: NvStorage + ?Sized> IndexState for S {
                 self.read_nv(shift_src, &mut chunk[..bytes_to_copy])?;
                 self.write_nv(shift_src + diff, &chunk[..bytes_to_copy])?;
             }
+            zero_range(self, offset + old_size, offset + new_size_usize)?;
         } else {
             let mut shift_src = offset + old_size;
             let mut shift_dst = offset + new_size_usize;
@@ -148,6 +152,7 @@ impl<S: NvStorage + ?Sized> IndexState for S {
                 shift_src += bytes_to_copy;
                 shift_dst += bytes_to_copy;
             }
+            zero_range(self, shift_dst, end_of_data)?;
         }
 
         toc[idx].data_size = new_size;
@@ -233,6 +238,20 @@ fn total_used_bytes(toc: &[ItemMetadata; MAX_ITEMS]) -> usize {
     total
 }
 
+fn zero_range<S: NvStorage + ?Sized>(
+    storage: &mut S,
+    mut offset: usize,
+    end: usize,
+) -> Result<(), StorageError> {
+    const ZEROS: [u8; 64] = [0u8; 64];
+    while offset < end {
+        let len = core::cmp::min(ZEROS.len(), end - offset);
+        storage.write_nv(offset, &ZEROS[..len])?;
+        offset += len;
+    }
+    Ok(())
+}
+
 fn write_toc<S: NvStorage + ?Sized>(
     storage: &mut S,
     toc: &[ItemMetadata; MAX_ITEMS],
@@ -241,4 +260,68 @@ fn write_toc<S: NvStorage + ?Sized>(
         storage.write_nv(RESERVED_SIZE + i * ItemMetadata::SIZE, &item.to_bytes())?;
     }
     storage.flush()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::nv::ram_storage_mock::RamStorageMock;
+
+    #[test]
+    fn undefine_resize_and_define_zero_nv_backing_bytes() {
+        let mut storage =
+            RamStorageMock::<{ crate::nv::nv_capacity::NV_MEMORY_SIZE as usize }>::new();
+        let data_base = RESERVED_SIZE + TOC_SIZE;
+
+        // Pre-dirty the unallocated region to simulate non-zeroized flash.
+        storage.write_nv(data_base, &[0xCC; 128]).unwrap();
+
+        let h1 = 0x0100_0001;
+        let h2 = 0x0100_0002;
+
+        // 1. `define_space` zeroes newly allocated bytes even on dirty storage.
+        storage.define_space(h1, 32, 0).unwrap();
+        let mut buf = [0xAA; 32];
+        storage.read_item(h1, 0, &mut buf).unwrap();
+        assert_eq!(buf, [0u8; 32]);
+
+        storage.write_item(h1, 0, &[0x11; 32]).unwrap();
+        storage.define_space(h2, 40, 0).unwrap();
+        storage.write_item(h2, 0, &[0x22; 40]).unwrap();
+
+        // 2. `undefine_space(h1)` shifts `h2` down and zeroes the reclaimed tail
+        //    (where `h2`'s live secret previously resided).
+        storage.undefine_space(h1).unwrap();
+        let mut h2_after = [0u8; 40];
+        storage.read_item(h2, 0, &mut h2_after).unwrap();
+        assert_eq!(h2_after, [0x22; 40]);
+        let mut tail = [0xAA; 32];
+        storage.read_nv(data_base + 40, &mut tail).unwrap();
+        assert_eq!(tail, [0u8; 32]);
+
+        // 3. `resize_item` grow opens a zeroed gap without leaking prior tail bytes.
+        let h3 = 0x0100_0003;
+        storage.define_space(h3, 24, 0).unwrap();
+        storage.write_item(h3, 0, &[0x33; 24]).unwrap();
+
+        storage.resize_item(h2, 56).unwrap();
+        let mut h2_grown = [0xAA; 56];
+        storage.read_item(h2, 0, &mut h2_grown).unwrap();
+        assert_eq!(&h2_grown[..40], &[0x22; 40]);
+        assert_eq!(&h2_grown[40..], &[0u8; 16]);
+        let mut h3_shifted = [0u8; 24];
+        storage.read_item(h3, 0, &mut h3_shifted).unwrap();
+        assert_eq!(h3_shifted, [0x33; 24]);
+
+        // 4. `resize_item` shrink compacts `h3` down and zeroes the reclaimed tail.
+        storage.resize_item(h2, 20).unwrap();
+        let mut h2_shrunk = [0u8; 20];
+        storage.read_item(h2, 0, &mut h2_shrunk).unwrap();
+        assert_eq!(h2_shrunk, [0x22; 20]);
+        storage.read_item(h3, 0, &mut h3_shifted).unwrap();
+        assert_eq!(h3_shifted, [0x33; 24]);
+        let mut shrunk_tail = [0xAA; 36];
+        storage.read_nv(data_base + 44, &mut shrunk_tail).unwrap();
+        assert_eq!(shrunk_tail, [0u8; 36]);
+    }
 }
