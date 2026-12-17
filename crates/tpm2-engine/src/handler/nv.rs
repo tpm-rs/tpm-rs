@@ -1244,4 +1244,227 @@ mod tests {
             Err(TpmRc::VALUE.with(Position::handle(2)))
         );
     }
+
+    #[test]
+    fn nv_certify_signed_curve25519_eddsa_and_hasheddsa() {
+        let mut platform = CryptoPlatform;
+        let mut state = State::default();
+        let mut engine = Engine::init(&mut platform, &mut state);
+        let mut rsp_buf = [0u8; MAX_RESPONSE_SIZE];
+        run_command(
+            &Startup {
+                startup_type: TpmSu::Clear,
+            },
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap();
+
+        let idx = Handle(0x0100_0031);
+        static ZERO: [u8; 32] = [0u8; 32];
+        let nv_h = NvHandle {
+            handle: idx,
+            digest: TpmtHa::Sha256(&ZERO),
+        };
+        run_command_with_sessions(
+            &NVDefineSpace {
+                auth_handle: Handle::RH_OWNER,
+                auth: Tpm2bAuth::new(b"").unwrap(),
+                public_info: Tpm2b(TpmsNvPublic {
+                    nv_index: idx,
+                    name_alg: TpmiAlgHash::Sha256,
+                    attributes: TpmaNv::from(TpmNt::Ordinary)
+                        | TpmaNv::OWNERWRITE
+                        | TpmaNv::OWNERREAD,
+                    auth_policy: Tpm2bDigest::new(b"").unwrap(),
+                    data_size: 16,
+                }),
+            },
+            PasswordSession::default(),
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap();
+
+        let payload = b"0123456789ABCDEF";
+        run_command_with_sessions(
+            &NVWrite {
+                auth_handle: EntityHandle::OWNER,
+                nv_index: nv_h,
+                data: Tpm2bMaxNvBuffer::new(payload).unwrap(),
+                offset: 0,
+            },
+            PasswordSession::default(),
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap();
+
+        let mut rng = <RustCrypto as Random>::Rng::default();
+        let mut x_buf: EccCoordBuffer = [0u8; MAX_ECC_COORD_BYTES];
+        let mut y_buf: EccCoordBuffer = [0u8; MAX_ECC_COORD_BYTES];
+
+        // Load Curve25519 HashEdDSA signer with SHA-256 nameAlg.
+        let hasheddsa_handle = Handle(0x8000_0003);
+        let hasheddsa_scheme = Some(TpmtEccScheme::HashEddsa);
+        let hasheddsa_priv = EccPrivateKey::<RustCrypto>::generate(
+            &mut rng,
+            TpmEccCurve::Curve25519,
+            hasheddsa_scheme,
+        )
+        .unwrap();
+        let pt = hasheddsa_priv.point(&mut x_buf, &mut y_buf).unwrap();
+        let hasheddsa_pub =
+            EccPublicKey::<RustCrypto>::load(TpmEccCurve::Curve25519, hasheddsa_scheme, pt)
+                .unwrap()
+                .unwrap();
+        let hasheddsa_verify =
+            EccPublicKey::<RustCrypto>::load(TpmEccCurve::Curve25519, hasheddsa_scheme, pt)
+                .unwrap()
+                .unwrap();
+        engine
+            .state
+            .objects
+            .insert(LoadedObject {
+                handle: hasheddsa_handle,
+                hierarchy: Handle::RH_ENDORSEMENT,
+                object_attributes: TpmaObject::SIGN_ENCRYPT
+                    | TpmaObject::RESTRICTED
+                    | TpmaObject::USER_WITH_AUTH,
+                name_alg: Some(TpmiAlgHash::Sha256),
+                name: sha256_name(b"hasheddsa-ak"),
+                qualified_name: sha256_name(b"hasheddsa-ak-q"),
+                auth_value: AuthBuf::default(),
+                sequence: None,
+                key: ObjectKey::Ecc {
+                    parms: TpmsEccParms {
+                        symmetric: None,
+                        scheme: hasheddsa_scheme,
+                        curve_id: TpmEccCurve::Curve25519,
+                        kdf: None,
+                    },
+                    public: hasheddsa_pub,
+                    private: Some(hasheddsa_priv),
+                },
+            })
+            .unwrap();
+
+        // Load Curve25519 pure EdDSA signer with SHA-256 nameAlg.
+        let eddsa_handle = Handle(0x8000_0004);
+        let eddsa_scheme = Some(TpmtEccScheme::Eddsa);
+        let eddsa_priv =
+            EccPrivateKey::<RustCrypto>::generate(&mut rng, TpmEccCurve::Curve25519, eddsa_scheme)
+                .unwrap();
+        let pt = eddsa_priv.point(&mut x_buf, &mut y_buf).unwrap();
+        let eddsa_pub = EccPublicKey::<RustCrypto>::load(TpmEccCurve::Curve25519, eddsa_scheme, pt)
+            .unwrap()
+            .unwrap();
+        let eddsa_verify =
+            EccPublicKey::<RustCrypto>::load(TpmEccCurve::Curve25519, eddsa_scheme, pt)
+                .unwrap()
+                .unwrap();
+        engine
+            .state
+            .objects
+            .insert(LoadedObject {
+                handle: eddsa_handle,
+                hierarchy: Handle::RH_ENDORSEMENT,
+                object_attributes: TpmaObject::SIGN_ENCRYPT
+                    | TpmaObject::RESTRICTED
+                    | TpmaObject::USER_WITH_AUTH,
+                name_alg: Some(TpmiAlgHash::Sha256),
+                name: sha256_name(b"eddsa-ak"),
+                qualified_name: sha256_name(b"eddsa-ak-q"),
+                auth_value: AuthBuf::default(),
+                sequence: None,
+                key: ObjectKey::Ecc {
+                    parms: TpmsEccParms {
+                        symmetric: None,
+                        scheme: eddsa_scheme,
+                        curve_id: TpmEccCurve::Curve25519,
+                        kdf: None,
+                    },
+                    public: eddsa_pub,
+                    private: Some(eddsa_priv),
+                },
+            })
+            .unwrap();
+
+        let two_pw = (PasswordSession::default(), PasswordSession::default());
+        let mut wire = [0u8; TpmsAttest::MAX_SIZE];
+
+        // 1. Curve25519 HashEdDSA digest-mode NV_Certify uses SHA-512 (64B) rather than nameAlg.
+        let mut expected_sha512_digest = [0u8; 64];
+        hash::<RustCrypto>(TpmiAlgHash::Sha512, &[payload], &mut expected_sha512_digest).unwrap();
+        let rsp = run_command_with_sessions(
+            &NVCertify {
+                sign_handle: Some(ObjectHandle {
+                    handle: hasheddsa_handle,
+                    digest: None,
+                }),
+                auth_handle: EntityHandle::OWNER,
+                nv_index: nv_h,
+                qualifying_data: Tpm2bData::new(b"nonce-hasheddsa").unwrap(),
+                in_scheme: None,
+                size: 0,
+                offset: 0,
+            },
+            two_pw,
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap();
+        let attest = rsp.certify_info.0;
+        match attest.attested {
+            TpmuAttest::NvDigest(info) => {
+                assert_eq!(info.nv_digest.as_slice().len(), 64);
+                assert_eq!(info.nv_digest.as_slice(), &expected_sha512_digest);
+            }
+            other => panic!("unexpected attested variant: {other:?}"),
+        }
+        let len = attest.marshal(&mut wire);
+        let mut attest_dig = [0u8; 64];
+        let ha = hash::<RustCrypto>(TpmiAlgHash::Sha512, &[&wire[..len]], &mut attest_dig).unwrap();
+        assert!(
+            hasheddsa_verify
+                .verify(ha.digest(), rsp.signature.unwrap())
+                .unwrap()
+        );
+
+        // 2. Curve25519 pure EdDSA digest-mode NV_Certify keeps using signer's nameAlg (SHA-256).
+        let mut expected_sha256_digest = [0u8; 32];
+        hash::<RustCrypto>(TpmiAlgHash::Sha256, &[payload], &mut expected_sha256_digest).unwrap();
+        let rsp = run_command_with_sessions(
+            &NVCertify {
+                sign_handle: Some(ObjectHandle {
+                    handle: eddsa_handle,
+                    digest: None,
+                }),
+                auth_handle: EntityHandle::OWNER,
+                nv_index: nv_h,
+                qualifying_data: Tpm2bData::new(b"nonce-eddsa").unwrap(),
+                in_scheme: None,
+                size: 0,
+                offset: 0,
+            },
+            two_pw,
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap();
+        let attest = rsp.certify_info.0;
+        match attest.attested {
+            TpmuAttest::NvDigest(info) => {
+                assert_eq!(info.nv_digest.as_slice().len(), 32);
+                assert_eq!(info.nv_digest.as_slice(), &expected_sha256_digest);
+            }
+            other => panic!("unexpected attested variant: {other:?}"),
+        }
+        let len = attest.marshal(&mut wire);
+        assert!(
+            eddsa_verify
+                .verify_message(&[&wire[..len]], rsp.signature.unwrap())
+                .unwrap()
+        );
+    }
 }
