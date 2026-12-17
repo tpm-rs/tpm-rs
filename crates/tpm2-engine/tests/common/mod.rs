@@ -25,13 +25,17 @@ pub const SESSIONS: u16 = TpmSt::SESSIONS.id();
 pub struct TestRng {
     state: u8,
     fail_fill: bool,
+    fail_fill_after: usize,
     fail_stir: bool,
 }
 
 impl Rng for TestRng {
     fn fill_bytes(&mut self, out: &mut [u8]) -> Result<(), CryptoError> {
         if self.fail_fill {
-            return Err(CryptoError::Internal);
+            if self.fail_fill_after == 0 {
+                return Err(CryptoError::Internal);
+            }
+            self.fail_fill_after -= 1;
         }
         for byte in out {
             self.state = self.state.wrapping_add(1);
@@ -57,6 +61,7 @@ impl Drbg for TestRng {
         Ok(Self {
             state,
             fail_fill: false,
+            fail_fill_after: 0,
             fail_stir: false,
         })
     }
@@ -174,7 +179,9 @@ pub struct TestPlatform {
     pub reseed_calls: usize,
     pub fail_reseed: bool,
     pub fail_fill: bool,
+    pub fail_fill_after: usize,
     pub fail_stir: bool,
+    pub stir_on_reseed: bool,
 }
 
 impl Platform for TestPlatform {
@@ -188,9 +195,13 @@ impl Platform for TestPlatform {
     fn reseed(&mut self, rng: &mut TestRng) -> Result<(), CryptoError> {
         self.reseed_calls += 1;
         rng.fail_fill = self.fail_fill;
+        rng.fail_fill_after = self.fail_fill_after;
         rng.fail_stir = self.fail_stir;
         if self.fail_reseed {
             return Err(CryptoError::Internal);
+        }
+        if self.stir_on_reseed {
+            rng.stir_bytes(&[self.reseed_calls as u8])?;
         }
         Ok(())
     }

@@ -1,14 +1,15 @@
 use tpm2::commands::{Shutdown, Startup};
+use tpm2::crypto::Rng;
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{Locality, TpmSu, TpmsPcrSelect};
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::Engine;
 use crate::dispatch::MAX_RESPONSE_BODY;
 use crate::handler::unmarshal_command;
 use crate::pcr::PcrState;
 use crate::platform::Platform;
-use crate::state::{ClearData, OrderlyState, ResetData};
+use crate::state::{ClearData, OrderlyState, PROOF_SIZE, ResetData};
 
 enum StartupKind {
     Reset(u64),
@@ -68,8 +69,18 @@ pub(crate) fn startup<P: Platform>(
     let is_resume = matches!(kind, StartupKind::Resume);
     match kind {
         StartupKind::Reset(next_total_reset_count) => {
+            // Draw a fresh `nullProof` before mutating NV state so an RNG
+            // failure enters failure mode without partial NV transitions.
+            let mut new_null_proof = Zeroizing::new([0u8; PROOF_SIZE]);
+            engine
+                .state
+                .rng
+                .fill_bytes(&mut *new_null_proof)
+                .map_err(|_| TpmRc::FAILURE)?;
+
             engine.state.nv.reset.null_proof.zeroize();
             engine.state.nv.reset = ResetData::default();
+            engine.state.nv.reset.null_proof = *new_null_proof;
             engine.state.nv.clear = ClearData::default();
             engine.state.nv.persistent.reset_count =
                 engine.state.nv.persistent.reset_count.wrapping_add(1);

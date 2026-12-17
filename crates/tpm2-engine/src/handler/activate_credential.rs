@@ -21,14 +21,22 @@ pub(crate) fn activate_credential<P: Platform>(
     mut body: &[u8],
     rsp_body: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {
-    let handles = to_entity_handles(ActivateCredential::unmarshal_handles(&mut body)?);
+    let raw_handles = ActivateCredential::unmarshal_handles(&mut body)?;
+    let [activate_handle, key_handle] = raw_handles;
+
+    // Handle area load-status checks in wire order (Part 3 §5.4) before parameter unmarshaling.
+    let activate_obj = engine.resolve_object(activate_handle, Position::handle(1))?;
+    let key_obj = engine.resolve_object(key_handle, Position::handle(2))?;
+
+    let handles = to_entity_handles(raw_handles);
     let cmd: ActivateCredential<'_> = unmarshal_command(&handles, body)?;
 
-    let activate_handle = cmd.activate_handle.handle;
-    let key_handle = cmd.key_handle.handle;
+    // Both handles require authorization, which is unavailable for public-only objects.
+    if !activate_obj.key.has_private() || !key_obj.key.has_private() {
+        return Err(TpmRc::AUTH_UNAVAILABLE);
+    }
 
     // 1. Validate decryption (protector) object.
-    let key_obj = engine.resolve_object(key_handle, Position::handle(2))?;
     if key_obj.sequence.is_some() {
         return Err(TpmRc::TYPE.with(Position::handle(2)));
     }
@@ -48,8 +56,7 @@ pub(crate) fn activate_credential<P: Platform>(
         .ok_or(TpmRc::TYPE.with(Position::handle(2)))?;
     let digest_size = name_alg.digest_size();
 
-    // 2. Resolve activated object (rejecting sequence objects) and capture its Name.
-    let activate_obj = engine.resolve_object(activate_handle, Position::handle(1))?;
+    // 2. Validate activated object (rejecting sequence objects) and capture its Name.
     if activate_obj.sequence.is_some() {
         return Err(TpmRc::TYPE.with(Position::handle(1)));
     }

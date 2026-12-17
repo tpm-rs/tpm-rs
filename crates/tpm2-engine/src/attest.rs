@@ -77,6 +77,10 @@ pub(crate) fn resolve_attest_scheme<C: Crypto>(
         return Ok(None);
     };
 
+    if !signer.key.has_private() {
+        return Err(TpmRc::AUTH_UNAVAILABLE);
+    }
+
     // IsSigningObject()
     if signer.sequence.is_some()
         || !signer.object_attributes.contains(TpmaObject::SIGN_ENCRYPT)
@@ -167,14 +171,33 @@ pub(crate) fn resolve_attest_scheme<C: Crypto>(
 }
 
 impl<P: Platform> Engine<'_, P> {
-    /// Returns the hierarchy proof for `hierarchy` (normalized for limited
-    /// hierarchies).
-    pub(crate) fn resolve_hierarchy_proof(&self, hierarchy: Handle) -> &[u8; PROOF_SIZE] {
-        match hierarchy.normalize_hierarchy() {
-            Handle::RH_OWNER => &self.state.nv.persistent.sh_proof,
-            Handle::RH_ENDORSEMENT => &self.state.nv.persistent.eh_proof,
-            Handle::RH_PLATFORM => &self.state.nv.persistent.ph_proof,
-            _ => &self.state.nv.reset.null_proof,
+    /// Resolves the proof value for `hierarchy` (`HierarchyGetProof`).
+    ///
+    /// Supports only the four base hierarchies (`RH_OWNER`, `RH_ENDORSEMENT`,
+    /// `RH_PLATFORM`, and `RH_NULL`). Firmware-limited (`RH_FW_*`) and
+    /// SVN-limited (`RH_SVN_*`) hierarchies are rejected with unpositioned
+    /// `TPM_RC_FW_LIMITED` / `TPM_RC_SVN_LIMITED` because limited-hierarchy
+    /// proof derivation is not supported; non-hierarchy handles fail closed
+    /// with `TPM_RC_VALUE`.
+    pub(crate) fn resolve_hierarchy_proof(
+        &self,
+        hierarchy: Handle,
+    ) -> Result<&[u8; PROOF_SIZE], TpmRc> {
+        match hierarchy {
+            Handle::RH_OWNER => Ok(&self.state.nv.persistent.sh_proof),
+            Handle::RH_ENDORSEMENT => Ok(&self.state.nv.persistent.eh_proof),
+            Handle::RH_PLATFORM => Ok(&self.state.nv.persistent.ph_proof),
+            Handle::RH_NULL => Ok(&self.state.nv.reset.null_proof),
+            Handle::RH_FW_OWNER
+            | Handle::RH_FW_ENDORSEMENT
+            | Handle::RH_FW_PLATFORM
+            | Handle::RH_FW_NULL => Err(TpmRc::FW_LIMITED.to_rc()),
+            h if (Handle::RH_SVN_OWNER_BASE.0..=Handle::RH_SVN_NULL_BASE.0 + Handle::SVN_MAX)
+                .contains(&h.0) =>
+            {
+                Err(TpmRc::SVN_LIMITED.to_rc())
+            }
+            _ => Err(TpmRc::VALUE.to_rc()),
         }
     }
 
@@ -186,7 +209,7 @@ impl<P: Platform> Engine<'_, P> {
         object_name: &[u8],
         creation_hash: &[u8],
     ) -> Result<([u8; TpmiAlgHash::MAX_DIGEST_BYTES], usize), TpmRc> {
-        let proof = self.resolve_hierarchy_proof(hierarchy);
+        let proof = self.resolve_hierarchy_proof(hierarchy)?;
         let tag_bytes = 0x8021u16.to_be_bytes();
         let mut mac_buf = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
         let mac = hmac::<P::Crypto>(
@@ -296,13 +319,13 @@ impl<P: Platform> Engine<'_, P> {
                 TpmtSignature::Hmac(mac)
             }
             (ObjectKey::Mldsa { private, .. }, TpmtSigScheme::Mldsa) => {
-                let priv_key = private.as_ref().ok_or(TpmRc::KEY.to_rc())?;
+                let priv_key = private.as_ref().ok_or(TpmRc::AUTH_UNAVAILABLE)?;
                 priv_key
                     .sign_message(&mut state.rng, &[], &[attest_bytes], sig_buf)
                     .map_err(|e| e.map_unsupported(TpmRc::SCHEME.to_rc()))?
             }
             (ObjectKey::HashMldsa { parms, private, .. }, TpmtSigScheme::HashMldsa) => {
-                let priv_key = private.as_ref().ok_or(TpmRc::KEY.to_rc())?;
+                let priv_key = private.as_ref().ok_or(TpmRc::AUTH_UNAVAILABLE)?;
                 let mut digest_buf = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
                 let digest = hash::<P::Crypto>(parms.hash_alg, &[attest_bytes], &mut digest_buf)
                     .map_err(|e| e.map_unsupported(TpmRc::HASH.to_rc()))?;
@@ -320,7 +343,7 @@ impl<P: Platform> Engine<'_, P> {
                 ObjectKey::Rsa { private, .. },
                 TpmtSigScheme::Rsassa(hash_alg) | TpmtSigScheme::Rsapss(hash_alg),
             ) => {
-                let priv_key = private.as_ref().ok_or(TpmRc::KEY.to_rc())?;
+                let priv_key = private.as_ref().ok_or(TpmRc::AUTH_UNAVAILABLE)?;
                 let mut digest_buf = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
                 let digest = hash::<P::Crypto>(hash_alg, &[attest_bytes], &mut digest_buf)
                     .map_err(|e| e.map_unsupported(TpmRc::HASH.to_rc()))?;
@@ -332,7 +355,7 @@ impl<P: Platform> Engine<'_, P> {
                 ObjectKey::Ecc { private, .. },
                 TpmtSigScheme::Ecdsa(hash_alg) | TpmtSigScheme::Sm2(hash_alg),
             ) => {
-                let priv_key = private.as_ref().ok_or(TpmRc::KEY.to_rc())?;
+                let priv_key = private.as_ref().ok_or(TpmRc::AUTH_UNAVAILABLE)?;
                 let mut digest_buf = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
                 let digest = hash::<P::Crypto>(hash_alg, &[attest_bytes], &mut digest_buf)
                     .map_err(|e| e.map_unsupported(TpmRc::HASH.to_rc()))?;
@@ -341,7 +364,7 @@ impl<P: Platform> Engine<'_, P> {
                     .map_err(|e| e.map_unsupported(TpmRc::SCHEME.to_rc()))?
             }
             (ObjectKey::Ecc { private, .. }, TpmtSigScheme::Eddsa) => {
-                let priv_key = private.as_ref().ok_or(TpmRc::KEY.to_rc())?;
+                let priv_key = private.as_ref().ok_or(TpmRc::AUTH_UNAVAILABLE)?;
                 priv_key
                     .sign_message(&[attest_bytes], sig_buf)
                     .map_err(|e| e.map_unsupported(TpmRc::SCHEME.to_rc()))?
@@ -350,7 +373,7 @@ impl<P: Platform> Engine<'_, P> {
                 if parms.curve_id != TpmEccCurve::Curve25519 {
                     return Err(TpmRc::SCHEME.to_rc());
                 }
-                let priv_key = private.as_ref().ok_or(TpmRc::KEY.to_rc())?;
+                let priv_key = private.as_ref().ok_or(TpmRc::AUTH_UNAVAILABLE)?;
                 let mut digest_buf = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
                 let digest =
                     hash::<P::Crypto>(TpmiAlgHash::Sha512, &[attest_bytes], &mut digest_buf)
@@ -520,7 +543,7 @@ impl<P: Platform> Engine<'_, P> {
                 if secret.len() != modulus.as_slice().len() || secret >= modulus.as_slice() {
                     return Err(TpmRc::SIZE.to_rc());
                 }
-                let priv_key = private.as_ref().ok_or(TpmRc::KEY.to_rc())?;
+                let priv_key = private.as_ref().ok_or(TpmRc::AUTH_UNAVAILABLE)?;
                 let mut plaintext: Zeroizing<RsaModulusBuffer> =
                     Zeroizing::new([0u8; TpmiRsaKeyBits::MAX_PUB_KEY_BYTES]);
                 let decrypted = priv_key
@@ -547,7 +570,7 @@ impl<P: Platform> Engine<'_, P> {
                 public,
                 private,
             } => {
-                let parent_priv = private.as_ref().ok_or(TpmRc::KEY.to_rc())?;
+                let parent_priv = private.as_ref().ok_or(TpmRc::AUTH_UNAVAILABLE)?;
                 let mut parent_x: EccCoordBuffer = [0u8; tpm2::crypto::MAX_ECC_COORD_BYTES];
                 let mut parent_y: EccCoordBuffer = [0u8; tpm2::crypto::MAX_ECC_COORD_BYTES];
                 let parent_point = public
@@ -585,7 +608,7 @@ impl<P: Platform> Engine<'_, P> {
             ObjectKey::Mlkem {
                 public, private, ..
             } => {
-                let priv_key = private.as_ref().ok_or(TpmRc::KEY.to_rc())?;
+                let priv_key = private.as_ref().ok_or(TpmRc::AUTH_UNAVAILABLE)?;
                 let ct = Tpm2bKemCiphertext::new(secret).ok_or(TpmRc::VALUE.to_rc())?;
                 let mut ss_buf: Zeroizing<MlkemSharedSecretBuffer> =
                     Zeroizing::new([0u8; TpmiMlkemParms::SHARED_SECRET_BYTES]);
