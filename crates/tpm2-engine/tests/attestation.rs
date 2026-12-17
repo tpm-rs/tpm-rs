@@ -3648,3 +3648,133 @@ fn public_only_keys_return_auth_unavailable_without_latching_failure() {
     )
     .unwrap();
 }
+
+#[test]
+fn quote_curve25519_eddsa_and_hasheddsa() {
+    let mut platform = CryptoPlatform::default();
+    let mut state = State::default();
+    let mut engine = start_engine(&mut platform, &mut state);
+    let mut rng = <MockCrypto as Random>::Rng::default();
+    let mut x_buf: EccCoordBuffer = [0u8; MAX_ECC_COORD_BYTES];
+    let mut y_buf: EccCoordBuffer = [0u8; MAX_ECC_COORD_BYTES];
+
+    let mut insert_ed25519 = |handle: Handle, scheme: TpmtEccScheme| {
+        let priv_key =
+            EccPrivateKey::<MockCrypto>::generate(&mut rng, TpmEccCurve::Curve25519, Some(scheme))
+                .unwrap();
+        let point = priv_key.point(&mut x_buf, &mut y_buf).unwrap();
+        let pub_key =
+            EccPublicKey::<MockCrypto>::load(TpmEccCurve::Curve25519, Some(scheme), point)
+                .unwrap()
+                .unwrap();
+        let verify_key =
+            EccPublicKey::<MockCrypto>::load(TpmEccCurve::Curve25519, Some(scheme), point)
+                .unwrap()
+                .unwrap();
+        engine
+            .state_mut()
+            .objects
+            .insert(LoadedObject {
+                handle,
+                hierarchy: Handle::RH_ENDORSEMENT,
+                object_attributes: TpmaObject::SIGN_ENCRYPT | TpmaObject::RESTRICTED,
+                name_alg: Some(TpmiAlgHash::Sha256),
+                name: sha256_name(b"ed25519-quote-signer"),
+                qualified_name: sha256_name(b"ed25519-quote-signer-q"),
+                sequence: None,
+                key: ObjectKey::Ecc {
+                    parms: TpmsEccParms {
+                        symmetric: None,
+                        scheme: Some(scheme),
+                        curve_id: TpmEccCurve::Curve25519,
+                        kdf: None,
+                    },
+                    public: pub_key,
+                    private: Some(priv_key),
+                },
+            })
+            .unwrap();
+        verify_key
+    };
+
+    let eddsa_handle = Handle(0x8000_0001);
+    let hasheddsa_handle = Handle(0x8000_0002);
+    let eddsa_verify = insert_ed25519(eddsa_handle, TpmtEccScheme::Eddsa);
+    let hasheddsa_verify = insert_ed25519(hasheddsa_handle, TpmtEccScheme::HashEddsa);
+
+    engine.state_mut().pcrs.banks.digests[0] = [0x11; 32];
+    let pcr_select = TpmlPcrSelection::new(&[TpmsPcrSelection {
+        hash: TpmiAlgHash::Sha256,
+        selection: TpmsPcrSelect::new(&[0x01, 0x00, 0x00]).unwrap(),
+    }])
+    .unwrap();
+
+    let mut sha256_buf = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
+    let expected_sha256 =
+        hash::<MockCrypto>(TpmiAlgHash::Sha256, &[&[0x11; 32]], &mut sha256_buf).unwrap();
+    let mut sha512_buf = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
+    let expected_sha512 =
+        hash::<MockCrypto>(TpmiAlgHash::Sha512, &[&[0x11; 32]], &mut sha512_buf).unwrap();
+
+    let mut rsp_buf = [0u8; MAX_RESPONSE_SIZE];
+    let mut attest_wire = [0u8; TpmsAttest::MAX_SIZE];
+
+    // 1. Pure EdDSA uses signer's nameAlg (SHA-256) for pcr_digest.
+    let rsp = run_command(
+        &Quote {
+            sign_handle: Some(make_obj_handle(eddsa_handle)),
+            qualifying_data: Tpm2bData::new(b"quote-eddsa").unwrap(),
+            in_scheme: None,
+            pcr_select,
+        },
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap();
+    let attest = rsp.quoted.0;
+    match attest.attested {
+        TpmuAttest::Quote(info) => assert_eq!(info.pcr_digest.as_slice(), expected_sha256.digest()),
+        other => panic!("unexpected attested variant: {other:?}"),
+    }
+    let attest_len = attest.marshal(&mut attest_wire);
+    assert!(
+        eddsa_verify
+            .verify_message(&[&attest_wire[..attest_len]], rsp.signature.unwrap())
+            .unwrap()
+    );
+
+    // 2. Curve25519 HashEddsa uses implicit SHA-512 for pcr_digest (even when in_scheme is None).
+    for in_scheme in [None, Some(TpmtSigScheme::HashEddsa)] {
+        let rsp = run_command(
+            &Quote {
+                sign_handle: Some(make_obj_handle(hasheddsa_handle)),
+                qualifying_data: Tpm2bData::new(b"quote-hasheddsa").unwrap(),
+                in_scheme,
+                pcr_select,
+            },
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap();
+        let attest = rsp.quoted.0;
+        match attest.attested {
+            TpmuAttest::Quote(info) => {
+                assert_eq!(info.pcr_digest.as_slice(), expected_sha512.digest());
+            }
+            other => panic!("unexpected attested variant: {other:?}"),
+        }
+        let attest_len = attest.marshal(&mut attest_wire);
+        let mut prehash_buf = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
+        let prehash = hash::<MockCrypto>(
+            TpmiAlgHash::Sha512,
+            &[&attest_wire[..attest_len]],
+            &mut prehash_buf,
+        )
+        .unwrap();
+        assert!(
+            hasheddsa_verify
+                .verify(prehash.digest(), rsp.signature.unwrap())
+                .unwrap()
+        );
+    }
+}
