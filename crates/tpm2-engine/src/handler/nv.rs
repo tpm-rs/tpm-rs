@@ -621,6 +621,10 @@ mod tests {
         fn reseed(&mut self, _rng: &mut <Self::Crypto as Random>::Rng) -> Result<(), CryptoError> {
             Ok(())
         }
+
+        fn time_ms(&self) -> u64 {
+            0
+        }
     }
 
     #[test]

@@ -86,6 +86,10 @@ impl Platform for StubPlatform {
         }
         Ok(())
     }
+
+    fn time_ms(&self) -> u64 {
+        black_box(0)
+    }
 }
 
 #[expect(unsafe_code, reason = "freestanding ELF entry point symbol")]

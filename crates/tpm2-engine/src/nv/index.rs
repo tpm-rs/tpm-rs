@@ -705,6 +705,10 @@ mod tests {
             Ok(())
         }
 
+        fn time_ms(&self) -> u64 {
+            0
+        }
+
         fn store_nv(&mut self, _nv: &crate::state::Nv<Self>) -> Result<(), StorageError> {
             self.store_calls.set(self.store_calls.get() + 1);
             Ok(())
