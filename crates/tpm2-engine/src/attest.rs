@@ -971,6 +971,7 @@ mod tests {
             name_alg: TpmiAlgHash::Sha256,
             name: NameBuf::default(),
             qualified_name: NameBuf::default(),
+            auth_value: Default::default(),
             sequence: None,
             key: ObjectKey::Ecc {
                 parms: TpmsEccParms {

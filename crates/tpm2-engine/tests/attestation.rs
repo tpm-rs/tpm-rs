@@ -1101,6 +1101,7 @@ fn make_hmac_signer(
         name_alg: TpmiAlgHash::Sha256,
         name: sha256_name(b"hmac-signer-name"),
         qualified_name: sha256_name(b"hmac-signer-qname"),
+        auth_value: Default::default(),
         sequence: None,
         key: ObjectKey::KeyedHash {
             scheme: Some(TpmtKeyedHashScheme::Hmac(TpmiAlgHash::Sha256)),
@@ -1135,6 +1136,7 @@ fn make_ecc_signer(
         name_alg: TpmiAlgHash::Sha256,
         name: sha256_name(b"ecc-signer-name"),
         qualified_name: sha256_name(b"ecc-signer-qname"),
+        auth_value: Default::default(),
         sequence: None,
         key: ObjectKey::Ecc {
             parms: TpmsEccParms {
@@ -1174,6 +1176,7 @@ fn make_mldsa_signer(
         name_alg: TpmiAlgHash::Sha256,
         name: sha256_name(b"mldsa-signer-name"),
         qualified_name: sha256_name(b"mldsa-signer-qname"),
+        auth_value: Default::default(),
         sequence: None,
         key: ObjectKey::Mldsa {
             parms: TpmiMldsaParms::Mldsa44,
@@ -1201,6 +1204,7 @@ fn make_rsa_protector(handle: Handle) -> LoadedObject<MockCrypto> {
         name_alg: TpmiAlgHash::Sha256,
         name: sha256_name(b"rsa-ek-name"),
         qualified_name: sha256_name(b"rsa-ek-qname"),
+        auth_value: Default::default(),
         sequence: None,
         key: ObjectKey::Rsa {
             parms: TpmsRsaParms {
@@ -1235,6 +1239,7 @@ fn make_mlkem_protector(handle: Handle) -> LoadedObject<MockCrypto> {
         name_alg: TpmiAlgHash::Sha256,
         name: sha256_name(b"mlkem-ek-name"),
         qualified_name: sha256_name(b"mlkem-ek-qname"),
+        auth_value: Default::default(),
         sequence: None,
         key: ObjectKey::Mlkem {
             parms: TpmsMlkemParms {
@@ -1268,6 +1273,7 @@ fn make_ecc_protector(handle: Handle) -> LoadedObject<MockCrypto> {
         name_alg: TpmiAlgHash::Sha256,
         name: sha256_name(b"ecc-ek-name"),
         qualified_name: sha256_name(b"ecc-ek-qname"),
+        auth_value: Default::default(),
         sequence: None,
         key: ObjectKey::Ecc {
             parms: TpmsEccParms {
@@ -1326,6 +1332,7 @@ fn make_and_activate_credential_rsa_mlkem_and_ecc() {
             name_alg: TpmiAlgHash::Sha256,
             name: target_name.clone(),
             qualified_name: sha256_name(b"target-ak-qname"),
+            auth_value: Default::default(),
             sequence: None,
             key: ObjectKey::Sym { has_private: true },
         })
@@ -1340,6 +1347,7 @@ fn make_and_activate_credential_rsa_mlkem_and_ecc() {
             name_alg: TpmiAlgHash::Sha256,
             name: other_name,
             qualified_name: sha256_name(b"other-ak-qname"),
+            auth_value: Default::default(),
             sequence: None,
             key: ObjectKey::Sym { has_private: true },
         })
@@ -1354,6 +1362,7 @@ fn make_and_activate_credential_rsa_mlkem_and_ecc() {
             name_alg: TpmiAlgHash::Sha256,
             name: NameBuf::Empty,
             qualified_name: NameBuf::Empty,
+            auth_value: Default::default(),
             sequence: Some(SequenceType::Hash),
             key: ObjectKey::Sym { has_private: true },
         })
@@ -1368,6 +1377,7 @@ fn make_and_activate_credential_rsa_mlkem_and_ecc() {
             name_alg: TpmiAlgHash::Sha256,
             name: NameBuf::Empty,
             qualified_name: NameBuf::Empty,
+            auth_value: Default::default(),
             sequence: Some(SequenceType::Event),
             key: ObjectKey::Sym { has_private: true },
         }),
@@ -1548,6 +1558,7 @@ fn certify_signatures_obfuscation_and_orderly_clear() {
             name_alg: TpmiAlgHash::Sha256,
             name: cert_name.clone(),
             qualified_name: cert_qname.clone(),
+            auth_value: Default::default(),
             sequence: None,
             key: ObjectKey::Sym { has_private: true },
         })
@@ -1767,6 +1778,7 @@ fn certify_creation_valid_and_invalid_tickets() {
             name_alg: TpmiAlgHash::Sha256,
             name: obj_name.clone(),
             qualified_name: sha256_name(b"created-obj-qname"),
+            auth_value: Default::default(),
             sequence: None,
             key: ObjectKey::Sym { has_private: true },
         })
@@ -1931,6 +1943,7 @@ fn certify_creation_null_ticket_invalidated_by_tpm_reset() {
                 name_alg: TpmiAlgHash::Sha256,
                 name: obj_name.clone(),
                 qualified_name: sha256_name(b"created-null-obj-qname"),
+                auth_value: Default::default(),
                 sequence: None,
                 key: ObjectKey::Sym { has_private: true },
             })
@@ -2067,6 +2080,7 @@ fn get_session_audit_digest_exclusive_non_exclusive_and_errors() {
             name_alg: TpmiAlgHash::Sha256,
             name: sha256_name(b"non-signer"),
             qualified_name: sha256_name(b"non-signer-q"),
+            auth_value: Default::default(),
             sequence: None,
             key: ObjectKey::Sym { has_private: true },
         })
@@ -2480,6 +2494,7 @@ fn certify_hash_eddsa_and_unsupported_scheme_does_not_enter_failure_mode() {
             name_alg: TpmiAlgHash::Sha256,
             name: sha256_name(b"ed25519ph-signer"),
             qualified_name: sha256_name(b"ed25519ph-signer-q"),
+            auth_value: Default::default(),
             sequence: None,
             key: ObjectKey::Ecc {
                 parms: TpmsEccParms {
@@ -2512,6 +2527,7 @@ fn certify_hash_eddsa_and_unsupported_scheme_does_not_enter_failure_mode() {
             name_alg: TpmiAlgHash::Sha256,
             name: sha256_name(b"sm2-signer"),
             qualified_name: sha256_name(b"sm2-signer-q"),
+            auth_value: Default::default(),
             sequence: None,
             key: ObjectKey::Ecc {
                 parms: TpmsEccParms {
@@ -2536,6 +2552,7 @@ fn certify_hash_eddsa_and_unsupported_scheme_does_not_enter_failure_mode() {
             name_alg: TpmiAlgHash::Sha256,
             name: sha256_name(b"target"),
             qualified_name: sha256_name(b"target-q"),
+            auth_value: Default::default(),
             sequence: None,
             key: ObjectKey::Sym { has_private: true },
         })
@@ -2615,6 +2632,7 @@ fn attest_and_quote_reject_unsupported_hashes_with_position() {
             name_alg: TpmiAlgHash::Sha256,
             name: sha256_name(b"target"),
             qualified_name: sha256_name(b"target-q"),
+            auth_value: Default::default(),
             sequence: None,
             key: ObjectKey::Sym { has_private: true },
         })
@@ -2695,6 +2713,7 @@ fn unloaded_handles_return_reference_h_or_handle_in_wire_order() {
             name_alg: TpmiAlgHash::Sha256,
             name: sha256_name(b"sym-obj"),
             qualified_name: sha256_name(b"sym-obj-q"),
+            auth_value: Default::default(),
             sequence: None,
             key: ObjectKey::Sym { has_private: true },
         })
@@ -3333,6 +3352,7 @@ fn certify_creation_rejects_fw_and_svn_limited_hierarchies() {
             name_alg: TpmiAlgHash::Sha256,
             name: obj_name.clone(),
             qualified_name: sha256_name(b"limited-hierarchy-created-obj-qname"),
+            auth_value: Default::default(),
             sequence: None,
             key: ObjectKey::Sym { has_private: true },
         })
@@ -3490,6 +3510,7 @@ fn public_only_keys_return_auth_unavailable_without_latching_failure() {
         name_alg: TpmiAlgHash::Sha256,
         name: priv_obj_name.clone(),
         qualified_name: sha256_name(b"private-object-qname"),
+        auth_value: Default::default(),
         sequence: None,
         key: ObjectKey::Sym { has_private: true },
     };
@@ -3701,6 +3722,7 @@ fn quote_curve25519_eddsa_and_hasheddsa() {
                 name_alg: TpmiAlgHash::Sha256,
                 name: sha256_name(b"ed25519-quote-signer"),
                 qualified_name: sha256_name(b"ed25519-quote-signer-q"),
+                auth_value: Default::default(),
                 sequence: None,
                 key: ObjectKey::Ecc {
                     parms: TpmsEccParms {
@@ -3902,6 +3924,7 @@ fn review_fixes_audit_hierarchy_obfuscation_and_validation_order() {
         name_alg: TpmiAlgHash::Sha256,
         name: sha256_name(b"eh-obj"),
         qualified_name: sha256_name(b"eh-obj-q"),
+        auth_value: Default::default(),
         sequence: None,
         key: ObjectKey::Sym { has_private: true },
     };
@@ -3988,6 +4011,7 @@ fn review_fixes_audit_hierarchy_obfuscation_and_validation_order() {
             name_alg: TpmiAlgHash::Sha256,
             name: NameBuf::Empty,
             qualified_name: NameBuf::Empty,
+            auth_value: Default::default(),
             sequence: Some(SequenceType::Verify),
             key: ObjectKey::Sym { has_private: false },
         })
@@ -4017,6 +4041,7 @@ fn review_fixes_audit_hierarchy_obfuscation_and_validation_order() {
             name_alg: TpmiAlgHash::Sha256,
             name: sha256_name(b"pub-hmac"),
             qualified_name: sha256_name(b"pub-hmac-q"),
+            auth_value: Default::default(),
             sequence: None,
             key: ObjectKey::KeyedHash {
                 scheme: Some(TpmtKeyedHashScheme::Hmac(TpmiAlgHash::Sha256)),
@@ -4208,6 +4233,7 @@ fn resolve_object_rejects_owner_objects_when_sh_enable_clear() {
                 name_alg: TpmiAlgHash::Sha256,
                 name: sha256_name(b"obj"),
                 qualified_name: sha256_name(b"qobj"),
+                auth_value: Default::default(),
                 sequence: None,
                 key: ObjectKey::Sym { has_private: true },
             })
