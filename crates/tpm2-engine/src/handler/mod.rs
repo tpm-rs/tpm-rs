@@ -9,7 +9,7 @@ pub(crate) mod random;
 pub(crate) mod startup;
 
 use tpm2::errors::TpmRc;
-use tpm2::{EntityHandle, Handle, Response, TpmHt, UnmarshalCommand};
+use tpm2::{EntityHandle, Handle, Response, TpmHt, TpmlElement, TpmtHa, UnmarshalCommand};
 
 use crate::dispatch::MAX_RESPONSE_BODY;
 
@@ -20,6 +20,7 @@ pub(crate) fn to_entity_handles<const N: usize>(
 ) -> [EntityHandle<'static>; N] {
     handles.map(|h| match h.handle_type() {
         Some(TpmHt::Transient | TpmHt::Persistent) => EntityHandle::Empty(h),
+        Some(TpmHt::NVIndex) => EntityHandle::Digest(h, TpmtHa::DEFAULT),
         _ => EntityHandle::Handle(h),
     })
 }

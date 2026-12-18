@@ -4,8 +4,8 @@ use tpm2::commands::{CertifyCreation, responses};
 use tpm2::crypto::{Crypto, MAX_SIGNATURE_BYTES, SignatureBuffer};
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{
-    Handle, Locality, Marshal, Name, Ticket, Tpm2b, TpmsAttest, TpmsCreationInfo, TpmuAttest,
-    UnmarshalCommand,
+    Handle, Locality, Marshal, Name, Ticket, Tpm2b, TpmiStCommandTag, TpmsAttest, TpmsCreationInfo,
+    TpmuAttest, UnmarshalCommand,
 };
 
 use crate::Engine;
@@ -18,6 +18,7 @@ use crate::platform::Platform;
 pub(crate) fn certify_creation<P: Platform>(
     engine: &mut Engine<'_, P>,
     _locality: Locality,
+    _tag: TpmiStCommandTag,
     mut body: &[u8],
     rsp_body: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {

@@ -54,7 +54,6 @@ impl<'a> NvIndexRecord<'a> {
 
 /// Encodes an NV Index header (`TPM2B_AUTH || TPM2B_NV_PUBLIC`) into `buf`
 /// (at least [`NV_INDEX_HEADER_BUF_SIZE`] bytes) and returns its length.
-#[allow(dead_code)] // Used by `nv::index` in a follow-up PR.
 pub(crate) fn encode_nv_index_header(
     auth: &Tpm2bAuth<'_>,
     public_info: &Tpm2bNvPublic<'_>,

@@ -1513,8 +1513,8 @@ fn certify_signatures_obfuscation_and_orderly_clear() {
     state.nv.persistent.orderly_state = Some(OrderlyState::Clear);
     state.nv.persistent.sh_proof = [0xAB; PROOF_SIZE];
     state.nv.orderly.clock = 123_456;
-    state.nv.orderly.clock_safe = true;
     let mut engine = start_engine(&mut platform, &mut state);
+    engine.state_mut().nv.orderly.clock_safe = true;
 
     let hmac_handle = Handle(0x8000_0001);
     let ecc_handle = Handle(0x8000_0002);
@@ -4178,4 +4178,62 @@ fn review_fixes_audit_hierarchy_obfuscation_and_validation_order() {
         .unwrap_err(),
         ClientError::Tpm(TpmRc::SCHEME.with(Position::parameter(2)))
     );
+}
+
+#[test]
+fn resolve_object_rejects_owner_objects_when_sh_enable_clear() {
+    let mut platform = CryptoPlatform::default();
+    let mut state = State::default();
+    let mut engine = start_engine(&mut platform, &mut state);
+
+    let transient_owner = Handle(0x8000_0050);
+    let persistent_owner = Handle(0x8100_0050);
+    let transient_platform = Handle(0x8000_0051);
+    for (handle, hierarchy) in [
+        (transient_owner, Handle::RH_OWNER),
+        (persistent_owner, Handle::RH_OWNER),
+        (transient_platform, Handle::RH_PLATFORM),
+    ] {
+        engine
+            .state_mut()
+            .objects
+            .insert(LoadedObject {
+                handle,
+                hierarchy,
+                object_attributes: TpmaObject::SIGN_ENCRYPT | TpmaObject::USER_WITH_AUTH,
+                name_alg: TpmiAlgHash::Sha256,
+                name: sha256_name(b"obj"),
+                qualified_name: sha256_name(b"qobj"),
+                sequence: None,
+                key: ObjectKey::Sym { has_private: true },
+            })
+            .unwrap();
+    }
+
+    engine.state_mut().nv.clear.sh_enable = false;
+
+    let certify_null = |engine: &mut Engine<'_, CryptoPlatform>, obj_handle| {
+        let mut rsp = [0u8; MAX_RESPONSE_SIZE];
+        run_command(
+            &Certify {
+                object_handle: make_obj_handle(obj_handle),
+                sign_handle: None,
+                qualifying_data: Tpm2bData::new(b"").unwrap(),
+                in_scheme: None,
+            },
+            engine,
+            &mut rsp,
+        )
+        .map(|_| ())
+    };
+
+    assert_eq!(
+        certify_null(&mut engine, transient_owner).unwrap_err(),
+        ClientError::Tpm(TpmRc::REFERENCE_H0)
+    );
+    assert_eq!(
+        certify_null(&mut engine, persistent_owner).unwrap_err(),
+        ClientError::Tpm(TpmRc::HANDLE.with(Position::handle(1)))
+    );
+    certify_null(&mut engine, transient_platform).unwrap();
 }

@@ -4,8 +4,8 @@ use tpm2::commands::{GetSessionAuditDigest, responses};
 use tpm2::crypto::{MAX_SIGNATURE_BYTES, SignatureBuffer};
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{
-    Handle, Locality, Marshal, Tpm2b, Tpm2bDigest, TpmHt, TpmsAttest, TpmsSessionAuditInfo,
-    TpmuAttest, Unmarshal, UnmarshalCommand,
+    Handle, Locality, Marshal, Tpm2b, Tpm2bDigest, TpmHt, TpmiStCommandTag, TpmsAttest,
+    TpmsSessionAuditInfo, TpmuAttest, Unmarshal, UnmarshalCommand,
 };
 
 use crate::Engine;
@@ -19,6 +19,7 @@ use crate::state::SessionKind;
 pub(crate) fn get_session_audit_digest<P: Platform>(
     engine: &mut Engine<'_, P>,
     _locality: Locality,
+    _tag: TpmiStCommandTag,
     mut body: &[u8],
     rsp_body: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {

@@ -13,6 +13,7 @@ pub mod nv;
 pub mod object;
 pub mod pcr;
 pub mod platform;
+mod session;
 pub mod state;
 
 use core::{error::Error, fmt};
@@ -50,6 +51,7 @@ impl<'a, P: Platform> Engine<'a, P> {
         state.objects.clear();
         state.sessions.clear();
         state.pcrs.reset(Locality::ZERO);
+        platform.load_nv(&mut state.nv);
         Self { platform, state }
     }
 
@@ -85,14 +87,20 @@ impl<'a, P: Platform> Engine<'a, P> {
             .unwrap();
         let rsp_body: &mut [u8; MAX_RESPONSE_BODY] = rsp_body.try_into().unwrap();
 
-        let body_len = self.try_execute(locality, cmd, rsp_body);
-        if body_len == Err(TpmRc::FAILURE) {
+        let result = self.try_execute(locality, cmd, rsp_body);
+        if result == Err(TpmRc::FAILURE) {
             self.state.failure.get_or_insert_default();
+        } else if result.is_ok() {
+            self.platform.store_nv(&self.state.nv);
         }
 
+        let (tag, body_len) = match result {
+            Ok((tag, len)) => (tag, Ok(len)),
+            Err(rc) => (TpmiStCommandTag::NoSessions, Err(rc)),
+        };
         let len = ResponseHeader::MAX_SIZE + body_len.unwrap_or(0);
         ResponseHeader {
-            tag: TpmiStCommandTag::NoSessions,
+            tag,
             size: len as u32,
             rc: body_len.map(|_| ()),
         }
@@ -105,7 +113,7 @@ impl<'a, P: Platform> Engine<'a, P> {
         locality: Locality,
         mut cmd: &[u8],
         rsp_body: &mut [u8; MAX_RESPONSE_BODY],
-    ) -> Result<usize, TpmRc> {
+    ) -> Result<(TpmiStCommandTag, usize), TpmRc> {
         if self.state.failure.is_some() {
             // TODO: `TPM2_GetTestResult` and `TPM2_GetCapability` must still
             // execute in failure mode once implemented.
@@ -126,27 +134,35 @@ impl<'a, P: Platform> Engine<'a, P> {
             return Err(TpmRc::INITIALIZE);
         }
 
-        // TODO: Parse session areas (`TPM2_Startup` permanently forbids sessions).
-        //
-        // Until then the engine differs from a conformant TPM in two ways:
-        // - Every command sent with `TPM_ST_SESSIONS` fails with
-        //   `TPM_RC_AUTH_CONTEXT`. Standard clients send auth-requiring commands
-        //   with a password/HMAC/policy session, so they fail here.
-        // - Commands whose handles require authorization (`TPM2_PCR_Extend`,
-        //   `TPM2_PCR_Event`, `TPM2_ActivateCredential`, `TPM2_Certify`,
-        //   `TPM2_CertifyCreation`, `TPM2_Quote`, `TPM2_GetSessionAuditDigest`)
-        //   run when sent with `TPM_ST_NO_SESSIONS`. A conformant TPM returns
-        //   `TPM_RC_AUTH_MISSING` and enforces password/HMAC/policy and
-        //   ADMIN/USER roles.
-        if hdr.tag == TpmiStCommandTag::Sessions {
+        // `TPM2_Startup` permanently forbids sessions; other commands without
+        // session parsing wired yet reject `TPM_ST_SESSIONS` with
+        // `TPM_RC_AUTH_CONTEXT`.
+        if hdr.tag == TpmiStCommandTag::Sessions
+            && matches!(
+                hdr.code,
+                TpmCc::Startup
+                    | TpmCc::Shutdown
+                    | TpmCc::GetRandom
+                    | TpmCc::StirRandom
+                    | TpmCc::ActivateCredential
+                    | TpmCc::Certify
+                    | TpmCc::CertifyCreation
+                    | TpmCc::GetSessionAuditDigest
+                    | TpmCc::Quote
+                    | TpmCc::MakeCredential
+                    | TpmCc::PCRRead
+                    | TpmCc::PCRExtend
+                    | TpmCc::PCREvent
+            )
+        {
             return Err(TpmRc::AUTH_CONTEXT);
         }
 
-        let rsp_len = handler(self, locality, cmd, rsp_body)?;
+        let body_len = handler(self, locality, hdr.tag, cmd, rsp_body)?;
         if hdr.code != TpmCc::Startup {
             self.state.sessions.clear_exclusive_audit();
         }
-        Ok(rsp_len)
+        Ok((hdr.tag, body_len))
     }
 }
 

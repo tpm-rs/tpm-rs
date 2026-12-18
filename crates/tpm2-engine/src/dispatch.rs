@@ -1,15 +1,19 @@
 //! Command dispatch and maximum wire-buffer sizes.
 //!
-//! Buffer sizes are computed from the headers, handle areas, and parameter
-//! areas of the implemented commands (session areas are not yet supported).
+//! Buffer sizes are computed from the headers, handle areas, session areas, and
+//! parameter areas of the implemented commands.
 
 use tpm2::commands::{
     ActivateCredential, Certify, CertifyCreation, GetRandom, GetSessionAuditDigest, MakeCredential,
     PCREvent, PCRExtend, PCRRead, Quote, Shutdown, Startup, StirRandom,
 };
 use tpm2::errors::TpmRc;
-use tpm2::{Command, CommandHeader, Handle, Locality, Marshal, Response, ResponseHeader, TpmCc};
+use tpm2::{
+    Command, CommandHeader, Handle, Locality, Marshal, Response, ResponseHeader, TpmCc,
+    TpmiStCommandTag, TpmsAuthCommand, TpmsAuthResponse,
+};
 
+use crate::session::MAX_SESSIONS;
 use crate::{Engine, handler, platform::Platform};
 
 /// `values.iter().max()`, but works in a `const fn`.
@@ -26,7 +30,11 @@ const fn max(values: &[usize]) -> usize {
 }
 
 const fn cmd_max_size<C: Command>() -> usize {
-    CommandHeader::MAX_SIZE + C::NUM_HANDLES * Handle::MAX_SIZE + C::MAX_SIZE
+    CommandHeader::MAX_SIZE
+        + C::NUM_HANDLES * Handle::MAX_SIZE
+        + u32::MAX_SIZE
+        + MAX_SESSIONS * TpmsAuthCommand::MAX_SIZE
+        + C::MAX_SIZE
 }
 
 /// Maximum byte length of any command supported by [`Engine`].
@@ -49,6 +57,8 @@ pub const MAX_COMMAND_SIZE: usize = max(&[
 const fn rsp_max_size<C: Command>() -> usize {
     ResponseHeader::MAX_SIZE
         + <C::Response<'static> as Response>::Handle::MAX_SIZE
+        + u32::MAX_SIZE
+        + MAX_SESSIONS * TpmsAuthResponse::MAX_SIZE
         + C::Response::MAX_SIZE
 }
 
@@ -75,6 +85,7 @@ pub(crate) const MAX_RESPONSE_BODY: usize = MAX_RESPONSE_SIZE - ResponseHeader::
 type Handler<P> = fn(
     engine: &mut Engine<'_, P>,
     locality: Locality,
+    tag: TpmiStCommandTag,
     cmd: &[u8],
     rsp: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc>;

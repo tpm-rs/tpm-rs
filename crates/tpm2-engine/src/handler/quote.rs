@@ -4,8 +4,8 @@ use tpm2::commands::{Quote, responses};
 use tpm2::crypto::{MAX_SIGNATURE_BYTES, SignatureBuffer, check_hash_supported};
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{
-    Handle, Locality, Marshal, Tpm2b, Tpm2bDigest, TpmsAttest, TpmsQuoteInfo, TpmtSigScheme,
-    TpmuAttest, Unmarshal, UnmarshalCommand,
+    Handle, Locality, Marshal, Tpm2b, Tpm2bDigest, TpmiStCommandTag, TpmsAttest, TpmsQuoteInfo,
+    TpmtSigScheme, TpmuAttest, Unmarshal, UnmarshalCommand,
 };
 
 use crate::Engine;
@@ -18,6 +18,7 @@ use crate::platform::Platform;
 pub(crate) fn quote<P: Platform>(
     engine: &mut Engine<'_, P>,
     _locality: Locality,
+    _tag: TpmiStCommandTag,
     mut body: &[u8],
     rsp_body: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {

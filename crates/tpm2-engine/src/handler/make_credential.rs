@@ -5,7 +5,7 @@ use tpm2::crypto::{Block, CipherInput, Direction, SymmetricKey, hmac, kdfa};
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{
     AlgSym, Locality, Marshal, Name, Tpm2bDigest, Tpm2bEncryptedSecret, Tpm2bIdObject, TpmaObject,
-    TpmiAlgHash, TpmtRsaScheme, UnmarshalCommand,
+    TpmiAlgHash, TpmiStCommandTag, TpmtRsaScheme, UnmarshalCommand,
 };
 use zeroize::Zeroizing;
 
@@ -19,6 +19,7 @@ use crate::platform::Platform;
 pub(crate) fn make_credential<P: Platform>(
     engine: &mut Engine<'_, P>,
     _locality: Locality,
+    _tag: TpmiStCommandTag,
     mut body: &[u8],
     rsp_body: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {

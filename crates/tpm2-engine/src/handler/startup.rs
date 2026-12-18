@@ -1,7 +1,7 @@
 use tpm2::commands::{Shutdown, Startup};
 use tpm2::crypto::Rng;
 use tpm2::errors::{Position, TpmRc};
-use tpm2::{Locality, TpmSu, TpmsPcrSelect};
+use tpm2::{Locality, TpmSu, TpmiStCommandTag, TpmsPcrSelect};
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::Engine;
@@ -25,6 +25,7 @@ enum StartupKind {
 pub(crate) fn startup<P: Platform>(
     engine: &mut Engine<'_, P>,
     locality: Locality,
+    _tag: TpmiStCommandTag,
     params: &[u8],
     _rsp_body: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {
@@ -66,6 +67,7 @@ pub(crate) fn startup<P: Platform>(
         .reseed(&mut engine.state.rng)
         .map_err(|_| TpmRc::FAILURE)?;
 
+    let is_reset = matches!(kind, StartupKind::Reset(_));
     let is_resume = matches!(kind, StartupKind::Resume);
     match kind {
         StartupKind::Reset(next_total_reset_count) => {
@@ -88,6 +90,10 @@ pub(crate) fn startup<P: Platform>(
             engine.state.nv.persistent.reset_count =
                 engine.state.nv.persistent.reset_count.wrapping_add(1);
             engine.state.nv.persistent.total_reset_count = next_total_reset_count;
+            if prev_orderly.is_none() {
+                // Part 1 `ORDERLY_DATA`: `clockSafe` is cleared on unorderly startup.
+                engine.state.nv.orderly.clock_safe = false;
+            }
         }
         StartupKind::Restart => {
             engine.state.nv.clear = ClearData::default();
@@ -99,6 +105,13 @@ pub(crate) fn startup<P: Platform>(
             engine.state.nv.reset.restart_count =
                 engine.state.nv.reset.restart_count.wrapping_add(1);
         }
+    }
+
+    // `NvEntityStartup`: reload orderly NV Indices from their NV copy on every
+    // startup, then apply per-boot attribute and orderly-counter rules on Reset/Restart.
+    crate::nv::orderly_ram::restore(&mut engine.state.nv.index).map_err(|_| TpmRc::FAILURE)?;
+    if !is_resume {
+        engine.nv_entity_startup(is_reset, prev_orderly.is_none())?;
     }
 
     // Reinitialize PCRs: restore state-saved PCRs on TPM Resume, and
@@ -128,11 +141,13 @@ pub(crate) fn startup<P: Platform>(
 pub(crate) fn shutdown<P: Platform>(
     engine: &mut Engine<'_, P>,
     _locality: Locality,
+    _tag: TpmiStCommandTag,
     params: &[u8],
     _rsp_body: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {
     let cmd: Shutdown = unmarshal_command(&[], params)?;
     let startup_locality = engine.state.startup_locality.ok_or(TpmRc::INITIALIZE)?;
+    crate::nv::orderly_ram::save(&mut engine.state.nv.index).map_err(|_| TpmRc::FAILURE)?;
     if cmd.shutdown_type == TpmSu::State {
         engine.state.pcrs.save(&mut engine.state.nv.clear.pcr_save);
     }
