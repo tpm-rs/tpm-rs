@@ -329,9 +329,9 @@ pub struct ClearData<P: Platform> {
     pub ph_enable_nv: bool,
     /// Platform hierarchy authorization value (`platformAuth`, cleared on TPM Reset/Restart).
     #[doc(alias = "platformAuth")]
-    pub platform_auth: [u8; TpmiAlgHash::MAX_DIGEST_BYTES],
-    /// Active byte length of [`Self::platform_auth`].
-    pub platform_auth_len: usize,
+    platform_auth: [u8; TpmiAlgHash::MAX_DIGEST_BYTES],
+    /// Active byte length of `platform_auth`.
+    platform_auth_len: usize,
     /// Saved values of state-saved PCRs (`PcrAttributes::save_state`).
     #[doc(alias = "pcrSave")]
     pub pcr_save: <P::PcrState as PcrState>::Saved,
@@ -357,9 +357,21 @@ impl<P: Platform> Default for ClearData<P> {
 }
 
 impl<P: Platform> ClearData<P> {
-    /// Returns the active slice of [`Self::platform_auth`].
+    /// Returns the active slice of `platformAuth`.
     pub fn platform_auth(&self) -> &[u8] {
-        &self.platform_auth[..self.platform_auth_len]
+        &self.platform_auth[..self.platform_auth_len.min(self.platform_auth.len())]
+    }
+
+    /// Updates `platformAuth`, zeroizing any prior bytes, or returns `None` if
+    /// `auth` exceeds [`TpmiAlgHash::MAX_DIGEST_BYTES`].
+    pub fn set_platform_auth(&mut self, auth: &[u8]) -> Option<()> {
+        if auth.len() > self.platform_auth.len() {
+            return None;
+        }
+        self.platform_auth.zeroize();
+        self.platform_auth[..auth.len()].copy_from_slice(auth);
+        self.platform_auth_len = auth.len();
+        Some(())
     }
 }
 
@@ -444,9 +456,9 @@ pub struct PersistentData {
     pub ph_proof: [u8; PROOF_SIZE],
     /// Owner hierarchy authorization value (`ownerAuth`).
     #[doc(alias = "ownerAuth")]
-    pub owner_auth: [u8; TpmiAlgHash::MAX_DIGEST_BYTES],
-    /// Active byte length of [`Self::owner_auth`].
-    pub owner_auth_len: usize,
+    owner_auth: [u8; TpmiAlgHash::MAX_DIGEST_BYTES],
+    /// Active byte length of `owner_auth`.
+    owner_auth_len: usize,
 }
 
 impl PersistentData {
@@ -496,9 +508,21 @@ impl Default for PersistentData {
 }
 
 impl PersistentData {
-    /// Returns the active slice of [`Self::owner_auth`].
+    /// Returns the active slice of `ownerAuth`.
     pub fn owner_auth(&self) -> &[u8] {
-        &self.owner_auth[..self.owner_auth_len]
+        &self.owner_auth[..self.owner_auth_len.min(self.owner_auth.len())]
+    }
+
+    /// Updates `ownerAuth`, zeroizing any prior bytes, or returns `None` if
+    /// `auth` exceeds [`TpmiAlgHash::MAX_DIGEST_BYTES`].
+    pub fn set_owner_auth(&mut self, auth: &[u8]) -> Option<()> {
+        if auth.len() > self.owner_auth.len() {
+            return None;
+        }
+        self.owner_auth.zeroize();
+        self.owner_auth[..auth.len()].copy_from_slice(auth);
+        self.owner_auth_len = auth.len();
+        Some(())
     }
 }
 

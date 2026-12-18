@@ -51,7 +51,9 @@ impl<'a, P: Platform> Engine<'a, P> {
         state.objects.clear();
         state.sessions.clear();
         state.pcrs.reset(Locality::ZERO);
-        platform.load_nv(&mut state.nv);
+        if platform.load_nv(&mut state.nv).is_err() {
+            state.failure.get_or_insert_default();
+        }
         Self { platform, state }
     }
 
@@ -87,11 +89,12 @@ impl<'a, P: Platform> Engine<'a, P> {
             .unwrap();
         let rsp_body: &mut [u8; MAX_RESPONSE_BODY] = rsp_body.try_into().unwrap();
 
-        let result = self.try_execute(locality, cmd, rsp_body);
+        let mut result = self.try_execute(locality, cmd, rsp_body);
         if result == Err(TpmRc::FAILURE) {
             self.state.failure.get_or_insert_default();
-        } else if result.is_ok() {
-            self.platform.store_nv(&self.state.nv);
+        } else if self.platform.store_nv(&self.state.nv).is_err() {
+            self.state.failure.get_or_insert_default();
+            result = Err(TpmRc::FAILURE);
         }
 
         let (tag, body_len) = match result {

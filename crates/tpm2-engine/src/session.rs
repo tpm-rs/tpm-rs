@@ -99,6 +99,8 @@ pub(crate) fn parse_sessions<'a>(
                 Some(TpmHt::HMACSession | TpmHt::PolicySession)
             )
         {
+            // Part 2 §9.8 (`TPMI_SH_AUTH_SESSION`) and `tcgtpm` specify `TPM_RC_VALUE`
+            // here, whereas Part 3 §5.5 item 4.1 specifies `TPM_RC_HANDLE`.
             return Err(TpmRc::VALUE.with(session_pos));
         }
         let nonce = Tpm2bNonce::unmarshal(&mut auth_slice).map_err(|e| e.with(session_pos))?;
@@ -137,7 +139,7 @@ pub(crate) fn parse_sessions<'a>(
         parsed.count += 1;
     }
 
-    // Part 3 §5.5 item 4.4.2 / Part 1 §18.6.2: a session not used for
+    // Part 3 §5.5 item 4.4.2 / Part 1 §15.6.4 & §16.4: a session not used for
     // authorization must have `decrypt`, `encrypt`, or `audit` set; `TPM_RS_PW`
     // cannot carry any of those attributes.
     if parsed.count > n_auth {
@@ -150,7 +152,7 @@ pub(crate) fn parse_sessions<'a>(
     Ok(parsed)
 }
 
-/// Strips trailing zero bytes per TPM 2.0 Part 1 §19.6.3 authorization rules.
+/// Strips trailing zero bytes per TPM 2.0 Part 1 §16.4 / §16.6.4.3 authorization rules.
 pub(crate) fn strip_trailing_zeros(mut bytes: &[u8]) -> &[u8] {
     while let Some((&0, rest)) = bytes.split_last() {
         bytes = rest;
