@@ -9,13 +9,14 @@ use tpm2::{
     Handle, Tpm2b, Tpm2bAuth, Tpm2bDigest, Tpm2bNvPublic, TpmHt, TpmNt, TpmaNv, TpmiAlgHash,
     TpmsNvPublic,
 };
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::Engine;
 use crate::nv::record::{NV_INDEX_HEADER_BUF_SIZE, NvIndexRecord, encode_nv_index_header};
-use crate::nv::{IndexState, orderly_ram};
+use crate::nv::{IndexState, StorageError, orderly_ram};
 use crate::platform::Platform;
 use crate::session::{ParsedSessions, strip_trailing_zeros, verify_password_auth};
+use crate::state::OrderlyState;
 
 /// Maximum data size of a single NV Index (`MAX_NV_INDEX_SIZE`, matching `tcgtpm`).
 pub(crate) use super::nv_capacity::MAX_NV_INDEX_SIZE;
@@ -166,8 +167,13 @@ impl<P: Platform> Engine<'_, P> {
         Ok(())
     }
 
-    /// Verifies authorization for an NV command handle (`RH_OWNER`, `RH_PLATFORM`,
-    /// or an NV Index authorizing itself) using session `session_idx` (0-based).
+    /// Verifies **USER-role** read/write authorization for an NV command handle
+    /// (`RH_OWNER`, `RH_PLATFORM`, or an NV Index authorizing itself) using
+    /// session `session_idx` (0-based).
+    ///
+    /// ADMIN-role NV commands (such as `TPM2_NV_ChangeAuth`) require a policy
+    /// session and must return `TPM_RC_AUTH_TYPE` for `TPM_RS_PW` rather than
+    /// calling this helper (Part 3 §5.6 item 5.2).
     ///
     /// When `auth_handle` is an NV Index, `auth_header` must be that index's
     /// accessible header.
@@ -187,6 +193,9 @@ impl<P: Platform> Engine<'_, P> {
         let (expected, da_exempt): (&[u8], bool) = if auth_handle == Handle::RH_OWNER {
             (self.state.nv.persistent.owner_auth(), true)
         } else if auth_handle == Handle::RH_PLATFORM {
+            // TODO(Part 3 §5.6 item 2): verify physical presence (`TPM_RC_PP`)
+            // for `TPM_RH_PLATFORM+{PP}` commands (e.g. `TPM2_NV_DefineSpace`)
+            // once physical presence is modeled on `Platform`.
             (self.state.nv.clear.platform_auth(), true)
         } else if let Some(hdr) = auth_header
             && auth_handle == hdr.nv_index
@@ -218,6 +227,9 @@ impl<P: Platform> Engine<'_, P> {
             let rc = if da_exempt {
                 TpmRc::BAD_AUTH
             } else {
+                // TODO(Part 3 §5.6 item 3; Part 1 "Dictionary Attack Protection"):
+                // pre-check `TPM_RC_LOCKOUT` before verifying passwords and
+                // increment/persist `failedTries` here once DA lockout lands.
                 TpmRc::AUTH_FAIL
             };
             return Err(rc.with(session_pos));
@@ -231,9 +243,14 @@ impl<P: Platform> Engine<'_, P> {
         missing: TpmRc,
     ) -> Result<NvIndexHeader, TpmRc> {
         let storage = &self.state.nv.index;
-        let meta = storage.get_metadata(nv_index.0).map_err(|_| missing)?;
+        let meta = storage.get_metadata(nv_index.0).map_err(|err| match err {
+            StorageError::AccessDenied => missing,
+            StorageError::Unavailable => TpmRc::NV_UNAVAILABLE,
+            StorageError::RateLimited => TpmRc::NV_RATE,
+            StorageError::HardwareError | StorageError::OutOfBounds => TpmRc::FAILURE,
+        })?;
         let read_len = usize::from(meta.data_size).min(NV_INDEX_HEADER_BUF_SIZE);
-        let mut read_buf = [0u8; NV_INDEX_HEADER_BUF_SIZE];
+        let mut read_buf = Zeroizing::new([0u8; NV_INDEX_HEADER_BUF_SIZE]);
         storage
             .read_item(nv_index.0, 0, &mut read_buf[..read_len])
             .map_err(|_| TpmRc::FAILURE)?;
@@ -264,10 +281,22 @@ impl<P: Platform> Engine<'_, P> {
         header: &NvIndexHeader,
         attributes: TpmaNv,
     ) -> Result<(), TpmRc> {
+        let changed = header.attributes ^ attributes;
+        let stclear_lock_changed = (attributes.contains(TpmaNv::WRITE_STCLEAR)
+            && changed.contains(TpmaNv::WRITELOCKED))
+            || (attributes.contains(TpmaNv::READ_STCLEAR) && changed.contains(TpmaNv::READLOCKED));
+        if attributes.contains(TpmaNv::ORDERLY)
+            || (matches!(
+                self.state.nv.persistent.orderly_state,
+                Some(OrderlyState::State { .. })
+            ) && stclear_lock_changed)
+        {
+            self.state.nv.persistent.orderly_state = None;
+        }
         let auth = header.as_auth()?;
         let updated_public = header.as_public_with_attrs(attributes)?;
-        let mut write_buf = [0u8; NV_INDEX_HEADER_BUF_SIZE];
-        let len = encode_nv_index_header(&auth, &updated_public, &mut write_buf)?;
+        let mut write_buf = Zeroizing::new([0u8; NV_INDEX_HEADER_BUF_SIZE]);
+        let len = encode_nv_index_header(&auth, &updated_public, &mut *write_buf)?;
         self.state
             .nv
             .index
@@ -275,6 +304,10 @@ impl<P: Platform> Engine<'_, P> {
             .map_err(|_| TpmRc::FAILURE)
     }
 
+    /// Invalidates any pending orderly shutdown state before mutating a
+    /// `TPMA_NV_ORDERLY` NV Index (`NV_ClearOrderly`). Lock changes on
+    /// `WRITE_STCLEAR`/`READ_STCLEAR` indices are also invalidated in
+    /// [`Self::nv_write_index_attributes`].
     pub(crate) fn nv_prepare_index_update(&mut self, attributes: TpmaNv) {
         if attributes.contains(TpmaNv::ORDERLY) {
             self.state.nv.persistent.orderly_state = None;
@@ -288,60 +321,89 @@ impl<P: Platform> Engine<'_, P> {
         offset: u16,
         data: &[u8],
     ) -> Result<(), TpmRc> {
+        const CHUNK_SIZE: usize = 64;
+        let data_size = usize::from(header.data_size);
+        let end = usize::from(offset)
+            .checked_add(data.len())
+            .ok_or(TpmRc::FAILURE)?;
+        if end > data_size.min(MAX_NV_INDEX_SIZE as usize) {
+            return Err(TpmRc::FAILURE);
+        }
+        let data_offset = header
+            .metadata_size
+            .checked_add(offset)
+            .ok_or(TpmRc::FAILURE)?;
+
         let attributes = header.attributes;
         // C `NvConditionallyWrite`: skip redundant non-orderly writes when bytes match.
         if attributes.contains(TpmaNv::WRITTEN) && !attributes.contains(TpmaNv::ORDERLY) {
-            let mut current = [0u8; MAX_NV_INDEX_SIZE as usize];
-            let current = &mut current[..data.len()];
-            if self
-                .state
-                .nv
-                .index
-                .read_item(nv_index.0, header.metadata_size + offset, current)
-                .is_ok()
-                && current == data
-            {
+            let mut chunk = [0u8; CHUNK_SIZE];
+            let mut matches = true;
+            for (chunk_idx, expected) in data.chunks(CHUNK_SIZE).enumerate() {
+                let Some(rel_off) = u16::try_from(chunk_idx * CHUNK_SIZE)
+                    .ok()
+                    .and_then(|o| data_offset.checked_add(o))
+                else {
+                    matches = false;
+                    break;
+                };
+                if self
+                    .state
+                    .nv
+                    .index
+                    .read_item(nv_index.0, rel_off, &mut chunk[..expected.len()])
+                    .is_err()
+                    || &chunk[..expected.len()] != expected
+                {
+                    matches = false;
+                    break;
+                }
+            }
+            if matches {
                 return Ok(());
             }
         }
         self.nv_prepare_index_update(attributes);
-        let mut save_orderly = false;
-        if !attributes.contains(TpmaNv::WRITTEN) {
-            let mut written = attributes;
-            written.insert(TpmaNv::WRITTEN);
-            self.nv_write_index_attributes(nv_index, header, written)?;
-            if attributes.get_index_type() == Some(TpmNt::Ordinary)
-                && usize::from(header.data_size) > data.len()
-            {
-                let erased = if attributes.contains(TpmaNv::ORDERLY) {
-                    0x00
-                } else {
-                    0xFF
-                };
-                let cleared = [erased; MAX_NV_INDEX_SIZE as usize];
+        let first_write = !attributes.contains(TpmaNv::WRITTEN);
+        if first_write
+            && attributes.get_index_type() == Some(TpmNt::Ordinary)
+            && data_size > data.len()
+        {
+            let erased = if attributes.contains(TpmaNv::ORDERLY) {
+                0x00
+            } else {
+                0xFF
+            };
+            let cleared = [erased; CHUNK_SIZE];
+            let mut pos = 0usize;
+            while pos < data_size {
+                let chunk_len = (data_size - pos).min(CHUNK_SIZE);
+                let write_off = header
+                    .metadata_size
+                    .checked_add(pos as u16)
+                    .ok_or(TpmRc::FAILURE)?;
                 self.state
                     .nv
                     .index
-                    .write_item(
-                        nv_index.0,
-                        header.metadata_size,
-                        &cleared[..usize::from(header.data_size)],
-                    )
+                    .write_item(nv_index.0, write_off, &cleared[..chunk_len])
                     .map_err(|_| TpmRc::FAILURE)?;
-            }
-            if attributes.contains(TpmaNv::ORDERLY)
-                && attributes.get_index_type() == Some(TpmNt::Counter)
-            {
-                save_orderly = true;
+                pos += chunk_len;
             }
         }
         self.state
             .nv
             .index
-            .write_item(nv_index.0, header.metadata_size + offset, data)
+            .write_item(nv_index.0, data_offset, data)
             .map_err(|_| TpmRc::FAILURE)?;
-        if save_orderly {
-            orderly_ram::save(&mut self.state.nv.index).map_err(|_| TpmRc::FAILURE)?;
+        if first_write {
+            let mut written = attributes;
+            written.insert(TpmaNv::WRITTEN);
+            self.nv_write_index_attributes(nv_index, header, written)?;
+            if attributes.contains(TpmaNv::ORDERLY)
+                && attributes.get_index_type() == Some(TpmNt::Counter)
+            {
+                orderly_ram::save(&mut self.state.nv.index).map_err(|_| TpmRc::FAILURE)?;
+            }
         }
         Ok(())
     }
@@ -415,7 +477,11 @@ impl<P: Platform> Engine<'_, P> {
             if !attributes.contains(TpmaNv::WRITTEN) || !attributes.contains(TpmaNv::WRITEDEFINE) {
                 attributes.remove(TpmaNv::WRITELOCKED);
             }
-            if unorderly && is_counter && attributes.contains(TpmaNv::ORDERLY) {
+            if unorderly
+                && is_counter
+                && attributes.contains(TpmaNv::ORDERLY)
+                && attributes.contains(TpmaNv::WRITTEN)
+            {
                 let value =
                     self.nv_read_u64_data(Handle(item.handle), &header)? | MAX_ORDERLY_COUNT;
                 self.state
@@ -442,7 +508,7 @@ pub(crate) fn validate_nv_public_attributes<P: Platform>(
     let blame_auth = Position::parameter(1);
     let blame_auth_handle = Position::handle(1);
 
-    // Validate `publicInfo.nvIndex` (`TPMI_RH_NV_LEGACY_INDEX`, Part 2 Table 68)
+    // Validate `publicInfo.nvIndex` (`TPMI_RH_NV_LEGACY_INDEX`, Part 2 §9.27, Table 73)
     // in wire order before `nameAlg`.
     if nv_public.nv_index.handle_type() != Some(TpmHt::NVIndex) {
         return Err(TpmRc::VALUE.with(blame_public));
@@ -526,25 +592,104 @@ pub(crate) fn validate_nv_public_attributes<P: Platform>(
 
 #[cfg(test)]
 mod tests {
+    use core::cell::Cell;
+
     use tpm2::crypto::CryptoError;
     use tpm2::crypto::backend::Random;
-    use tpm2::{Handle, Tpm2bDigest, TpmaNv, TpmiAlgHash, TpmsNvPublic};
+    use tpm2::errors::Position;
+    use tpm2::{Handle, Tpm2b, Tpm2bAuth, Tpm2bDigest, TpmaNv, TpmiAlgHash, TpmsNvPublic};
     use tpm2_rustcrypto::RustCrypto;
 
-    use super::validate_nv_public_attributes;
+    use super::super::manager::MAX_ITEMS;
+    use super::super::types::ItemMetadata;
+    use super::super::{IndexState, StorageError};
+    use super::{MAX_ORDERLY_COUNT, NvIndexHeader, validate_nv_public_attributes};
     use crate::nv::nv_capacity::NV_MEMORY_SIZE;
     use crate::nv::ram_storage_mock::RamStorageMock;
+    use crate::nv::record::{NV_INDEX_HEADER_BUF_SIZE, encode_nv_index_header};
     use crate::platform::{EvictData, FixedSlots, Platform};
+    use crate::state::{OrderlyState, State};
+    use crate::{Engine, Locality, MAX_RESPONSE_SIZE};
 
     #[derive(Default)]
     struct DummyEvictData;
     impl EvictData for DummyEvictData {}
 
     #[derive(Default)]
-    struct TestPlatform;
+    struct FaultyStorage {
+        inner: RamStorageMock<{ NV_MEMORY_SIZE as usize }>,
+        meta_err: Option<StorageError>,
+    }
+
+    impl IndexState for FaultyStorage {
+        fn nv_capacity(&self) -> usize {
+            self.inner.nv_capacity()
+        }
+        fn read_reserved(&self, offset: usize, buf: &mut [u8]) -> Result<(), StorageError> {
+            self.inner.read_reserved(offset, buf)
+        }
+        fn write_reserved(&mut self, offset: usize, data: &[u8]) -> Result<(), StorageError> {
+            self.inner.write_reserved(offset, data)
+        }
+        fn items(&self) -> Result<[ItemMetadata; MAX_ITEMS], StorageError> {
+            self.inner.items()
+        }
+        fn define_space(
+            &mut self,
+            handle: super::super::types::Handle,
+            size: u16,
+            attributes: u32,
+        ) -> Result<(), StorageError> {
+            self.inner.define_space(handle, size, attributes)
+        }
+        fn undefine_space(
+            &mut self,
+            handle: super::super::types::Handle,
+        ) -> Result<(), StorageError> {
+            self.inner.undefine_space(handle)
+        }
+        fn resize_item(
+            &mut self,
+            handle: super::super::types::Handle,
+            new_size: u16,
+        ) -> Result<(), StorageError> {
+            self.inner.resize_item(handle, new_size)
+        }
+        fn write_item(
+            &mut self,
+            handle: super::super::types::Handle,
+            offset: u16,
+            data: &[u8],
+        ) -> Result<(), StorageError> {
+            self.inner.write_item(handle, offset, data)
+        }
+        fn read_item(
+            &self,
+            handle: super::super::types::Handle,
+            offset: u16,
+            buf: &mut [u8],
+        ) -> Result<(), StorageError> {
+            self.inner.read_item(handle, offset, buf)
+        }
+        fn get_metadata(
+            &self,
+            handle: super::super::types::Handle,
+        ) -> Result<ItemMetadata, StorageError> {
+            if let Some(err) = self.meta_err {
+                return Err(err);
+            }
+            self.inner.get_metadata(handle)
+        }
+    }
+
+    #[derive(Default)]
+    struct TestPlatform {
+        store_calls: Cell<usize>,
+    }
+
     impl Platform for TestPlatform {
         type Crypto = RustCrypto;
-        type IndexData = RamStorageMock<{ NV_MEMORY_SIZE as usize }>;
+        type IndexData = FaultyStorage;
         type EvictData = DummyEvictData;
         type PcrState = ();
         type ObjectSlots = FixedSlots<crate::object::LoadedObject<Self::Crypto>, 0>;
@@ -553,6 +698,45 @@ mod tests {
         fn reseed(&mut self, _rng: &mut <Self::Crypto as Random>::Rng) -> Result<(), CryptoError> {
             Ok(())
         }
+
+        fn store_nv(&mut self, _nv: &crate::state::Nv<Self>) -> Result<(), StorageError> {
+            self.store_calls.set(self.store_calls.get() + 1);
+            Ok(())
+        }
+    }
+
+    fn define_test_index(
+        state: &mut State<TestPlatform>,
+        handle: Handle,
+        attributes: TpmaNv,
+        data_size: u16,
+    ) -> NvIndexHeader {
+        let auth = Tpm2bAuth::new(b"pw").unwrap();
+        let public = Tpm2b(TpmsNvPublic {
+            nv_index: handle,
+            name_alg: TpmiAlgHash::Sha256,
+            attributes,
+            auth_policy: Tpm2bDigest::default(),
+            data_size,
+        });
+        let mut hdr_buf = [0u8; NV_INDEX_HEADER_BUF_SIZE];
+        let hdr_len = encode_nv_index_header(&auth, &public, &mut hdr_buf).unwrap();
+        let total = hdr_len + usize::from(data_size);
+        state
+            .nv
+            .index
+            .define_space(handle.0, total as u16, attributes.bits())
+            .unwrap();
+        state
+            .nv
+            .index
+            .write_item(handle.0, 0, &hdr_buf[..hdr_len])
+            .unwrap();
+        let mut platform = TestPlatform::default();
+        let engine = Engine::init(&mut platform, state);
+        engine
+            .nv_read_index_header(handle, super::TpmRc::HANDLE.with(Position::handle(1)))
+            .unwrap()
     }
 
     #[test]
@@ -571,5 +755,144 @@ mod tests {
             validate_nv_public_attributes::<TestPlatform>(&nv_public, Handle::RH_OWNER, b""),
             Ok(())
         );
+    }
+
+    #[test]
+    fn nv_read_index_header_maps_access_denied_vs_hardware_error() {
+        let mut state = State::<TestPlatform>::default();
+        let mut platform = TestPlatform::default();
+        let engine = Engine::init(&mut platform, &mut state);
+        let missing = super::TpmRc::HANDLE.with(Position::handle(1));
+        assert!(matches!(
+            engine.nv_read_index_header(Handle(0x0100_0001), missing),
+            Err(rc) if rc == missing
+        ));
+
+        state.nv.index.meta_err = Some(StorageError::HardwareError);
+        let engine = Engine::init(&mut platform, &mut state);
+        assert!(matches!(
+            engine.nv_read_index_header(Handle(0x0100_0001), missing),
+            Err(rc) if rc == super::TpmRc::FAILURE
+        ));
+    }
+
+    #[test]
+    fn nv_write_index_attributes_clears_orderly_state_on_stclear_lock() {
+        let mut state = State::<TestPlatform>::default();
+        let handle = Handle(0x0100_0002);
+        let attrs = TpmaNv::OWNERWRITE | TpmaNv::OWNERREAD | TpmaNv::WRITE_STCLEAR;
+        let header = define_test_index(&mut state, handle, attrs, 8);
+        state.nv.persistent.orderly_state = Some(OrderlyState::State {
+            startup_locality: Locality::ZERO,
+        });
+        let mut platform = TestPlatform::default();
+        let mut engine = Engine::init(&mut platform, &mut state);
+        engine
+            .nv_write_index_attributes(handle, &header, attrs | TpmaNv::WRITELOCKED)
+            .unwrap();
+        assert_eq!(state.nv.persistent.orderly_state, None);
+    }
+
+    #[test]
+    fn nv_write_index_data_checks_bounds_and_chunks_partial_writes() {
+        let mut state = State::<TestPlatform>::default();
+        let handle = Handle(0x0100_0003);
+        let attrs = TpmaNv::OWNERWRITE | TpmaNv::OWNERREAD;
+        let header = define_test_index(&mut state, handle, attrs, 100);
+        let mut platform = TestPlatform::default();
+        {
+            let mut engine = Engine::init(&mut platform, &mut state);
+            assert!(matches!(
+                engine.nv_write_index_data(handle, &header, 95, &[1u8; 6]),
+                Err(rc) if rc == super::TpmRc::FAILURE
+            ));
+            let payload = [0xABu8; 70];
+            engine
+                .nv_write_index_data(handle, &header, 10, &payload)
+                .unwrap();
+            let updated = engine
+                .nv_read_index_header(handle, super::TpmRc::FAILURE)
+                .unwrap();
+            assert!(updated.attributes.contains(TpmaNv::WRITTEN));
+            // Redundant identical write (> 64-byte chunk) hits conditional skip cleanly.
+            engine
+                .nv_write_index_data(handle, &updated, 10, &payload)
+                .unwrap();
+        }
+        let mut stored = [0u8; 100];
+        state
+            .nv
+            .index
+            .read_item(handle.0, header.metadata_size, &mut stored)
+            .unwrap();
+        assert_eq!(&stored[..10], &[0xFF; 10]);
+        assert_eq!(&stored[10..80], &[0xAB; 70]);
+        assert_eq!(&stored[80..100], &[0xFF; 20]);
+    }
+
+    #[test]
+    fn nv_entity_startup_advances_orderly_counter_only_when_written() {
+        let mut state = State::<TestPlatform>::default();
+        let unwritten = Handle(0x0100_0010);
+        let written = Handle(0x0100_0011);
+        let mut base = TpmaNv::OWNERWRITE | TpmaNv::OWNERREAD | TpmaNv::ORDERLY;
+        base.set_type(super::TpmNt::Counter);
+
+        let h_unwritten = define_test_index(&mut state, unwritten, base, 8);
+        let h_written = define_test_index(&mut state, written, base | TpmaNv::WRITTEN, 8);
+        state
+            .nv
+            .index
+            .write_item(written.0, h_written.metadata_size, &5u64.to_be_bytes())
+            .unwrap();
+
+        let mut platform = TestPlatform::default();
+        let mut engine = Engine::init(&mut platform, &mut state);
+        engine.nv_entity_startup(true, true).unwrap();
+
+        assert_eq!(engine.nv_read_u64_data(unwritten, &h_unwritten), Ok(0));
+        assert_eq!(
+            engine.nv_read_u64_data(written, &h_written),
+            Ok(5 | MAX_ORDERLY_COUNT)
+        );
+    }
+
+    #[test]
+    fn execute_command_persists_nv_on_non_failure_error() {
+        let mut state = State::<TestPlatform>::default();
+        let mut platform = TestPlatform::default();
+        {
+            let mut engine = Engine::init(&mut platform, &mut state);
+            let mut rsp = [0u8; MAX_RESPONSE_SIZE];
+            // Truncated command returns COMMAND_SIZE (!= FAILURE) -> still calls store_nv.
+            engine.execute_command(Locality::ZERO, &[0x80, 0x01], &mut rsp);
+        }
+        assert_eq!(platform.store_calls.get(), 1);
+    }
+
+    #[test]
+    fn auth_setters_reject_oversized_and_clamp() {
+        let mut state = State::<TestPlatform>::default();
+        assert!(state.nv.clear.set_platform_auth(b"secret").is_some());
+        assert_eq!(state.nv.clear.platform_auth(), b"secret");
+        assert!(
+            state
+                .nv
+                .clear
+                .set_platform_auth(&[0xAA; TpmiAlgHash::MAX_DIGEST_BYTES + 1])
+                .is_none()
+        );
+        assert_eq!(state.nv.clear.platform_auth(), b"secret");
+
+        assert!(state.nv.persistent.set_owner_auth(b"owner").is_some());
+        assert_eq!(state.nv.persistent.owner_auth(), b"owner");
+        assert!(
+            state
+                .nv
+                .persistent
+                .set_owner_auth(&[0xBB; TpmiAlgHash::MAX_DIGEST_BYTES + 1])
+                .is_none()
+        );
+        assert_eq!(state.nv.persistent.owner_auth(), b"owner");
     }
 }

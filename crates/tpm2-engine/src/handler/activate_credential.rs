@@ -5,8 +5,7 @@ use tpm2::crypto::{Block, CipherInput, Crypto, Direction, SymmetricKey, hmac, kd
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{
     AlgSym, Locality, Name, Tpm2bDigest, Tpm2bIdObject, TpmaObject, TpmiAlgHash, TpmiStCommandTag,
-    TpmtRsaScheme,
-    Unmarshal, UnmarshalCommand,
+    TpmtRsaScheme, Unmarshal, UnmarshalCommand,
 };
 use zeroize::Zeroizing;
 
