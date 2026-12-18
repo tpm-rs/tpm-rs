@@ -24,12 +24,14 @@ use tpm2::{
     TpmiStCommandTag, UnmarshalCommand,
 };
 
+use zeroize::Zeroizing;
+
 use crate::Engine;
 use crate::dispatch::MAX_RESPONSE_BODY;
 use crate::handler::{to_entity_handles, unmarshal_command};
 use crate::nv::index::{
-    MAX_NV_INDEX_SIZE, MAX_ORDERLY_COUNT, NvIndexHeader, index_type, nv_read_access_checks,
-    nv_write_access_checks, validate_nv_public_attributes,
+    MAX_ORDERLY_COUNT, NvIndexHeader, index_type, nv_read_access_checks, nv_write_access_checks,
+    validate_nv_public_attributes,
 };
 use crate::nv::record::{NV_INDEX_HEADER_BUF_SIZE, NvIndexRecord, encode_nv_index_header};
 use crate::nv::{IndexState, StorageError, nv_capacity, orderly_ram};
@@ -50,18 +52,26 @@ fn resolve_nv_handles_and_sessions<'a, P: Platform>(
 ) -> Result<(ParsedSessions<'a>, Option<NvIndexHeader>, NvIndexHeader), TpmRc> {
     let [auth_handle, nv_index] = raw_handles;
     engine.check_nv_hierarchy_enabled(auth_handle, Position::handle(1))?;
-    let auth_header = (auth_handle != nv_index
-        && auth_handle.handle_type() == Some(TpmHt::NVIndex))
-    .then(|| engine.nv_accessible_index_header(auth_handle, Position::handle(1)))
-    .transpose()?;
-    let header = engine.nv_accessible_index_header(nv_index, Position::handle(2))?;
+    let (auth_header, header) =
+        if auth_handle == nv_index && auth_handle.handle_type() == Some(TpmHt::NVIndex) {
+            (
+                None,
+                engine.nv_accessible_index_header(auth_handle, Position::handle(1))?,
+            )
+        } else {
+            let auth_header = (auth_handle.handle_type() == Some(TpmHt::NVIndex))
+                .then(|| engine.nv_accessible_index_header(auth_handle, Position::handle(1)))
+                .transpose()?;
+            let header = engine.nv_accessible_index_header(nv_index, Position::handle(2))?;
+            (auth_header, header)
+        };
     let sessions = parse_sessions(tag, body, 1)?;
     Ok((sessions, auth_header, header))
 }
 
 /// Resolves `auth_handle` (H1) and `nv_index` (H2) in handle order, parses
 /// and validates the single authorization session, and verifies `auth_handle`'s
-/// authorization before command parameters are unmarshaled (Part 3 §5.4–§5.8).
+/// authorization before command parameters are unmarshaled (Part 3 §5.4–§5.6).
 fn resolve_and_authorize_nv<'a, P: Platform>(
     engine: &Engine<'_, P>,
     tag: TpmiStCommandTag,
@@ -83,7 +93,7 @@ fn resolve_and_authorize_nv<'a, P: Platform>(
     Ok((sessions, header))
 }
 
-/// Handles `TPM2_NV_DefineSpace` (Part 3, Section 31.2).
+/// Handles `TPM2_NV_DefineSpace` (Part 3, Section 31.3).
 pub(crate) fn nv_define_space<P: Platform>(
     engine: &mut Engine<'_, P>,
     _locality: Locality,
@@ -94,9 +104,6 @@ pub(crate) fn nv_define_space<P: Platform>(
     let raw_handles = NVDefineSpace::unmarshal_handles(&mut body)?;
     let auth_handle = raw_handles[0];
     engine.check_nv_hierarchy_enabled(auth_handle, Position::handle(1))?;
-    if auth_handle == Handle::RH_PLATFORM && !engine.state.nv.clear.ph_enable_nv {
-        return Err(TpmRc::HIERARCHY.with(Position::handle(1)));
-    }
     let sessions = parse_sessions(tag, &mut body, 1)?;
     engine.authorize_nv_handle(&sessions, 0, auth_handle, Position::handle(1), None, true)?;
     let handles = to_entity_handles(raw_handles);
@@ -104,12 +111,19 @@ pub(crate) fn nv_define_space<P: Platform>(
 
     let nv_public = &cmd.public_info.0;
     validate_nv_public_attributes::<P>(nv_public, cmd.auth_handle, cmd.auth.as_slice())?;
+    if auth_handle == Handle::RH_PLATFORM && !engine.state.nv.clear.ph_enable_nv {
+        return Err(TpmRc::HIERARCHY.with(Position::handle(1)));
+    }
 
     let nv_index = nv_public.nv_index;
     {
         let storage = &engine.state.nv.index;
-        if storage.get_metadata(nv_index.0).is_ok() {
-            return Err(TpmRc::NV_DEFINED);
+        match storage.get_metadata(nv_index.0) {
+            Ok(_) => return Err(TpmRc::NV_DEFINED),
+            Err(StorageError::AccessDenied) => {}
+            Err(StorageError::HardwareError | StorageError::OutOfBounds) => {
+                return Err(TpmRc::FAILURE);
+            }
         }
         let usage = nv_capacity::scan(storage).map_err(|_| TpmRc::FAILURE)?;
         if !usage.can_define_index(nv_public.attributes.bits(), nv_public.data_size) {
@@ -119,8 +133,8 @@ pub(crate) fn nv_define_space<P: Platform>(
 
     let stripped_auth = Tpm2bAuth::new(strip_trailing_zeros(cmd.auth.as_slice()))
         .ok_or_else(|| TpmRc::SIZE.with(Position::parameter(1)))?;
-    let mut header_buf = [0u8; NV_INDEX_HEADER_BUF_SIZE];
-    let header_len = encode_nv_index_header(&stripped_auth, &cmd.public_info, &mut header_buf)?;
+    let mut header_buf = Zeroizing::new([0u8; NV_INDEX_HEADER_BUF_SIZE]);
+    let header_len = encode_nv_index_header(&stripped_auth, &cmd.public_info, &mut *header_buf)?;
     let total_size = u16::try_from(header_len + usize::from(nv_public.data_size))
         .map_err(|_| TpmRc::SIZE.to_rc())?;
 
@@ -139,27 +153,35 @@ pub(crate) fn nv_define_space<P: Platform>(
         let _ = storage.undefine_space(nv_index.0);
         return Err(TpmRc::FAILURE);
     }
-    if nv_public.data_size > 0 {
-        let fill = if nv_public.attributes.contains(TpmaNv::ORDERLY) {
-            0x00u8
-        } else {
-            0xFFu8
-        };
-        let init = [fill; MAX_NV_INDEX_SIZE as usize];
-        let len = usize::from(nv_public.data_size).min(init.len());
-        if storage
-            .write_item(nv_index.0, header_len as u16, &init[..len])
-            .is_err()
-        {
-            let _ = storage.undefine_space(nv_index.0);
-            return Err(TpmRc::FAILURE);
+    // `define_space` already zeroes the payload; only non-orderly indices need
+    // their initial payload set to `0xFF`.
+    if nv_public.data_size > 0 && !nv_public.attributes.contains(TpmaNv::ORDERLY) {
+        const CHUNK_SIZE: usize = 64;
+        let init = [0xFFu8; CHUNK_SIZE];
+        let total_data = usize::from(nv_public.data_size);
+        let mut pos = 0usize;
+        while pos < total_data {
+            let chunk_len = (total_data - pos).min(CHUNK_SIZE);
+            let write_off = (header_len as u16)
+                .checked_add(pos as u16)
+                .ok_or(TpmRc::FAILURE)?;
+            if storage
+                .write_item(nv_index.0, write_off, &init[..chunk_len])
+                .is_err()
+            {
+                let _ = storage.undefine_space(nv_index.0);
+                return Err(TpmRc::FAILURE);
+            }
+            pos += chunk_len;
         }
     }
 
     if nv_public.attributes.contains(TpmaNv::ORDERLY)
         && let Err(err) = orderly_ram::save(&mut engine.state.nv.index)
     {
-        let _ = engine.state.nv.index.undefine_space(nv_index.0);
+        if engine.state.nv.index.undefine_space(nv_index.0).is_err() {
+            return Err(TpmRc::FAILURE);
+        }
         return Err(match err {
             StorageError::OutOfBounds => TpmRc::NV_SPACE,
             StorageError::AccessDenied | StorageError::HardwareError => TpmRc::FAILURE,
@@ -169,7 +191,7 @@ pub(crate) fn nv_define_space<P: Platform>(
     marshal_empty_response_with_sessions(&sessions, rsp_body)
 }
 
-/// Handles `TPM2_NV_UndefineSpace` (Part 3, Section 31.3).
+/// Handles `TPM2_NV_UndefineSpace` (Part 3, Section 31.4).
 pub(crate) fn nv_undefine_space<P: Platform>(
     engine: &mut Engine<'_, P>,
     _locality: Locality,
@@ -186,18 +208,18 @@ pub(crate) fn nv_undefine_space<P: Platform>(
     let handles = to_entity_handles(raw_handles);
     let cmd: NVUndefineSpace<'_> = unmarshal_command(&handles, body)?;
 
-    if header.attributes.contains(TpmaNv::POLICY_DELETE) {
-        return Err(TpmRc::ATTRIBUTES.with(Position::handle(2)));
-    }
     if cmd.auth_handle == Handle::RH_OWNER && header.attributes.contains(TpmaNv::PLATFORMCREATE) {
         return Err(TpmRc::NV_AUTHORIZATION);
+    }
+    if header.attributes.contains(TpmaNv::POLICY_DELETE) {
+        return Err(TpmRc::ATTRIBUTES.with(Position::handle(2)));
     }
 
     engine.nv_delete_index(cmd.nv_index.handle, &header)?;
     marshal_empty_response_with_sessions(&sessions, rsp_body)
 }
 
-/// Handles `TPM2_NV_ReadPublic` (Part 3, Section 31.5).
+/// Handles `TPM2_NV_ReadPublic` (Part 3, Section 31.6).
 pub(crate) fn nv_read_public<P: Platform>(
     engine: &mut Engine<'_, P>,
     _locality: Locality,
@@ -207,21 +229,30 @@ pub(crate) fn nv_read_public<P: Platform>(
 ) -> Result<usize, TpmRc> {
     let raw_handles = NVReadPublic::unmarshal_handles(&mut body)?;
     let nv_index = raw_handles[0];
-    engine.nv_accessible_index_header(nv_index, Position::handle(1))?;
-    let sessions = parse_sessions(tag, &mut body, 0)?;
-    let handles = to_entity_handles(raw_handles);
-    let _cmd: NVReadPublic<'_> = unmarshal_command(&handles, body)?;
 
     let storage = &engine.state.nv.index;
-    let meta = storage
-        .get_metadata(nv_index.0)
-        .map_err(|_| TpmRc::HANDLE.with(Position::handle(1)))?;
+    let meta = storage.get_metadata(nv_index.0).map_err(|err| match err {
+        StorageError::AccessDenied => TpmRc::HANDLE.with(Position::handle(1)),
+        StorageError::HardwareError | StorageError::OutOfBounds => TpmRc::FAILURE,
+    })?;
     let read_len = usize::from(meta.data_size).min(NV_INDEX_HEADER_BUF_SIZE);
-    let mut read_buf = [0u8; NV_INDEX_HEADER_BUF_SIZE];
+    let mut read_buf = Zeroizing::new([0u8; NV_INDEX_HEADER_BUF_SIZE]);
     storage
         .read_item(nv_index.0, 0, &mut read_buf[..read_len])
         .map_err(|_| TpmRc::FAILURE)?;
     let record = NvIndexRecord::decode(&read_buf[..read_len])?;
+    let enabled = if record.public.attributes.contains(TpmaNv::PLATFORMCREATE) {
+        engine.state.nv.clear.ph_enable_nv
+    } else {
+        engine.state.nv.clear.sh_enable
+    };
+    if !enabled {
+        return Err(TpmRc::HANDLE.with(Position::handle(1)));
+    }
+
+    let sessions = parse_sessions(tag, &mut body, 0)?;
+    let handles = to_entity_handles(raw_handles);
+    let _cmd: NVReadPublic<'_> = unmarshal_command(&handles, body)?;
 
     let mut name_buf = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
     let digest = hash::<P::Crypto>(
@@ -242,7 +273,7 @@ pub(crate) fn nv_read_public<P: Platform>(
     )
 }
 
-/// Handles `TPM2_NV_Write` (Part 3, Section 31.6).
+/// Handles `TPM2_NV_Write` (Part 3, Section 31.7).
 pub(crate) fn nv_write<P: Platform>(
     engine: &mut Engine<'_, P>,
     _locality: Locality,
@@ -281,7 +312,7 @@ pub(crate) fn nv_write<P: Platform>(
     marshal_empty_response_with_sessions(&sessions, rsp_body)
 }
 
-/// Handles `TPM2_NV_Increment` (Part 3, Section 31.7).
+/// Handles `TPM2_NV_Increment` (Part 3, Section 31.8).
 pub(crate) fn nv_increment<P: Platform>(
     engine: &mut Engine<'_, P>,
     _locality: Locality,
@@ -310,15 +341,19 @@ pub(crate) fn nv_increment<P: Platform>(
     let counter_val = counter_val.checked_add(1).ok_or(TpmRc::FAILURE)?;
     engine.nv_write_index_data(nv_index, &header, 0, &counter_val.to_be_bytes())?;
 
-    // Spec Bug 7 / Part 1 §34.2.6.3: persist orderly RAM when low bits roll over to 0.
-    if header.attributes.contains(TpmaNv::ORDERLY) && (counter_val & MAX_ORDERLY_COUNT) == 0 {
+    // Spec Bug 7 / Part 1 §34.2.6.3: persist orderly RAM when low bits roll over to 0
+    // (initial writes on `!WRITTEN` are already saved by `nv_write_index_data`).
+    if header.attributes.contains(TpmaNv::WRITTEN)
+        && header.attributes.contains(TpmaNv::ORDERLY)
+        && (counter_val & MAX_ORDERLY_COUNT) == 0
+    {
         orderly_ram::save(&mut engine.state.nv.index).map_err(|_| TpmRc::FAILURE)?;
     }
 
     marshal_empty_response_with_sessions(&sessions, rsp_body)
 }
 
-/// Handles `TPM2_NV_Extend` (Part 3, Section 31.8).
+/// Handles `TPM2_NV_Extend` (Part 3, Section 31.9).
 pub(crate) fn nv_extend<P: Platform>(
     engine: &mut Engine<'_, P>,
     _locality: Locality,
@@ -372,7 +407,7 @@ pub(crate) fn nv_extend<P: Platform>(
     marshal_empty_response_with_sessions(&sessions, rsp_body)
 }
 
-/// Handles `TPM2_NV_SetBits` (Part 3, Section 31.9).
+/// Handles `TPM2_NV_SetBits` (Part 3, Section 31.10).
 pub(crate) fn nv_set_bits<P: Platform>(
     engine: &mut Engine<'_, P>,
     _locality: Locality,
@@ -403,7 +438,7 @@ pub(crate) fn nv_set_bits<P: Platform>(
     marshal_empty_response_with_sessions(&sessions, rsp_body)
 }
 
-/// Handles `TPM2_NV_WriteLock` (Part 3, Section 31.10).
+/// Handles `TPM2_NV_WriteLock` (Part 3, Section 31.11).
 pub(crate) fn nv_write_lock<P: Platform>(
     engine: &mut Engine<'_, P>,
     _locality: Locality,
@@ -431,13 +466,14 @@ pub(crate) fn nv_write_lock<P: Platform>(
             engine.nv_write_index_attributes(nv_index, &header, locked)?;
         }
         Err(TpmRc::NV_AUTHORIZATION) => return Err(TpmRc::NV_AUTHORIZATION),
-        Err(_) => {}
+        Err(TpmRc::NV_LOCKED) => {}
+        Err(rc) => return Err(rc),
     }
 
     marshal_empty_response_with_sessions(&sessions, rsp_body)
 }
 
-/// Handles `TPM2_NV_Read` (Part 3, Section 31.12).
+/// Handles `TPM2_NV_Read` (Part 3, Section 31.13).
 pub(crate) fn nv_read<P: Platform>(
     engine: &mut Engine<'_, P>,
     _locality: Locality,
@@ -506,7 +542,7 @@ pub(crate) fn nv_read<P: Platform>(
     marshal_response_with_sessions(&responses::NVRead { data }, &sessions, rsp_body)
 }
 
-/// Handles `TPM2_NV_ReadLock` (Part 3, Section 31.13).
+/// Handles `TPM2_NV_ReadLock` (Part 3, Section 31.14).
 pub(crate) fn nv_read_lock<P: Platform>(
     engine: &mut Engine<'_, P>,
     _locality: Locality,

@@ -1350,15 +1350,31 @@ impl Marshal for TpmsNvPublic<'_> {
     }
 }
 
-impl<'a> Unmarshal<'a> for TpmsNvPublic<'a> {
-    fn unmarshal(src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+impl<'a> TpmsNvPublic<'a> {
+    /// Unmarshals `TPMS_NV_PUBLIC`, validating `nvIndex` has handle type
+    /// `expected_ht` before unmarshaling `nameAlg` and `attributes`
+    /// (`TPMI_RH_NV_LEGACY_INDEX`, Part 2 §9.27 / §13.6).
+    pub(crate) fn unmarshal_with_handle_type(
+        src: &mut &'a [u8],
+        expected_ht: TpmHt,
+    ) -> Result<Self, UnmarshalError> {
+        let nv_index = Handle::unmarshal(src)?;
+        if nv_index.handle_type() != Some(expected_ht) {
+            return Err(UnmarshalError::Value);
+        }
         Ok(Self {
-            nv_index: Unmarshal::unmarshal(src)?,
+            nv_index,
             name_alg: Unmarshal::unmarshal(src)?,
             attributes: Unmarshal::unmarshal(src)?,
             auth_policy: Unmarshal::unmarshal(src)?,
             data_size: Unmarshal::unmarshal(src)?,
         })
+    }
+}
+
+impl<'a> Unmarshal<'a> for TpmsNvPublic<'a> {
+    fn unmarshal(src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+        Self::unmarshal_with_handle_type(src, TpmHt::NVIndex)
     }
 }
 

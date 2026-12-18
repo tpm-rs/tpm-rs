@@ -1500,7 +1500,10 @@ impl<'a> Unmarshal<'a> for TpmtNvPublic2<'a> {
         let public = match handle_type {
             TpmHt::NVIndex => Self::NvIndex(Unmarshal::unmarshal(src)?),
             TpmHt::ExternalNV => Self::ExternalNv(Unmarshal::unmarshal(src)?),
-            TpmHt::PermanentNV => Self::PermanentNv(Unmarshal::unmarshal(src)?),
+            TpmHt::PermanentNV => Self::PermanentNv(TpmsNvPublic::unmarshal_with_handle_type(
+                src,
+                TpmHt::PermanentNV,
+            )?),
             _ => return Err(UnmarshalError::Selector),
         };
         // The selector must match the handle type of nvIndex.
