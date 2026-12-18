@@ -2346,3 +2346,143 @@ fn nv_define_space_validates_nv_index_before_name_alg() {
         ClientError::Tpm(TpmRc::VALUE.with(Position::parameter(2)))
     );
 }
+
+#[test]
+fn nv_read_unwritten_precedes_index_auth_and_clear_stclear_with_writedefine() {
+    let mut platform = CryptoPlatform::default();
+    let mut state = State::default();
+    let mut rsp_buf = [0u8; MAX_RESPONSE_SIZE];
+
+    let idx = Handle(0x0100_0059);
+    {
+        let mut engine = start_engine(&mut platform, &mut state, TpmSu::Clear);
+
+        // Define an index combining CLEAR_STCLEAR | WRITEDEFINE (allowed per v185).
+        run_command_with_sessions(
+            &NVDefineSpace {
+                auth_handle: Handle::RH_OWNER,
+                auth: Tpm2bAuth::new(b"secret").unwrap(),
+                public_info: Tpm2b(TpmsNvPublic {
+                    nv_index: idx,
+                    name_alg: TpmiAlgHash::Sha256,
+                    attributes: TpmaNv::OWNERWRITE
+                        | TpmaNv::OWNERREAD
+                        | TpmaNv::AUTHREAD
+                        | TpmaNv::CLEAR_STCLEAR
+                        | TpmaNv::WRITEDEFINE,
+                    auth_policy: Tpm2bDigest::new(b"").unwrap(),
+                    data_size: 4,
+                }),
+            },
+            PasswordSession::default(),
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap();
+
+        // Self-authorized NV_Read on an unwritten index with wrong password returns
+        // NV_UNINITIALIZED before checking the NV Index authValue (Part 3 §31.1).
+        let err = run_command_with_sessions(
+            &NVRead {
+                auth_handle: EntityHandle::Handle(idx),
+                nv_index: nv_handle(idx),
+                size: 4,
+                offset: 0,
+            },
+            PasswordSession::new(b"wrong").unwrap(),
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap_err();
+        assert_eq!(err, ClientError::Tpm(TpmRc::NV_UNINITIALIZED));
+
+        // Owner-authorized NV_Read with wrong owner password fails authorization first.
+        let err = run_command_with_sessions(
+            &NVRead {
+                auth_handle: EntityHandle::OWNER,
+                nv_index: nv_handle(idx),
+                size: 4,
+                offset: 0,
+            },
+            PasswordSession::new(b"wrong").unwrap(),
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap_err();
+        assert_eq!(
+            err,
+            ClientError::Tpm(TpmRc::BAD_AUTH.with(Position::session(1)))
+        );
+
+        // Write and permanently lock writes with WRITEDEFINE.
+        run_command_with_sessions(
+            &NVWrite {
+                auth_handle: EntityHandle::OWNER,
+                nv_index: nv_handle(idx),
+                data: Tpm2bMaxNvBuffer::new(b"v185").unwrap(),
+                offset: 0,
+            },
+            PasswordSession::default(),
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap();
+        run_command_with_sessions(
+            &NVWriteLock {
+                auth_handle: EntityHandle::OWNER,
+                nv_index: nv_handle(idx),
+            },
+            PasswordSession::default(),
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap();
+
+        // WriteLock is active before reset.
+        let err = run_command_with_sessions(
+            &NVWrite {
+                auth_handle: EntityHandle::OWNER,
+                nv_index: nv_handle(idx),
+                data: Tpm2bMaxNvBuffer::new(b"lock").unwrap(),
+                offset: 0,
+            },
+            PasswordSession::default(),
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap_err();
+        assert_eq!(err, ClientError::Tpm(TpmRc::NV_LOCKED));
+    }
+
+    // TPM Reset clears WRITTEN (CLEAR_STCLEAR) and clears WRITELOCKED when WRITTEN
+    // is clear even with WRITEDEFINE set (Part 3 `TPM2_Startup`).
+    {
+        let mut engine = start_engine(&mut platform, &mut state, TpmSu::Clear);
+        let err = run_command_with_sessions(
+            &NVRead {
+                auth_handle: EntityHandle::Handle(idx),
+                nv_index: nv_handle(idx),
+                size: 4,
+                offset: 0,
+            },
+            PasswordSession::new(b"wrong").unwrap(),
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap_err();
+        assert_eq!(err, ClientError::Tpm(TpmRc::NV_UNINITIALIZED));
+
+        run_command_with_sessions(
+            &NVWrite {
+                auth_handle: EntityHandle::OWNER,
+                nv_index: nv_handle(idx),
+                data: Tpm2bMaxNvBuffer::new(b"next").unwrap(),
+                offset: 0,
+            },
+            PasswordSession::default(),
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap();
+    }
+}
