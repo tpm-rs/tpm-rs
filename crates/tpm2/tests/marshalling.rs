@@ -438,6 +438,21 @@ fn test_tpmt_nv_public_2_marshalling() {
     let mut reader = &buf[..len];
     let err = TpmtNvPublic2::unmarshal(&mut reader).unwrap_err();
     assert_eq!(err, UnmarshalError::Value);
+
+    // Test TpmsNvPublicExpAttr::unmarshal and TpmtNvPublic2::ExternalNv validate
+    // TPMI_RH_NV_EXP_INDEX before nameAlg/attributes.
+    let mut bad_exp = [0u8; 1 + 4 + 2 + 8 + 2 + 2];
+    bad_exp[0] = TpmHt::ExternalNV as u8;
+    bad_exp[1..5].copy_from_slice(&0x0100_0001u32.to_be_bytes());
+    bad_exp[5..7].copy_from_slice(&0xFFFFu16.to_be_bytes()); // invalid nameAlg
+    assert_eq!(
+        TpmsNvPublicExpAttr::unmarshal(&mut &bad_exp[1..]).unwrap_err(),
+        UnmarshalError::Value
+    );
+    assert_eq!(
+        TpmtNvPublic2::unmarshal(&mut &bad_exp[..]).unwrap_err(),
+        UnmarshalError::Value
+    );
 }
 
 #[test]
