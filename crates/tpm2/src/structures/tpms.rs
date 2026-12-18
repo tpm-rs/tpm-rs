@@ -1409,8 +1409,12 @@ impl Marshal for TpmsNvPublicExpAttr<'_> {
 
 impl<'a> Unmarshal<'a> for TpmsNvPublicExpAttr<'a> {
     fn unmarshal(src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+        let nv_index = Handle::unmarshal(src)?;
+        if nv_index.handle_type() != Some(TpmHt::ExternalNV) {
+            return Err(UnmarshalError::Value);
+        }
         Ok(Self {
-            nv_index: Unmarshal::unmarshal(src)?,
+            nv_index,
             name_alg: Unmarshal::unmarshal(src)?,
             attributes: Unmarshal::unmarshal(src)?,
             auth_policy: Unmarshal::unmarshal(src)?,
