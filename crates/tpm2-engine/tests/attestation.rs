@@ -14,9 +14,9 @@ use tpm2::{
     AlgSym, Handle, Marshal, Name, NameBuf, ObjectHandle, Tpm2bData, Tpm2bDigest,
     Tpm2bEncryptedSecret, Tpm2bIdObject, TpmEccCurve, TpmGenerated, TpmSu, TpmaObject,
     TpmiAlgCipherMode, TpmiAlgHash, TpmiAlgSymMode, TpmiMldsaParms, TpmiMlkemParms, TpmiRsaKeyBits,
-    TpmlPcrSelection, TpmsAttest, TpmsEccParms, TpmsMlkemParms, TpmsPcrSelect, TpmsPcrSelection,
-    TpmsRsaParms, TpmtEccScheme, TpmtHaBuf, TpmtKeyedHashScheme, TpmtRsaScheme, TpmtSigScheme,
-    TpmtSignature, TpmtSymDefObject, TpmtTkCreation, TpmuAttest,
+    TpmlPcrSelection, TpmsAttest, TpmsEccParms, TpmsMldsaParms, TpmsMlkemParms, TpmsPcrSelect,
+    TpmsPcrSelection, TpmsRsaParms, TpmtEccScheme, TpmtHaBuf, TpmtKeyedHashScheme, TpmtRsaScheme,
+    TpmtSigScheme, TpmtSignature, TpmtSymDefObject, TpmtTkCreation, TpmuAttest,
 };
 use tpm2_client::{ClientError, run_command};
 use tpm2_engine::object::{KeyedHashSecret, LoadedObject, ObjectKey, SequenceType};
@@ -1179,7 +1179,10 @@ fn make_mldsa_signer(
         auth_value: Default::default(),
         sequence: None,
         key: ObjectKey::Mldsa {
-            parms: TpmiMldsaParms::Mldsa44,
+            parms: TpmsMldsaParms {
+                parameter_set: TpmiMldsaParms::Mldsa44,
+                allow_external_mu: false,
+            },
             public: pub_key,
             private: Some(priv_key),
         },
