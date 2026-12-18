@@ -7,6 +7,7 @@ use tpm2::{
     Handle, Marshal, Response, Tpm2bAuth, Tpm2bData, Tpm2bNonce, TpmHt, TpmaSession,
     TpmiStCommandTag, TpmsAuthCommand, TpmsAuthResponse, Unmarshal,
 };
+use zeroize::Zeroizing;
 
 use crate::dispatch::MAX_RESPONSE_BODY;
 
@@ -192,7 +193,7 @@ pub(crate) fn marshal_response_with_sessions<R, const N: usize>(
 where
     R: Response<Handle = (), MaxBuffer = [u8; N]>,
 {
-    let mut param_buf = [0u8; N];
+    let mut param_buf = Zeroizing::new([0u8; N]);
     let param_len = rsp.marshal(&mut param_buf);
     write_response_bytes(&param_buf[..param_len], sessions, dst)
 }
