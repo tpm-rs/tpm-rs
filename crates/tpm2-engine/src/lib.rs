@@ -9,6 +9,7 @@
 mod attest;
 mod dispatch;
 mod handler;
+pub mod nv;
 pub mod object;
 pub mod pcr;
 pub mod platform;
