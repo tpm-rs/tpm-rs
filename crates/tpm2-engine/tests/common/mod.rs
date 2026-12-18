@@ -1,17 +1,22 @@
 //! Shared test fixtures and helpers for `tpm2-engine` integration tests.
 #![allow(dead_code)]
 
-use tpm2::commands::{GetRandom, ReadClock, Shutdown, Startup, StirRandom};
+use tpm2::commands::{
+    Clear, GetRandom, HierarchyChangeAuth, ReadClock, SetPrimaryPolicy, Shutdown, Startup,
+    StirRandom,
+};
 use tpm2::crypto::{
     Crypto, CryptoError, Drbg, Rng,
     backend::{Cmac, Ecc, Hash, Hmac, Mldsa, Mlkem, Random, Rsa, Symmetric},
 };
 use tpm2::errors::TpmRc;
 use tpm2::{
-    CommandHeader, Locality, Marshal, ResponseHeader, Tpm2bSensitiveData, TpmCc, TpmSt, TpmSu,
-    TpmiStCommandTag, TpmsTimeInfo, Unmarshal,
+    CommandHeader, Handle, Locality, Marshal, ResponseHeader, Tpm2bAuth, Tpm2bDigest,
+    Tpm2bSensitiveData, TpmCc, TpmSt, TpmSu, TpmiAlgHash, TpmiStCommandTag, TpmsTimeInfo,
+    Unmarshal,
 };
-use tpm2_client::{ClientError, run_command};
+use tpm2_client::sessions::PasswordSession;
+use tpm2_client::{ClientError, run_command, run_command_with_sessions};
 use tpm2_engine::object::LoadedObject;
 use tpm2_engine::platform::{EvictData, FixedSlots, Platform};
 use tpm2_engine::state::{OrderlyState, Session, State};
@@ -310,8 +315,8 @@ pub fn raw_cmd(tag: u16, size: u32, code: TpmCc, params: &[u8]) -> Vec<u8> {
     buf
 }
 
-pub fn startup(
-    engine: &mut Engine<'_, TestPlatform>,
+pub fn startup<P: Platform>(
+    engine: &mut Engine<'_, P>,
     startup_type: TpmSu,
 ) -> Result<(), ClientError<ResponseBufferTooSmall>> {
     let mut rsp = [0u8; MAX_RESPONSE_SIZE];
@@ -319,8 +324,8 @@ pub fn startup(
     Ok(())
 }
 
-pub fn shutdown(
-    engine: &mut Engine<'_, TestPlatform>,
+pub fn shutdown<P: Platform>(
+    engine: &mut Engine<'_, P>,
     shutdown_type: TpmSu,
 ) -> Result<(), ClientError<ResponseBufferTooSmall>> {
     let mut rsp = [0u8; MAX_RESPONSE_SIZE];
@@ -328,8 +333,8 @@ pub fn shutdown(
     Ok(())
 }
 
-pub fn get_random(
-    engine: &mut Engine<'_, TestPlatform>,
+pub fn get_random<P: Platform>(
+    engine: &mut Engine<'_, P>,
     bytes_requested: u16,
 ) -> Result<Vec<u8>, ClientError<ResponseBufferTooSmall>> {
     let mut rsp = [0u8; MAX_RESPONSE_SIZE];
@@ -337,8 +342,8 @@ pub fn get_random(
     Ok(out.random_bytes.as_slice().to_vec())
 }
 
-pub fn stir_random(
-    engine: &mut Engine<'_, TestPlatform>,
+pub fn stir_random<P: Platform>(
+    engine: &mut Engine<'_, P>,
     data: &[u8],
 ) -> Result<(), ClientError<ResponseBufferTooSmall>> {
     let mut rsp = [0u8; MAX_RESPONSE_SIZE];
@@ -347,12 +352,58 @@ pub fn stir_random(
     Ok(())
 }
 
-pub fn read_clock(
-    engine: &mut Engine<'_, TestPlatform>,
+pub fn read_clock<P: Platform>(
+    engine: &mut Engine<'_, P>,
 ) -> Result<TpmsTimeInfo, ClientError<ResponseBufferTooSmall>> {
     let mut rsp = [0u8; MAX_RESPONSE_SIZE];
     let out = run_command(&ReadClock, engine, &mut rsp)?;
     Ok(out.current_time)
+}
+
+pub fn hierarchy_change_auth<P: Platform>(
+    engine: &mut Engine<'_, P>,
+    auth_handle: Handle,
+    current_pw: &[u8],
+    new_auth: &[u8],
+) -> Result<(), ClientError<ResponseBufferTooSmall>> {
+    let mut rsp = [0u8; MAX_RESPONSE_SIZE];
+    let cmd = HierarchyChangeAuth {
+        auth_handle,
+        new_auth: Tpm2bAuth::new(new_auth).unwrap(),
+    };
+    let session = PasswordSession::new(current_pw).unwrap();
+    run_command_with_sessions(&cmd, session, engine, &mut rsp)?;
+    Ok(())
+}
+
+pub fn set_primary_policy<P: Platform>(
+    engine: &mut Engine<'_, P>,
+    auth_handle: Handle,
+    current_pw: &[u8],
+    hash_alg: Option<TpmiAlgHash>,
+    auth_policy: &[u8],
+) -> Result<(), ClientError<ResponseBufferTooSmall>> {
+    let mut rsp = [0u8; MAX_RESPONSE_SIZE];
+    let cmd = SetPrimaryPolicy {
+        auth_handle,
+        auth_policy: Tpm2bDigest::new(auth_policy).unwrap(),
+        hash_alg,
+    };
+    let session = PasswordSession::new(current_pw).unwrap();
+    run_command_with_sessions(&cmd, session, engine, &mut rsp)?;
+    Ok(())
+}
+
+pub fn clear<P: Platform>(
+    engine: &mut Engine<'_, P>,
+    auth_handle: Handle,
+    current_pw: &[u8],
+) -> Result<(), ClientError<ResponseBufferTooSmall>> {
+    let mut rsp = [0u8; MAX_RESPONSE_SIZE];
+    let cmd = Clear { auth_handle };
+    let session = PasswordSession::new(current_pw).unwrap();
+    run_command_with_sessions(&cmd, session, engine, &mut rsp)?;
+    Ok(())
 }
 
 pub fn counters(state: &State<TestPlatform>) -> (u32, u64, u32, u32, Option<OrderlyState>) {
