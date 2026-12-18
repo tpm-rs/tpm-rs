@@ -24,6 +24,40 @@ pub const TOC_SIZE: usize = MAX_ITEMS * ItemMetadata::SIZE;
 /// Reserved header bytes at the beginning of NV storage.
 pub const RESERVED_SIZE: usize = 128;
 
+// Verify that physical payload (`NV_MEMORY_SIZE - RESERVED_SIZE - TOC_SIZE`)
+// exceeds logical `FREE` by at least `2 * RAM_INDEX_SPACE` plus 1 KiB of
+// headroom for the remaining `INTERNAL_RECORDS` so `define_space` never runs
+// out of physical space when `nv_capacity` admits an index.
+const _: () = {
+    use super::nv_capacity::{NV_MEMORY_SIZE, NV_USER_DYNAMIC, NV_USER_DYNAMIC_END};
+    use super::orderly_ram::RAM_INDEX_SPACE;
+    let physical = (NV_MEMORY_SIZE as usize) - RESERVED_SIZE - TOC_SIZE;
+    let logical = (NV_USER_DYNAMIC_END - NV_USER_DYNAMIC) as usize;
+    assert!(physical >= logical + 2 * RAM_INDEX_SPACE + 1024);
+};
+
+fn read_exact<S: NvStorage + ?Sized>(
+    storage: &S,
+    offset: usize,
+    buf: &mut [u8],
+) -> Result<(), StorageError> {
+    if storage.read_nv(offset, buf)? != buf.len() {
+        return Err(StorageError::HardwareError);
+    }
+    Ok(())
+}
+
+fn write_all<S: NvStorage + ?Sized>(
+    storage: &mut S,
+    offset: usize,
+    data: &[u8],
+) -> Result<(), StorageError> {
+    if storage.write_nv(offset, data)? != data.len() {
+        return Err(StorageError::HardwareError);
+    }
+    Ok(())
+}
+
 impl<S: NvStorage + ?Sized> IndexState for S {
     fn nv_capacity(&self) -> usize {
         self.capacity()
@@ -36,7 +70,7 @@ impl<S: NvStorage + ?Sized> IndexState for S {
         {
             return Err(StorageError::OutOfBounds);
         }
-        self.read_nv(offset, buf).map(|_| ())
+        read_exact(self, offset, buf)
     }
 
     fn write_reserved(&mut self, offset: usize, data: &[u8]) -> Result<(), StorageError> {
@@ -46,7 +80,8 @@ impl<S: NvStorage + ?Sized> IndexState for S {
         {
             return Err(StorageError::OutOfBounds);
         }
-        self.write_nv(offset, data).map(|_| ())
+        write_all(self, offset, data)?;
+        self.flush()
     }
 
     fn items(&self) -> Result<[ItemMetadata; MAX_ITEMS], StorageError> {
@@ -100,8 +135,8 @@ impl<S: NvStorage + ?Sized> IndexState for S {
 
         while shift_src < end_of_data {
             let bytes_to_copy = core::cmp::min(chunk.len(), end_of_data - shift_src);
-            self.read_nv(shift_src, &mut chunk[..bytes_to_copy])?;
-            self.write_nv(shift_dst, &chunk[..bytes_to_copy])?;
+            read_exact(self, shift_src, &mut chunk[..bytes_to_copy])?;
+            write_all(self, shift_dst, &chunk[..bytes_to_copy])?;
             shift_src += bytes_to_copy;
             shift_dst += bytes_to_copy;
         }
@@ -137,8 +172,8 @@ impl<S: NvStorage + ?Sized> IndexState for S {
             while shift_src > offset + old_size {
                 let bytes_to_copy = core::cmp::min(chunk.len(), shift_src - (offset + old_size));
                 shift_src -= bytes_to_copy;
-                self.read_nv(shift_src, &mut chunk[..bytes_to_copy])?;
-                self.write_nv(shift_src + diff, &chunk[..bytes_to_copy])?;
+                read_exact(self, shift_src, &mut chunk[..bytes_to_copy])?;
+                write_all(self, shift_src + diff, &chunk[..bytes_to_copy])?;
             }
             zero_range(self, offset + old_size, offset + new_size_usize)?;
         } else {
@@ -147,8 +182,8 @@ impl<S: NvStorage + ?Sized> IndexState for S {
             let mut chunk = [0u8; 64];
             while shift_src < end_of_data {
                 let bytes_to_copy = core::cmp::min(chunk.len(), end_of_data - shift_src);
-                self.read_nv(shift_src, &mut chunk[..bytes_to_copy])?;
-                self.write_nv(shift_dst, &chunk[..bytes_to_copy])?;
+                read_exact(self, shift_src, &mut chunk[..bytes_to_copy])?;
+                write_all(self, shift_dst, &chunk[..bytes_to_copy])?;
                 shift_src += bytes_to_copy;
                 shift_dst += bytes_to_copy;
             }
@@ -172,7 +207,7 @@ impl<S: NvStorage + ?Sized> IndexState for S {
             return Err(StorageError::OutOfBounds);
         }
 
-        self.write_nv(base_offset + usize::from(item_offset), data)?;
+        write_all(self, base_offset + usize::from(item_offset), data)?;
         self.flush()
     }
 
@@ -189,8 +224,7 @@ impl<S: NvStorage + ?Sized> IndexState for S {
             return Err(StorageError::OutOfBounds);
         }
 
-        self.read_nv(base_offset + usize::from(item_offset), buf)?;
-        Ok(())
+        read_exact(self, base_offset + usize::from(item_offset), buf)
     }
 
     fn get_metadata(&self, handle: Handle) -> Result<ItemMetadata, StorageError> {
@@ -204,7 +238,7 @@ fn read_toc<S: NvStorage + ?Sized>(storage: &S) -> Result<[ItemMetadata; MAX_ITE
     let mut toc = [ItemMetadata::empty(); MAX_ITEMS];
     let mut buf = [0u8; ItemMetadata::SIZE];
     for (i, item) in toc.iter_mut().enumerate() {
-        storage.read_nv(RESERVED_SIZE + i * ItemMetadata::SIZE, &mut buf)?;
+        read_exact(storage, RESERVED_SIZE + i * ItemMetadata::SIZE, &mut buf)?;
         *item = ItemMetadata::from_bytes(&buf);
     }
     Ok(toc)
@@ -246,7 +280,7 @@ fn zero_range<S: NvStorage + ?Sized>(
     const ZEROS: [u8; 64] = [0u8; 64];
     while offset < end {
         let len = core::cmp::min(ZEROS.len(), end - offset);
-        storage.write_nv(offset, &ZEROS[..len])?;
+        write_all(storage, offset, &ZEROS[..len])?;
         offset += len;
     }
     Ok(())
@@ -257,7 +291,11 @@ fn write_toc<S: NvStorage + ?Sized>(
     toc: &[ItemMetadata; MAX_ITEMS],
 ) -> Result<(), StorageError> {
     for (i, item) in toc.iter().enumerate() {
-        storage.write_nv(RESERVED_SIZE + i * ItemMetadata::SIZE, &item.to_bytes())?;
+        write_all(
+            storage,
+            RESERVED_SIZE + i * ItemMetadata::SIZE,
+            &item.to_bytes(),
+        )?;
     }
     storage.flush()
 }

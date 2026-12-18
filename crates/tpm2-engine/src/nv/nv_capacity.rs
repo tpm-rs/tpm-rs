@@ -12,7 +12,11 @@ pub const NV_MEMORY_SIZE: u32 = 32768;
 const SHA512: bool = tpm2::TpmiAlgHash::MAX_DIGEST_BYTES == 64;
 
 /// `NV_INDEX_RAM_DATA`: offset of the orderly Index RAM image in NV.
-pub const NV_INDEX_RAM_DATA: u32 = if SHA512 { 4644 } else { 3380 };
+///
+/// Sized to `4644` regardless of `SHA512` so `manager`'s physical payload
+/// keeps >1 KiB of headroom beyond `FREE + 2 * RAM_INDEX_SPACE` for the
+/// remaining `INTERNAL_RECORDS` even when `SHA512` is disabled.
+pub const NV_INDEX_RAM_DATA: u32 = 4644;
 
 /// `RAM_INDEX_SPACE`: size of `s_indexOrderlyRam`, the RAM backing of orderly Indices.
 pub const RAM_INDEX_SPACE: u32 = 512;
@@ -168,8 +172,8 @@ impl NvUsage {
         let mut reserved = SIZEOF_NV_LIST_TERMINATOR;
         if self.counters < MIN_COUNTER_INDICES {
             reserved += (MIN_COUNTER_INDICES - self.counters) * NV_INDEX_COUNTER_SIZE;
-            avail = avail.saturating_sub(reserved);
         }
+        avail = avail.saturating_sub(reserved);
         avail / NV_EVICT_OBJECT_SIZE
     }
 
@@ -180,8 +184,8 @@ impl NvUsage {
         let mut reserved = SIZEOF_NV_LIST_TERMINATOR;
         if self.persistent < MIN_EVICT_OBJECTS {
             reserved += (MIN_EVICT_OBJECTS - self.persistent) * NV_EVICT_OBJECT_SIZE;
-            avail = avail.saturating_sub(reserved);
         }
+        avail = avail.saturating_sub(reserved);
         let ram = RAM_INDEX_SPACE.saturating_sub(self.orderly_ram_bytes);
         (avail / NV_INDEX_COUNTER_SIZE).min(ram / NV_RAM_INDEX_COUNTER_SIZE)
     }
@@ -206,31 +210,37 @@ impl NvUsage {
 pub fn parse_index_record(record: &[u8]) -> Option<(u32, u16)> {
     let be16 = |at: usize| {
         record
-            .get(at..at + 2)
+            .get(at..at.checked_add(2)?)
             .map(|b| u16::from_be_bytes([b[0], b[1]]))
     };
     let auth_size = usize::from(be16(0)?);
+    let public_at = 2usize.checked_add(auth_size)?;
+    let public_size = usize::from(be16(public_at)?);
     // TPM2B_NV_PUBLIC: size (2), nvIndex (4), nameAlg (2), attributes (4), authPolicy, dataSize.
-    let public = 2 + auth_size + 2;
+    let public = public_at.checked_add(2)?;
     let attributes = record
         .get(public + 6..public + 10)
         .map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]))?;
     let policy_size = usize::from(be16(public + 10)?);
+    if public_size != 14usize.checked_add(policy_size)? {
+        return None;
+    }
     let data_size = be16(public + 12 + policy_size)?;
     Some((attributes, data_size))
 }
 
-const MAX_INDEX_RECORD_PREFIX: usize = 66 + 80;
-
 /// Scans defined NV Indices (`0x01xx_xxxx`) and persistent objects
 /// (`0x81xx_xxxx`) in `storage` into an [`NvUsage`].
 pub fn scan(storage: &(impl IndexState + ?Sized)) -> Result<NvUsage, StorageError> {
+    if storage.nv_capacity() < NV_MEMORY_SIZE as usize {
+        return Err(StorageError::OutOfBounds);
+    }
     let mut usage = NvUsage::default();
     for item in storage.items()?.iter().take_while(|item| item.in_use != 0) {
         match item.handle >> 24 {
             0x01 => {
-                let mut record = [0u8; MAX_INDEX_RECORD_PREFIX];
-                let len = usize::from(item.data_size).min(MAX_INDEX_RECORD_PREFIX);
+                let mut record = [0u8; super::record::NV_INDEX_HEADER_BUF_SIZE];
+                let len = usize::from(item.data_size).min(record.len());
                 storage.read_item(item.handle, 0, &mut record[..len])?;
                 let (attributes, data_size) =
                     parse_index_record(&record[..len]).ok_or(StorageError::HardwareError)?;
@@ -357,15 +367,56 @@ mod tests {
 
     #[test]
     fn index_records_parse() {
-        // TPM2B_AUTH (2 bytes) || TPM2B_NV_PUBLIC (16 bytes: nvIndex, nameAlg, attributes,
-        // empty authPolicy, dataSize 32).
+        // TPM2B_AUTH (2 bytes) || TPM2B_NV_PUBLIC (14-byte TPMS_NV_PUBLIC: nvIndex, nameAlg,
+        // attributes, empty authPolicy, dataSize 32).
         let record: [u8; 22] = [
-            0, 2, 0xAA, 0xBB, 0, 16, 0x01, 0x50, 0, 0, 0x00, 0x0B, 0x04, 0x06, 0x00, 0x04, 0, 0, 0,
+            0, 2, 0xAA, 0xBB, 0, 14, 0x01, 0x50, 0, 0, 0x00, 0x0B, 0x04, 0x06, 0x00, 0x04, 0, 0, 0,
             32, 0xEE, 0xEE,
         ];
         assert_eq!(parse_index_record(&record), Some((0x0406_0004, 32)));
         assert_eq!(parse_index_record(&record[..19]), None);
+        // Mismatched outer TPM2B_NV_PUBLIC.size must be rejected.
+        let mut bad = record;
+        bad[5] = 16;
+        assert_eq!(parse_index_record(&bad), None);
         assert!(is_orderly(0x0406_0004));
         assert!(!is_counter(0x0406_0004));
+    }
+
+    #[test]
+    fn avail_guarantees_hold_when_reservations_are_satisfied() {
+        let mut usage = NvUsage::default();
+        for _ in 0..MIN_COUNTER_INDICES {
+            usage.add_index(TPM_NT_COUNTER << TPMA_NV_TPM_NT_SHIFT, 8);
+        }
+        // Leave enough room for one evict object if terminator wasn't subtracted,
+        // but 1 byte too short once terminator is included.
+        let need_evict = SIZEOF_NV_LIST_TERMINATOR + NV_EVICT_OBJECT_SIZE;
+        usage.dynamic_bytes = FREE - (need_evict - 1);
+        assert!(!usage.can_add_evict_object());
+        assert_eq!(usage.persistent_avail(), 0);
+        usage.dynamic_bytes = FREE - need_evict;
+        assert!(usage.can_add_evict_object());
+        assert_eq!(usage.persistent_avail(), 1);
+
+        let mut usage2 = NvUsage::default();
+        for _ in 0..MIN_EVICT_OBJECTS {
+            usage2.add_evict_object();
+        }
+        let need_counter = SIZEOF_NV_LIST_TERMINATOR + NV_INDEX_COUNTER_SIZE;
+        usage2.dynamic_bytes = FREE - (need_counter - 1);
+        assert_eq!(usage2.counter_avail(), 0);
+        usage2.dynamic_bytes = FREE - need_counter;
+        assert_eq!(usage2.counter_avail(), 1);
+        assert!(usage2.can_define_index(
+            TPMA_NV_ORDERLY | (TPM_NT_COUNTER << TPMA_NV_TPM_NT_SHIFT),
+            8
+        ));
+    }
+
+    #[test]
+    fn scan_rejects_undersized_storage() {
+        let small = crate::nv::ram_storage_mock::RamStorageMock::<1024>::new();
+        assert_eq!(scan(&small), Err(StorageError::OutOfBounds));
     }
 }
