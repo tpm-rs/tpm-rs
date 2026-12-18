@@ -39,6 +39,26 @@ use crate::session::{
     parse_sessions, strip_trailing_zeros,
 };
 
+/// Resolves `auth_handle` (H1) and `nv_index` (H2) in handle order and parses
+/// and validates the single authorization session before command parameters are
+/// unmarshaled (Part 3 §5.4–§5.5).
+fn resolve_nv_handles_and_sessions<'a, P: Platform>(
+    engine: &Engine<'_, P>,
+    tag: TpmiStCommandTag,
+    body: &mut &'a [u8],
+    raw_handles: [Handle; 2],
+) -> Result<(ParsedSessions<'a>, Option<NvIndexHeader>, NvIndexHeader), TpmRc> {
+    let [auth_handle, nv_index] = raw_handles;
+    engine.check_nv_hierarchy_enabled(auth_handle, Position::handle(1))?;
+    let auth_header = (auth_handle != nv_index
+        && auth_handle.handle_type() == Some(TpmHt::NVIndex))
+    .then(|| engine.nv_accessible_index_header(auth_handle, Position::handle(1)))
+    .transpose()?;
+    let header = engine.nv_accessible_index_header(nv_index, Position::handle(2))?;
+    let sessions = parse_sessions(tag, body, 1)?;
+    Ok((sessions, auth_header, header))
+}
+
 /// Resolves `auth_handle` (H1) and `nv_index` (H2) in handle order, parses
 /// and validates the single authorization session, and verifies `auth_handle`'s
 /// authorization before command parameters are unmarshaled (Part 3 §5.4–§5.8).
@@ -49,14 +69,9 @@ fn resolve_and_authorize_nv<'a, P: Platform>(
     raw_handles: [Handle; 2],
     write: bool,
 ) -> Result<(ParsedSessions<'a>, NvIndexHeader), TpmRc> {
-    let [auth_handle, nv_index] = raw_handles;
-    engine.check_nv_hierarchy_enabled(auth_handle, Position::handle(1))?;
-    let auth_header = (auth_handle != nv_index
-        && auth_handle.handle_type() == Some(TpmHt::NVIndex))
-    .then(|| engine.nv_accessible_index_header(auth_handle, Position::handle(1)))
-    .transpose()?;
-    let header = engine.nv_accessible_index_header(nv_index, Position::handle(2))?;
-    let sessions = parse_sessions(tag, body, 1)?;
+    let [auth_handle, _] = raw_handles;
+    let (sessions, auth_header, header) =
+        resolve_nv_handles_and_sessions(engine, tag, body, raw_handles)?;
     engine.authorize_nv_handle(
         &sessions,
         0,
@@ -431,7 +446,31 @@ pub(crate) fn nv_read<P: Platform>(
     rsp_body: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {
     let raw_handles = NVRead::unmarshal_handles(&mut body)?;
-    let (sessions, header) = resolve_and_authorize_nv(engine, tag, &mut body, raw_handles, false)?;
+    let (sessions, auth_header, header) =
+        resolve_nv_handles_and_sessions(engine, tag, &mut body, raw_handles)?;
+    let [auth_handle, nv_index] = raw_handles;
+    // Part 3 §31.1: checking `TPMA_NV_WRITTEN` on self-authorized `NV_Read`
+    // precedes verifying the NV Index `authValue` (returning `NV_UNINITIALIZED`
+    // without triggering DA), while preserving `AUTH_UNAVAILABLE` when `AUTHREAD`
+    // is clear or for unsupported PIN indices.
+    if auth_handle == nv_index
+        && header.attributes.contains(TpmaNv::AUTHREAD)
+        && !matches!(
+            header.attributes.get_index_type(),
+            Some(TpmNt::PinFail | TpmNt::PinPass)
+        )
+        && !header.attributes.contains(TpmaNv::WRITTEN)
+    {
+        return Err(TpmRc::NV_UNINITIALIZED);
+    }
+    engine.authorize_nv_handle(
+        &sessions,
+        0,
+        auth_handle,
+        Position::handle(1),
+        Some(auth_header.as_ref().unwrap_or(&header)),
+        false,
+    )?;
     let handles = to_entity_handles(raw_handles);
     let cmd: NVRead<'_> = unmarshal_command(&handles, body)?;
 
