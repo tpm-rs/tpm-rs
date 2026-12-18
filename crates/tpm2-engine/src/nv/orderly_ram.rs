@@ -199,18 +199,20 @@ pub fn restore(storage: &mut (impl IndexState + ?Sized)) -> Result<(), StorageEr
     };
 
     let mut seen = [0u32; RAM_INDEX_SPACE / RAM_HEADER];
+    let mut layouts = [(0usize, 0usize); RAM_INDEX_SPACE / RAM_HEADER];
     let mut seen_count = 0usize;
 
     for entry in checked_entries(&image) {
         let (handle, attributes, data) = entry?;
+        if handle >> 24 != tpm2::TpmHt::NVIndex as u32 {
+            return Err(StorageError::HardwareError);
+        }
         if seen[..seen_count].contains(&handle) {
             return Err(StorageError::HardwareError);
         }
         if seen_count >= seen.len() {
             return Err(StorageError::HardwareError);
         }
-        seen[seen_count] = handle;
-        seen_count += 1;
 
         let layout = index_layout(storage, handle)?;
         if layout.attributes & TpmaNv::ORDERLY.bits() == 0
@@ -219,16 +221,19 @@ pub fn restore(storage: &mut (impl IndexState + ?Sized)) -> Result<(), StorageEr
         {
             return Err(StorageError::HardwareError);
         }
-        storage.write_item(
-            handle,
-            layout.attributes_at as u16,
-            &attributes.to_be_bytes(),
-        )?;
-        storage.write_item(handle, layout.data_at as u16, data)?;
+        seen[seen_count] = handle;
+        layouts[seen_count] = (layout.attributes_at, layout.data_at);
+        seen_count += 1;
     }
 
     if seen_count != defined_orderly_count {
         return Err(StorageError::HardwareError);
+    }
+
+    for (entry, &(attributes_at, data_at)) in checked_entries(&image).zip(&layouts[..seen_count]) {
+        let (handle, attributes, data) = entry?;
+        storage.write_item(handle, attributes_at as u16, &attributes.to_be_bytes())?;
+        storage.write_item(handle, data_at as u16, data)?;
     }
     Ok(())
 }
@@ -408,5 +413,45 @@ mod tests {
         img[8..12].copy_from_slice(&tampered_attrs);
         write_saved_image(&mut storage, &img).unwrap();
         assert_eq!(restore(&mut storage), Err(StorageError::HardwareError));
+
+        // Non-NVIndex handle in snapshot must fail restore without overwriting that item.
+        let mut storage = TestRam::new();
+        define(&mut storage, 0x0100_0001, orderly, &[1; 8]);
+        define(&mut storage, 0x8100_0001, orderly, &[9; 8]);
+        save(&mut storage).unwrap();
+        let mut img = saved_image(&storage).unwrap().unwrap();
+        img[4..8].copy_from_slice(&0x8100_0001u32.to_le_bytes());
+        write_saved_image(&mut storage, &img).unwrap();
+        assert_eq!(restore(&mut storage), Err(StorageError::HardwareError));
+        assert_eq!(data_of(&storage, 0x8100_0001), ([9; 8], orderly));
+
+        // Failed restore on a later entry must not mutate earlier orderly indices.
+        let mut storage = TestRam::new();
+        define(&mut storage, 0x0100_0001, orderly, &[1; 8]);
+        define(&mut storage, 0x0100_0002, orderly, &[2; 8]);
+        save(&mut storage).unwrap();
+        for handle in [0x0100_0001, 0x0100_0002] {
+            let layout = index_layout(&storage, handle).unwrap();
+            storage
+                .write_item(
+                    handle,
+                    layout.attributes_at as u16,
+                    &(orderly | TpmaNv::WRITTEN.bits()).to_be_bytes(),
+                )
+                .unwrap();
+            storage
+                .write_item(handle, layout.data_at as u16, &[9; 8])
+                .unwrap();
+        }
+        // Duplicate the first entry over the second so entry #2 fails validation.
+        let mut img = saved_image(&storage).unwrap().unwrap();
+        let entry_size = RAM_HEADER + 8;
+        img.copy_within(0..entry_size, entry_size);
+        write_saved_image(&mut storage, &img).unwrap();
+        assert_eq!(restore(&mut storage), Err(StorageError::HardwareError));
+        assert_eq!(
+            data_of(&storage, 0x0100_0001),
+            ([9; 8], orderly | TpmaNv::WRITTEN.bits())
+        );
     }
 }
