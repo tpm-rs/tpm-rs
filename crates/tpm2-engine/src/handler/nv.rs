@@ -110,10 +110,12 @@ pub(crate) fn nv_define_space<P: Platform>(
     let cmd: NVDefineSpace<'_> = unmarshal_command(&handles, body)?;
 
     let nv_public = &cmd.public_info.0;
-    validate_nv_public_attributes::<P>(nv_public, cmd.auth_handle, cmd.auth.as_slice())?;
-    if auth_handle == Handle::RH_PLATFORM && !engine.state.nv.clear.ph_enable_nv {
-        return Err(TpmRc::HIERARCHY.with(Position::handle(1)));
-    }
+    validate_nv_public_attributes::<P>(
+        nv_public,
+        cmd.auth_handle,
+        cmd.auth.as_slice(),
+        engine.state.nv.clear.ph_enable_nv,
+    )?;
 
     let nv_index = nv_public.nv_index;
     {
@@ -121,6 +123,8 @@ pub(crate) fn nv_define_space<P: Platform>(
         match storage.get_metadata(nv_index.0) {
             Ok(_) => return Err(TpmRc::NV_DEFINED),
             Err(StorageError::AccessDenied) => {}
+            Err(StorageError::Unavailable) => return Err(TpmRc::NV_UNAVAILABLE),
+            Err(StorageError::RateLimited) => return Err(TpmRc::NV_RATE),
             Err(StorageError::HardwareError | StorageError::OutOfBounds) => {
                 return Err(TpmRc::FAILURE);
             }
@@ -143,6 +147,8 @@ pub(crate) fn nv_define_space<P: Platform>(
         return Err(match err {
             StorageError::OutOfBounds => TpmRc::NV_SPACE,
             StorageError::AccessDenied => TpmRc::NV_DEFINED,
+            StorageError::Unavailable => TpmRc::NV_UNAVAILABLE,
+            StorageError::RateLimited => TpmRc::NV_RATE,
             StorageError::HardwareError => TpmRc::FAILURE,
         });
     }
@@ -184,6 +190,8 @@ pub(crate) fn nv_define_space<P: Platform>(
         }
         return Err(match err {
             StorageError::OutOfBounds => TpmRc::NV_SPACE,
+            StorageError::Unavailable => TpmRc::NV_UNAVAILABLE,
+            StorageError::RateLimited => TpmRc::NV_RATE,
             StorageError::AccessDenied | StorageError::HardwareError => TpmRc::FAILURE,
         });
     }
@@ -233,6 +241,8 @@ pub(crate) fn nv_read_public<P: Platform>(
     let storage = &engine.state.nv.index;
     let meta = storage.get_metadata(nv_index.0).map_err(|err| match err {
         StorageError::AccessDenied => TpmRc::HANDLE.with(Position::handle(1)),
+        StorageError::Unavailable => TpmRc::NV_UNAVAILABLE,
+        StorageError::RateLimited => TpmRc::NV_RATE,
         StorageError::HardwareError | StorageError::OutOfBounds => TpmRc::FAILURE,
     })?;
     let read_len = usize::from(meta.data_size).min(NV_INDEX_HEADER_BUF_SIZE);
