@@ -46,6 +46,9 @@ pub(crate) fn get_session_audit_digest<P: Platform>(
         .sessions
         .get(session_handle)
         .ok_or(TpmRc::REFERENCE_H2)?;
+    if session.handle != session_handle {
+        return Err(TpmRc::HANDLE.with(Position::handle(3)));
+    }
 
     // Authorization check (Part 3 §5.6) for `@signHandle`.
     if signer.is_some_and(|s| !s.has_auth_available()) {

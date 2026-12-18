@@ -321,9 +321,9 @@ impl<P: Platform> Engine<'_, P> {
 
     /// Signs a marshaled `TPMS_ATTEST` block (`SignAttestInfo`).
     ///
-    /// Returns `Ok(None)` when `signer_handle` is `None` (`TPM_RH_NULL`). On a
-    /// signed attestation, clears `orderly_state` because the attestation
-    /// exposes the current clock.
+    /// Returns `Ok(None)` when `signer_handle` is `None` (`TPM_RH_NULL`).
+    /// Clears `orderly_state` (including on unsigned attestations) because the
+    /// returned attestation exposes the current clock (Part 1 §9.2.4, §33.3.3).
     pub(crate) fn sign_attestation_block<'a>(
         &mut self,
         signer_handle: Option<Handle>,
@@ -333,6 +333,7 @@ impl<P: Platform> Engine<'_, P> {
         sig_buf: &'a mut SignatureBuffer,
     ) -> Result<Option<TpmtSignature<'a>>, TpmRc> {
         let Some(handle) = signer_handle else {
+            self.state.nv.persistent.orderly_state = None;
             return Ok(None);
         };
         let scheme = scheme.ok_or_else(|| TpmRc::SCHEME.with(scheme_pos))?;

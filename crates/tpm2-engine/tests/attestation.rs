@@ -1204,7 +1204,7 @@ fn make_rsa_protector(handle: Handle) -> LoadedObject<MockCrypto> {
                     alg: AlgSym::Aes128,
                     mode: Some(TpmiAlgSymMode::Cipher(TpmiAlgCipherMode::Cfb)),
                 }),
-                scheme: Some(TpmtRsaScheme::Oaep(TpmiAlgHash::Sha256)),
+                scheme: None,
                 key_bits: TpmiRsaKeyBits::Rsa2048,
                 exponent: 0,
             },
@@ -1681,7 +1681,8 @@ fn certify_signatures_obfuscation_and_orderly_clear() {
     .unwrap();
     assert_eq!(rsp.signature, Some(TpmtSignature::Hmac(expected_mac)));
 
-    // 4. Certify with TPM_RH_NULL (unsigned) does not clear orderly_state.
+    // 4. Certify with TPM_RH_NULL (unsigned) also clears orderly_state because
+    //    it exposes clockInfo (Part 1 §9.2.4, §33.3.3).
     run_command(
         &Shutdown {
             shutdown_type: TpmSu::Clear,
@@ -1706,10 +1707,7 @@ fn certify_signatures_obfuscation_and_orderly_clear() {
         rsp.certify_info.0.qualified_signer,
         Name::Handle(Handle::RH_NULL)
     );
-    assert_eq!(
-        engine.state().nv.persistent.orderly_state,
-        Some(OrderlyState::Clear)
-    );
+    assert_eq!(engine.state().nv.persistent.orderly_state, None);
 
     // 5. Non-signing key rejected with KEY + handle 2; conflicting scheme rejected with SCHEME + param 2.
     let err = run_command(
@@ -2051,7 +2049,7 @@ fn get_session_audit_digest_exclusive_non_exclusive_and_errors() {
     let audit_sess = Handle(0x0200_0001);
     let audit_sess_2 = Handle(0x0200_0003);
     let non_audit_sess = Handle(0x0200_0002);
-    let policy_sess = Handle(0x0300_0001);
+    let policy_sess = Handle(0x0300_0004);
 
     let (ecc_obj, ecc_pub) = make_ecc_signer(signer_handle, Handle::RH_ENDORSEMENT);
     engine.state_mut().objects.insert(ecc_obj).unwrap();
@@ -2117,7 +2115,7 @@ fn get_session_audit_digest_exclusive_non_exclusive_and_errors() {
     // Session store is full (4/4); inserting a 5th fails with SESSION_MEMORY.
     assert_eq!(
         engine.state_mut().sessions.insert(Session {
-            handle: Handle(0x0300_0004),
+            handle: Handle(0x0300_0005),
             kind: SessionKind::Trial {
                 digest: TpmtHaBuf::zeroed(TpmiAlgHash::Sha256),
             },
@@ -2225,7 +2223,8 @@ fn get_session_audit_digest_exclusive_non_exclusive_and_errors() {
         ClientError::Tpm(TpmRc::VALUE.with(Position::handle(1)))
     );
 
-    // 4. Non-HMAC session handle -> VALUE + handle 3.
+    // 4. Non-HMAC session handle -> VALUE + handle 3; HMAC handle colliding on
+    //    24-bit index with a loaded policy session -> HANDLE + handle 3.
     let err = run_command(
         &GetSessionAuditDigest {
             privacy_admin_handle: Handle::RH_ENDORSEMENT,
@@ -2241,6 +2240,22 @@ fn get_session_audit_digest_exclusive_non_exclusive_and_errors() {
     assert_eq!(
         err,
         ClientError::Tpm(TpmRc::VALUE.with(Position::handle(3)))
+    );
+    let err = run_command(
+        &GetSessionAuditDigest {
+            privacy_admin_handle: Handle::RH_ENDORSEMENT,
+            sign_handle: None,
+            session_handle: Handle(0x0200_0004),
+            qualifying_data: Tpm2bData::new(b"").unwrap(),
+            in_scheme: None,
+        },
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap_err();
+    assert_eq!(
+        err,
+        ClientError::Tpm(TpmRc::HANDLE.with(Position::handle(3)))
     );
 
     // 5. Non-audit HMAC session -> TYPE + handle 3.
@@ -3848,6 +3863,28 @@ fn review_fixes_audit_hierarchy_obfuscation_and_validation_order() {
             .get(audit_sess)
             .unwrap()
             .is_exclusive_audit()
+    );
+    // 24-bit session index collision: MSO mismatch rejected and insert replaces in-slot.
+    assert_eq!(
+        engine
+            .state_mut()
+            .sessions
+            .set_exclusive_audit(Handle(0x0300_0001)),
+        Err(TpmRc::HANDLE.to_rc())
+    );
+    engine
+        .state_mut()
+        .sessions
+        .insert(Session {
+            handle: Handle(0x0300_0001),
+            kind: SessionKind::Policy {
+                digest: TpmtHaBuf::zeroed(TpmiAlgHash::Sha256),
+            },
+        })
+        .unwrap();
+    assert_eq!(
+        engine.state().sessions.get(audit_sess).unwrap().handle,
+        Handle(0x0300_0001)
     );
 
     // 3. Disabled ehEnable returns HIERARCHY + H1 in GetSessionAuditDigest and

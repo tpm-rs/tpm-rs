@@ -2,7 +2,7 @@
 
 use tpm2::crypto::{CryptoError, Rng, backend::Random};
 use tpm2::errors::TpmRc;
-use tpm2::{Handle, Locality, TpmHt, TpmiAlgHash, TpmtHa, TpmtHaBuf};
+use tpm2::{AlgSym, Handle, Locality, TpmHt, TpmiAlgHash, TpmtHa, TpmtHaBuf};
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::object::ObjectStore;
@@ -10,8 +10,15 @@ use crate::pcr::PcrState;
 use crate::platform::{Platform, SlotStorage};
 
 /// Byte length of hierarchy proofs (`shProof`, `ehProof`, `phProof`, `nullProof`),
-/// sized to the largest enabled hash digest.
-pub const PROOF_SIZE: usize = TpmiAlgHash::MAX_DIGEST_BYTES;
+/// sized to the larger of the largest enabled hash digest or twice the largest
+/// enabled symmetric key size (Part 1 §11.5).
+pub const PROOF_SIZE: usize = if TpmiAlgHash::MAX_DIGEST_BYTES >= 2 * AlgSym::MAX_KEY_BYTES {
+    TpmiAlgHash::MAX_DIGEST_BYTES
+} else {
+    2 * AlgSym::MAX_KEY_BYTES
+};
+
+const SESSION_INDEX_MASK: u32 = 0x00FF_FFFF;
 
 /// Diagnostic data recorded when the TPM enters failure mode.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -111,14 +118,15 @@ impl<S: SlotStorage<Item = Session>> SessionStore<S> {
         }
     }
 
-    /// Inserts or replaces the session entry for `session.handle`.
+    /// Inserts or replaces the session entry matching `session.handle`'s 24-bit
+    /// session index (`handle.0 & 0x00FF_FFFF`).
     ///
     /// If `session` is marked as the exclusive audit session, clears the
     /// exclusive flag on any previously exclusive audit session so at most one
     /// session is exclusive at any time.
     ///
     /// Returns [`TpmRc::SESSION_MEMORY`] if the table is full and no slot
-    /// matches `session.handle`.
+    /// matches `session.handle`'s 24-bit index.
     pub fn insert(&mut self, session: Session) -> Result<(), TpmRc> {
         let expected_ht = match session.kind {
             SessionKind::Hmac { .. } | SessionKind::Audit { .. } => TpmHt::HMACSession,
@@ -129,12 +137,13 @@ impl<S: SlotStorage<Item = Session>> SessionStore<S> {
         }
 
         let inserted_handle = session.handle;
+        let inserted_index = inserted_handle.0 & SESSION_INDEX_MASK;
         let is_exclusive = session.is_exclusive_audit();
         let mut target = None;
 
         for slot in self.slots.as_mut_slice() {
             match slot {
-                Some(existing) if existing.handle == inserted_handle => {
+                Some(existing) if (existing.handle.0 & SESSION_INDEX_MASK) == inserted_index => {
                     target = Some(slot);
                     break;
                 }
@@ -147,7 +156,7 @@ impl<S: SlotStorage<Item = Session>> SessionStore<S> {
 
         if is_exclusive {
             for existing in self.slots.as_mut_slice().iter_mut().flatten() {
-                if existing.handle != inserted_handle
+                if (existing.handle.0 & SESSION_INDEX_MASK) != inserted_index
                     && let SessionKind::Audit { exclusive, .. } = &mut existing.kind
                 {
                     *exclusive = false;
@@ -158,23 +167,35 @@ impl<S: SlotStorage<Item = Session>> SessionStore<S> {
         Ok(())
     }
 
-    /// Looks up a session by `handle`.
+    /// Looks up a session by the 24-bit session index (`handle.0 & 0x00FF_FFFF`).
+    ///
+    /// Callers must verify `session.handle == handle` if an exact MSO match
+    /// (`TPM_HT_HMAC_SESSION` vs `TPM_HT_POLICY_SESSION`) is required.
     pub fn get(&self, handle: Handle) -> Option<&Session> {
+        if !matches!(
+            handle.handle_type(),
+            Some(TpmHt::HMACSession | TpmHt::PolicySession)
+        ) {
+            return None;
+        }
+        let target_index = handle.0 & SESSION_INDEX_MASK;
         self.slots
             .as_slice()
             .iter()
             .flatten()
-            .find(|s| s.handle == handle)
+            .find(|s| (s.handle.0 & SESSION_INDEX_MASK) == target_index)
     }
 
     /// Marks the audit session with `handle` as the sole exclusive audit
     /// session, clearing exclusivity on all other audit sessions.
     ///
-    /// Returns [`TpmRc::HANDLE`] if `handle` is not loaded or [`TpmRc::TYPE`]
-    /// if the session is not an audit session.
+    /// Returns [`TpmRc::HANDLE`] if `handle` is not loaded (or its 24-bit slot
+    /// holds a session of a different handle type) or [`TpmRc::TYPE`] if the
+    /// session is not an audit session.
     pub fn set_exclusive_audit(&mut self, handle: Handle) -> Result<(), TpmRc> {
         match self.get(handle) {
             None => return Err(TpmRc::HANDLE.to_rc()),
+            Some(s) if s.handle != handle => return Err(TpmRc::HANDLE.to_rc()),
             Some(s) if !matches!(s.kind, SessionKind::Audit { .. }) => {
                 return Err(TpmRc::TYPE.to_rc());
             }
