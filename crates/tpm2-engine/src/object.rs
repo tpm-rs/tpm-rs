@@ -34,6 +34,61 @@ pub enum SequenceType {
     Verify,
 }
 
+/// Bounded authorization-value buffer (`TPM2B_AUTH`) for a [`LoadedObject`],
+/// zeroized on drop and clear.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AuthBuf {
+    bytes: [u8; TpmiAlgHash::MAX_DIGEST_BYTES],
+    len: usize,
+}
+
+impl Default for AuthBuf {
+    fn default() -> Self {
+        Self {
+            bytes: [0u8; TpmiAlgHash::MAX_DIGEST_BYTES],
+            len: 0,
+        }
+    }
+}
+
+impl AuthBuf {
+    /// Copies `src` into a bounded [`AuthBuf`], returning `None` if `src.len()`
+    /// exceeds [`TpmiAlgHash::MAX_DIGEST_BYTES`].
+    pub fn from_slice(src: &[u8]) -> Option<Self> {
+        if src.len() > TpmiAlgHash::MAX_DIGEST_BYTES {
+            return None;
+        }
+        let mut bytes = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
+        bytes[..src.len()].copy_from_slice(src);
+        Some(Self {
+            bytes,
+            len: src.len(),
+        })
+    }
+
+    /// Returns the stored authorization bytes.
+    pub fn as_slice(&self) -> &[u8] {
+        &self.bytes[..self.len]
+    }
+
+    /// Returns `true` if the authorization value is empty.
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    /// Clears and zeroizes the stored authorization value.
+    pub fn clear(&mut self) {
+        self.bytes.zeroize();
+        self.len = 0;
+    }
+}
+
+impl Drop for AuthBuf {
+    fn drop(&mut self) {
+        self.clear();
+    }
+}
+
 /// Bounded secret buffer for a [`ObjectKey::KeyedHash`] object.
 pub struct KeyedHashSecret {
     bytes: [u8; SensitiveData::CAP],
@@ -162,6 +217,8 @@ pub struct LoadedObject<C: Crypto> {
     pub name: NameBuf,
     /// Object Qualified Name.
     pub qualified_name: NameBuf,
+    /// Object authorization value (`authValue`), zeroized on drop.
+    pub auth_value: AuthBuf,
     /// Active sequence kind if this object is a sequence object, or `None` for
     /// a regular loaded object.
     pub sequence: Option<SequenceType>,
@@ -278,23 +335,41 @@ impl<P: Platform> Engine<'_, P> {
         handle: Handle,
         pos: Position,
     ) -> Result<&LoadedObject<P::Crypto>, TpmRc> {
-        let missing_rc = missing_object_rc(handle, pos)?;
-        if handle.handle_type() == Some(TpmHt::Persistent) {
-            let slot_hierarchy = if handle.0 >= 0x8180_0000 {
-                Handle::RH_PLATFORM
-            } else {
-                Handle::RH_OWNER
-            };
-            if !self.state.is_hierarchy_enabled(slot_hierarchy) {
-                return Err(missing_rc);
-            }
-        }
-        let obj = self.state.objects.get(handle).ok_or(missing_rc)?;
-        if !self.state.is_hierarchy_enabled(obj.hierarchy) {
+        resolve_object_with(&self.state.objects, handle, pos, |h| {
+            self.state.is_hierarchy_enabled(h)
+        })
+    }
+}
+
+/// Resolves `handle` (`TPMI_DH_OBJECT`) from `objects` using `is_enabled` to
+/// verify hierarchy enablement (Part 3 §5.4 items 2.1–2.2), allowing callers
+/// to split-borrow `state.objects` alongside other `State` fields.
+pub(crate) fn resolve_object_with<C, S>(
+    objects: &ObjectStore<S>,
+    handle: Handle,
+    pos: Position,
+    is_enabled: impl Fn(Handle) -> bool,
+) -> Result<&LoadedObject<C>, TpmRc>
+where
+    C: Crypto,
+    S: SlotStorage<Item = LoadedObject<C>>,
+{
+    let missing_rc = missing_object_rc(handle, pos)?;
+    if handle.handle_type() == Some(TpmHt::Persistent) {
+        let slot_hierarchy = if handle.0 >= 0x8180_0000 {
+            Handle::RH_PLATFORM
+        } else {
+            Handle::RH_OWNER
+        };
+        if !is_enabled(slot_hierarchy) {
             return Err(missing_rc);
         }
-        Ok(obj)
     }
+    let obj = objects.get(handle).ok_or(missing_rc)?;
+    if !is_enabled(obj.hierarchy) {
+        return Err(missing_rc);
+    }
+    Ok(obj)
 }
 
 #[cfg(test)]

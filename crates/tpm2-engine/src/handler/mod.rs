@@ -2,6 +2,7 @@ pub(crate) mod activate_credential;
 pub(crate) mod certify;
 pub(crate) mod certify_creation;
 pub(crate) mod clock;
+pub(crate) mod crypto_ops;
 pub(crate) mod get_session_audit_digest;
 pub(crate) mod hierarchy;
 pub(crate) mod make_credential;
