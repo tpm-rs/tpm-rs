@@ -502,10 +502,6 @@ pub(crate) fn validate_nv_public_attributes<P: Platform>(
         return Err(TpmRc::ATTRIBUTES.with(blame_public));
     }
 
-    if attributes.contains(TpmaNv::CLEAR_STCLEAR) && attributes.contains(TpmaNv::WRITEDEFINE) {
-        return Err(TpmRc::ATTRIBUTES.with(blame_public));
-    }
-
     let platform_create = attributes.contains(TpmaNv::PLATFORMCREATE);
     if (platform_create && auth_handle == Handle::RH_OWNER)
         || (!platform_create && auth_handle == Handle::RH_PLATFORM)
@@ -526,4 +522,54 @@ pub(crate) fn validate_nv_public_attributes<P: Platform>(
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use tpm2::crypto::CryptoError;
+    use tpm2::crypto::backend::Random;
+    use tpm2::{Handle, Tpm2bDigest, TpmaNv, TpmiAlgHash, TpmsNvPublic};
+    use tpm2_rustcrypto::RustCrypto;
+
+    use super::validate_nv_public_attributes;
+    use crate::nv::nv_capacity::NV_MEMORY_SIZE;
+    use crate::nv::ram_storage_mock::RamStorageMock;
+    use crate::platform::{EvictData, FixedSlots, Platform};
+
+    #[derive(Default)]
+    struct DummyEvictData;
+    impl EvictData for DummyEvictData {}
+
+    #[derive(Default)]
+    struct TestPlatform;
+    impl Platform for TestPlatform {
+        type Crypto = RustCrypto;
+        type IndexData = RamStorageMock<{ NV_MEMORY_SIZE as usize }>;
+        type EvictData = DummyEvictData;
+        type PcrState = ();
+        type ObjectSlots = FixedSlots<crate::object::LoadedObject<Self::Crypto>, 0>;
+        type SessionSlots = FixedSlots<crate::state::Session, 0>;
+
+        fn reseed(&mut self, _rng: &mut <Self::Crypto as Random>::Rng) -> Result<(), CryptoError> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn validate_nv_public_allows_clear_stclear_with_writedefine() {
+        let nv_public = TpmsNvPublic {
+            nv_index: Handle(0x0100_0001),
+            name_alg: TpmiAlgHash::Sha256,
+            attributes: TpmaNv::OWNERWRITE
+                | TpmaNv::OWNERREAD
+                | TpmaNv::CLEAR_STCLEAR
+                | TpmaNv::WRITEDEFINE,
+            auth_policy: Tpm2bDigest::new(b"").unwrap(),
+            data_size: 8,
+        };
+        assert_eq!(
+            validate_nv_public_attributes::<TestPlatform>(&nv_public, Handle::RH_OWNER, b""),
+            Ok(())
+        );
+    }
 }
