@@ -1,6 +1,5 @@
 //! Authorization session area parsing, password verification, and session
 //! response marshaling (TPM 2.0 Part 1, "Authorizations and Sessions").
-#![allow(dead_code)] // Used by `handler::nv` in follow-up PR 3/3.
 
 use tpm2::crypto::Crypto;
 use tpm2::errors::{Position, TpmRc, UnmarshalError};
