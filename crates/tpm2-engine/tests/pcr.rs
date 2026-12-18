@@ -8,7 +8,8 @@ use tpm2::{
     TpmlDigestValues, TpmlPcrSelection, TpmsPcrSelect, TpmsPcrSelection, TpmtHa,
 };
 use tpm2_client::protocol::{CMD_BUFFER_SIZE, marshal_command, unmarshal_response};
-use tpm2_client::{ClientError, run_command};
+use tpm2_client::sessions::PasswordSession;
+use tpm2_client::{ClientError, run_command, run_command_with_sessions};
 use tpm2_engine::object::LoadedObject;
 use tpm2_engine::pcr::{
     PC_CLIENT_PCR_ATTRIBUTES, PcClientPcrs, PcClientSha256Pcrs, PcrAttributes, PcrState, Sha1Bank,
@@ -125,6 +126,36 @@ fn run_command_at<'a, C: Command<MaxBuffer = [u8; N]>, P: Platform, const N: usi
         .transact(locality, &cmd_buf[..written], rsp_buf)
         .map_err(ClientError::Connection)?;
     unmarshal_response(&(), rsp)
+}
+
+fn run_with_pw<'a, C: Command<MaxBuffer = [u8; N]>, P: Platform, const N: usize>(
+    cmd: &C,
+    password: &[u8],
+    engine: &mut Engine<'_, P>,
+    rsp_buf: &'a mut [u8],
+) -> Result<C::Response<'a>, ClientError<ResponseBufferTooSmall>> {
+    run_command_with_sessions(
+        cmd,
+        PasswordSession::new(password).unwrap(),
+        engine,
+        rsp_buf,
+    )
+}
+
+fn run_with_pw_at<'a, C: Command<MaxBuffer = [u8; N]>, P: Platform, const N: usize>(
+    cmd: &C,
+    password: &[u8],
+    engine: &mut Engine<'_, P>,
+    locality: Locality,
+    rsp_buf: &'a mut [u8],
+) -> Result<C::Response<'a>, ClientError<ResponseBufferTooSmall>> {
+    let session = PasswordSession::new(password).unwrap();
+    let mut cmd_buf = [0u8; CMD_BUFFER_SIZE];
+    let written = marshal_command(cmd, &session, &mut cmd_buf);
+    let rsp = engine
+        .transact(locality, &cmd_buf[..written], rsp_buf)
+        .map_err(ClientError::Connection)?;
+    unmarshal_response(&session, rsp)
 }
 
 fn start_engine<'a, P: Platform>(
@@ -256,11 +287,12 @@ fn pcr_extend_hashing_null_handle_and_orderly_clear() {
     // Extending TPM_RH_NULL is a no-op and preserves orderly_state and counter.
     let d1 = [0xAAu8; 32];
     let digests = TpmlDigestValues::new(&[TpmtHa::Sha256(&d1)]).unwrap();
-    run_command(
+    run_with_pw(
         &PCRExtend {
             pcr_handle: Handle::RH_NULL,
             digests,
         },
+        &[],
         &mut engine,
         &mut rsp_buf,
     )
@@ -272,11 +304,12 @@ fn pcr_extend_hashing_null_handle_and_orderly_clear() {
     assert_eq!(read_pcr_sha256(&mut engine, 0).0, 20);
 
     // Extending PCR 0 computes SHA256(0^32 || d1), increments counter, and clears orderly_state.
-    run_command(
+    run_with_pw(
         &PCRExtend {
             pcr_handle: Handle(0),
             digests,
         },
+        &[],
         &mut engine,
         &mut rsp_buf,
     )
@@ -291,11 +324,12 @@ fn pcr_extend_hashing_null_handle_and_orderly_clear() {
 
     // Extending an unallocated bank (SHA-1) is silently skipped (counter unchanged).
     let sha1_d = [0x11u8; 20];
-    run_command(
+    run_with_pw(
         &PCRExtend {
             pcr_handle: Handle(0),
             digests: TpmlDigestValues::new(&[TpmtHa::Sha1(&sha1_d)]).unwrap(),
         },
+        &[],
         &mut engine,
         &mut rsp_buf,
     )
@@ -304,11 +338,12 @@ fn pcr_extend_hashing_null_handle_and_orderly_clear() {
 
     // Invalid PCR handles rejected with VALUE + handle 1.
     for bad in [Handle(24), Handle::RH_OWNER] {
-        let err = run_command(
+        let err = run_with_pw(
             &PCRExtend {
                 pcr_handle: bad,
                 digests,
             },
+            &[],
             &mut engine,
             &mut rsp_buf,
         )
@@ -335,11 +370,12 @@ fn pcr_event_single_and_multi_bank_empty_data_and_null_handle() {
         let mut state = State::default();
         let mut engine = start_engine(&mut platform, &mut state, TpmSu::Clear);
         let mut rsp_buf = [0u8; MAX_RESPONSE_SIZE];
-        let rsp = run_command(
+        let rsp = run_with_pw(
             &PCREvent {
                 pcr_handle: Handle::RH_NULL,
                 event_data: Tpm2bEvent::new(event).unwrap(),
             },
+            &[],
             &mut engine,
             &mut rsp_buf,
         )
@@ -357,11 +393,12 @@ fn pcr_event_single_and_multi_bank_empty_data_and_null_handle() {
     // 1. PCR_Event with TPM_RH_NULL returns digests for both enabled banks
     //    without extending any PCR.
     let mut rsp_buf = [0u8; MAX_RESPONSE_SIZE];
-    let rsp = run_command(
+    let rsp = run_with_pw(
         &PCREvent {
             pcr_handle: Handle::RH_NULL,
             event_data: Tpm2bEvent::new(event).unwrap(),
         },
+        &[],
         &mut engine,
         &mut rsp_buf,
     )
@@ -374,11 +411,12 @@ fn pcr_event_single_and_multi_bank_empty_data_and_null_handle() {
     assert_eq!(read_pcr_sha256(&mut engine, 4), (20, [0u8; 32]));
 
     // 2. PCR_Event on PCR 4 returns both digests and extends both banks (+2 to counter).
-    let rsp = run_command(
+    let rsp = run_with_pw(
         &PCREvent {
             pcr_handle: Handle(4),
             event_data: Tpm2bEvent::new(event).unwrap(),
         },
+        &[],
         &mut engine,
         &mut rsp_buf,
     )
@@ -404,11 +442,12 @@ fn pcr_event_single_and_multi_bank_empty_data_and_null_handle() {
     assert_eq!(engine.state().pcrs.banks.0.digests[4], exp_pcr4_sha1);
 
     // 3. Empty event data (size 0) still hashes and extends.
-    let rsp = run_command(
+    let rsp = run_with_pw(
         &PCREvent {
             pcr_handle: Handle(5),
             event_data: Tpm2bEvent::new(&[]).unwrap(),
         },
+        &[],
         &mut engine,
         &mut rsp_buf,
     )
@@ -435,11 +474,12 @@ fn pcr_locality_and_tcb_group_rules() {
         Locality::ONE,
         Locality::from_id(32).unwrap(),
     ] {
-        let err = run_command_at(
+        let err = run_with_pw_at(
             &PCRExtend {
                 pcr_handle: Handle(17),
                 digests,
             },
+            &[],
             &mut engine,
             loc,
             &mut rsp_buf,
@@ -449,11 +489,12 @@ fn pcr_locality_and_tcb_group_rules() {
     }
 
     // PCR 17 at locality 2 succeeds and increments counter.
-    run_command_at(
+    run_with_pw_at(
         &PCRExtend {
             pcr_handle: Handle(17),
             digests,
         },
+        &[],
         &mut engine,
         Locality::TWO,
         &mut rsp_buf,
@@ -470,11 +511,12 @@ fn pcr_locality_and_tcb_group_rules() {
         &mut rsp_buf,
     )
     .unwrap();
-    let err = run_command_at(
+    let err = run_with_pw_at(
         &PCRExtend {
             pcr_handle: Handle(20),
             digests,
         },
+        &[],
         &mut engine,
         Locality::ZERO,
         &mut rsp_buf,
@@ -482,11 +524,12 @@ fn pcr_locality_and_tcb_group_rules() {
     .unwrap_err();
     assert_eq!(err, ClientError::Tpm(TpmRc::LOCALITY));
 
-    run_command_at(
+    run_with_pw_at(
         &PCRExtend {
             pcr_handle: Handle(20),
             digests,
         },
+        &[],
         &mut engine,
         Locality::ONE,
         &mut rsp_buf,
@@ -500,11 +543,12 @@ fn pcr_locality_and_tcb_group_rules() {
 
     // PCRs 16, 21, 22, and 23 have `no_increment` set and are not state-saved.
     // PCR 21–22 only allow extend from locality 2.
-    let err = run_command_at(
+    let err = run_with_pw_at(
         &PCRExtend {
             pcr_handle: Handle(21),
             digests,
         },
+        &[],
         &mut engine,
         Locality::ONE,
         &mut rsp_buf,
@@ -518,11 +562,12 @@ fn pcr_locality_and_tcb_group_rules() {
         (22, Locality::TWO),
         (23, Locality::ZERO),
     ] {
-        run_command_at(
+        run_with_pw_at(
             &PCRExtend {
                 pcr_handle: Handle(pcr),
                 digests,
             },
+            &[],
             &mut engine,
             loc,
             &mut rsp_buf,
@@ -548,20 +593,22 @@ fn pcr_startup_resume_restart_and_reset_lifecycle() {
     // PCR 16 (+0), then Shutdown(State).
     let expected_pcr2 = {
         let mut engine = start_engine(&mut platform, &mut state, TpmSu::Clear);
-        run_command(
+        run_with_pw(
             &PCRExtend {
                 pcr_handle: Handle(2),
                 digests,
             },
+            &[],
             &mut engine,
             &mut rsp_buf,
         )
         .unwrap();
-        run_command(
+        run_with_pw(
             &PCRExtend {
                 pcr_handle: Handle(16),
                 digests,
             },
+            &[],
             &mut engine,
             &mut rsp_buf,
         )
@@ -645,11 +692,12 @@ fn pcr_unsupported_hash_counter_overflow_and_startup_locality() {
         let d = [0x22u8; 32];
         let sha256_digests = TpmlDigestValues::new(&[TpmtHa::Sha256(&d)]).unwrap();
         for handle in [Handle::RH_NULL, Handle(0)] {
-            let err = run_command(
+            let err = run_with_pw(
                 &PCRExtend {
                     pcr_handle: handle,
                     digests: sha256_digests,
                 },
+                &[],
                 &mut no_hash_engine,
                 &mut rsp_buf,
             )
@@ -668,11 +716,12 @@ fn pcr_unsupported_hash_counter_overflow_and_startup_locality() {
             &mut rsp_buf,
         )
         .unwrap();
-        let err = run_command(
+        let err = run_with_pw(
             &PCREvent {
                 pcr_handle: Handle(0),
                 event_data: Tpm2bEvent::new(b"test").unwrap(),
             },
+            &[],
             &mut no_hash_engine,
             &mut rsp_buf,
         )
@@ -693,11 +742,12 @@ fn pcr_unsupported_hash_counter_overflow_and_startup_locality() {
     let mut engine = start_engine(&mut platform, &mut state, TpmSu::State);
     assert_eq!(engine.state().nv.reset.pcr_update_counter, u32::MAX);
     let d = [0x11u8; 32];
-    let err = run_command(
+    let err = run_with_pw(
         &PCRExtend {
             pcr_handle: Handle(0),
             digests: TpmlDigestValues::new(&[TpmtHa::Sha256(&d)]).unwrap(),
         },
+        &[],
         &mut engine,
         &mut rsp_buf,
     )
@@ -814,11 +864,12 @@ fn custom_platform_pcr_count_and_attributes() {
     let d384 = [0x44u8; 48];
     let digests = TpmlDigestValues::new(&[TpmtHa::Sha256(&d256), TpmtHa::Sha384(&d384)]).unwrap();
     assert_eq!(
-        run_command(
+        run_with_pw(
             &PCRExtend {
                 pcr_handle: Handle(2),
                 digests,
             },
+            &[],
             &mut engine,
             &mut rsp_buf,
         )
@@ -828,11 +879,12 @@ fn custom_platform_pcr_count_and_attributes() {
 
     // PCR 0 only allows locality 3.
     assert_eq!(
-        run_command_at(
+        run_with_pw_at(
             &PCRExtend {
                 pcr_handle: Handle(0),
                 digests,
             },
+            &[],
             &mut engine,
             Locality::ZERO,
             &mut rsp_buf,
@@ -841,11 +893,12 @@ fn custom_platform_pcr_count_and_attributes() {
         ClientError::Tpm(TpmRc::LOCALITY)
     );
     // PCR 0 is only allocated in SHA-256, so SHA-384 is skipped (+1 counter, not +2).
-    run_command_at(
+    run_with_pw_at(
         &PCRExtend {
             pcr_handle: Handle(0),
             digests,
         },
+        &[],
         &mut engine,
         Locality::THREE,
         &mut rsp_buf,
@@ -854,11 +907,12 @@ fn custom_platform_pcr_count_and_attributes() {
     assert_eq!(read_pcr_sha256(&mut engine, 0).0, 2);
 
     // PCR 1 allows locality 0, extends both banks, and does not increment counter.
-    run_command_at(
+    run_with_pw_at(
         &PCRExtend {
             pcr_handle: Handle(1),
             digests,
         },
+        &[],
         &mut engine,
         Locality::ZERO,
         &mut rsp_buf,
@@ -889,11 +943,12 @@ fn custom_platform_pcr_count_and_attributes() {
 
     // PCR_Event on TPM_RH_NULL returns both banks; on PCR 0 it returns only SHA-256 (+1 counter).
     let event_data = Tpm2bEvent::new(b"ev").unwrap();
-    let rsp = run_command(
+    let rsp = run_with_pw(
         &PCREvent {
             pcr_handle: Handle::RH_NULL,
             event_data,
         },
+        &[],
         &mut engine,
         &mut rsp_buf,
     )
@@ -902,11 +957,12 @@ fn custom_platform_pcr_count_and_attributes() {
     assert_eq!(rsp.digests.as_slice()[0].hash_alg(), TpmiAlgHash::Sha256);
     assert_eq!(rsp.digests.as_slice()[1].hash_alg(), TpmiAlgHash::Sha384);
 
-    let rsp = run_command_at(
+    let rsp = run_with_pw_at(
         &PCREvent {
             pcr_handle: Handle(0),
             event_data,
         },
+        &[],
         &mut engine,
         Locality::THREE,
         &mut rsp_buf,
@@ -927,11 +983,12 @@ fn quad_bank_event_order_and_resume() {
     let (pcr1_sha1, pcr1_sha256, pcr1_sha384, pcr1_sha512) = {
         let mut engine = start_engine(&mut platform, &mut state, TpmSu::Clear);
 
-        let rsp = run_command(
+        let rsp = run_with_pw(
             &PCREvent {
                 pcr_handle: Handle(1),
                 event_data: Tpm2bEvent::new(event).unwrap(),
             },
+            &[],
             &mut engine,
             &mut rsp_buf,
         )
@@ -1129,11 +1186,12 @@ fn remaining_bank_aliases_tri_tuple_state_new_and_misbehaving_pcr_state() {
         let mut platform = BadPlatform;
         let mut state = State::default();
         let mut engine = start_engine(&mut platform, &mut state, TpmSu::Clear);
-        let err = run_command(
+        let err = run_with_pw(
             &PCRExtend {
                 pcr_handle: Handle(0),
                 digests,
             },
+            &[],
             &mut engine,
             &mut rsp_buf,
         )
@@ -1147,11 +1205,12 @@ fn remaining_bank_aliases_tri_tuple_state_new_and_misbehaving_pcr_state() {
         let mut platform = BadPlatform;
         let mut state = State::default();
         let mut engine = start_engine(&mut platform, &mut state, TpmSu::Clear);
-        let err = run_command(
+        let err = run_with_pw(
             &PCRExtend {
                 pcr_handle: Handle(1),
                 digests,
             },
+            &[],
             &mut engine,
             &mut rsp_buf,
         )
@@ -1159,4 +1218,115 @@ fn remaining_bank_aliases_tri_tuple_state_new_and_misbehaving_pcr_state() {
         assert_eq!(err, ClientError::Tpm(TpmRc::FAILURE));
         assert!(engine.state().failure.is_some());
     }
+}
+
+#[test]
+fn pcr_session_authorization() {
+    let mut platform = CryptoPlatform;
+    let mut state = State::default();
+    let mut engine = start_engine(&mut platform, &mut state, TpmSu::Clear);
+    let mut rsp_buf = [0u8; MAX_RESPONSE_SIZE];
+
+    let d = [0x33u8; 32];
+    let digests = TpmlDigestValues::new(&[TpmtHa::Sha256(&d)]).unwrap();
+    let event_data = Tpm2bEvent::new(b"auth-test").unwrap();
+
+    // Missing session on PCR_Extend and PCR_Event -> AUTH_MISSING.
+    for handle in [Handle(0), Handle::RH_NULL] {
+        assert_eq!(
+            run_command(
+                &PCRExtend {
+                    pcr_handle: handle,
+                    digests,
+                },
+                &mut engine,
+                &mut rsp_buf,
+            )
+            .unwrap_err(),
+            ClientError::Tpm(TpmRc::AUTH_MISSING)
+        );
+        assert_eq!(
+            run_command(
+                &PCREvent {
+                    pcr_handle: handle,
+                    event_data,
+                },
+                &mut engine,
+                &mut rsp_buf,
+            )
+            .unwrap_err(),
+            ClientError::Tpm(TpmRc::AUTH_MISSING)
+        );
+    }
+
+    // Wrong password on PCR handle or TPM_RH_NULL -> BAD_AUTH + S1 (DA-exempt).
+    for handle in [Handle(0), Handle::RH_NULL] {
+        assert_eq!(
+            run_with_pw(
+                &PCRExtend {
+                    pcr_handle: handle,
+                    digests,
+                },
+                b"wrong",
+                &mut engine,
+                &mut rsp_buf,
+            )
+            .unwrap_err(),
+            ClientError::Tpm(TpmRc::BAD_AUTH.with(Position::session(1)))
+        );
+        assert_eq!(
+            run_with_pw(
+                &PCREvent {
+                    pcr_handle: handle,
+                    event_data,
+                },
+                b"wrong",
+                &mut engine,
+                &mut rsp_buf,
+            )
+            .unwrap_err(),
+            ClientError::Tpm(TpmRc::BAD_AUTH.with(Position::session(1)))
+        );
+    }
+
+    // Trailing-zero password matches empty PCR authValue.
+    run_with_pw(
+        &PCRExtend {
+            pcr_handle: Handle(0),
+            digests,
+        },
+        &[0, 0, 0],
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap();
+    run_with_pw(
+        &PCREvent {
+            pcr_handle: Handle(0),
+            event_data,
+        },
+        &[0, 0],
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap();
+
+    // 0-auth PCR_Read rejects a password session with ATTRIBUTES + S1.
+    let sel = TpmlPcrSelection::new(&[TpmsPcrSelection {
+        hash: TpmiAlgHash::Sha256,
+        selection: TpmsPcrSelect::new(&[0x01, 0x00, 0x00]).unwrap(),
+    }])
+    .unwrap();
+    assert_eq!(
+        run_with_pw(
+            &PCRRead {
+                pcr_selection_in: sel,
+            },
+            &[],
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap_err(),
+        ClientError::Tpm(TpmRc::ATTRIBUTES.with(Position::session(1)))
+    );
 }

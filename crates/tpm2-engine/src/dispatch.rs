@@ -4,10 +4,10 @@
 //! parameter areas of the implemented commands.
 
 use tpm2::commands::{
-    ActivateCredential, Certify, CertifyCreation, GetRandom, GetSessionAuditDigest, MakeCredential,
-    NVDefineSpace, NVExtend, NVIncrement, NVRead, NVReadLock, NVReadPublic, NVSetBits,
-    NVUndefineSpace, NVWrite, NVWriteLock, PCREvent, PCRExtend, PCRRead, Quote, ReadClock,
-    Shutdown, Startup, StirRandom,
+    ActivateCredential, Certify, CertifyCreation, Clear, GetRandom, GetSessionAuditDigest,
+    HierarchyChangeAuth, MakeCredential, NVDefineSpace, NVExtend, NVIncrement, NVRead, NVReadLock,
+    NVReadPublic, NVSetBits, NVUndefineSpace, NVWrite, NVWriteLock, PCREvent, PCRExtend, PCRRead,
+    Quote, ReadClock, SetPrimaryPolicy, Shutdown, Startup, StirRandom,
 };
 use tpm2::errors::TpmRc;
 use tpm2::{
@@ -48,7 +48,9 @@ pub const MAX_COMMAND_SIZE: usize = max(&[
     cmd_max_size::<ActivateCredential<'_>>(),
     cmd_max_size::<Certify<'_>>(),
     cmd_max_size::<CertifyCreation<'_>>(),
+    cmd_max_size::<Clear>(),
     cmd_max_size::<GetSessionAuditDigest<'_>>(),
+    cmd_max_size::<HierarchyChangeAuth<'_>>(),
     cmd_max_size::<Quote<'_>>(),
     cmd_max_size::<MakeCredential<'_>>(),
     cmd_max_size::<NVUndefineSpace<'_>>(),
@@ -65,6 +67,7 @@ pub const MAX_COMMAND_SIZE: usize = max(&[
     cmd_max_size::<PCRRead>(),
     cmd_max_size::<PCRExtend<'_>>(),
     cmd_max_size::<ReadClock>(),
+    cmd_max_size::<SetPrimaryPolicy<'_>>(),
 ]);
 
 const fn rsp_max_size<C: Command>() -> usize {
@@ -84,7 +87,9 @@ pub const MAX_RESPONSE_SIZE: usize = max(&[
     rsp_max_size::<ActivateCredential<'_>>(),
     rsp_max_size::<Certify<'_>>(),
     rsp_max_size::<CertifyCreation<'_>>(),
+    rsp_max_size::<Clear>(),
     rsp_max_size::<GetSessionAuditDigest<'_>>(),
+    rsp_max_size::<HierarchyChangeAuth<'_>>(),
     rsp_max_size::<Quote<'_>>(),
     rsp_max_size::<MakeCredential<'_>>(),
     rsp_max_size::<NVUndefineSpace<'_>>(),
@@ -101,6 +106,7 @@ pub const MAX_RESPONSE_SIZE: usize = max(&[
     rsp_max_size::<PCRRead>(),
     rsp_max_size::<PCRExtend<'_>>(),
     rsp_max_size::<ReadClock>(),
+    rsp_max_size::<SetPrimaryPolicy<'_>>(),
 ]);
 
 /// Maximum response payload size following [`ResponseHeader`].
@@ -124,7 +130,9 @@ pub(crate) fn handler<P: Platform>(code: TpmCc) -> Option<Handler<P>> {
         TpmCc::ActivateCredential => handler::activate_credential::activate_credential,
         TpmCc::Certify => handler::certify::certify,
         TpmCc::CertifyCreation => handler::certify_creation::certify_creation,
+        TpmCc::Clear => handler::hierarchy::clear,
         TpmCc::GetSessionAuditDigest => handler::get_session_audit_digest::get_session_audit_digest,
+        TpmCc::HierarchyChangeAuth => handler::hierarchy::hierarchy_change_auth,
         TpmCc::Quote => handler::quote::quote,
         TpmCc::MakeCredential => handler::make_credential::make_credential,
         TpmCc::NVUndefineSpace => handler::nv::nv_undefine_space,
@@ -141,6 +149,7 @@ pub(crate) fn handler<P: Platform>(code: TpmCc) -> Option<Handler<P>> {
         TpmCc::PCRRead => handler::pcr::pcr_read,
         TpmCc::PCRExtend => handler::pcr::pcr_extend,
         TpmCc::ReadClock => handler::clock::read_clock,
+        TpmCc::SetPrimaryPolicy => handler::hierarchy::set_primary_policy,
         _ => return None,
     })
 }

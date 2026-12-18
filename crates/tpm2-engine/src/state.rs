@@ -18,6 +18,16 @@ pub const PROOF_SIZE: usize = if TpmiAlgHash::MAX_DIGEST_BYTES >= 2 * AlgSym::MA
     2 * AlgSym::MAX_KEY_BYTES
 };
 
+/// Byte length of primary seeds (`SPSeed`, `EPSeed`, `PPSeed`), sized to
+/// [`PROOF_SIZE`] (`max(TpmiAlgHash::MAX_DIGEST_BYTES, 2 * AlgSym::MAX_KEY_BYTES)`,
+/// Part 1 §11.4.1).
+pub const PRIMARY_SEED_SIZE: usize = PROOF_SIZE;
+
+const _: () = assert!(
+    PRIMARY_SEED_SIZE >= TpmiAlgHash::MAX_DIGEST_BYTES
+        && PRIMARY_SEED_SIZE >= 2 * AlgSym::MAX_KEY_BYTES
+);
+
 const SESSION_INDEX_MASK: u32 = 0x00FF_FFFF;
 
 /// Non-volatile clock update granularity in milliseconds (`TPM_PT_CLOCK_UPDATE`,
@@ -359,6 +369,9 @@ pub struct ClearData<P: Platform> {
     /// Endorsement hierarchy enable (`ehEnable`), reset to `true` on Reset/Restart.
     #[doc(alias = "ehEnable")]
     pub eh_enable: bool,
+    /// Platform hierarchy authorization policy (`platformPolicy` / `platformAlg`).
+    #[doc(alias = "platformPolicy")]
+    pub platform_policy: Option<TpmtHaBuf>,
 }
 
 impl<P: Platform> Default for ClearData<P> {
@@ -370,6 +383,7 @@ impl<P: Platform> Default for ClearData<P> {
             pcr_save: P::PcrState::ZEROED_SAVED,
             sh_enable: true,
             eh_enable: true,
+            platform_policy: None,
         }
     }
 }
@@ -463,6 +477,12 @@ pub struct PersistentData {
     /// Highest value reached by any deleted NV counter (`s_maxCounter`).
     #[doc(alias = "maxCounter")]
     pub max_counter: u64,
+    /// Disables `TPM2_Clear` when `true` (`gp.disableClear`).
+    #[doc(alias = "disableClear")]
+    pub disable_clear: bool,
+    /// Storage Primary Seed (`SPSeed`), replaced on `TPM2_Clear`.
+    #[doc(alias = "SPSeed")]
+    pub sp_seed: [u8; PRIMARY_SEED_SIZE],
     /// Storage (Owner) hierarchy proof (`shProof`).
     #[doc(alias = "shProof")]
     pub sh_proof: [u8; PROOF_SIZE],
@@ -477,15 +497,37 @@ pub struct PersistentData {
     owner_auth: [u8; TpmiAlgHash::MAX_DIGEST_BYTES],
     /// Active byte length of `owner_auth`.
     owner_auth_len: usize,
+    /// Endorsement hierarchy authorization value (`endorsementAuth`).
+    #[doc(alias = "endorsementAuth")]
+    endorsement_auth: [u8; TpmiAlgHash::MAX_DIGEST_BYTES],
+    /// Active byte length of `endorsement_auth`.
+    endorsement_auth_len: usize,
+    /// Lockout hierarchy authorization value (`lockoutAuth`).
+    #[doc(alias = "lockoutAuth")]
+    lockout_auth: [u8; TpmiAlgHash::MAX_DIGEST_BYTES],
+    /// Active byte length of `lockout_auth`.
+    lockout_auth_len: usize,
+    /// Owner hierarchy authorization policy (`ownerPolicy` / `ownerAlg`).
+    #[doc(alias = "ownerPolicy")]
+    pub owner_policy: Option<TpmtHaBuf>,
+    /// Endorsement hierarchy authorization policy (`endorsementPolicy` / `endorsementAlg`).
+    #[doc(alias = "endorsementPolicy")]
+    pub endorsement_policy: Option<TpmtHaBuf>,
+    /// Lockout hierarchy authorization policy (`lockoutPolicy` / `lockoutAlg`).
+    #[doc(alias = "lockoutPolicy")]
+    pub lockout_policy: Option<TpmtHaBuf>,
 }
 
 impl PersistentData {
-    /// Provisions persistent hierarchy proofs (`sh_proof`, `eh_proof`,
-    /// `ph_proof`) from `rng` (analogous to `HierarchyPreInstall_Init`).
+    /// Provisions persistent primary seeds (`sp_seed`) and hierarchy proofs
+    /// (`sh_proof`, `eh_proof`, `ph_proof`) from `rng` (analogous to
+    /// `HierarchyPreInstall_Init`).
     pub fn provision(rng: &mut impl Rng) -> Result<Self, CryptoError> {
+        let mut sp = Zeroizing::new([0u8; PRIMARY_SEED_SIZE]);
         let mut sh = Zeroizing::new([0u8; PROOF_SIZE]);
         let mut eh = Zeroizing::new([0u8; PROOF_SIZE]);
         let mut ph = Zeroizing::new([0u8; PROOF_SIZE]);
+        rng.fill_bytes(&mut *sp)?;
         rng.fill_bytes(&mut *sh)?;
         rng.fill_bytes(&mut *eh)?;
         rng.fill_bytes(&mut *ph)?;
@@ -494,19 +536,28 @@ impl PersistentData {
             reset_count: 0,
             total_reset_count: 0,
             max_counter: 0,
+            disable_clear: false,
+            sp_seed: *sp,
             sh_proof: *sh,
             eh_proof: *eh,
             ph_proof: *ph,
             owner_auth: [0u8; TpmiAlgHash::MAX_DIGEST_BYTES],
             owner_auth_len: 0,
+            endorsement_auth: [0u8; TpmiAlgHash::MAX_DIGEST_BYTES],
+            endorsement_auth_len: 0,
+            lockout_auth: [0u8; TpmiAlgHash::MAX_DIGEST_BYTES],
+            lockout_auth_len: 0,
+            owner_policy: None,
+            endorsement_policy: None,
+            lockout_policy: None,
         })
     }
 }
 
-/// Initializes an unprovisioned [`PersistentData`] with all-zero proofs.
+/// Initializes an unprovisioned [`PersistentData`] with all-zero seeds and proofs.
 ///
 /// Because `tpm2-engine` is `no_std` with no global RNG, `Default` cannot draw
-/// random hierarchy proofs; platforms must provision proofs via
+/// random primary seeds or hierarchy proofs; platforms must provision them via
 /// [`PersistentData::provision`] (or load provisioned NV state) before
 /// production use.
 impl Default for PersistentData {
@@ -516,11 +567,20 @@ impl Default for PersistentData {
             reset_count: 0,
             total_reset_count: 0,
             max_counter: 0,
+            disable_clear: false,
+            sp_seed: [0u8; PRIMARY_SEED_SIZE],
             sh_proof: [0u8; PROOF_SIZE],
             eh_proof: [0u8; PROOF_SIZE],
             ph_proof: [0u8; PROOF_SIZE],
             owner_auth: [0u8; TpmiAlgHash::MAX_DIGEST_BYTES],
             owner_auth_len: 0,
+            endorsement_auth: [0u8; TpmiAlgHash::MAX_DIGEST_BYTES],
+            endorsement_auth_len: 0,
+            lockout_auth: [0u8; TpmiAlgHash::MAX_DIGEST_BYTES],
+            lockout_auth_len: 0,
+            owner_policy: None,
+            endorsement_policy: None,
+            lockout_policy: None,
         }
     }
 }
@@ -542,14 +602,53 @@ impl PersistentData {
         self.owner_auth_len = auth.len();
         Some(())
     }
+
+    /// Returns the active slice of `endorsementAuth`.
+    pub fn endorsement_auth(&self) -> &[u8] {
+        &self.endorsement_auth[..self.endorsement_auth_len.min(self.endorsement_auth.len())]
+    }
+
+    /// Updates `endorsementAuth`, zeroizing any prior bytes, or returns `None`
+    /// if `auth` exceeds [`TpmiAlgHash::MAX_DIGEST_BYTES`].
+    pub fn set_endorsement_auth(&mut self, auth: &[u8]) -> Option<()> {
+        if auth.len() > self.endorsement_auth.len() {
+            return None;
+        }
+        self.endorsement_auth.zeroize();
+        self.endorsement_auth[..auth.len()].copy_from_slice(auth);
+        self.endorsement_auth_len = auth.len();
+        Some(())
+    }
+
+    /// Returns the active slice of `lockoutAuth`.
+    pub fn lockout_auth(&self) -> &[u8] {
+        &self.lockout_auth[..self.lockout_auth_len.min(self.lockout_auth.len())]
+    }
+
+    /// Updates `lockoutAuth`, zeroizing any prior bytes, or returns `None` if
+    /// `auth` exceeds [`TpmiAlgHash::MAX_DIGEST_BYTES`].
+    pub fn set_lockout_auth(&mut self, auth: &[u8]) -> Option<()> {
+        if auth.len() > self.lockout_auth.len() {
+            return None;
+        }
+        self.lockout_auth.zeroize();
+        self.lockout_auth[..auth.len()].copy_from_slice(auth);
+        self.lockout_auth_len = auth.len();
+        Some(())
+    }
 }
 
 impl Drop for PersistentData {
     fn drop(&mut self) {
+        self.sp_seed.zeroize();
         self.sh_proof.zeroize();
         self.eh_proof.zeroize();
         self.ph_proof.zeroize();
         self.owner_auth.zeroize();
         self.owner_auth_len = 0;
+        self.endorsement_auth.zeroize();
+        self.endorsement_auth_len = 0;
+        self.lockout_auth.zeroize();
+        self.lockout_auth_len = 0;
     }
 }

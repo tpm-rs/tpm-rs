@@ -450,6 +450,43 @@ impl<P: Platform> Engine<'_, P> {
         Ok(())
     }
 
+    /// Deletes every NV Index with `TPMA_NV_PLATFORMCREATE` clear
+    /// (`NvFlushHierarchy(TPM_RH_OWNER)`), updating `max_counter` for deleted
+    /// written counters and saving orderly RAM.
+    pub(crate) fn nv_flush_owner_indices(&mut self) -> Result<(), TpmRc> {
+        let toc = self.state.nv.index.items().map_err(|err| match err {
+            StorageError::Unavailable => TpmRc::NV_UNAVAILABLE,
+            StorageError::RateLimited => TpmRc::NV_RATE,
+            StorageError::AccessDenied
+            | StorageError::HardwareError
+            | StorageError::OutOfBounds => TpmRc::FAILURE,
+        })?;
+        // Pre-validate every NV Index header before mutating storage so
+        // `NV_UNAVAILABLE` / `NV_RATE` / corrupt-header errors leave NV intact.
+        for item in toc.iter().filter(|item| item.in_use != 0) {
+            let handle = Handle(item.handle);
+            if handle.handle_type() != Some(TpmHt::NVIndex) {
+                continue;
+            }
+            let _ = self.nv_read_index_header(handle, TpmRc::FAILURE)?;
+        }
+        // Delete all Owner-created indices; any failure once mutations may be
+        // in flight latches Failure Mode (`TpmRc::FAILURE`).
+        for item in toc.iter().filter(|item| item.in_use != 0) {
+            let handle = Handle(item.handle);
+            if handle.handle_type() != Some(TpmHt::NVIndex) {
+                continue;
+            }
+            let header = self
+                .nv_read_index_header(handle, TpmRc::FAILURE)
+                .map_err(|_| TpmRc::FAILURE)?;
+            if !header.attributes.contains(TpmaNv::PLATFORMCREATE) {
+                self.nv_delete_index(handle, &header)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Applies per-boot NV Index attribute and orderly-counter recovery rules on
     /// TPM Reset and TPM Restart (`NvEntityStartup` / `NvSetStartupAttributes`).
     pub(crate) fn nv_entity_startup(
@@ -624,6 +661,7 @@ mod tests {
     #[derive(Default)]
     struct FaultyStorage {
         inner: RamStorageMock<{ NV_MEMORY_SIZE as usize }>,
+        items_err: Option<StorageError>,
         meta_err: Option<StorageError>,
     }
 
@@ -638,6 +676,9 @@ mod tests {
             self.inner.write_reserved(offset, data)
         }
         fn items(&self) -> Result<[ItemMetadata; MAX_ITEMS], StorageError> {
+            if let Some(err) = self.items_err {
+                return Err(err);
+            }
             self.inner.items()
         }
         fn define_space(
@@ -904,5 +945,100 @@ mod tests {
                 .is_none()
         );
         assert_eq!(state.nv.persistent.owner_auth(), b"owner");
+    }
+
+    #[test]
+    fn clear_nv_flush_unavailable_and_rate_limited_are_atomic() {
+        use tpm2::commands::{Clear, Startup};
+        use tpm2::{TpmSu, errors::TpmRc};
+        use tpm2_client::sessions::PasswordSession;
+        use tpm2_client::{ClientError, run_command, run_command_with_sessions};
+
+        let mut state = State::<TestPlatform>::default();
+        let owner_idx = Handle(0x0100_0050);
+        let plat_idx = Handle(0x0100_0051);
+        define_test_index(
+            &mut state,
+            owner_idx,
+            TpmaNv::OWNERWRITE | TpmaNv::OWNERREAD,
+            8,
+        );
+        define_test_index(
+            &mut state,
+            plat_idx,
+            TpmaNv::PLATFORMCREATE | TpmaNv::PPWRITE | TpmaNv::PPREAD,
+            8,
+        );
+        state.nv.persistent.set_owner_auth(b"keep").unwrap();
+        let orig_seed = [0x5Au8; crate::state::PRIMARY_SEED_SIZE];
+        state.nv.persistent.sp_seed = orig_seed;
+
+        let mut platform = TestPlatform::default();
+        let mut engine = Engine::init(&mut platform, &mut state);
+        let mut rsp = [0u8; MAX_RESPONSE_SIZE];
+        run_command(
+            &Startup {
+                startup_type: TpmSu::Clear,
+            },
+            &mut engine,
+            &mut rsp,
+        )
+        .unwrap();
+
+        // `items()` returning `Unavailable` leaves state and NV indices untouched
+        // without latching Failure Mode.
+        engine.state_mut().nv.index.items_err = Some(StorageError::Unavailable);
+        assert_eq!(
+            run_command_with_sessions(
+                &Clear {
+                    auth_handle: Handle::RH_LOCKOUT,
+                },
+                PasswordSession::default(),
+                &mut engine,
+                &mut rsp,
+            ),
+            Err(ClientError::Tpm(TpmRc::NV_UNAVAILABLE))
+        );
+        assert!(engine.state().failure.is_none());
+        assert_eq!(engine.state().nv.persistent.owner_auth(), b"keep");
+        assert_eq!(engine.state().nv.persistent.sp_seed, orig_seed);
+        engine.state_mut().nv.index.items_err = None;
+        assert!(engine.state().nv.index.get_metadata(owner_idx.0).is_ok());
+
+        // `get_metadata()` returning `RateLimited` during the pre-scan leaves
+        // state and NV indices untouched without latching Failure Mode.
+        engine.state_mut().nv.index.meta_err = Some(StorageError::RateLimited);
+        assert_eq!(
+            run_command_with_sessions(
+                &Clear {
+                    auth_handle: Handle::RH_LOCKOUT,
+                },
+                PasswordSession::default(),
+                &mut engine,
+                &mut rsp,
+            ),
+            Err(ClientError::Tpm(TpmRc::NV_RATE))
+        );
+        assert!(engine.state().failure.is_none());
+        assert_eq!(engine.state().nv.persistent.owner_auth(), b"keep");
+        assert_eq!(engine.state().nv.persistent.sp_seed, orig_seed);
+        engine.state_mut().nv.index.meta_err = None;
+        assert!(engine.state().nv.index.get_metadata(owner_idx.0).is_ok());
+
+        // Once NV is healthy again, `Clear` deletes the Owner index and keeps the Platform index.
+        run_command_with_sessions(
+            &Clear {
+                auth_handle: Handle::RH_LOCKOUT,
+            },
+            PasswordSession::default(),
+            &mut engine,
+            &mut rsp,
+        )
+        .unwrap();
+        assert_eq!(
+            engine.state().nv.index.get_metadata(owner_idx.0),
+            Err(StorageError::AccessDenied)
+        );
+        assert!(engine.state().nv.index.get_metadata(plat_idx.0).is_ok());
     }
 }

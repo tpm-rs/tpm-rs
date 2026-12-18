@@ -3,8 +3,8 @@ mod common;
 use common::{NO_SESSIONS, SESSIONS, TestPlatform, exec_rc, raw_cmd, startup};
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{
-    CommandHeader, Connection, Locality, Marshal, ResponseHeader, Tpm2bSensitiveData, TpmCc, TpmSt,
-    TpmSu,
+    CommandHeader, Connection, Handle, Locality, Marshal, ResponseHeader, Tpm2bSensitiveData,
+    TpmCc, TpmSt, TpmSu,
 };
 use tpm2_engine::state::{PROOF_SIZE, State};
 use tpm2_engine::{Engine, MAX_COMMAND_SIZE, MAX_RESPONSE_SIZE, ResponseBufferTooSmall};
@@ -103,23 +103,45 @@ fn header_validation_and_precedence() {
         ),
         (
             &raw_cmd(SESSIONS, 12, TpmCc::Shutdown, &[0, 0]),
-            TpmRc::AUTH_CONTEXT,
+            TpmRc::INSUFFICIENT.to_rc(),
         ),
         (
             &raw_cmd(SESSIONS, 12, TpmCc::GetRandom, &[0, 0]),
-            TpmRc::AUTH_CONTEXT,
+            TpmRc::INSUFFICIENT.to_rc(),
         ),
         (
             &raw_cmd(SESSIONS, 12, TpmCc::StirRandom, &[0, 0]),
-            TpmRc::AUTH_CONTEXT,
+            TpmRc::INSUFFICIENT.to_rc(),
         ),
         (
             &raw_cmd(SESSIONS, 10, TpmCc::ReadClock, &[]),
-            TpmRc::AUTH_CONTEXT,
+            TpmRc::INSUFFICIENT.to_rc(),
         ),
     ];
     for &(cmd, expected) in post_startup {
         assert_eq!(exec_rc(&mut engine, cmd), expected);
+    }
+
+    // 0-auth commands reject a password session (lacks decrypt/encrypt/audit)
+    // with ATTRIBUTES + S1 via `parse_sessions(..., 0)`.
+    let mut pw_sess = Vec::new();
+    pw_sess.extend_from_slice(&9u32.to_be_bytes());
+    pw_sess.extend_from_slice(&Handle::RS_PW.0.to_be_bytes());
+    pw_sess.extend_from_slice(&[0, 0, 0, 0, 0]);
+    for code in [
+        TpmCc::Shutdown,
+        TpmCc::GetRandom,
+        TpmCc::StirRandom,
+        TpmCc::ReadClock,
+    ] {
+        assert_eq!(
+            exec_rc(
+                &mut engine,
+                &raw_cmd(SESSIONS, (10 + pw_sess.len()) as u32, code, &pw_sess),
+            ),
+            TpmRc::ATTRIBUTES.with(Position::session(1)),
+            "{code:?}"
+        );
     }
 }
 
