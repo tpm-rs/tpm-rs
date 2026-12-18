@@ -480,6 +480,7 @@ fn startup_clears_clock_safe_on_disorderly_reset_and_flushes_volatile_stores() {
                 name_alg: TpmiAlgHash::Sha256,
                 name: NameBuf::Empty,
                 qualified_name: NameBuf::Empty,
+                auth_value: Default::default(),
                 sequence: None,
                 key: ObjectKey::<TestCrypto>::Sym { has_private: true },
             })
