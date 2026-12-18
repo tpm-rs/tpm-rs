@@ -1,6 +1,5 @@
 //! NV Index header decoding, access/attribute validation, and per-boot
 //! lifecycle operations for [`Engine`].
-#![allow(dead_code)] // Used by `handler::nv` in follow-up PR 3/3.
 
 use tpm2::crypto::check_hash_supported;
 use tpm2::errors::{Position, TpmRc};
