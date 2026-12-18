@@ -9,12 +9,12 @@ use tpm2::{
 };
 
 use crate::Engine;
-use crate::attest::resolve_attest_scheme;
+use crate::attest::{check_in_scheme_hash, resolve_attest_scheme};
 use crate::dispatch::MAX_RESPONSE_BODY;
 use crate::handler::{marshal_response, to_entity_handles, unmarshal_command};
 use crate::platform::Platform;
 
-/// Handles `TPM2_CertifyCreation` (Part 3, Section 18.2).
+/// Handles `TPM2_CertifyCreation` (Part 3, Section 18.3).
 pub(crate) fn certify_creation<P: Platform>(
     engine: &mut Engine<'_, P>,
     _locality: Locality,
@@ -25,15 +25,22 @@ pub(crate) fn certify_creation<P: Platform>(
     let [raw_sign_handle, object_handle] = raw_handles;
     let sign_handle = (raw_sign_handle != Handle::RH_NULL).then_some(raw_sign_handle);
 
-    // Handle area load-status checks in wire order (Part 3 §5.4) before parameter unmarshaling.
+    // Handle area load-status checks in wire order (Part 3 §5.4) before
+    // authorization checks and parameter unmarshaling.
     let signer = match sign_handle {
         None => None,
         Some(h) => Some(engine.resolve_object(h, Position::handle(1))?),
     };
     let certified = engine.resolve_object(object_handle, Position::handle(2))?;
 
+    // Authorization check (Part 3 §5.6) for `@signHandle`.
+    if signer.is_some_and(|s| !s.has_auth_available()) {
+        return Err(TpmRc::AUTH_UNAVAILABLE);
+    }
+
     let handles = to_entity_handles(raw_handles);
     let cmd: CertifyCreation<'_> = unmarshal_command(&handles, body)?;
+    check_in_scheme_hash::<P::Crypto>(cmd.in_scheme, Position::parameter(3))?;
 
     // 1. Reject sequence objects as `objectHandle`.
     if certified.sequence.is_some() {
@@ -78,6 +85,7 @@ pub(crate) fn certify_creation<P: Platform>(
     let signature = engine.sign_attestation_block(
         sign_handle,
         actual_scheme,
+        Position::parameter(3),
         &attest_buf[..attest_len],
         &mut sig_buf,
     )?;

@@ -9,7 +9,7 @@ use tpm2::{
 };
 
 use crate::Engine;
-use crate::attest::{attest_hash_alg, resolve_attest_scheme};
+use crate::attest::{attest_hash_alg, check_in_scheme_hash, resolve_attest_scheme};
 use crate::dispatch::MAX_RESPONSE_BODY;
 use crate::handler::{marshal_response, to_entity_handles, unmarshal_command};
 use crate::platform::Platform;
@@ -25,27 +25,35 @@ pub(crate) fn quote<P: Platform>(
     let [raw_sign_handle] = raw_handles;
     let sign_handle = (raw_sign_handle != Handle::RH_NULL).then_some(raw_sign_handle);
 
-    // Handle area load-status check (Part 3 §5.4) before parameter unmarshaling.
+    // Handle area load-status check (Part 3 §5.4) before authorization checks
+    // and parameter unmarshaling.
     let signer = match sign_handle {
         None => None,
         Some(h) => Some(engine.resolve_object(h, Position::handle(1))?),
     };
 
+    // Authorization check (Part 3 §5.6) for `@signHandle`.
+    if signer.is_some_and(|s| !s.has_auth_available()) {
+        return Err(TpmRc::AUTH_UNAVAILABLE);
+    }
+
     let handles = to_entity_handles(raw_handles);
     let cmd: Quote<'_> = unmarshal_command(&handles, body)?;
 
-    // 1. Validate signing scheme and PCR selection hash algorithms.
+    // Parameter validation: check `inScheme` and `PCRselect` hashes before command checks.
+    check_in_scheme_hash::<P::Crypto>(cmd.in_scheme, Position::parameter(2))?;
+    for in_sel in cmd.pcr_select.as_slice() {
+        check_hash_supported::<P::Crypto>(in_sel.hash)
+            .map_err(|e| e.map_unsupported(TpmRc::HASH.with(Position::parameter(3))))?;
+    }
+
+    // 1. Validate signing scheme and key.
     let actual_scheme = resolve_attest_scheme(
         signer,
         cmd.in_scheme,
         Position::handle(1),
         Position::parameter(2),
     )?;
-
-    for in_sel in cmd.pcr_select.as_slice() {
-        check_hash_supported::<P::Crypto>(in_sel.hash)
-            .map_err(|e| e.map_unsupported(TpmRc::HASH.with(Position::parameter(3))))?;
-    }
 
     // 2. Determine hash algorithm for the PCR composite digest (`AttestHashAlg`).
     // Part 3 §18.4 (v185): when `signHandle` is `TPM_RH_NULL`, use `inScheme`'s
@@ -56,6 +64,8 @@ pub(crate) fn quote<P: Platform>(
         None => cmd.in_scheme.and_then(TpmtSigScheme::hash_alg),
     }
     .ok_or_else(|| TpmRc::SCHEME.with(Position::parameter(2)))?;
+    check_hash_supported::<P::Crypto>(hash_alg)
+        .map_err(|e| e.map_unsupported(TpmRc::HASH.with(Position::parameter(2))))?;
     let (pcr_digest_buf, pcr_digest_len) = engine.compute_pcr_digest(&cmd.pcr_select, hash_alg)?;
     let pcr_digest = Tpm2bDigest::new(&pcr_digest_buf[..pcr_digest_len]).ok_or(TpmRc::FAILURE)?;
     let pcr_select = engine.filter_pcr_selection(&cmd.pcr_select);
@@ -75,6 +85,7 @@ pub(crate) fn quote<P: Platform>(
     let signature = engine.sign_attestation_block(
         sign_handle,
         actual_scheme,
+        Position::parameter(2),
         &attest_buf[..attest_len],
         &mut sig_buf,
     )?;

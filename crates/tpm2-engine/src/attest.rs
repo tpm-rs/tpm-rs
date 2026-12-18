@@ -59,12 +59,23 @@ pub(crate) const fn attest_hash_alg<C: Crypto>(
             TpmEccCurve::Curve25519 => Some(TpmiAlgHash::Sha512),
             _ => None,
         },
-        _ => signer.name_alg,
+        _ => Some(signer.name_alg),
     }
 }
 
+/// Validates that any hash algorithm carried by `in_scheme` is supported by `C`.
+pub(crate) fn check_in_scheme_hash<C: Crypto>(
+    in_scheme: Option<TpmtSigScheme>,
+    scheme_pos: Position,
+) -> Result<(), TpmRc> {
+    if let Some(h) = in_scheme.and_then(TpmtSigScheme::hash_alg) {
+        check_hash_supported::<C>(h)
+            .map_err(|e| e.map_unsupported(TpmRc::HASH.with(scheme_pos)))?;
+    }
+    Ok(())
+}
+
 enum KeySignScheme {
-    Null,
     Sign(TpmtSigScheme),
     NonSign,
 }
@@ -75,84 +86,92 @@ enum KeySignScheme {
 /// - If `in_scheme` carries a hash algorithm unsupported by `C`, returns
 ///   `TPM_RC_HASH + scheme_pos` (even when `signer` is `None`).
 /// - If `signer` is `None` (`TPM_RH_NULL`), returns `Ok(None)`.
+/// - If `signer` lacks authorization material, returns `TPM_RC_AUTH_UNAVAILABLE`.
+/// - If `signer` has disallowed attributes per #364 (dual-use `SIGN_ENCRYPT | DECRYPT`
+///   or `X509_SIGN`), returns `TPM_RC_ATTRIBUTES + sign_pos`.
 /// - If `signer` is not a signing object, returns `TPM_RC_KEY + sign_pos`.
-/// - If `in_scheme` conflicts with the key's default scheme or key type,
-///   returns `TPM_RC_SCHEME + scheme_pos`.
+/// - If `in_scheme` or the key's scheme is unsupported/invalid (including wildcard
+///   `scheme == None` per #364), returns `TPM_RC_SCHEME + scheme_pos`.
 pub(crate) fn resolve_attest_scheme<C: Crypto>(
     signer: Option<&LoadedObject<C>>,
     in_scheme: Option<TpmtSigScheme>,
     sign_pos: Position,
     scheme_pos: Position,
 ) -> Result<Option<TpmtSigScheme>, TpmRc> {
-    if let Some(h) = in_scheme.and_then(TpmtSigScheme::hash_alg) {
-        check_hash_supported::<C>(h)
-            .map_err(|e| e.map_unsupported(TpmRc::HASH.with(scheme_pos)))?;
-    }
-
     let Some(signer) = signer else {
+        check_in_scheme_hash::<C>(in_scheme, scheme_pos)?;
         return Ok(None);
     };
 
-    if !signer.key.has_private() {
+    if !signer.has_auth_available() {
         return Err(TpmRc::AUTH_UNAVAILABLE);
     }
+
+    check_in_scheme_hash::<C>(in_scheme, scheme_pos)?;
 
     // IsSigningObject()
     if signer.sequence.is_some()
         || !signer.object_attributes.contains(TpmaObject::SIGN_ENCRYPT)
-        || matches!(signer.key, ObjectKey::Sym | ObjectKey::Mlkem { .. })
+        || matches!(signer.key, ObjectKey::Sym { .. } | ObjectKey::Mlkem { .. })
     {
         return Err(TpmRc::KEY.with(sign_pos));
+    }
+
+    // #364: prohibit dual-use keys (`SIGN_ENCRYPT | DECRYPT`) and deprecated `X509_SIGN`.
+    if signer.object_attributes.contains(TpmaObject::DECRYPT)
+        || signer.object_attributes.contains(TpmaObject::X509_SIGN)
+    {
+        return Err(TpmRc::ATTRIBUTES.with(sign_pos));
     }
 
     let scheme_err = TpmRc::SCHEME.with(scheme_pos);
 
     // ML-DSA and HashML-DSA keys have an immutable signing scheme.
     let immutable = match &signer.key {
-        ObjectKey::Mldsa { .. } => Some(TpmtSigScheme::Mldsa),
-        ObjectKey::HashMldsa { .. } => Some(TpmtSigScheme::HashMldsa),
+        ObjectKey::Mldsa { .. } => Some((TpmtSigScheme::Mldsa, None)),
+        ObjectKey::HashMldsa { parms, .. } => {
+            Some((TpmtSigScheme::HashMldsa, Some(parms.hash_alg)))
+        }
         _ => None,
     };
-    if let Some(key_scheme) = immutable {
-        return match in_scheme {
-            Some(input) if input.scheme() != key_scheme.scheme() => Err(scheme_err),
-            _ => Ok(Some(key_scheme)),
-        };
+    if let Some((key_scheme, prehash)) = immutable {
+        if let Some(input) = in_scheme
+            && input.scheme() != key_scheme.scheme()
+        {
+            return Err(scheme_err);
+        }
+        if let Some(h) = prehash {
+            check_hash_supported::<C>(h)
+                .map_err(|e| e.map_unsupported(TpmRc::HASH.with(scheme_pos)))?;
+        }
+        return Ok(Some(key_scheme));
     }
 
     let key_scheme = match &signer.key {
         ObjectKey::Rsa { parms, .. } => match parms.scheme {
-            None => KeySignScheme::Null,
             Some(TpmtRsaScheme::Rsassa(h)) => KeySignScheme::Sign(TpmtSigScheme::Rsassa(h)),
             Some(TpmtRsaScheme::Rsapss(h)) => KeySignScheme::Sign(TpmtSigScheme::Rsapss(h)),
-            Some(_) => KeySignScheme::NonSign,
+            None | Some(_) => KeySignScheme::NonSign,
         },
         ObjectKey::Ecc { parms, .. } => match parms.scheme {
-            None => KeySignScheme::Null,
             Some(TpmtEccScheme::Ecdsa(h)) => KeySignScheme::Sign(TpmtSigScheme::Ecdsa(h)),
-            Some(TpmtEccScheme::Ecdaa(s)) => KeySignScheme::Sign(TpmtSigScheme::Ecdaa(s)),
             Some(TpmtEccScheme::Sm2(h)) => KeySignScheme::Sign(TpmtSigScheme::Sm2(h)),
-            Some(TpmtEccScheme::Ecschnorr(h)) => KeySignScheme::Sign(TpmtSigScheme::Ecschnorr(h)),
             Some(TpmtEccScheme::Eddsa) => KeySignScheme::Sign(TpmtSigScheme::Eddsa),
             Some(TpmtEccScheme::HashEddsa) => KeySignScheme::Sign(TpmtSigScheme::HashEddsa),
-            Some(_) => KeySignScheme::NonSign,
+            // ECDAA/ECSchnorr signing is not yet implemented, and wildcard `None`
+            // is excluded per #364.
+            None | Some(_) => KeySignScheme::NonSign,
         },
         ObjectKey::KeyedHash { scheme, .. } => match scheme {
-            None => KeySignScheme::Null,
             Some(TpmtKeyedHashScheme::Hmac(h)) => KeySignScheme::Sign(TpmtSigScheme::Hmac(*h)),
-            Some(_) => KeySignScheme::NonSign,
+            None | Some(_) => KeySignScheme::NonSign,
         },
         _ => return Err(scheme_err),
     };
 
     let selected = match (key_scheme, in_scheme) {
-        // Input and default cannot both be NULL.
-        (KeySignScheme::Null, None) => return Err(scheme_err),
-        (KeySignScheme::Null, Some(input)) => input,
-        // A non-signing default cannot be overridden or matched.
+        // A non-signing or wildcard default cannot be used or overridden (#364).
         (KeySignScheme::NonSign, _) => return Err(scheme_err),
-        // Split-signing default requires caller-provided commit count.
-        (KeySignScheme::Sign(TpmtSigScheme::Ecdaa(_)), None) => return Err(scheme_err),
         (KeySignScheme::Sign(default), None) => default,
         (KeySignScheme::Sign(default), Some(input)) => {
             if default.scheme() != input.scheme() || default.hash_alg() != input.hash_alg() {
@@ -170,18 +189,20 @@ pub(crate) fn resolve_attest_scheme<C: Crypto>(
                 matches!(scheme, TpmtSigScheme::Eddsa | TpmtSigScheme::HashEddsa)
             }
             TpmEccCurve::Curve448 => matches!(scheme, TpmtSigScheme::Eddsa),
-            _ => matches!(
-                scheme,
-                TpmtSigScheme::Ecdsa(_)
-                    | TpmtSigScheme::Ecdaa(_)
-                    | TpmtSigScheme::Sm2(_)
-                    | TpmtSigScheme::Ecschnorr(_)
-            ),
+            _ => matches!(scheme, TpmtSigScheme::Ecdsa(_) | TpmtSigScheme::Sm2(_)),
         },
         _ => false,
     };
     if !valid_for_type {
         return Err(scheme_err);
+    }
+
+    if let Some(h) = selected.hash_alg() {
+        check_hash_supported::<C>(h)
+            .map_err(|e| e.map_unsupported(TpmRc::HASH.with(scheme_pos)))?;
+    } else if matches!(selected, TpmtSigScheme::HashEddsa) {
+        check_hash_supported::<C>(TpmiAlgHash::Sha512)
+            .map_err(|e| e.map_unsupported(TpmRc::HASH.with(scheme_pos)))?;
     }
 
     Ok(Some(selected))
@@ -285,12 +306,13 @@ impl<P: Platform> Engine<'_, P> {
                 Handle::RH_ENDORSEMENT | Handle::RH_PLATFORM
             ),
         };
+        let (obf_hash, signer_qn) = match signer {
+            None => (P::CONTEXT_INTEGRITY_HASH_ALG, Name::Handle(Handle::RH_NULL)),
+            Some(s) => (s.name_alg, s.qualified_name.as_name()),
+        };
         if needs_obfuscation {
             attest
-                .obfuscate::<P::Crypto>(
-                    P::CONTEXT_INTEGRITY_HASH_ALG,
-                    &self.state.nv.persistent.sh_proof,
-                )
+                .obfuscate::<P::Crypto>(obf_hash, &self.state.nv.persistent.sh_proof, signer_qn)
                 .map_err(|e| e.map_unsupported(TpmRc::HASH.to_rc()))?;
         }
 
@@ -306,46 +328,42 @@ impl<P: Platform> Engine<'_, P> {
         &mut self,
         signer_handle: Option<Handle>,
         scheme: Option<TpmtSigScheme>,
+        scheme_pos: Position,
         attest_bytes: &[u8],
         sig_buf: &'a mut SignatureBuffer,
     ) -> Result<Option<TpmtSignature<'a>>, TpmRc> {
         let Some(handle) = signer_handle else {
             return Ok(None);
         };
-        let scheme = scheme.ok_or_else(|| TpmRc::SCHEME.to_rc())?;
+        let scheme = scheme.ok_or_else(|| TpmRc::SCHEME.with(scheme_pos))?;
         let state = &mut *self.state;
         let signer = state.objects.get(handle).ok_or(TpmRc::FAILURE)?;
 
+        let scheme_err = || TpmRc::SCHEME.with(scheme_pos);
+        let hash_err = || TpmRc::HASH.with(scheme_pos);
+
         let signature = match (&signer.key, scheme) {
-            (
-                ObjectKey::KeyedHash {
-                    secret, secret_len, ..
-                },
-                TpmtSigScheme::Hmac(hash_alg),
-            ) => {
+            (ObjectKey::KeyedHash { secret, .. }, TpmtSigScheme::Hmac(hash_alg)) => {
+                let secret = secret.as_ref().ok_or(TpmRc::AUTH_UNAVAILABLE)?;
                 let mut digest_buf = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
                 let digest = hash::<P::Crypto>(hash_alg, &[attest_bytes], &mut digest_buf)
-                    .map_err(|e| e.map_unsupported(TpmRc::HASH.to_rc()))?;
-                let mac = hmac::<P::Crypto>(
-                    hash_alg,
-                    &secret[..*secret_len],
-                    &[digest.digest()],
-                    sig_buf,
-                )
-                .map_err(|e| e.map_unsupported(TpmRc::HASH.to_rc()))?;
+                    .map_err(|e| e.map_unsupported(hash_err()))?;
+                let mac =
+                    hmac::<P::Crypto>(hash_alg, secret.as_slice(), &[digest.digest()], sig_buf)
+                        .map_err(|e| e.map_unsupported(hash_err()))?;
                 TpmtSignature::Hmac(mac)
             }
             (ObjectKey::Mldsa { private, .. }, TpmtSigScheme::Mldsa) => {
                 let priv_key = private.as_ref().ok_or(TpmRc::AUTH_UNAVAILABLE)?;
                 priv_key
                     .sign_message(&mut state.rng, &[], &[attest_bytes], sig_buf)
-                    .map_err(|e| e.map_unsupported(TpmRc::SCHEME.to_rc()))?
+                    .map_err(|e| e.map_unsupported(scheme_err()))?
             }
             (ObjectKey::HashMldsa { parms, private, .. }, TpmtSigScheme::HashMldsa) => {
                 let priv_key = private.as_ref().ok_or(TpmRc::AUTH_UNAVAILABLE)?;
                 let mut digest_buf = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
                 let digest = hash::<P::Crypto>(parms.hash_alg, &[attest_bytes], &mut digest_buf)
-                    .map_err(|e| e.map_unsupported(TpmRc::HASH.to_rc()))?;
+                    .map_err(|e| e.map_unsupported(hash_err()))?;
                 priv_key
                     .sign_prehash(
                         &mut state.rng,
@@ -354,7 +372,7 @@ impl<P: Platform> Engine<'_, P> {
                         digest.digest(),
                         sig_buf,
                     )
-                    .map_err(|e| e.map_unsupported(TpmRc::SCHEME.to_rc()))?
+                    .map_err(|e| e.map_unsupported(scheme_err()))?
             }
             (
                 ObjectKey::Rsa { private, .. },
@@ -363,10 +381,10 @@ impl<P: Platform> Engine<'_, P> {
                 let priv_key = private.as_ref().ok_or(TpmRc::AUTH_UNAVAILABLE)?;
                 let mut digest_buf = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
                 let digest = hash::<P::Crypto>(hash_alg, &[attest_bytes], &mut digest_buf)
-                    .map_err(|e| e.map_unsupported(TpmRc::HASH.to_rc()))?;
+                    .map_err(|e| e.map_unsupported(hash_err()))?;
                 priv_key
                     .sign(&mut state.rng, scheme, digest.digest(), sig_buf)
-                    .map_err(|e| e.map_unsupported(TpmRc::SCHEME.to_rc()))?
+                    .map_err(|e| e.map_unsupported(scheme_err()))?
             }
             (
                 ObjectKey::Ecc { private, .. },
@@ -375,26 +393,26 @@ impl<P: Platform> Engine<'_, P> {
                 let priv_key = private.as_ref().ok_or(TpmRc::AUTH_UNAVAILABLE)?;
                 let mut digest_buf = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
                 let digest = hash::<P::Crypto>(hash_alg, &[attest_bytes], &mut digest_buf)
-                    .map_err(|e| e.map_unsupported(TpmRc::HASH.to_rc()))?;
+                    .map_err(|e| e.map_unsupported(hash_err()))?;
                 priv_key
                     .sign(&mut state.rng, scheme, digest.digest(), sig_buf)
-                    .map_err(|e| e.map_unsupported(TpmRc::SCHEME.to_rc()))?
+                    .map_err(|e| e.map_unsupported(scheme_err()))?
             }
             (ObjectKey::Ecc { private, .. }, TpmtSigScheme::Eddsa) => {
                 let priv_key = private.as_ref().ok_or(TpmRc::AUTH_UNAVAILABLE)?;
                 priv_key
                     .sign_message(&[attest_bytes], sig_buf)
-                    .map_err(|e| e.map_unsupported(TpmRc::SCHEME.to_rc()))?
+                    .map_err(|e| e.map_unsupported(scheme_err()))?
             }
             (ObjectKey::Ecc { parms, private, .. }, TpmtSigScheme::HashEddsa) => {
                 if parms.curve_id != TpmEccCurve::Curve25519 {
-                    return Err(TpmRc::SCHEME.to_rc());
+                    return Err(scheme_err());
                 }
                 let priv_key = private.as_ref().ok_or(TpmRc::AUTH_UNAVAILABLE)?;
                 let mut digest_buf = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
                 let digest =
                     hash::<P::Crypto>(TpmiAlgHash::Sha512, &[attest_bytes], &mut digest_buf)
-                        .map_err(|e| e.map_unsupported(TpmRc::HASH.to_rc()))?;
+                        .map_err(|e| e.map_unsupported(hash_err()))?;
                 priv_key
                     .sign(
                         &mut state.rng,
@@ -402,9 +420,9 @@ impl<P: Platform> Engine<'_, P> {
                         digest.digest(),
                         sig_buf,
                     )
-                    .map_err(|e| e.map_unsupported(TpmRc::SCHEME.to_rc()))?
+                    .map_err(|e| e.map_unsupported(scheme_err()))?
             }
-            _ => return Err(TpmRc::SCHEME.to_rc()),
+            _ => return Err(scheme_err()),
         };
 
         // Signed attestations expose the current clock, so NV is no longer orderly.
@@ -426,7 +444,7 @@ impl<P: Platform> Engine<'_, P> {
     ) -> Result<(usize, usize), TpmRc> {
         let state = &mut *self.state;
         let protector = state.objects.get(protector_handle).ok_or(TpmRc::FAILURE)?;
-        let name_alg = protector.name_alg.ok_or(TpmRc::HASH.to_rc())?;
+        let name_alg = protector.name_alg;
         let digest_size = name_alg.digest_size();
 
         match &protector.key {
@@ -434,7 +452,7 @@ impl<P: Platform> Engine<'_, P> {
                 let hash_alg = match parms.scheme {
                     None => name_alg,
                     Some(TpmtRsaScheme::Oaep(h)) => h,
-                    Some(_) => return Err(TpmRc::SCHEME.to_rc()),
+                    Some(_) => return Err(TpmRc::VALUE.to_rc()),
                 };
                 let hash_digest_size = hash_alg.digest_size();
                 state
@@ -535,7 +553,7 @@ impl<P: Platform> Engine<'_, P> {
     ) -> Result<usize, TpmRc> {
         let state = &mut *self.state;
         let protector = state.objects.get(protector_handle).ok_or(TpmRc::FAILURE)?;
-        let name_alg = protector.name_alg.ok_or(TpmRc::HASH.to_rc())?;
+        let name_alg = protector.name_alg;
         let digest_size = name_alg.digest_size();
 
         match &protector.key {
@@ -547,18 +565,21 @@ impl<P: Platform> Engine<'_, P> {
                 let hash_alg = match parms.scheme {
                     None => name_alg,
                     Some(TpmtRsaScheme::Oaep(h)) => h,
-                    Some(_) => return Err(TpmRc::SCHEME.to_rc()),
+                    Some(_) => return Err(TpmRc::VALUE.to_rc()),
                 };
                 let hash_digest_size = hash_alg.digest_size();
                 let mut mod_buf: RsaModulusBuffer = [0u8; TpmiRsaKeyBits::MAX_PUB_KEY_BYTES];
                 let modulus = public
                     .modulus(&mut mod_buf)
                     .map_err(|e| e.map_unsupported(TpmRc::KEY_SIZE.to_rc()))?;
-                // Distinguish wrong length / >= modulus (`TPM_RC_SIZE`) from OAEP
-                // decode errors (`TPM_RC_VALUE`), since `RsaPrivateKey::decrypt`
-                // collapses both into `Ok(None)`.
-                if secret.len() != modulus.as_slice().len() || secret >= modulus.as_slice() {
+                // Distinguish wrong length (`TPM_RC_SIZE`) from `>= modulus`
+                // and OAEP decode errors (`TPM_RC_VALUE`), since
+                // `RsaPrivateKey::decrypt` collapses both into `Ok(None)`.
+                if secret.len() != modulus.as_slice().len() {
                     return Err(TpmRc::SIZE.to_rc());
+                }
+                if secret >= modulus.as_slice() {
+                    return Err(TpmRc::VALUE.to_rc());
                 }
                 let priv_key = private.as_ref().ok_or(TpmRc::AUTH_UNAVAILABLE)?;
                 let mut plaintext: Zeroizing<RsaModulusBuffer> =
@@ -736,7 +757,8 @@ impl<P: Platform> Engine<'_, P> {
 #[cfg(test)]
 mod tests {
     use tpm2::crypto::backend::{
-        Cmac, Ecc, EdwardsCurve, Hash, Hmac, Mldsa, Mlkem, PrivateKey, Random, Rsa, Symmetric,
+        Cmac, Ecc, EdwardsCurve, Hash, HashState, Hmac, Mldsa, Mlkem, PrivateKey, Random, Rsa,
+        Symmetric,
     };
     use tpm2::crypto::{Crypto, CryptoError, Drbg, EccPrivateKey, EccPublicKey, Rng};
     use tpm2::errors::{Position, TpmRc};
@@ -829,6 +851,21 @@ mod tests {
         }
     }
 
+    struct StubSha512;
+
+    impl HashState<64> for StubSha512 {
+        fn init() -> Result<Self, CryptoError> {
+            Ok(Self)
+        }
+        fn update(&mut self, _: &[u8]) -> Result<(), CryptoError> {
+            Ok(())
+        }
+        fn finalize(&mut self, out: &mut [u8; 64]) -> Result<(), CryptoError> {
+            *out = [0u8; 64];
+            Ok(())
+        }
+    }
+
     struct StubCrypto;
 
     impl Random for StubCrypto {
@@ -840,7 +877,7 @@ mod tests {
         type Sha1 = !;
         type Sha256 = !;
         type Sha384 = !;
-        type Sha512 = !;
+        type Sha512 = StubSha512;
         type Sm3_256 = !;
         type Sha3_256 = !;
         type Sha3_384 = !;
@@ -940,7 +977,7 @@ mod tests {
             handle: Handle(0x8000_0001),
             hierarchy: Handle::RH_ENDORSEMENT,
             object_attributes: TpmaObject::SIGN_ENCRYPT | TpmaObject::RESTRICTED,
-            name_alg: Some(TpmiAlgHash::Sha256),
+            name_alg: TpmiAlgHash::Sha256,
             name: NameBuf::default(),
             qualified_name: NameBuf::default(),
             sequence: None,

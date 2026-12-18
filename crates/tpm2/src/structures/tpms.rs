@@ -470,16 +470,17 @@ impl<'a> TpmsAttest<'a> {
     }
 
     /// Obfuscates `firmware_version`, `clock_info.reset_count`, and
-    /// `clock_info.restart_count` in place per TPM 2.0 Part 3
-    /// (`FillInAttestInfo`) via
-    /// `KDFa(hash_alg, sh_proof, "OBFUSCATE", qualified_signer, NULL, 128)`.
+    /// `clock_info.restart_count` in place per TPM 2.0 Part 1 §33.7 and Part 3
+    /// §18.1 (`FillInAttestInfo`) via
+    /// `KDFa(hash_alg, sh_proof, "OBFUSCATE", signer_qn, NULL, 128)`.
     pub fn obfuscate<H: crate::crypto::backend::Hmac>(
         &mut self,
         hash_alg: TpmiAlgHash,
         sh_proof: &[u8],
+        signer_qn: Name<'_>,
     ) -> Result<(), crate::crypto::CryptoError> {
         let mut signer_name_buf = [0u8; Name::MAX_BYTES];
-        let signer_name = self.qualified_signer.to_bytes(&mut signer_name_buf);
+        let signer_name = signer_qn.to_bytes(&mut signer_name_buf);
         let mut obfuscation = [0u8; 16];
         crate::crypto::kdfa::<H>(
             hash_alg,

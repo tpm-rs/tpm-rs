@@ -1,9 +1,9 @@
 //! Volatile and non-volatile TPM state.
 
-use tpm2::crypto::backend::Random;
+use tpm2::crypto::{CryptoError, Rng, backend::Random};
 use tpm2::errors::TpmRc;
-use tpm2::{Handle, Locality, TpmiAlgHash, TpmtHa, TpmtHaBuf};
-use zeroize::Zeroize;
+use tpm2::{Handle, Locality, TpmHt, TpmiAlgHash, TpmtHa, TpmtHaBuf};
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::object::ObjectStore;
 use crate::pcr::PcrState;
@@ -120,6 +120,14 @@ impl<S: SlotStorage<Item = Session>> SessionStore<S> {
     /// Returns [`TpmRc::SESSION_MEMORY`] if the table is full and no slot
     /// matches `session.handle`.
     pub fn insert(&mut self, session: Session) -> Result<(), TpmRc> {
+        let expected_ht = match session.kind {
+            SessionKind::Hmac { .. } | SessionKind::Audit { .. } => TpmHt::HMACSession,
+            SessionKind::Policy { .. } | SessionKind::Trial { .. } => TpmHt::PolicySession,
+        };
+        if session.handle.handle_type() != Some(expected_ht) {
+            return Err(TpmRc::HANDLE.to_rc());
+        }
+
         let inserted_handle = session.handle;
         let is_exclusive = session.is_exclusive_audit();
         let mut target = None;
@@ -201,6 +209,8 @@ pub struct State<P: Platform> {
     pub failure: Option<FailureData>,
     /// Startup locality of the current boot cycle, or `None` before `TPM2_Startup`.
     pub(crate) startup_locality: Option<Locality>,
+    /// Platform hierarchy enable (`phEnable`, volatile, SET on every `TPM2_Startup`).
+    pub ph_enable: bool,
     /// Non-deterministic TPM RNG (not the deterministic `TPM2_CreatePrimary`
     /// DRBG, which is created per command via [`Drbg::from_seed`](tpm2::crypto::Drbg::from_seed)).
     pub(crate) rng: <P::Crypto as Random>::Rng,
@@ -222,10 +232,23 @@ impl<P: Platform> State<P> {
             nv,
             failure: None,
             startup_locality: None,
+            ph_enable: false,
             rng: Default::default(),
             objects: ObjectStore::default(),
             sessions: SessionStore::default(),
             pcrs,
+        }
+    }
+
+    /// Returns whether `hierarchy` (normalized for FW/SVN-limited handles) is
+    /// currently enabled.
+    pub fn is_hierarchy_enabled(&self, hierarchy: Handle) -> bool {
+        match hierarchy.normalize_hierarchy() {
+            Handle::RH_OWNER => self.nv.clear.sh_enable,
+            Handle::RH_ENDORSEMENT => self.nv.clear.eh_enable,
+            Handle::RH_PLATFORM => self.ph_enable,
+            Handle::RH_NULL => true,
+            _ => false,
         }
     }
 }
@@ -283,12 +306,20 @@ pub struct ClearData<P: Platform> {
     /// Saved values of state-saved PCRs (`PcrAttributes::save_state`).
     #[doc(alias = "pcrSave")]
     pub pcr_save: <P::PcrState as PcrState>::Saved,
+    /// Storage hierarchy enable (`shEnable`), reset to `true` on Reset/Restart.
+    #[doc(alias = "shEnable")]
+    pub sh_enable: bool,
+    /// Endorsement hierarchy enable (`ehEnable`), reset to `true` on Reset/Restart.
+    #[doc(alias = "ehEnable")]
+    pub eh_enable: bool,
 }
 
 impl<P: Platform> Default for ClearData<P> {
     fn default() -> Self {
         Self {
             pcr_save: P::PcrState::ZEROED_SAVED,
+            sh_enable: true,
+            eh_enable: true,
         }
     }
 }
@@ -320,6 +351,12 @@ impl Default for ResetData {
             pcr_update_counter: 0,
             null_proof: [0u8; PROOF_SIZE],
         }
+    }
+}
+
+impl Drop for ResetData {
+    fn drop(&mut self) {
+        self.null_proof.zeroize();
     }
 }
 
@@ -358,6 +395,33 @@ pub struct PersistentData {
     pub ph_proof: [u8; PROOF_SIZE],
 }
 
+impl PersistentData {
+    /// Provisions persistent hierarchy proofs (`sh_proof`, `eh_proof`,
+    /// `ph_proof`) from `rng` (analogous to `HierarchyPreInstall_Init`).
+    pub fn provision(rng: &mut impl Rng) -> Result<Self, CryptoError> {
+        let mut sh = Zeroizing::new([0u8; PROOF_SIZE]);
+        let mut eh = Zeroizing::new([0u8; PROOF_SIZE]);
+        let mut ph = Zeroizing::new([0u8; PROOF_SIZE]);
+        rng.fill_bytes(&mut *sh)?;
+        rng.fill_bytes(&mut *eh)?;
+        rng.fill_bytes(&mut *ph)?;
+        Ok(Self {
+            orderly_state: None,
+            reset_count: 0,
+            total_reset_count: 0,
+            sh_proof: *sh,
+            eh_proof: *eh,
+            ph_proof: *ph,
+        })
+    }
+}
+
+/// Initializes an unprovisioned [`PersistentData`] with all-zero proofs.
+///
+/// Because `tpm2-engine` is `no_std` with no global RNG, `Default` cannot draw
+/// random hierarchy proofs; platforms must provision proofs via
+/// [`PersistentData::provision`] (or load provisioned NV state) before
+/// production use.
 impl Default for PersistentData {
     fn default() -> Self {
         Self {
@@ -368,5 +432,13 @@ impl Default for PersistentData {
             eh_proof: [0u8; PROOF_SIZE],
             ph_proof: [0u8; PROOF_SIZE],
         }
+    }
+}
+
+impl Drop for PersistentData {
+    fn drop(&mut self) {
+        self.sh_proof.zeroize();
+        self.eh_proof.zeroize();
+        self.ph_proof.zeroize();
     }
 }

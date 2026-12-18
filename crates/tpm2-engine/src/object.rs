@@ -34,16 +34,49 @@ pub enum SequenceType {
     Verify,
 }
 
+/// Bounded secret buffer for a [`ObjectKey::KeyedHash`] object.
+pub struct KeyedHashSecret {
+    bytes: [u8; SensitiveData::CAP],
+    len: usize,
+}
+
+impl KeyedHashSecret {
+    /// Copies `secret` into a bounded [`KeyedHashSecret`], returning `None` if
+    /// `secret.len() > SensitiveData::CAP`.
+    pub fn new(secret: &[u8]) -> Option<Self> {
+        if secret.len() > SensitiveData::CAP {
+            return None;
+        }
+        let mut bytes = [0u8; SensitiveData::CAP];
+        bytes[..secret.len()].copy_from_slice(secret);
+        Some(Self {
+            bytes,
+            len: secret.len(),
+        })
+    }
+
+    /// Returns the active secret bytes.
+    pub fn as_slice(&self) -> &[u8] {
+        &self.bytes[..self.len]
+    }
+}
+
+impl Drop for KeyedHashSecret {
+    fn drop(&mut self) {
+        self.bytes.zeroize();
+        self.len = 0;
+    }
+}
+
 /// Key parameters and backend key handles for a [`LoadedObject`].
 pub enum ObjectKey<C: Crypto> {
-    /// Keyed-hash object (HMAC signing or sealing).
+    /// Keyed-hash object (HMAC signing or sealing), or public-only when `secret` is `None`.
     KeyedHash {
         scheme: Option<TpmtKeyedHashScheme>,
-        secret: [u8; SensitiveData::CAP],
-        secret_len: usize,
+        secret: Option<KeyedHashSecret>,
     },
     /// Symmetric cipher object (cannot sign or protect credentials).
-    Sym,
+    Sym { has_private: bool },
     /// RSA key pair (or public-only key).
     Rsa {
         parms: TpmsRsaParms,
@@ -92,7 +125,8 @@ impl<C: Crypto> ObjectKey<C> {
     /// Returns whether this object has private/sensitive material loaded.
     pub const fn has_private(&self) -> bool {
         match self {
-            Self::KeyedHash { .. } | Self::Sym => true,
+            Self::KeyedHash { secret, .. } => secret.is_some(),
+            Self::Sym { has_private } => *has_private,
             Self::Rsa { private, .. } => private.is_some(),
             Self::Ecc { private, .. } => private.is_some(),
             Self::Mldsa { private, .. } => private.is_some(),
@@ -113,18 +147,6 @@ impl<C: Crypto> ObjectKey<C> {
     }
 }
 
-impl<C: Crypto> Drop for ObjectKey<C> {
-    fn drop(&mut self) {
-        if let Self::KeyedHash {
-            secret, secret_len, ..
-        } = self
-        {
-            secret.zeroize();
-            *secret_len = 0;
-        }
-    }
-}
-
 /// A loaded transient or persistent TPM object.
 pub struct LoadedObject<C: Crypto> {
     /// Handle assigned to this object.
@@ -134,8 +156,8 @@ pub struct LoadedObject<C: Crypto> {
     pub hierarchy: Handle,
     /// Object attributes (`TPMA_OBJECT`).
     pub object_attributes: TpmaObject,
-    /// Hash algorithm used to compute this object's Name (`None` for `TPM_ALG_NULL`).
-    pub name_alg: Option<TpmiAlgHash>,
+    /// Hash algorithm used to compute this object's Name (non-null per #364).
+    pub name_alg: TpmiAlgHash,
     /// Object Name.
     pub name: NameBuf,
     /// Object Qualified Name.
@@ -145,6 +167,17 @@ pub struct LoadedObject<C: Crypto> {
     pub sequence: Option<SequenceType>,
     /// Key parameters and backend key handles.
     pub key: ObjectKey<C>,
+}
+
+impl<C: Crypto> LoadedObject<C> {
+    /// Returns whether authorization material (`authValue` / `authPolicy`) is
+    /// available for this object (Part 3 §5.6, `SessionProcess.c:318-334`).
+    ///
+    /// Sequence objects always have `authValue` available even when they carry
+    /// no private key (e.g., `SequenceType::Verify`).
+    pub const fn has_auth_available(&self) -> bool {
+        self.sequence.is_some() || self.key.has_private()
+    }
 }
 
 /// Platform-sized table of loaded objects in volatile TPM state.
@@ -234,7 +267,21 @@ impl<P: Platform> Engine<'_, P> {
         pos: Position,
     ) -> Result<&LoadedObject<P::Crypto>, TpmRc> {
         let missing_rc = missing_object_rc(handle, pos)?;
-        self.state.objects.get(handle).ok_or(missing_rc)
+        if handle.handle_type() == Some(TpmHt::Persistent) {
+            let slot_hierarchy = if handle.0 >= 0x8180_0000 {
+                Handle::RH_PLATFORM
+            } else {
+                Handle::RH_OWNER
+            };
+            if !self.state.is_hierarchy_enabled(slot_hierarchy) {
+                return Err(missing_rc);
+            }
+        }
+        let obj = self.state.objects.get(handle).ok_or(missing_rc)?;
+        if !self.state.is_hierarchy_enabled(obj.hierarchy) {
+            return Err(missing_rc);
+        }
+        Ok(obj)
     }
 }
 
