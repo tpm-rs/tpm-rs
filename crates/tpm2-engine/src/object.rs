@@ -10,8 +10,8 @@ use tpm2::crypto::{
 use tpm2::errors::{Position, TpmRc};
 use tpm2::limits::{SensitiveData, Tag};
 use tpm2::{
-    Handle, NameBuf, TpmHt, TpmaObject, TpmiAlgHash, TpmiMldsaParms, TpmsEccParms,
-    TpmsHashMldsaParms, TpmsMlkemParms, TpmsRsaParms, TpmtKeyedHashScheme, TpmtSymDefObject,
+    Handle, NameBuf, TpmHt, TpmaObject, TpmiAlgHash, TpmsEccParms, TpmsHashMldsaParms,
+    TpmsMldsaParms, TpmsMlkemParms, TpmsRsaParms, TpmtKeyedHashScheme, TpmtSymDefObject,
 };
 use zeroize::Zeroize;
 
@@ -146,7 +146,7 @@ pub enum ObjectKey<C: Crypto> {
     },
     /// Pure ML-DSA key pair (or public-only key).
     Mldsa {
-        parms: TpmiMldsaParms,
+        parms: TpmsMldsaParms,
         public: MldsaPublicKey<C>,
         private: Option<MldsaPrivateKey<C>>,
     },

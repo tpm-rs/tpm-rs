@@ -1,0 +1,298 @@
+//! Standard-tier digest signing and verification handlers (`TPM2_SignDigest`
+//! and `TPM2_VerifyDigestSignature`, TPM 2.0 v185).
+
+use tpm2::commands::{SignDigest, VerifyDigestSignature, responses};
+use tpm2::crypto::{Crypto, MAX_SIGNATURE_BYTES, SignatureBuffer, hmac};
+use tpm2::errors::{Position, TpmRc};
+use tpm2::{
+    Alg, Handle, Locality, Name, Ticket, Tpm2bDigest, TpmSt, TpmaObject, TpmiAlgHash,
+    TpmiMldsaParms, TpmiStCommandTag, TpmtEccScheme, TpmtSigScheme, TpmtSignature, TpmtTkHashcheck,
+    TpmtTkVerified, UnmarshalCommand,
+};
+use zeroize::Zeroizing;
+
+use crate::Engine;
+use crate::dispatch::MAX_RESPONSE_BODY;
+use crate::handler::crypto_ops::authorize_object_user;
+use crate::handler::{marshal_response, to_entity_handles, unmarshal_command};
+use crate::object::ObjectKey;
+use crate::platform::Platform;
+use crate::session::{marshal_response_with_sessions, parse_sessions, require_single_auth};
+
+/// Validated digest-signing operation to perform after handle, authorization,
+/// parameter, and ticket checks succeed.
+enum SignPlan {
+    Mldsa,
+    Ecdsa(TpmiAlgHash),
+}
+
+/// Validates a `TPMT_TK_HASHCHECK` ticket over `(hash_alg, digest)` in constant
+/// time (`TicketComputeHashCheck`).
+///
+/// Includes `hash_alg` between `TPM_ST_HASHCHECK` and `digest` to enforce
+/// Part 3 §20.5's requirement that the digest's hash algorithm match the key's
+/// signing scheme (`TPM_RC_TICKET`), matching the TPM 2.0 reference
+/// implementation (`TicketComputeHashCheck`, Part 2 §10.4.8 omits `hashAlg`
+/// from the formula).
+fn verify_hashcheck_ticket<P: Platform>(
+    engine: &Engine<'_, P>,
+    validation: &TpmtTkHashcheck<'_>,
+    hash_alg: TpmiAlgHash,
+    digest: &[u8],
+) -> Result<(), TpmRc> {
+    let proof = engine.resolve_hierarchy_proof(validation.hierarchy())?;
+    let tag_bytes = TpmSt::HASHCHECK.id().to_be_bytes();
+    let alg_bytes = Alg::from(hash_alg).id().to_be_bytes();
+    let mut hmac_buf = Zeroizing::new([0u8; TpmiAlgHash::MAX_DIGEST_BYTES]);
+    let expected = hmac::<P::Crypto>(
+        P::CONTEXT_INTEGRITY_HASH_ALG,
+        proof,
+        &[&tag_bytes, &alg_bytes, digest],
+        &mut *hmac_buf,
+    )
+    .map_err(|e| e.map_unsupported(TpmRc::HASH.to_rc()))?;
+
+    if !P::Crypto::ct_eq(validation.digest().as_slice(), expected.digest()) {
+        return Err(TpmRc::TICKET.with(Position::parameter(3)));
+    }
+    Ok(())
+}
+
+/// Computes the HMAC digest for a `TPM_ST_DIGEST_VERIFIED` ticket (Part 2
+/// §10.4.6): `HMAC(proof, TPM_ST_DIGEST_VERIFIED || digest || keyName || hashAlg)`.
+fn compute_digest_verified_ticket<'a, P: Platform>(
+    engine: &Engine<'_, P>,
+    hierarchy: Handle,
+    hash_alg: TpmiAlgHash,
+    digest: &[u8],
+    key_name: &[u8],
+    out_buf: &'a mut [u8; TpmiAlgHash::MAX_DIGEST_BYTES],
+) -> Result<Tpm2bDigest<'a>, TpmRc> {
+    let proof = engine.resolve_hierarchy_proof(hierarchy)?;
+    let tag_bytes = TpmSt::DIGEST_VERIFIED.id().to_be_bytes();
+    let alg_bytes = Alg::from(hash_alg).id().to_be_bytes();
+    let mac = hmac::<P::Crypto>(
+        P::CONTEXT_INTEGRITY_HASH_ALG,
+        proof,
+        &[&tag_bytes, digest, key_name, &alg_bytes],
+        out_buf,
+    )
+    .map_err(|e| e.map_unsupported(TpmRc::HASH.to_rc()))?;
+    Tpm2bDigest::new(mac.digest()).ok_or(TpmRc::FAILURE)
+}
+
+/// Handles `TPM2_SignDigest` (Part 3, Section 20.7, v185).
+///
+/// Implements Standard-tier digest signing for pure ML-DSA (`allowExternalMu`)
+/// and ECC (`ECDSA`).
+pub(crate) fn sign_digest<P: Platform>(
+    engine: &mut Engine<'_, P>,
+    _locality: Locality,
+    tag: TpmiStCommandTag,
+    mut body: &[u8],
+    rsp_body: &mut [u8; MAX_RESPONSE_BODY],
+) -> Result<usize, TpmRc> {
+    let raw_handles = SignDigest::unmarshal_handles(&mut body)?;
+    let handle = raw_handles[0];
+    let obj = engine.resolve_object(handle, Position::handle(1))?;
+
+    let sessions = parse_sessions(tag, &mut body, 1)?;
+    let auth = require_single_auth(&sessions)?;
+    authorize_object_user::<P>(obj, auth)?;
+    let handles = to_entity_handles(raw_handles);
+    let cmd: SignDigest<'_> = unmarshal_command(&handles, body)?;
+
+    // `IsSigningObject()`: must have `sign` set, not be a sequence, and not be
+    // `SYMCIPHER` or `MLKEM`.
+    if obj.sequence.is_some()
+        || !obj.object_attributes.contains(TpmaObject::SIGN_ENCRYPT)
+        || matches!(obj.key, ObjectKey::Sym { .. } | ObjectKey::Mlkem { .. })
+    {
+        return Err(TpmRc::KEY.with(Position::handle(1)));
+    }
+    // Prohibit dual-use (`sign | decrypt`) and `x509sign` keys.
+    if obj
+        .object_attributes
+        .intersects(TpmaObject::DECRYPT | TpmaObject::X509_SIGN)
+    {
+        return Err(TpmRc::ATTRIBUTES.with(Position::handle(1)));
+    }
+
+    let restricted = obj.object_attributes.contains(TpmaObject::RESTRICTED);
+    let digest = cmd.digest.as_slice();
+
+    let plan = match &obj.key {
+        ObjectKey::Mldsa { parms, .. } => {
+            // Part 3 §20.7: unrestricted ML-DSA keys require `allowExternalMu`;
+            // restricted pure ML-DSA keys cannot be used with `TPM2_SignDigest`.
+            if !parms.allow_external_mu || restricted {
+                return Err(TpmRc::ATTRIBUTES.with(Position::handle(1)));
+            }
+            if !cmd.context.as_slice().is_empty() {
+                return Err(TpmRc::VALUE.with(Position::parameter(1)));
+            }
+            if digest.len() != TpmiMldsaParms::MU_BYTES {
+                return Err(TpmRc::SIZE.with(Position::parameter(2)));
+            }
+            // Part 3 §20.5 / §20.7: non-empty validation tickets are checked
+            // even for unrestricted keys, and no `TPMT_TK_HASHCHECK` can be
+            // produced for ML-DSA external `mu`.
+            if !cmd.validation.digest().as_slice().is_empty() {
+                return Err(TpmRc::TICKET.with(Position::parameter(3)));
+            }
+            SignPlan::Mldsa
+        }
+        ObjectKey::Ecc { parms, .. } => {
+            let Some(TpmtEccScheme::Ecdsa(hash_alg)) = parms.scheme else {
+                return Err(TpmRc::SCHEME.with(Position::handle(1)));
+            };
+            if !cmd.context.as_slice().is_empty() {
+                return Err(TpmRc::VALUE.with(Position::parameter(1)));
+            }
+            if !cmd.validation.digest().as_slice().is_empty() || restricted {
+                verify_hashcheck_ticket(engine, &cmd.validation, hash_alg, digest)?;
+            }
+            if digest.len() != hash_alg.digest_size() {
+                return Err(TpmRc::SIZE.with(Position::parameter(2)));
+            }
+            SignPlan::Ecdsa(hash_alg)
+        }
+        _ => return Err(TpmRc::SCHEME.with(Position::handle(1))),
+    };
+
+    let state = &mut *engine.state;
+    let obj = state.objects.get(handle).ok_or(TpmRc::FAILURE)?;
+    let mut sig_buf: SignatureBuffer = [0u8; MAX_SIGNATURE_BYTES];
+
+    let signature = match (&obj.key, plan) {
+        (ObjectKey::Mldsa { private, .. }, SignPlan::Mldsa) => {
+            let private = private.as_ref().ok_or(TpmRc::AUTH_UNAVAILABLE)?;
+            // Errata v1 calls for `TPM_RC_NO_RESULT` if ML-DSA rejection
+            // sampling exceeds its iteration limit; `CryptoError` does not
+            // currently carry a distinct variant for that case.
+            private
+                .sign_mu(&mut state.rng, digest, &mut sig_buf)
+                .map_err(|e| e.map_unsupported(TpmRc::SCHEME.with(Position::handle(1))))?
+        }
+        (ObjectKey::Ecc { private, .. }, SignPlan::Ecdsa(hash_alg)) => {
+            let private = private.as_ref().ok_or(TpmRc::AUTH_UNAVAILABLE)?;
+            private
+                .sign(
+                    &mut state.rng,
+                    TpmtSigScheme::Ecdsa(hash_alg),
+                    digest,
+                    &mut sig_buf,
+                )
+                .map_err(|e| e.map_unsupported(TpmRc::SCHEME.with(Position::handle(1))))?
+        }
+        _ => return Err(TpmRc::FAILURE),
+    };
+
+    marshal_response_with_sessions(&responses::SignDigest { signature }, &sessions, rsp_body)
+}
+
+/// Handles `TPM2_VerifyDigestSignature` (Part 3, Section 20.4, v185).
+///
+/// Implements Standard-tier digest signature verification for pure ML-DSA
+/// (`allowExternalMu`, returning a NULL `TPM_ST_DIGEST_VERIFIED` ticket per
+/// v185 errata) and ECC (`ECDSA`, returning an HMAC-signed
+/// `TPM_ST_DIGEST_VERIFIED` ticket unless in a NULL hierarchy).
+pub(crate) fn verify_digest_signature<P: Platform>(
+    engine: &mut Engine<'_, P>,
+    _locality: Locality,
+    tag: TpmiStCommandTag,
+    mut body: &[u8],
+    rsp_body: &mut [u8; MAX_RESPONSE_BODY],
+) -> Result<usize, TpmRc> {
+    let raw_handles = VerifyDigestSignature::unmarshal_handles(&mut body)?;
+    let obj = engine.resolve_object(raw_handles[0], Position::handle(1))?;
+    let _ = parse_sessions(tag, &mut body, 0)?;
+    let handles = to_entity_handles(raw_handles);
+    let cmd: VerifyDigestSignature<'_> = unmarshal_command(&handles, body)?;
+
+    if obj.sequence.is_some()
+        || !obj.object_attributes.contains(TpmaObject::SIGN_ENCRYPT)
+        || obj.object_attributes.contains(TpmaObject::DECRYPT)
+    {
+        return Err(TpmRc::ATTRIBUTES.with(Position::handle(1)));
+    }
+    if matches!(obj.key, ObjectKey::Sym { .. } | ObjectKey::Mlkem { .. }) {
+        return Err(TpmRc::KEY.with(Position::handle(1)));
+    }
+
+    let digest = cmd.digest.as_slice();
+    let mut ticket_buf = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
+
+    let validation = match &obj.key {
+        ObjectKey::Mldsa { parms, public, .. } => {
+            // Part 3 §20.1 / §20.4: `allowExternalMu` must be SET (which
+            // implies `restricted` is CLEAR).
+            if !parms.allow_external_mu || obj.object_attributes.contains(TpmaObject::RESTRICTED) {
+                return Err(TpmRc::ATTRIBUTES.with(Position::handle(1)));
+            }
+            if !cmd.context.as_slice().is_empty() {
+                return Err(TpmRc::VALUE.with(Position::parameter(1)));
+            }
+            if digest.len() != TpmiMldsaParms::MU_BYTES {
+                return Err(TpmRc::SIZE.with(Position::parameter(2)));
+            }
+            if !matches!(cmd.signature, TpmtSignature::Mldsa(_)) {
+                return Err(TpmRc::SCHEME.with(Position::parameter(3)));
+            }
+            let valid = public
+                .verify(&[], digest, cmd.signature)
+                .map_err(|e| e.map_unsupported(TpmRc::SCHEME.with(Position::parameter(3))))?;
+            if !valid {
+                return Err(TpmRc::SIGNATURE.with(Position::parameter(3)));
+            }
+
+            // Per TPM 2.0 v185 errata ("Ticket produced by
+            // TPM2_VerifyDigestSignature() for ML-DSA"), external-mu
+            // verification returns a NULL ticket carrying `nameAlg`.
+            TpmtTkVerified::DigestVerified(Handle::RH_NULL, obj.name_alg, Tpm2bDigest::default())
+        }
+        ObjectKey::Ecc { parms, public, .. } => {
+            let Some(TpmtEccScheme::Ecdsa(hash_alg)) = parms.scheme else {
+                return Err(TpmRc::SCHEME.with(Position::handle(1)));
+            };
+            if !cmd.context.as_slice().is_empty() {
+                return Err(TpmRc::VALUE.with(Position::parameter(1)));
+            }
+            if digest.len() != hash_alg.digest_size() {
+                return Err(TpmRc::SIZE.with(Position::parameter(2)));
+            }
+            match cmd.signature {
+                TpmtSignature::Ecdsa(sig) if sig.hash == hash_alg => {}
+                _ => return Err(TpmRc::SCHEME.with(Position::parameter(3))),
+            }
+            let valid = public
+                .verify(digest, cmd.signature)
+                .map_err(|e| e.map_unsupported(TpmRc::SCHEME.with(Position::parameter(3))))?;
+            if !valid {
+                return Err(TpmRc::SIGNATURE.with(Position::parameter(3)));
+            }
+
+            if obj.hierarchy.normalize_hierarchy() == Handle::RH_NULL {
+                TpmtTkVerified::DigestVerified(Handle::RH_NULL, hash_alg, Tpm2bDigest::default())
+            } else {
+                let mut name_buf = [0u8; Name::MAX_BYTES];
+                let key_name = obj.name.as_name().to_bytes(&mut name_buf);
+                let ticket_digest = compute_digest_verified_ticket(
+                    engine,
+                    obj.hierarchy,
+                    hash_alg,
+                    digest,
+                    key_name,
+                    &mut ticket_buf,
+                )?;
+                TpmtTkVerified::DigestVerified(obj.hierarchy, hash_alg, ticket_digest)
+            }
+        }
+        _ => return Err(TpmRc::SCHEME.with(Position::handle(1))),
+    };
+
+    Ok(marshal_response(
+        &responses::VerifyDigestSignature { validation },
+        rsp_body,
+    ))
+}
