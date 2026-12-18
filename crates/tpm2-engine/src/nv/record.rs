@@ -5,7 +5,10 @@ use tpm2::errors::TpmRc;
 use tpm2::{Marshal, Tpm2bAuth, Tpm2bNvPublic, TpmsNvPublic, Unmarshal};
 
 /// Handle of the NV copy of the orderly-Index RAM (`NV_INDEX_RAM_DATA`).
-pub const ORDERLY_RAM_HANDLE: u32 = 0x00FF_FFFB;
+///
+/// Uses an unassigned `TPM_HT` prefix (`0xFF`) so it cannot collide with
+/// `TPM_HT_PCR` (`0x00`) or any architectural handle range.
+pub const ORDERLY_RAM_HANDLE: u32 = 0xFFFF_FFFB;
 
 /// Size of a buffer large enough to hold the largest NV Index header
 /// (`TPM2B_AUTH || TPM2B_NV_PUBLIC`).

@@ -18,6 +18,7 @@ use types::{Handle, ItemMetadata};
 
 /// Error conditions that can occur during NV storage operations.
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
+#[non_exhaustive]
 pub enum StorageError {
     /// The requested operation addresses memory outside the physical boundaries
     /// of the NV indices or medium capacity.
@@ -28,6 +29,10 @@ pub enum StorageError {
     /// The caller lacks physical or logical permissions to access the medium,
     /// or the addressed item does not exist / already exists.
     AccessDenied,
+    /// External NV storage is temporarily inaccessible (`TPM_RC_NV_UNAVAILABLE`).
+    Unavailable,
+    /// NV writes are temporarily rate-limited to protect endurance (`TPM_RC_NV_RATE`).
+    RateLimited,
 }
 
 impl fmt::Display for StorageError {
@@ -36,6 +41,8 @@ impl fmt::Display for StorageError {
             Self::OutOfBounds => "NV storage access out of bounds",
             Self::HardwareError => "NV storage hardware error",
             Self::AccessDenied => "NV storage access denied",
+            Self::Unavailable => "NV storage temporarily unavailable",
+            Self::RateLimited => "NV storage write rate-limited",
         })
     }
 }
@@ -43,6 +50,14 @@ impl fmt::Display for StorageError {
 impl core::error::Error for StorageError {}
 
 /// Byte-addressable Non-Volatile (NV) state storage medium.
+///
+/// Backends used with [`manager`] must provide transactional power-loss
+/// semantics:
+/// - [`Self::write_nv`] calls must remain staged and invisible to durable
+///   storage until [`Self::flush`] succeeds atomically.
+/// - Uncommitted staged writes must be discarded on reset or error (and callers
+///   must enter TPM Failure Mode if a mutating [`IndexState`] operation fails
+///   mid-update).
 pub trait NvStorage {
     /// Returns the total capacity of the storage medium in bytes.
     fn capacity(&self) -> usize;

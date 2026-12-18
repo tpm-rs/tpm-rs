@@ -4,6 +4,10 @@
 pub type Handle = u32;
 
 /// Coarse TPM handle category identified by the most-significant byte.
+///
+/// Note: only `TPM_HT_NV_INDEX` (`0x01`) and `TPM_HT_PERSISTENT` (`0x81`) are
+/// recognized here; `TPM2_NV_DefineSpace2` handle types (`TPM_HT_EXTERNAL_NV`
+/// `0x11` and `TPM_HT_PERMANENT_NV` `0x12`) are not supported yet.
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub enum HandleType {
     /// NV Index handle (`0x01xx_xxxx`).

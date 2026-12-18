@@ -3,7 +3,7 @@
 use tpm2::TpmiAlgHash;
 use tpm2::crypto::{Crypto, CryptoError, backend::Random};
 
-use crate::nv::IndexState;
+use crate::nv::{IndexState, StorageError};
 use crate::object::LoadedObject;
 use crate::pcr::PcrState;
 use crate::state::{Nv, Session};
@@ -107,14 +107,18 @@ pub trait Platform: Sized {
     /// Reads NV data from external storage into `nv` on `_TPM_Init`.
     ///
     /// Platforms whose [`Self::IndexData`] is the NV medium itself have nothing to do.
-    fn load_nv(&mut self, nv: &mut Nv<Self>) {
+    fn load_nv(&mut self, nv: &mut Nv<Self>) -> Result<(), StorageError> {
         let _ = nv;
+        Ok(())
     }
 
-    /// Syncs NV data from `nv` back to external storage after command execution.
+    /// Syncs NV data from `nv` back to external storage after command execution
+    /// (including when a command modified NV before failing with a non-`FAILURE`
+    /// response code).
     ///
     /// Platforms whose [`Self::IndexData`] is the NV medium itself have nothing to do.
-    fn store_nv(&mut self, nv: &Nv<Self>) {
+    fn store_nv(&mut self, nv: &Nv<Self>) -> Result<(), StorageError> {
         let _ = nv;
+        Ok(())
     }
 }
