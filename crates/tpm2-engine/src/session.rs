@@ -41,6 +41,13 @@ impl<'a> ParsedSessions<'a> {
     }
 }
 
+/// Returns the first authorization session or [`TpmRc::AUTH_MISSING`].
+pub(crate) fn require_single_auth<'a>(
+    sessions: &'a ParsedSessions<'a>,
+) -> Result<&'a TpmsAuthCommand<'a>, TpmRc> {
+    sessions.as_slice().first().ok_or(TpmRc::AUTH_MISSING)
+}
+
 /// Parses the authorization area following the handle area when `tag` is
 /// [`TpmiStCommandTag::Sessions`], validating that any `TPM_RS_PW` session
 /// corresponds to one of the command's `n_auth` authorized handles.

@@ -8,7 +8,9 @@ use tpm2::errors::{Position, TpmRc};
 use tpm2::{Locality, NameBuf, TpmCc, TpmSu, TpmaObject, TpmiAlgHash};
 use tpm2_client::ClientError;
 use tpm2_engine::object::{LoadedObject, ObjectKey};
-use tpm2_engine::state::{OrderlyState, PROOF_SIZE, PersistentData, Session, SessionKind, State};
+use tpm2_engine::state::{
+    OrderlyState, PRIMARY_SEED_SIZE, PROOF_SIZE, PersistentData, Session, SessionKind, State,
+};
 use tpm2_engine::{Engine, MAX_RESPONSE_SIZE};
 
 #[test]
@@ -451,9 +453,16 @@ fn startup_clears_clock_safe_on_disorderly_reset_and_flushes_volatile_stores() {
     let mut platform = TestPlatform::default();
     let mut state = State::<TestPlatform>::default();
     state.nv.persistent = PersistentData::provision(&mut common::TestRng::default()).unwrap();
+    assert_ne!(state.nv.persistent.sp_seed, [0u8; PRIMARY_SEED_SIZE]);
     assert_ne!(state.nv.persistent.sh_proof, [0u8; PROOF_SIZE]);
     assert_ne!(state.nv.persistent.eh_proof, [0u8; PROOF_SIZE]);
     assert_ne!(state.nv.persistent.ph_proof, [0u8; PROOF_SIZE]);
+    assert_ne!(state.nv.persistent.sp_seed, state.nv.persistent.sh_proof);
+    assert_ne!(state.nv.persistent.sp_seed, state.nv.persistent.eh_proof);
+    assert_ne!(state.nv.persistent.sp_seed, state.nv.persistent.ph_proof);
+    assert_ne!(state.nv.persistent.sh_proof, state.nv.persistent.eh_proof);
+    assert_ne!(state.nv.persistent.sh_proof, state.nv.persistent.ph_proof);
+    assert_ne!(state.nv.persistent.eh_proof, state.nv.persistent.ph_proof);
 
     // Orderly Shutdown(Clear) preserves `clock_safe = true`.
     state.nv.orderly.clock_safe = true;

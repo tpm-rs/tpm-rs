@@ -194,19 +194,12 @@ impl<'a, P: Platform> Engine<'a, P> {
             && matches!(
                 hdr.code,
                 TpmCc::Startup
-                    | TpmCc::Shutdown
-                    | TpmCc::GetRandom
-                    | TpmCc::StirRandom
                     | TpmCc::ActivateCredential
                     | TpmCc::Certify
                     | TpmCc::CertifyCreation
                     | TpmCc::GetSessionAuditDigest
                     | TpmCc::Quote
                     | TpmCc::MakeCredential
-                    | TpmCc::PCRRead
-                    | TpmCc::PCRExtend
-                    | TpmCc::PCREvent
-                    | TpmCc::ReadClock
             )
         {
             return Err(TpmRc::AUTH_CONTEXT);
@@ -214,6 +207,20 @@ impl<'a, P: Platform> Engine<'a, P> {
 
         if self.state.startup_locality.is_some() {
             self.update_time();
+        }
+
+        // Zero-auth, zero-handle commands may still carry non-authorizing
+        // sessions (audit/encryption); validate their session area with
+        // `n_auth = 0` before dispatching.
+        if matches!(
+            hdr.code,
+            TpmCc::Shutdown
+                | TpmCc::GetRandom
+                | TpmCc::StirRandom
+                | TpmCc::PCRRead
+                | TpmCc::ReadClock
+        ) {
+            let _ = session::parse_sessions(hdr.tag, &mut cmd, 0)?;
         }
 
         let body_len = handler(self, locality, hdr.tag, cmd, rsp_body)?;
