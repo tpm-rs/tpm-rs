@@ -502,6 +502,7 @@ pub(crate) fn validate_nv_public_attributes<P: Platform>(
     nv_public: &TpmsNvPublic<'_>,
     auth_handle: Handle,
     auth: &[u8],
+    ph_enable_nv: bool,
 ) -> Result<(), TpmRc> {
     let blame_public = Position::parameter(2);
     let blame_auth = Position::parameter(1);
@@ -529,6 +530,12 @@ pub(crate) fn validate_nv_public_attributes<P: Platform>(
     // `auth` (without trailing zeros) must not exceed `nameAlg`'s digest size.
     if strip_trailing_zeros(auth).len() > usize::from(name_size) {
         return Err(TpmRc::SIZE.with(blame_auth));
+    }
+
+    // `phEnableNV` is checked after session/auth and `authPolicy`/`auth` length
+    // checks, before attribute/type/size validation (`NvDefineSpace`).
+    if auth_handle == Handle::RH_PLATFORM && !ph_enable_nv {
+        return Err(TpmRc::HIERARCHY.with(blame_auth_handle));
     }
 
     let nv_type = index_type(attributes, Some(blame_public))?;
@@ -751,7 +758,7 @@ mod tests {
             data_size: 8,
         };
         assert_eq!(
-            validate_nv_public_attributes::<TestPlatform>(&nv_public, Handle::RH_OWNER, b""),
+            validate_nv_public_attributes::<TestPlatform>(&nv_public, Handle::RH_OWNER, b"", true),
             Ok(())
         );
     }

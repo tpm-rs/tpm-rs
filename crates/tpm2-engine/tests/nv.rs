@@ -47,12 +47,14 @@ impl Platform for CryptoPlatform {
         Ok(())
     }
 
-    fn load_nv(&mut self, _nv: &mut Nv<Self>) {
+    fn load_nv(&mut self, _nv: &mut Nv<Self>) -> Result<(), StorageError> {
         self.load_calls += 1;
+        Ok(())
     }
 
-    fn store_nv(&mut self, _nv: &Nv<Self>) {
+    fn store_nv(&mut self, _nv: &Nv<Self>) -> Result<(), StorageError> {
         self.store_calls += 1;
+        Ok(())
     }
 }
 
@@ -930,10 +932,8 @@ fn nv_session_authorization() {
 fn nv_protocol_edge_cases_sessions_da_hierarchy_and_mismatched_auth() {
     let mut platform = CryptoPlatform::default();
     let mut state = State::default();
-    state.nv.persistent.owner_auth[..5].copy_from_slice(b"owner");
-    state.nv.persistent.owner_auth_len = 5;
-    state.nv.clear.platform_auth[..4].copy_from_slice(b"plat");
-    state.nv.clear.platform_auth_len = 4;
+    state.nv.persistent.set_owner_auth(b"owner").unwrap();
+    state.nv.clear.set_platform_auth(b"plat").unwrap();
     let mut engine = start_engine(&mut platform, &mut state, TpmSu::Clear);
     let mut rsp_buf = [0u8; MAX_RESPONSE_SIZE];
 
@@ -1616,28 +1616,11 @@ fn nv_define_space_supports_max_nv_index_size_on_empty_tpm() {
 }
 
 #[derive(Default)]
-struct SmallStoragePlatform;
-
-impl Platform for SmallStoragePlatform {
-    type Crypto = RustCrypto;
-    // Enough for an NV index (~34 bytes), but not enough for the 512-byte ORDERLY_RAM_HANDLE.
-    type IndexData = RamStorageMock<{ RESERVED_SIZE + TOC_SIZE + 256 }>;
-    type EvictData = DummyEvictData;
-    type PcrState = ();
-    type ObjectSlots = FixedSlots<LoadedObject<Self::Crypto>, 4>;
-    type SessionSlots = FixedSlots<Session, 0>;
-
-    fn reseed(&mut self, _rng: &mut <Self::Crypto as Random>::Rng) -> Result<(), CryptoError> {
-        Ok(())
-    }
-}
-
-#[derive(Default)]
-struct FaultingOrderlyRamStorage {
+struct FaultingOrderlyRamStorage<const OUT_OF_BOUNDS: bool> {
     inner: RamStorageMock<{ NV_MEMORY_SIZE as usize }>,
 }
 
-impl IndexState for FaultingOrderlyRamStorage {
+impl<const OUT_OF_BOUNDS: bool> IndexState for FaultingOrderlyRamStorage<OUT_OF_BOUNDS> {
     fn nv_capacity(&self) -> usize {
         self.inner.nv_capacity()
     }
@@ -1661,7 +1644,11 @@ impl IndexState for FaultingOrderlyRamStorage {
         attributes: u32,
     ) -> Result<(), StorageError> {
         if handle == ORDERLY_RAM_HANDLE {
-            return Err(StorageError::HardwareError);
+            return Err(if OUT_OF_BOUNDS {
+                StorageError::OutOfBounds
+            } else {
+                StorageError::HardwareError
+            });
         }
         self.inner.define_space(handle, size, attributes)
     }
@@ -1688,11 +1675,29 @@ impl IndexState for FaultingOrderlyRamStorage {
 }
 
 #[derive(Default)]
+struct SmallStoragePlatform;
+
+impl Platform for SmallStoragePlatform {
+    type Crypto = RustCrypto;
+    // Passes `nv_capacity::scan` (>= NV_MEMORY_SIZE) but fails `ORDERLY_RAM_HANDLE`
+    // allocation with `StorageError::OutOfBounds` inside `orderly_ram::save`.
+    type IndexData = FaultingOrderlyRamStorage<true>;
+    type EvictData = DummyEvictData;
+    type PcrState = ();
+    type ObjectSlots = FixedSlots<LoadedObject<Self::Crypto>, 4>;
+    type SessionSlots = FixedSlots<Session, 0>;
+
+    fn reseed(&mut self, _rng: &mut <Self::Crypto as Random>::Rng) -> Result<(), CryptoError> {
+        Ok(())
+    }
+}
+
+#[derive(Default)]
 struct FaultingOrderlyPlatform;
 
 impl Platform for FaultingOrderlyPlatform {
     type Crypto = RustCrypto;
-    type IndexData = FaultingOrderlyRamStorage;
+    type IndexData = FaultingOrderlyRamStorage<false>;
     type EvictData = DummyEvictData;
     type PcrState = ();
     type ObjectSlots = FixedSlots<LoadedObject<Self::Crypto>, 4>;
@@ -2498,6 +2503,51 @@ fn nv_review_spec_order_fixes() {
     assert_eq!(
         err,
         ClientError::Tpm(TpmRc::BAD_AUTH.with(Position::session(1)))
+    );
+    // When authorized with valid platformAuth and phEnableNV == false,
+    // auth length (SIZE + P1) still precedes phEnableNV (HIERARCHY + H1),
+    // while phEnableNV precedes attribute checks (NvDefineSpace).
+    let err = run_command_with_sessions(
+        &NVDefineSpace {
+            auth_handle: Handle::RH_PLATFORM,
+            auth: Tpm2bAuth::new(&[0xAAu8; 33]).unwrap(),
+            public_info: Tpm2b(TpmsNvPublic {
+                nv_index: Handle(0x0180_00F2),
+                name_alg: TpmiAlgHash::Sha256,
+                attributes: TpmaNv::PLATFORMCREATE | TpmaNv::PPWRITE | TpmaNv::PPREAD,
+                auth_policy: Tpm2bDigest::default(),
+                data_size: 4,
+            }),
+        },
+        PasswordSession::default(),
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap_err();
+    assert_eq!(
+        err,
+        ClientError::Tpm(TpmRc::SIZE.with(Position::parameter(1)))
+    );
+    let err = run_command_with_sessions(
+        &NVDefineSpace {
+            auth_handle: Handle::RH_PLATFORM,
+            auth: Tpm2bAuth::default(),
+            public_info: Tpm2b(TpmsNvPublic {
+                nv_index: Handle(0x0180_00F2),
+                name_alg: TpmiAlgHash::Sha256,
+                attributes: TpmaNv::OWNERWRITE | TpmaNv::OWNERREAD,
+                auth_policy: Tpm2bDigest::default(),
+                data_size: 4,
+            }),
+        },
+        PasswordSession::default(),
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap_err();
+    assert_eq!(
+        err,
+        ClientError::Tpm(TpmRc::HIERARCHY.with(Position::handle(1)))
     );
     engine.state_mut().nv.clear.ph_enable_nv = true;
 
