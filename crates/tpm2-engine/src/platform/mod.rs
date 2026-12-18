@@ -3,12 +3,19 @@
 use tpm2::TpmiAlgHash;
 use tpm2::crypto::{Crypto, CryptoError, backend::Random};
 
+use crate::nv::IndexState;
 use crate::object::LoadedObject;
 use crate::pcr::PcrState;
-use crate::state::Session;
+use crate::state::{Nv, Session};
 
-/// In-memory NV Index storage (placeholder until NV commands are added).
-pub trait IndexData: Default {}
+/// In-memory NV Index storage backing [`Nv::index`](crate::state::Nv::index).
+///
+/// Any [`NvStorage`](crate::nv::NvStorage) medium that implements [`Default`]
+/// (such as [`RamStorageMock`](crate::nv::ram_storage_mock::RamStorageMock))
+/// implements [`IndexData`] automatically.
+pub trait IndexData: Default + IndexState {}
+
+impl<T: Default + IndexState> IndexData for T {}
 
 /// In-memory storage for persistent objects (placeholder until
 /// `TPM2_EvictControl` is added).
@@ -56,7 +63,7 @@ impl<T, const N: usize> SlotStorage for FixedSlots<T, N> {
 }
 
 /// Platform-specific dependencies for [`Engine`](crate::Engine).
-pub trait Platform {
+pub trait Platform: Sized {
     /// Cryptography backend implementing [`Crypto`].
     type Crypto: Crypto;
 
@@ -95,5 +102,19 @@ pub trait Platform {
     /// (`(TPM_PT_FIRMWARE_VERSION_1 << 32) | TPM_PT_FIRMWARE_VERSION_2`).
     fn firmware_version(&self) -> u64 {
         0
+    }
+
+    /// Reads NV data from external storage into `nv` on `_TPM_Init`.
+    ///
+    /// Platforms whose [`Self::IndexData`] is the NV medium itself have nothing to do.
+    fn load_nv(&mut self, nv: &mut Nv<Self>) {
+        let _ = nv;
+    }
+
+    /// Syncs NV data from `nv` back to external storage after command execution.
+    ///
+    /// Platforms whose [`Self::IndexData`] is the NV medium itself have nothing to do.
+    fn store_nv(&mut self, nv: &Nv<Self>) {
+        let _ = nv;
     }
 }

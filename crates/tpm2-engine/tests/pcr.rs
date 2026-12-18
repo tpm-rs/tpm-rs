@@ -14,14 +14,14 @@ use tpm2_engine::pcr::{
     PC_CLIENT_PCR_ATTRIBUTES, PcClientPcrs, PcClientSha256Pcrs, PcrAttributes, PcrState, Sha1Bank,
     Sha3_256Bank, Sha3_384Bank, Sha3_512Bank, Sha256Bank, Sha384Bank, Sha512Bank, Sm3_256Bank,
 };
-use tpm2_engine::platform::{EvictData, FixedSlots, IndexData, Platform};
+use tpm2_engine::platform::{EvictData, FixedSlots, Platform};
 use tpm2_engine::state::{Nv, OrderlyState, Session, State};
 use tpm2_engine::{Engine, MAX_RESPONSE_SIZE, ResponseBufferTooSmall};
 use tpm2_rustcrypto::RustCrypto;
 
-#[derive(Default)]
-struct DummyIndexData;
-impl IndexData for DummyIndexData {}
+type DummyIndexData = tpm2_engine::nv::ram_storage_mock::RamStorageMock<
+    { tpm2_engine::nv::nv_capacity::NV_MEMORY_SIZE as usize },
+>;
 
 #[derive(Default)]
 struct DummyEvictData;

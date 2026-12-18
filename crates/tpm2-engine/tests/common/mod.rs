@@ -13,7 +13,7 @@ use tpm2::{
 };
 use tpm2_client::{ClientError, run_command};
 use tpm2_engine::object::LoadedObject;
-use tpm2_engine::platform::{EvictData, FixedSlots, IndexData, Platform};
+use tpm2_engine::platform::{EvictData, FixedSlots, Platform};
 use tpm2_engine::state::{OrderlyState, Session, State};
 use tpm2_engine::{Engine, MAX_RESPONSE_SIZE, ResponseBufferTooSmall};
 
@@ -163,9 +163,36 @@ impl Crypto for TestCrypto {
 #[derive(Default)]
 pub struct TestIndexData {
     pub marker: u32,
+    storage: tpm2_engine::nv::ram_storage_mock::RamStorageMock<
+        { tpm2_engine::nv::nv_capacity::NV_MEMORY_SIZE as usize },
+    >,
 }
 
-impl IndexData for TestIndexData {}
+impl tpm2_engine::nv::NvStorage for TestIndexData {
+    fn capacity(&self) -> usize {
+        self.storage.capacity()
+    }
+
+    fn read_nv(
+        &self,
+        offset: usize,
+        buffer: &mut [u8],
+    ) -> Result<usize, tpm2_engine::nv::StorageError> {
+        self.storage.read_nv(offset, buffer)
+    }
+
+    fn write_nv(
+        &mut self,
+        offset: usize,
+        buffer: &[u8],
+    ) -> Result<usize, tpm2_engine::nv::StorageError> {
+        self.storage.write_nv(offset, buffer)
+    }
+
+    fn flush(&mut self) -> Result<(), tpm2_engine::nv::StorageError> {
+        self.storage.flush()
+    }
+}
 
 #[derive(Default)]
 pub struct TestEvictData;

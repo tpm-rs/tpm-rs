@@ -21,7 +21,7 @@ use tpm2::{
 use tpm2_client::{ClientError, run_command};
 use tpm2_engine::object::{KeyedHashSecret, LoadedObject, ObjectKey, SequenceType};
 use tpm2_engine::pcr::PcClientSha256Pcrs;
-use tpm2_engine::platform::{EvictData, FixedSlots, IndexData, Platform};
+use tpm2_engine::platform::{EvictData, FixedSlots, Platform};
 use tpm2_engine::state::{OrderlyState, PROOF_SIZE, Session, SessionKind, State};
 use tpm2_engine::{Engine, MAX_RESPONSE_SIZE};
 
@@ -1009,9 +1009,9 @@ mod mock_crypto {
 
 use mock_crypto::MockCrypto;
 
-#[derive(Default)]
-struct DummyIndexData;
-impl IndexData for DummyIndexData {}
+type DummyIndexData = tpm2_engine::nv::ram_storage_mock::RamStorageMock<
+    { tpm2_engine::nv::nv_capacity::NV_MEMORY_SIZE as usize },
+>;
 
 #[derive(Default)]
 struct DummyEvictData;
