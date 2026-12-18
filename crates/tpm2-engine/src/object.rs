@@ -200,6 +200,17 @@ impl<C: Crypto, S: SlotStorage<Item = LoadedObject<C>>> ObjectStore<S> {
         }
     }
 
+    /// Retains only loaded objects matching `keep`, dropping all other slots in place.
+    pub fn retain(&mut self, mut keep: impl FnMut(&LoadedObject<C>) -> bool) {
+        for slot in self.slots.as_mut_slice() {
+            if let Some(obj) = slot
+                && !keep(obj)
+            {
+                *slot = None;
+            }
+        }
+    }
+
     /// Inserts or replaces the object with `obj.handle`.
     ///
     /// Returns [`TpmRc::OBJECT_MEMORY`] if the table is full and no slot
