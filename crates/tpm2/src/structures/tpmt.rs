@@ -10,12 +10,9 @@ pub enum TpmtKeyedHashScheme {
     /// HMAC signing scheme (`TPMS_SCHEME_HMAC`).
     #[doc(alias = "TPMS_SCHEME_HMAC")]
     Hmac(TpmiAlgHash),
-    /// XOR scheme (`TPMS_SCHEME_XOR`) for Derivation Parents.
-    ///
-    /// Omits `kdf`: always marshals [`Alg::KDF1_SP800_108`] ([`kdfa`](crypto::kdfa))
-    /// and rejects any other value with [`UnmarshalError::Kdf`] on unmarshal.
+    /// XOR obfuscation scheme (`TPMS_SCHEME_XOR`).
     #[doc(alias = "TPMS_SCHEME_XOR")]
-    Xor(TpmiAlgHash),
+    Xor(TpmsSchemeXor),
 }
 
 impl TpmtKeyedHashScheme {
@@ -47,7 +44,7 @@ impl<'a> Unmarshal<'a> for TpmtKeyedHashScheme {
 }
 
 impl Marshal for Option<TpmtKeyedHashScheme> {
-    const MAX_SIZE: usize = Alg::MAX_SIZE + TpmiAlgHash::MAX_SIZE + Alg::MAX_SIZE;
+    const MAX_SIZE: usize = Alg::MAX_SIZE + TpmsSchemeXor::MAX_SIZE;
     type MaxBuffer = [u8; Self::MAX_SIZE];
 
     fn marshal(&self, dst: &mut Self::MaxBuffer) -> usize {
@@ -57,10 +54,7 @@ impl Marshal for Option<TpmtKeyedHashScheme> {
         let count = marshal_helper(&s.scheme(), dst, 0);
         match s {
             TpmtKeyedHashScheme::Hmac(hash) => marshal_helper(hash, dst, count),
-            TpmtKeyedHashScheme::Xor(hash) => {
-                let count = marshal_helper(hash, dst, count);
-                marshal_helper(&Alg::KDF1_SP800_108, dst, count)
-            }
+            TpmtKeyedHashScheme::Xor(xor) => marshal_helper(xor, dst, count),
         }
     }
 }
@@ -73,13 +67,7 @@ impl<'a> Unmarshal<'a> for Option<TpmtKeyedHashScheme> {
         }
         Ok(Some(match alg {
             Alg::HMAC => TpmtKeyedHashScheme::Hmac(Unmarshal::unmarshal(src)?),
-            Alg::XOR => {
-                let hash = Unmarshal::unmarshal(src)?;
-                match Alg::unmarshal(src)? {
-                    Alg::KDF1_SP800_108 => TpmtKeyedHashScheme::Xor(hash),
-                    _ => return Err(UnmarshalError::Kdf),
-                }
-            }
+            Alg::XOR => TpmtKeyedHashScheme::Xor(Unmarshal::unmarshal(src)?),
             _ => return Err(UnmarshalError::Value),
         }))
     }

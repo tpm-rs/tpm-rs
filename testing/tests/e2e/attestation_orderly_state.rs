@@ -34,13 +34,10 @@ fn hmac_quote_clears_orderly() {
     assert_eq!(quote(&mut sim, key, None).err(), Some(RC_NV_UNAVAILABLE));
 }
 
-/// A signed GetTime after orderly shutdown with NV off fails with NV_UNAVAILABLE; unsigned succeeds.
-///
-/// A signed attestation clears the orderly state (`NvClearOrderly`): after an orderly
-/// `TPM2_Shutdown` with NV unavailable it fails with `TPM_RC_NV_UNAVAILABLE`, whereas an
-/// unsigned (`TPM_RH_NULL`) attestation still succeeds.
+/// Both signed and unsigned GetTime clear orderly state after Shutdown(STATE) (`NvClearOrderly`),
+/// failing with TPM_RC_NV_UNAVAILABLE when NV is disabled (Part 1, Section 33.3.3).
 #[test]
-fn signed_get_time_clears_orderly() {
+fn signed_and_unsigned_get_time_clear_orderly() {
     let mut sim = Tpm::new();
     let key = create_primary_in(
         &mut sim,
@@ -58,10 +55,36 @@ fn signed_get_time_clears_orderly() {
     .expect("Shutdown failed");
     sim.signal_platform(SimulatorPlatformSignal::NvOff).unwrap();
 
-    get_time(&mut sim, Handle::RH_ENDORSEMENT, Handle::RH_NULL, None, 2)
-        .expect("unsigned GetTime must not touch the orderly state");
+    assert_eq!(
+        get_time(&mut sim, Handle::RH_ENDORSEMENT, Handle::RH_NULL, None, 2).err(),
+        Some(RC_NV_UNAVAILABLE),
+        "unsigned GetTime clears orderly state"
+    );
     assert_eq!(
         get_time(&mut sim, Handle::RH_ENDORSEMENT, key, None, 2).err(),
         Some(RC_NV_UNAVAILABLE)
     );
+}
+
+/// `TPM2_ReadClock` clears orderly state after `Shutdown(STATE)` (`NvClearOrderly`), failing with
+/// `TPM_RC_NV_UNAVAILABLE` when NV is disabled (Part 1, Section 33.3.3).
+#[test]
+fn read_clock_clears_orderly() {
+    let mut sim = Tpm::new();
+    execute_with_password_sessions_status(
+        &mut sim,
+        &Shutdown {
+            shutdown_type: TpmSu::State,
+        },
+        0,
+        &[],
+    )
+    .expect("Shutdown failed");
+    sim.signal_platform(SimulatorPlatformSignal::NvOff).unwrap();
+
+    let rc = crate::_common::rc_of(&crate::_common::transact(
+        &mut sim,
+        &crate::_common::hex_checked("80010000000a00000181"),
+    ));
+    assert_eq!(rc, RC_NV_UNAVAILABLE);
 }

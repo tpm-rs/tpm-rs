@@ -1,0 +1,21 @@
+clear-preserve-clear-count: do not zero gr.clearCount in TPM2_Clear
+
+Classification: spec-deviation bug fix.
+
+Specification (TPM 2.0 Part 1, "Clear Control"; Part 3, `TPM2_Clear`):
+`TPM2_Clear` resets `gp.resetCount`, `gr.restartCount`, and `gp.auditCounter`,
+but preserves `gr.clearCount` so saved `stClear` platform contexts cannot become
+loadable again after `TPM2_Clear`.
+
+diff --git a/src/HierarchyCommands.c b/src/HierarchyCommands.c
+--- a/src/HierarchyCommands.c
++++ b/src/HierarchyCommands.c
+@@ -484,7 +484,7 @@
+     go.clockSafe = YES;
+     NvWrite(NV_ORDERLY_DATA, sizeof(ORDERLY_DATA), &go);
+     // Reset counters
+-    gp.resetCount = gr.restartCount = gr.clearCount = 0;
++    gp.resetCount = gr.restartCount = 0;
+     gp.auditCounter = 0;
+     // Save persistent data changes to NV
+     // Note: since there are so many changes to the persistent data structure, the

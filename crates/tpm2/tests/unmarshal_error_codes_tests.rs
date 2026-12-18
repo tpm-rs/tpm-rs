@@ -571,7 +571,7 @@ fn test_non_null_scheme_structures_reject_tpm_alg_null_inner_algorithms() {
         Err(UnmarshalError::Hash)
     );
     // Alg::XOR (0x000A) with inner hash 0x0010 -> HASH, inner kdf 0x0022 (KDF1_SP800_108) -> Ok,
-    // any other kdf (0x0010 NULL or 0x000B SHA256) -> KDF.
+    // inner kdf 0x0010 (NULL) -> Ok(None), non-KDF (0x000B SHA256) -> KDF.
     let mut slice = &[0x00, 0x0A, 0x00, 0x10, 0x00, 0x22][..];
     assert_eq!(
         <Option<TpmtKeyedHashScheme>>::unmarshal(&mut slice),
@@ -580,12 +580,18 @@ fn test_non_null_scheme_structures_reject_tpm_alg_null_inner_algorithms() {
     let mut slice = &[0x00, 0x0A, 0x00, 0x0B, 0x00, 0x22][..];
     assert_eq!(
         <Option<TpmtKeyedHashScheme>>::unmarshal(&mut slice),
-        Ok(Some(TpmtKeyedHashScheme::Xor(tpm2::TpmiAlgHash::Sha256)))
+        Ok(Some(TpmtKeyedHashScheme::Xor(tpm2::TpmsSchemeXor {
+            hash_alg: tpm2::TpmiAlgHash::Sha256,
+            kdf: Some(tpm2::TpmiAlgKdf::Kdf1Sp800_108),
+        })))
     );
     let mut slice = &[0x00, 0x0A, 0x00, 0x0B, 0x00, 0x10][..];
     assert_eq!(
         <Option<TpmtKeyedHashScheme>>::unmarshal(&mut slice),
-        Err(UnmarshalError::Kdf)
+        Ok(Some(TpmtKeyedHashScheme::Xor(tpm2::TpmsSchemeXor {
+            hash_alg: tpm2::TpmiAlgHash::Sha256,
+            kdf: None,
+        })))
     );
     let mut slice = &[0x00, 0x0A, 0x00, 0x0B, 0x00, 0x0B][..];
     assert_eq!(

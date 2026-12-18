@@ -263,13 +263,11 @@ const _: () = {
 // The capacities of the profile-dependent buffers of `tpm2`, which follow from its features, are
 // those of this TPM's profile (TPM 2.0 Part 2): `TPM2B_PRIVATE` "buffer\[size\]
 // {:sizeof(_PRIVATE)}", `TPM2B_ENCRYPTED_SECRET` "secret\[size\]{:sizeof(TPMU_ENCRYPTED_SECRET)}"
-// and `TPM2B_TEMPLATE` "buffer\[size\]{:sizeof(TPMT_PUBLIC)}" (2 bytes smaller when `tpm2/hkdf`
-// is disabled because `Option<Hkdf>` only marshals `TPM_ALG_NULL`).
+// and `TPM2B_TEMPLATE` "buffer\[size\]{:sizeof(TPMT_PUBLIC)}".
 const _: () = assert!(
     tpm2::Tpm2bPrivate::CAP == sizeof_private(SHA512)
         && tpm2::Tpm2bEncryptedSecret::CAP == sizeof_tpmu_encrypted_secret(SHA512, MLKEM)
-        && tpm2::Tpm2bTemplate::CAP
-            == SIZEOF_TPMT_PUBLIC - (4 - <Option<tpm2::Hkdf> as tpm2::Marshal>::MAX_SIZE)
+        && tpm2::Tpm2bTemplate::CAP == SIZEOF_TPMT_PUBLIC
 );
 
 /// `TPM_PT_ML_PARAMETER_SETS` (`TPMA_ML_PARAMETER_SET`): every parameter set of the implemented
@@ -589,9 +587,11 @@ pub(crate) fn test_parms<P: Platform>(
         tpm2::TpmtPublicParms::KeyedHash(parms) => {
             if let Some(scheme) = parms {
                 match scheme {
-                    tpm2::TpmtKeyedHashScheme::Hmac(hash_alg)
-                    | tpm2::TpmtKeyedHashScheme::Xor(hash_alg) => {
+                    tpm2::TpmtKeyedHashScheme::Hmac(hash_alg) => {
                         validate_hash_alg(Some(hash_alg))?;
+                    }
+                    tpm2::TpmtKeyedHashScheme::Xor(xor) => {
+                        validate_hash_alg(Some(xor.hash_alg))?;
                     }
                 }
             }

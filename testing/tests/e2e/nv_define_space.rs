@@ -7,7 +7,7 @@ use tpm2::commands::{NVDefineSpace, NVReadPublic};
 use tpm2::errors::{Position, TpmRc};
 use tpm2::*;
 
-/// NV_DefineSpace attribute/size errors (WRITTEN, oversize, PLATFORMCREATE by owner, WRITEALL > 1024, CLEAR_STCLEAR+WRITEDEFINE) carry correct positions
+/// NV_DefineSpace attribute/size errors (WRITTEN, oversize, PLATFORMCREATE by owner, WRITEALL > 1024) carry correct positions
 #[test]
 fn attribute_and_size_error_positions() {
     let mut sim = Tpm::new();
@@ -55,17 +55,12 @@ fn attribute_and_size_error_positions() {
     .unwrap_err();
     assert_eq!(rc, TpmRc::SIZE.with(Position::parameter(2)).get());
 
-    // CLEAR_STCLEAR and WRITEDEFINE are mutually exclusive.
+    // Policy without PLATFORMCREATE is also rejected at publicInfo.
     let rc = try_define(
         &mut sim,
         Handle::RH_OWNER,
         &[],
-        nv_public(
-            0x0150_0209,
-            OWNER_RW | TpmaNv::CLEAR_STCLEAR | TpmaNv::WRITEDEFINE,
-            8,
-            &[],
-        ),
+        nv_public(0x0150_0209, OWNER_RW | TpmaNv::POLICY_DELETE, 8, &[]),
     )
     .unwrap_err();
     assert_eq!(rc, TpmRc::ATTRIBUTES.with(Position::parameter(2)).get());
@@ -110,12 +105,13 @@ fn auth_value_trailing_zeros_ignored_for_size() {
     assert_eq!(rc, TpmRc::SIZE.with(Position::parameter(1)).get());
 }
 
-/// CLEAR_STCLEAR+WRITEDEFINE and PIN_PASS+GLOBALLOCK/WRITEDEFINE fail with ATTRIBUTES + P2.
+/// CLEAR_STCLEAR+WRITEDEFINE is permitted by spec (unlocks on Startup(CLEAR)); PIN_PASS+GLOBALLOCK/WRITEDEFINE fail with ATTRIBUTES + P2.
 #[test]
 fn conflicting_attributes_rejected() {
     let mut sim = Tpm::new();
 
-    // 1. CLEAR_STCLEAR and WRITEDEFINE set on the same NV index must fail (according to spec / C implementation).
+    // 1. CLEAR_STCLEAR and WRITEDEFINE together are allowed by TPM 2.0 Part 1/2/3: WRITELOCKED is
+    //    cleared along with WRITTEN on TPM2_Startup(CLEAR).
     {
         let nv_public_struct = TpmsNvPublic {
             nv_index: tpm2::Handle(0x01500020),
@@ -132,9 +128,8 @@ fn conflicting_attributes_rejected() {
             auth: Tpm2bAuth::default(),
             public_info: tpm2::Tpm2b(nv_public_struct),
         };
-        let err = execute_with_password_sessions(&mut sim, &cmd, 1, &[]).unwrap_err();
-        // C `NvDefineSpace` rejects this combination with TPM_RC_ATTRIBUTES + RC_P2.
-        assert_eq!(err, TpmRc::ATTRIBUTES.with(Position::parameter(2)).get());
+        execute_with_password_sessions(&mut sim, &cmd, 1, &[])
+            .expect("CLEAR_STCLEAR | WRITEDEFINE must be accepted per spec");
     }
 
     // 2. PinPass with GLOBALLOCK set must fail.
@@ -756,4 +751,45 @@ fn reserved_nv_type_rejected() {
             .get(),
         "Expected TPM_RC_ATTRIBUTES + RC_P2 (0x02C2, C NvDefineSpace blamePublic) for NV_DefineSpace with reserved TPM_NT in attributes"
     );
+}
+
+/// An NV Index with both `CLEAR_STCLEAR` and `WRITEDEFINE` can be write-locked and unlocked on
+/// `TPM2_Startup(CLEAR)`.
+#[test]
+fn clear_stclear_writedefine_unlocks_on_startup_clear() {
+    let mut sim = Tpm::new();
+    let idx = Handle(0x0150_0210);
+    try_define(
+        &mut sim,
+        Handle::RH_OWNER,
+        &[],
+        nv_public(
+            idx.0,
+            OWNER_RW | TpmaNv::CLEAR_STCLEAR | TpmaNv::WRITEDEFINE,
+            8,
+            &[],
+        ),
+    )
+    .expect("CLEAR_STCLEAR | WRITEDEFINE must succeed");
+
+    let write_cmd = tpm2::commands::NVWrite {
+        auth_handle: entity_handle(Handle::RH_OWNER),
+        nv_index: nv_handle(idx),
+        data: Tpm2bMaxNvBuffer::from_bytes(&[0x55; 8]).unwrap(),
+        offset: 0,
+    };
+    execute_with_password_sessions(&mut sim, &write_cmd, 1, &[]).unwrap();
+    let lock_cmd = tpm2::commands::NVWriteLock {
+        auth_handle: entity_handle(Handle::RH_OWNER),
+        nv_index: nv_handle(idx),
+    };
+    execute_with_password_sessions(&mut sim, &lock_cmd, 1, &[]).unwrap();
+    assert_eq!(
+        execute_with_password_sessions(&mut sim, &write_cmd, 1, &[]).unwrap_err(),
+        TpmRc::NV_LOCKED.get()
+    );
+
+    // Startup(CLEAR) clears WRITTEN and therefore unlocks WRITELOCKED.
+    assert_eq!(power_cycle_with(&mut sim, Some(SU_CLEAR), SU_CLEAR), 0);
+    execute_with_password_sessions(&mut sim, &write_cmd, 1, &[]).unwrap();
 }

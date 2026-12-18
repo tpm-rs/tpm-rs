@@ -12,9 +12,9 @@ use tpm2::commands::CreateLoaded;
 use tpm2::{
     AlgSym, Handle, PublicParmsAndId, Tpm2bAuth, Tpm2bDigest, Tpm2bEccParameter, Tpm2bLabel,
     Tpm2bPublicKeyRsa, Tpm2bSensitiveData, Tpm2bTemplate, TpmEccCurve, TpmaObject,
-    TpmiAlgCipherMode, TpmiAlgHash, TpmiAlgSymMode, TpmsDerive, TpmsEccParms, TpmsEccPoint,
-    TpmsRsaParms, TpmsSensitiveCreate, TpmtKeyedHashScheme, TpmtPublic, TpmtRsaScheme,
-    TpmtSymDefObject,
+    TpmiAlgCipherMode, TpmiAlgHash, TpmiAlgKdf, TpmiAlgSymMode, TpmsDerive, TpmsEccParms,
+    TpmsEccPoint, TpmsRsaParms, TpmsSchemeXor, TpmsSensitiveCreate, TpmtKeyedHashScheme,
+    TpmtPublic, TpmtRsaScheme, TpmtSymDefObject,
 };
 
 /// A derived ECC template with an extra appended TPM2B_LABEL (IBM TSS format) fails with SIZE + P2.
@@ -32,7 +32,10 @@ fn derived_ecc_with_appended_label_rejected() {
             | TpmaObject::DECRYPT,
         auth_policy: Tpm2bDigest::default(),
         parms_and_id: PublicParmsAndId::KeyedHash(
-            Some(TpmtKeyedHashScheme::Xor(TpmiAlgHash::Sha256)),
+            Some(TpmtKeyedHashScheme::Xor(TpmsSchemeXor {
+                hash_alg: TpmiAlgHash::Sha256,
+                kdf: Some(TpmiAlgKdf::Kdf1Sp800_108),
+            })),
             Tpm2bDigest::default(),
         ),
     };
@@ -207,7 +210,10 @@ fn derived_keyedhash_label_context_precedence() {
             | TpmaObject::DECRYPT,
         auth_policy: Tpm2bDigest::default(),
         parms_and_id: PublicParmsAndId::KeyedHash(
-            Some(TpmtKeyedHashScheme::Xor(TpmiAlgHash::Sha256)),
+            Some(TpmtKeyedHashScheme::Xor(TpmsSchemeXor {
+                hash_alg: TpmiAlgHash::Sha256,
+                kdf: Some(TpmiAlgKdf::Kdf1Sp800_108),
+            })),
             Tpm2bDigest::default(),
         ),
     };

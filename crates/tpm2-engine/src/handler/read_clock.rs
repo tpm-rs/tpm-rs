@@ -29,6 +29,11 @@ pub(crate) fn read_clock<P: Platform>(
         return Err(TpmRc::SIZE.to_rc());
     }
 
+    // TPM 2.0 Part 1, Section 33.3.3 ("Orderly State"): reading the clock requires
+    // transitioning out of an orderly shutdown state so a subsequent Restart cannot reuse the
+    // saved clock value.
+    engine.nv_clear_orderly()?;
+
     let current_time = engine.get_time_info();
 
     let rsp = responses::ReadClock { current_time };

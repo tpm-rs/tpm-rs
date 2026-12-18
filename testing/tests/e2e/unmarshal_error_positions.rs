@@ -804,7 +804,7 @@ fn session_area_errors() {
         "Reserved bits in TpmaSession of session 1 must return TPM_RC_RESERVED_BITS + TPM_RC_S + TPM_RC_1"
     );
 
-    // 3. More than 3 sessions in the authorization area (4 password sessions) -> SIZE + S4
+    // 3. More than 3 sessions / excess bytes in the authorization area -> TPM_RC_AUTHSIZE
     // Auth area size: 36 bytes (0x00000024 = 4 * 9 bytes)
     // Total size: 10 (header) + 4 (handle) + 4 (auth size) + 36 (4 sessions) + 1 (param) = 55 (0x37)
     let req_four_sessions = hex(concat!(
@@ -819,8 +819,8 @@ fn session_area_errors() {
     ));
     assert_eq!(
         transact_rc_of(&mut sim, &req_four_sessions),
-        TpmRc::SIZE.with(Position::session(4)).get(),
-        "Exceeding 3 authorization sessions must return TPM_RC_SIZE + TPM_RC_S + TPM_RC_4"
+        TpmRc::AUTHSIZE.get(),
+        "Exceeding 3 authorization sessions must return TPM_RC_AUTHSIZE"
     );
 }
 

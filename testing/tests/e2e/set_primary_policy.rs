@@ -178,3 +178,26 @@ fn policy_size_mismatch_rejected() {
     let rc = set_primary_policy(&mut sim, Handle::RH_OWNER, &[0x22; 20]);
     assert_eq!(rc, TpmRc::SIZE.with(Position::parameter(1)).get());
 }
+
+/// SetPrimaryPolicy with an unimplemented hash algorithm (e.g. SHA3-256 = 0x0027) fails with
+/// `TPM_RC_HASH + P2` even when policy size happens to match or not.
+#[test]
+fn unsupported_hash_rejected() {
+    let mut sim = Tpm::new();
+    let req = hex_checked(concat!(
+        "8002",     // SESSIONS
+        "0000003f", // size: 63 bytes
+        "0000012e", // TPM_CC_SetPrimaryPolicy
+        "40000001", // authHandle: RH_OWNER
+        "00000009", // authSize: 9
+        "40000009", // session: RS_PW
+        "0000",     // nonce
+        "01",       // continueSession
+        "0000",     // hmac
+        "0020",     // authPolicy size: 32 bytes
+        "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+        "0027", // hashAlg: TPM_ALG_SHA3_256 (unimplemented)
+    ));
+    let rc = raw_rc(&mut sim, &req);
+    assert_eq!(rc, TpmRc::HASH.with(Position::parameter(2)).get());
+}

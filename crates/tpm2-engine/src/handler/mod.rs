@@ -1157,8 +1157,9 @@ impl<P: Platform> Engine<'_, P> {
     ///   `(TPM_PT_FIRMWARE_VERSION_1 << 32) | TPM_PT_FIRMWARE_VERSION_2`.
     /// - When the signer is `TPM_RH_NULL` or is not in the Endorsement or Platform hierarchy, the
     ///   privacy-sensitive `firmware_version`, `reset_count` and `restart_count` are obfuscated
-    ///   (TPM 2.0 Part 1, "Privacy Administrator") by adding a value derived with
-    ///   `KDFa(CONTEXT_INTEGRITY_HASH_ALG, shProof, "OBFUSCATE", qualifiedSigner, NULL, 128)`.
+    ///   (TPM 2.0 Part 1, "Privacy Administrator"; Part 3, `SignAttestInfo`) by adding a value
+    ///   derived with `KDFa(signer.nameAlg, shProof, "OBFUSCATE", qualifiedSigner, NULL, 128)`,
+    ///   falling back to `CONTEXT_INTEGRITY_HASH_ALG` when the signer is `TPM_RH_NULL`.
     pub fn compute_attest_fields<'c>(
         &self,
         signer_obj_opt: Option<&'c TransientObject>,
@@ -1195,11 +1196,14 @@ impl<P: Platform> Engine<'_, P> {
             }
         };
         if needs_obfuscation {
+            let obfuscate_hash = signer_obj_opt
+                .and_then(|s| s.public.name_alg)
+                .unwrap_or_else(context_integrity_hash_alg);
             let mut signer_name_buf = [0u8; tpm2::Name::MAX_BYTES];
             let mut obfuscation = [0u8; 16];
             kdfa_bits(
                 &self.crypto(),
-                context_integrity_hash_alg(),
+                obfuscate_hash,
                 provisioned_secret(
                     &self.state.nv.persistent.sh_proof,
                     self.state.nv.persistent.sh_proof_size,

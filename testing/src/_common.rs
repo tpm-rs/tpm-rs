@@ -70,6 +70,7 @@ use tpm2::TpmEo;
 use tpm2::TpmNt;
 use tpm2::TpmPt;
 use tpm2::TpmaNv;
+use tpm2::TpmiAlgKdf;
 use tpm2::TpmlDigestValues;
 use tpm2::TpmlPcrSelection;
 use tpm2::TpmsAttest;
@@ -78,6 +79,7 @@ use tpm2::TpmsContext;
 use tpm2::TpmsEccPoint;
 use tpm2::TpmsPcrSelection;
 use tpm2::TpmsSchemeEcdaa;
+use tpm2::TpmsSchemeXor;
 use tpm2::TpmsTimeInfo;
 use tpm2::TpmtEccScheme;
 use tpm2::TpmtHa;
@@ -7377,7 +7379,10 @@ pub fn derivation_parent_template(hash: TpmiAlgHash, attrs: TpmaObject) -> TpmtP
             | TpmaObject::DECRYPT,
         auth_policy: Tpm2bDigest::default(),
         parms_and_id: PublicParmsAndId::KeyedHash(
-            Some(TpmtKeyedHashScheme::Xor(hash)),
+            Some(TpmtKeyedHashScheme::Xor(TpmsSchemeXor {
+                hash_alg: hash,
+                kdf: Some(TpmiAlgKdf::Kdf1Sp800_108),
+            })),
             Tpm2bDigest::default(),
         ),
     }
@@ -7729,16 +7734,26 @@ pub fn gen_hash_alg(rng: &mut SimpleRng, make_valid: bool) -> TpmiAlgHash {
 pub fn gen_keyed_hash_scheme(rng: &mut SimpleRng, make_valid: bool) -> Option<TpmtKeyedHashScheme> {
     if make_valid {
         let hash_alg = gen_hash_alg(rng, true);
+        let kdf = rng.choose(&[
+            None,
+            Some(TpmiAlgKdf::Mgf1),
+            Some(TpmiAlgKdf::Kdf1Sp800_56a),
+            Some(TpmiAlgKdf::Kdf2),
+            Some(TpmiAlgKdf::Kdf1Sp800_108),
+        ]);
         rng.choose(&[
             Some(TpmtKeyedHashScheme::Hmac(hash_alg)),
-            Some(TpmtKeyedHashScheme::Xor(hash_alg)),
+            Some(TpmtKeyedHashScheme::Xor(TpmsSchemeXor { hash_alg, kdf })),
             None,
         ])
     } else {
         let hash_alg = gen_hash_alg(rng, false);
         rng.choose(&[
             Some(TpmtKeyedHashScheme::Hmac(hash_alg)),
-            Some(TpmtKeyedHashScheme::Xor(hash_alg)),
+            Some(TpmtKeyedHashScheme::Xor(TpmsSchemeXor {
+                hash_alg,
+                kdf: None,
+            })),
         ])
     }
 }
@@ -8457,7 +8472,10 @@ pub fn make_keyed_hash_public_area_with_sensitive(
     let decrypt = attrs.contains(TpmaObject::DECRYPT);
     let scheme = match (sign, decrypt) {
         (true, false) => Some(TpmtKeyedHashScheme::Hmac(TpmiAlgHash::Sha256)),
-        (false, true) => Some(TpmtKeyedHashScheme::Xor(TpmiAlgHash::Sha256)),
+        (false, true) => Some(TpmtKeyedHashScheme::Xor(TpmsSchemeXor {
+            hash_alg: TpmiAlgHash::Sha256,
+            kdf: Some(TpmiAlgKdf::Kdf1Sp800_108),
+        })),
         _ => None,
     };
     TpmtPublic {
@@ -8614,8 +8632,11 @@ pub fn oracle_validate_parms(parms: &TpmtPublicParms) -> Result<(), TpmRc> {
             }
         }
         TpmtPublicParms::KeyedHash(scheme) => match scheme {
-            Some(TpmtKeyedHashScheme::Hmac(h)) | Some(TpmtKeyedHashScheme::Xor(h)) => {
+            Some(TpmtKeyedHashScheme::Hmac(h)) => {
                 oracle_validate_hash_alg(*h)?;
+            }
+            Some(TpmtKeyedHashScheme::Xor(xor)) => {
+                oracle_validate_hash_alg(xor.hash_alg)?;
             }
             None => {}
         },

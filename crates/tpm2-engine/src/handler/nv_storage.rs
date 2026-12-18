@@ -1806,11 +1806,6 @@ impl<P: Platform> Engine<'_, P> {
             return Err(TpmRc::ATTRIBUTES.with(blame_public));
         }
 
-        // An index that is cleared on TPM2_Startup(CLEAR) can't be write-locked until deleted.
-        if attributes.contains(TpmaNv::CLEAR_STCLEAR) && attributes.contains(TpmaNv::WRITEDEFINE) {
-            return Err(TpmRc::ATTRIBUTES.with(blame_public));
-        }
-
         // The creator of the index must be able to delete it.
         let platform_create = attributes.contains(TpmaNv::PLATFORMCREATE);
         if (platform_create && auth_handle_u32 == Handle::RH_OWNER.0)

@@ -335,7 +335,8 @@ impl<P: Platform> Engine<'_, P> {
             }
             OwnedPublicParmsAndId::KeyedHash(scheme, _) => {
                 let hash = match scheme {
-                    Some(TpmtKeyedHashScheme::Hmac(h)) | Some(TpmtKeyedHashScheme::Xor(h)) => *h,
+                    Some(TpmtKeyedHashScheme::Hmac(h)) => *h,
+                    Some(TpmtKeyedHashScheme::Xor(xor)) => xor.hash_alg,
                     None => name_alg,
                 };
                 match seeded.as_mut() {

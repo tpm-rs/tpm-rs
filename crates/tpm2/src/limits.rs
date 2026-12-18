@@ -229,11 +229,19 @@ impl Tag for EncryptedSecret {
 /// `TPMU_PUBLIC_ID` includes the `derive` member (`TPMS_DERIVE`, used by `TPM2_CreateLoaded`).
 pub struct Template;
 impl Tag for Template {
+    // Part 2 defines `TPM2B_TEMPLATE.buffer` with cap `:sizeof(TPMT_PUBLIC)`, where
+    // `TPMS_ECC_PARMS.kdf` is `TPMT_KDF_SCHEME+` (4 bytes even when `hkdf` is disabled because
+    // other KDF schemes such as `KDF1_SP800_108` are still implemented).
     const CAP: usize = Alg::MAX_SIZE
         + <Option<TpmiAlgHash>>::MAX_SIZE
         + TpmaObject::MAX_SIZE
         + Tpm2bDigest::MAX_SIZE
-        + (TpmuPublicParms::MAX_SIZE - Alg::MAX_SIZE)
+        + max!(
+            TpmuPublicParms::MAX_SIZE - Alg::MAX_SIZE,
+            TpmsEccParms::MAX_SIZE - <Option<Hkdf>>::MAX_SIZE
+                + Alg::MAX_SIZE
+                + TpmiAlgHash::MAX_SIZE,
+        )
         + max!(TpmuPublicId::MAX_SIZE, TpmsDerive::MAX_SIZE);
 }
 const _: () = assert!(Template::CAP >= TpmtPublic::MAX_SIZE);

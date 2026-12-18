@@ -126,16 +126,21 @@ pub fn ram_image(storage: &(impl IndexState + ?Sized)) -> Result<RamImage, Stora
     Ok(image)
 }
 
-/// The NV copy of the orderly-Index RAM area (`NV_INDEX_RAM_DATA`), or `None` if it was never
-/// saved.
-pub fn saved_image(storage: &(impl IndexState + ?Sized)) -> Option<RamImage> {
-    let meta = storage.get_metadata(ORDERLY_RAM_HANDLE).ok()?;
-    if usize::from(meta.data_size) != RAM_INDEX_SPACE {
-        return None;
+/// The NV copy of the orderly-Index RAM area (`NV_INDEX_RAM_DATA`), or `Ok(None)` if it was
+/// never saved.
+pub fn saved_image(storage: &(impl IndexState + ?Sized)) -> Result<Option<RamImage>, StorageError> {
+    match storage.get_metadata(ORDERLY_RAM_HANDLE) {
+        Ok(meta) => {
+            if usize::from(meta.data_size) != RAM_INDEX_SPACE {
+                return Err(StorageError::HardwareError);
+            }
+        }
+        Err(StorageError::AccessDenied) => return Ok(None),
+        Err(err) => return Err(err),
     }
     let mut image = [0u8; RAM_INDEX_SPACE];
-    storage.read_item(ORDERLY_RAM_HANDLE, 0, &mut image).ok()?;
-    Some(image)
+    storage.read_item(ORDERLY_RAM_HANDLE, 0, &mut image)?;
+    Ok(Some(image))
 }
 
 /// Replaces the NV copy of the orderly-Index RAM area with `image`.
@@ -149,7 +154,10 @@ pub fn write_saved_image(
             storage.undefine_space(ORDERLY_RAM_HANDLE)?;
             storage.define_space(ORDERLY_RAM_HANDLE, RAM_INDEX_SPACE as u16, 0)?;
         }
-        Err(_) => storage.define_space(ORDERLY_RAM_HANDLE, RAM_INDEX_SPACE as u16, 0)?,
+        Err(StorageError::AccessDenied) => {
+            storage.define_space(ORDERLY_RAM_HANDLE, RAM_INDEX_SPACE as u16, 0)?;
+        }
+        Err(err) => return Err(err),
     }
     storage.write_item(ORDERLY_RAM_HANDLE, 0, image)
 }
@@ -165,18 +173,14 @@ pub fn save(storage: &mut (impl IndexState + ?Sized)) -> Result<(), StorageError
 /// and the data of every orderly Index revert to those of the last [`save`]. Without an NV copy
 /// (NV written before tpm-rs kept one), nothing changes.
 pub fn restore(storage: &mut (impl IndexState + ?Sized)) -> Result<(), StorageError> {
-    let Some(image) = saved_image(storage) else {
+    let Some(image) = saved_image(storage)? else {
         return Ok(());
     };
     for (handle, attributes, data) in entries(&image) {
-        // Every orderly Index has an entry: the NV copy is saved whenever one is defined or
-        // deleted. An entry without its Index (not written by tpm-rs) is skipped.
-        let Ok(layout) = index_layout(storage, handle) else {
-            continue;
-        };
+        let layout = index_layout(storage, handle)?;
         if layout.attributes & TpmaNv::ORDERLY.0 == 0 || usize::from(layout.data_size) != data.len()
         {
-            continue;
+            return Err(StorageError::HardwareError);
         }
         storage.write_item(
             handle,
@@ -236,7 +240,7 @@ mod tests {
         define(&mut storage, 0x0100_0003, orderly, &[3; 2]);
         save(&mut storage).unwrap();
 
-        let image = saved_image(&storage).unwrap();
+        let image = saved_image(&storage).unwrap().unwrap();
         let listed: [(u32, u32, usize); 2] = {
             let mut it = entries(&image).map(|(h, a, d)| (h, a, d.len()));
             [it.next().unwrap(), it.next().unwrap()]
@@ -288,6 +292,24 @@ mod tests {
         define(&mut storage, 0x0100_0001, TpmaNv::ORDERLY.0, &[1; 8]);
         restore(&mut storage).unwrap();
         assert_eq!(data_of(&storage, 0x0100_0001), ([1; 8], TpmaNv::ORDERLY.0));
-        assert!(saved_image(&storage).is_none());
+        assert_eq!(saved_image(&storage).unwrap(), None);
+    }
+
+    #[test]
+    fn corrupt_orderly_ram_image_returns_error() {
+        let mut storage = RamStorageMock::new();
+        define(&mut storage, 0x0100_0001, TpmaNv::ORDERLY.0, &[1; 8]);
+        save(&mut storage).unwrap();
+
+        // Non-orderly target handle in NV rejects restore with HardwareError.
+        storage.undefine_space(0x0100_0001).unwrap();
+        define(&mut storage, 0x0100_0001, 0, &[1; 8]);
+        assert_eq!(restore(&mut storage), Err(StorageError::HardwareError));
+
+        // Wrong ORDERLY_RAM_HANDLE size returns HardwareError.
+        storage.undefine_space(ORDERLY_RAM_HANDLE).unwrap();
+        storage.define_space(ORDERLY_RAM_HANDLE, 4, 0).unwrap();
+        assert_eq!(saved_image(&storage), Err(StorageError::HardwareError));
+        assert_eq!(restore(&mut storage), Err(StorageError::HardwareError));
     }
 }

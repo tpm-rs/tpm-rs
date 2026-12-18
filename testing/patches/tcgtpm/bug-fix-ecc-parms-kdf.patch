@@ -1,0 +1,40 @@
+ecc-parms-kdf: reject non-HKDF KDF schemes in TPMS_ECC_PARMS
+
+Classification: spec-deviation bug fix.
+
+Specification (TPM 2.0 Part 2, Table "Definition of TPMS_ECC_PARMS Structure"):
+`HKDF` is the only supported KDF for DHKEM in `TPMS_ECC_PARMS.kdf`; without HKDF,
+only `TPM_ALG_NULL` is valid, and other KDF schemes fail with `TPM_RC_KDF` before
+their `hashAlg` detail is read.
+
+diff --git a/TPMCmd/tpm/src/support/Marshal.c b/TPMCmd/tpm/src/support/Marshal.c
+--- a/TPMCmd/tpm/src/support/Marshal.c
++++ b/TPMCmd/tpm/src/support/Marshal.c
+@@ -5050,8 +5050,25 @@
+         result = TPMI_ECC_CURVE_Unmarshal(
+             (TPMI_ECC_CURVE*)&(target->curveID), buffer, size, 0);
+     if(result == TPM_RC_SUCCESS)
+-        result = TPMT_KDF_SCHEME_Unmarshal(
+-            (TPMT_KDF_SCHEME*)&(target->kdf), buffer, size, 1);
++    {
++        result = TPMI_ALG_KDF_Unmarshal(
++            (TPMI_ALG_KDF*)&(target->kdf.scheme), buffer, size, 1);
++        if(result == TPM_RC_SUCCESS && target->kdf.scheme != TPM_ALG_NULL)
++        {
++#  if defined(ALG_HKDF) && ALG_HKDF
++            if(target->kdf.scheme == TPM_ALG_HKDF)
++                result = TPMU_KDF_SCHEME_Unmarshal(
++                    (TPMU_KDF_SCHEME*)&(target->kdf.details),
++                    buffer,
++                    size,
++                    (UINT32)target->kdf.scheme);
++            else
++                result = TPM_RC_KDF;
++#  else
++            result = TPM_RC_KDF;
++#  endif
++        }
++    }
+     return result;
+ }
+ UINT16

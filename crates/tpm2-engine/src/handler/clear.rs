@@ -70,10 +70,12 @@ pub(crate) fn clear<P: Platform>(
     engine.state.nv.clear.sh_enable = true;
     engine.state.nv.clear.eh_enable = true;
 
-    // gp.resetCount = gr.restartCount = gr.clearCount = 0; gp.auditCounter = 0;
+    // `gr.clearCount` is intentionally preserved across `TPM2_Clear()` (TPM 2.0 Part 1,
+    // "Clear Control"; Part 3, `TPM2_Clear()`): only `resetCount`, `restartCount`, and
+    // `auditCounter` are cleared, preventing `stClear` platform contexts from becoming loadable again.
+    // gp.resetCount = gr.restartCount = 0; gp.auditCounter = 0;
     engine.state.nv.persistent.reset_count = 0;
     engine.state.nv.reset.restart_count = 0;
-    engine.state.nv.reset.clear_count = 0;
     engine.state.nv.persistent.audit_counter = 0;
     // go.clock = 0; go.clockSafe = YES;
     engine.state.nv.orderly.clock_offset = -(engine.state.tpm_time_ms as i64);

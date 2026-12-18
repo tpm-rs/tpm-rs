@@ -1515,6 +1515,118 @@ follows version 185.
 > scheme and *inScheme* must be the same, and the scheme must be a valid
 > encryption scheme.
 
+### attest-obfuscate-hash
+
+**Categories:** `crypto`, `privacy`, `spec`.
+
+**Severity:** low
+
+**Description:**
+
+`FillInAttestInfo()` (`src/Attest_spt.c`) hard-codes `CONTEXT_INTEGRITY_HASH_ALG` for the `"OBFUSCATE"` `CryptKDFa()` call instead of using `signObject->publicArea.nameAlg` (falling back to `CONTEXT_INTEGRITY_HASH_ALG` only when `signHandle` is `TPM_RH_NULL`).
+
+**Spec:** TPM 2.0 (version 185), Part 1, "Privacy Administrator"; Part 3, `SignAttestInfo`.
+
+---
+
+### authsize-rc
+
+**Categories:** `input-validation`, `rc-only`, `spec`.
+
+**Severity:** low
+
+**Description:**
+
+`ExecuteCommand()` (`src/ExecCommand.c`) returns `TPM_RC_SIZE` when `command.authSize < 9 || command.authSize > command.parameterSize`, and `ParseSessionBuffer()` (`src/SessionProcess.c`) returns `TPM_RCS_SIZE + TPM_RC_S + TPM_RC_4` when more than `MAX_SESSION_NUM` (3) sessions remain in `authSize`. Part 3, Section 5.5 (items 3 and 4.3) specifies `TPM_RC_AUTHSIZE`.
+
+**Spec:** TPM 2.0 (version 185), Part 3, Section 5.5, "Session Area Validation".
+
+---
+
+### clear-preserve-clear-count
+
+**Categories:** `security`, `state`, `spec`.
+
+**Severity:** medium
+
+**Description:**
+
+`TPM2_Clear()` (`src/HierarchyCommands.c`) zeroes `gr.clearCount`, allowing `TPMA_OBJECT_ST_CLEAR` platform contexts saved before a TPM Restart to become loadable again after `TPM2_Clear`. Removing `gr.clearCount = 0` keeps saved `stClear` platform contexts invalid across `TPM2_Clear`.
+
+**Spec:** TPM 2.0 (version 185), Part 1, "Clear Control"; Part 3, `TPM2_Clear`.
+
+---
+
+### clock-read-clear-orderly
+
+**Categories:** `state`, `spec`.
+
+**Severity:** low
+
+**Description:**
+
+`TPM2_ReadClock()` (`src/ClockCommands.c`) and unsigned `SignAttestInfo()` (`src/Attest_spt.c` with `signKey == NULL`) return Clock without calling `NvClearOrderly()`, permitting a subsequent `TPM2_Startup(STATE)` to retain stale orderly clock state.
+
+**Spec:** TPM 2.0 (version 185), Part 1, Section 33.3.3, "Orderly State".
+
+---
+
+### ecc-parms-kdf
+
+**Categories:** `input-validation`, `spec`.
+
+**Severity:** low
+
+**Description:**
+
+`TPMS_ECC_PARMS_Unmarshal()` (`src/Unmarshal.c`) accepts non-HKDF KDF schemes via `TPMT_KDF_SCHEME_Unmarshal()` and fails later on `hashAlg` (`TPM_RC_HASH`), whereas `HKDF` is the only supported KDF for `TPMS_ECC_PARMS.kdf` (DHKEM) and unsupported KDFs fail with `TPM_RC_KDF`.
+
+**Spec:** TPM 2.0 (version 185), Part 2, Table "Definition of TPMS_ECC_PARMS Structure".
+
+---
+
+### nv-clear-stclear-writedefine
+
+**Categories:** `input-validation`, `spec`.
+
+**Severity:** low
+
+**Description:**
+
+`NvDefineSpace()` (`src/NV_spt.c`) and `TPM2_NV_DefineSpace()` (`src/NVCommands.c`) reject `TPMA_NV_CLEAR_STCLEAR` together with `TPMA_NV_WRITEDEFINE` (`TPM_RCS_ATTRIBUTES`). The specification permits both attributes together, and `NvEntityStartup()` already unlocks `WRITELOCKED` when `TPMA_NV_WRITTEN` is cleared on `TPM2_Startup(CLEAR)`.
+
+**Spec:** TPM 2.0 (version 185), Part 1, "TPMA_NV_CLEAR_STCLEAR"; Part 2, `TPMA_NV`.
+
+---
+
+### nv-read-unwritten-before-auth
+
+**Categories:** `security`, `spec`.
+
+**Severity:** medium
+
+**Description:**
+
+`CheckAuthSession()` (`src/SessionProcess.c`) checks the NV Index `authValue` and dictionary attack logic before `TPMA_NV_WRITTEN` on self-authorized `TPM2_NV_Read` and `TPM2_NV_Certify`, logging DA failures or returning `TPM_RC_AUTH_FAIL` instead of `TPM_RC_NV_UNINITIALIZED`.
+
+**Spec:** TPM 2.0 (version 185), Part 3, Section 31.1, "NV Storage".
+
+---
+
+### user-with-auth-policy-fail
+
+**Categories:** `input-validation`, `rc-only`, `spec`.
+
+**Severity:** low
+
+**Description:**
+
+`CheckAuthSession()` (`src/SessionProcess.c`) returns `TPM_RC_AUTH_UNAVAILABLE` instead of `TPM_RC_POLICY_FAIL + S(n)` when authorizing a loaded non-sequence object (`publicOnly == CLEAR`) whose `userWithAuth` attribute is CLEAR with a password or HMAC session in `AUTH_USER` role.
+
+**Spec:** TPM 2.0 (version 185), Part 3, Section 5.6, item 7.1.
+
+---
+
 ## Locality problems (not patched)
 
 The differential tests run every command at locality 0: the harness entry point `difftest_run_command()` (`harness-difftest-entry-points.patch`) has no locality parameter and always calls `_rpc__Send_Command(0, ...)`, `testing::tpm::Tpm` mirrors only locality-0 commands to the reference, and the fuzzer has no locality step. Problems that need a command at another locality can therefore not be reached by the differential tests, and this directory ships no patch for them. They are listed here for the record; `tpm-rs` behaves as described in the specification, which its own (unmirrored, `Tpm::new_unmirrored`) E2E tests check.

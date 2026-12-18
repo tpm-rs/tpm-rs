@@ -590,6 +590,34 @@ impl Default for TpmsAttest<'_> {
     }
 }
 
+/// `TPMS_SCHEME_XOR` structure defined in TPM 2.0 Part 2: Structures, Section 11.1.10 (Table 166).
+///
+/// Parameter structure for XOR obfuscation scheme specifying hash algorithm and KDF.
+#[doc(alias = "TPMS_SCHEME_XOR")]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct TpmsSchemeXor {
+    pub hash_alg: TpmiAlgHash,
+    pub kdf: Option<TpmiAlgKdf>,
+}
+impl Marshal for TpmsSchemeXor {
+    const MAX_SIZE: usize = TpmiAlgHash::MAX_SIZE + <Option<TpmiAlgKdf>>::MAX_SIZE;
+    type MaxBuffer = [u8; Self::MAX_SIZE];
+
+    fn marshal(&self, dst: &mut Self::MaxBuffer) -> usize {
+        let count = marshal_helper(&self.hash_alg, dst, 0);
+        marshal_helper(&self.kdf, dst, count)
+    }
+}
+
+impl<'a> Unmarshal<'a> for TpmsSchemeXor {
+    fn unmarshal(src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+        Ok(Self {
+            hash_alg: Unmarshal::unmarshal(src)?,
+            kdf: Unmarshal::unmarshal(src)?,
+        })
+    }
+}
+
 /// `TPMS_DERIVE` structure defined in TPM 2.0 Part 2: Structures, Section 11.1.9 (Table 156).
 ///
 /// Parameters for key derivation input (`label`, `context`).

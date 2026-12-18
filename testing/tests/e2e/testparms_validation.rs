@@ -146,12 +146,12 @@ fn scheme_with_null_hash_or_kdf_rejected() {
 
     // 3. TPM2_TestParms (0x018A) with KeyedHash (0x0008), scheme=XOR (0x000A), hash=SHA256 (0x000B), kdf=NULL (0x0010)
     // Total size: 10 + 2 + 2 + 2 + 2 = 18 (0x12)
-    // `TPMS_SCHEME_XOR` only allows `TPM_ALG_KDF1_SP800_108`; `TPM_ALG_NULL` is rejected with KDF.
+    // Part 2 Table 166 defines `TPMS_SCHEME_XOR.kdf` as `TPMI_ALG_KDF+` (`TPM_ALG_NULL` allowed).
     let req_test_parms_xor_null_kdf = hex("8001 00000012 0000018A 0008 000A 000B 0010");
     assert_eq!(
         transact_rc_of(&mut sim, &req_test_parms_xor_null_kdf),
-        TpmRc::KDF.with(Position::parameter(1)).get(),
-        "TestParms KeyedHash XOR with TPM_ALG_NULL inner KDF must return TPM_RC_KDF + P1"
+        0,
+        "TestParms KeyedHash XOR with TPM_ALG_NULL inner KDF must return TPM_RC_SUCCESS"
     );
 
     // 4. TPM2_TestParms (0x018A) with KeyedHash (0x0008), scheme=XOR (0x000A), hash=NULL (0x0010), kdf=NULL (0x0010)
@@ -238,8 +238,8 @@ fn unknown_selector_and_truncated_parameters() {
     assert_eq!(rc, TpmRc::INSUFFICIENT.with(Position::parameter(1)).get());
 }
 
-/// `TPM2_TestParms` accepts `KDF1_SP800_108` and rejects a NULL KDF in `TPMS_SCHEME_XOR`, and
-/// reports trailing bytes as `TPM_RC_SIZE`.
+/// `TPM2_TestParms` accepts a NULL KDF in `TPMS_SCHEME_XOR` and reports trailing bytes as
+/// `TPM_RC_SIZE`.
 #[test]
 fn xor_null_kdf_and_trailing_bytes() {
     let mut sim = Tpm::new();
@@ -247,10 +247,7 @@ fn xor_null_kdf_and_trailing_bytes() {
     xor.extend_from_slice(&0x000Au16.to_be_bytes()); // XOR
     xor.extend_from_slice(&0x000Bu16.to_be_bytes()); // SHA256
     xor.extend_from_slice(&0x0010u16.to_be_bytes()); // kdf NULL
-    assert_eq!(
-        test_parms(&mut sim, &xor),
-        TpmRc::KDF.with(Position::parameter(1)).get()
-    );
+    assert_eq!(test_parms(&mut sim, &xor), 0);
 
     let mut xor_valid = 0x0008u16.to_be_bytes().to_vec();
     xor_valid.extend_from_slice(&0x000Au16.to_be_bytes()); // XOR
@@ -273,7 +270,7 @@ fn xor_null_kdf_and_trailing_bytes() {
 #[test]
 fn first_invalid_field_in_wire_order_is_reported() {
     let mut sim = Tpm::new();
-    let cases: [(&str, u32); 6] = [
+    let cases: [(&str, u32); 7] = [
         // SYMCIPHER: AES, keyBits 769, mode 0x0001.
         ("8001000000120000018a0025000603010001", 0x1C4),
         // RSA: symmetric NULL, scheme 0x0008 (not an RSA scheme).
@@ -281,8 +278,19 @@ fn first_invalid_field_in_wire_order_is_reported() {
         // ECC: symmetric NULL, scheme 0x0010 0x0b03 ... (curve/kdf garbage).
         ("8001000000160000018a0023001000100b030000000b", 0x1E6),
         ("8001000000160000018a002300100016000000000a0b", 0x1D2),
+        // ECDAA with SHA-512 (0x000D): without `sha512`, SHA-512 fails first with HASH (0x1C3);
+        // with `sha512`, KDF1_SP800_108 (0x0022) fails before kdf hash (0x1CC).
         (
             "80010000001e0000018a0023000600800043001a000d0000000400220000",
+            if cfg!(feature = "sha512") {
+                0x1CC
+            } else {
+                0x1C3
+            },
+        ),
+        // Same with SHA-256 (0x000B): KDF1_SP800_108 fails with KDF before kdf hash 0x0000.
+        (
+            "80010000001e0000018a0023000600800043001a000b0000000400220000",
             0x1CC,
         ),
         ("8001000000160000018a0023001000100b030007370b", 0x1E6),

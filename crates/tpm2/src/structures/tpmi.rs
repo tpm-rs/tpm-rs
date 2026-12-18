@@ -1,5 +1,99 @@
 use crate::{errors::*, *};
 
+/// `TPMI_ALG_KDF` interface type defined in TPM 2.0 Part 2: Structures, Section 9.31 (Table 62).
+///
+/// Selects a key derivation function algorithm (`MGF1`, `KDF1_SP800_56A`, `KDF2`, `KDF1_SP800_108`,
+/// and `HKDF` when the `hkdf` feature is enabled).
+/// Note: `TPM_ALG_NULL` is represented as `Option<TpmiAlgKdf>::None`.
+#[doc(alias = "TPMI_ALG_KDF")]
+#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+#[repr(u16)]
+pub enum TpmiAlgKdf {
+    Mgf1 = Alg::MGF1.tag(),
+    Kdf1Sp800_56a = Alg::KDF1_SP800_56A.tag(),
+    Kdf2 = Alg::KDF2.tag(),
+    Kdf1Sp800_108 = Alg::KDF1_SP800_108.tag(),
+    #[cfg(feature = "hkdf")]
+    Hkdf = Alg::HKDF.tag(),
+}
+
+impl TryFrom<Alg> for TpmiAlgKdf {
+    type Error = UnmarshalError;
+    fn try_from(a: Alg) -> Result<Self, Self::Error> {
+        match a {
+            Alg::MGF1 => Ok(Self::Mgf1),
+            Alg::KDF1_SP800_56A => Ok(Self::Kdf1Sp800_56a),
+            Alg::KDF2 => Ok(Self::Kdf2),
+            Alg::KDF1_SP800_108 => Ok(Self::Kdf1Sp800_108),
+            #[cfg(feature = "hkdf")]
+            Alg::HKDF => Ok(Self::Hkdf),
+            _ => Err(UnmarshalError::Kdf),
+        }
+    }
+}
+
+impl TryFrom<u16> for TpmiAlgKdf {
+    type Error = UnmarshalError;
+    fn try_from(val: u16) -> Result<Self, Self::Error> {
+        Self::try_from(Alg::from(val))
+    }
+}
+
+impl From<TpmiAlgKdf> for Alg {
+    fn from(kdf: TpmiAlgKdf) -> Self {
+        Alg::from_tag(kdf as u16)
+    }
+}
+
+impl Marshal for TpmiAlgKdf {
+    const MAX_SIZE: usize = Alg::MAX_SIZE;
+    type MaxBuffer = [u8; Self::MAX_SIZE];
+
+    fn marshal(&self, dst: &mut Self::MaxBuffer) -> usize {
+        Alg::from(*self).marshal(dst)
+    }
+}
+
+impl<'a> Unmarshal<'a> for TpmiAlgKdf {
+    fn unmarshal(src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+        Alg::unmarshal(src)?.try_into()
+    }
+}
+
+impl TryFrom<Alg> for Option<TpmiAlgKdf> {
+    type Error = UnmarshalError;
+    fn try_from(a: Alg) -> Result<Self, Self::Error> {
+        match a {
+            Alg::NULL => Ok(None),
+            _ => TpmiAlgKdf::try_from(a).map(Some),
+        }
+    }
+}
+
+impl From<Option<TpmiAlgKdf>> for Alg {
+    fn from(kdf: Option<TpmiAlgKdf>) -> Self {
+        match kdf {
+            Some(alg) => alg.into(),
+            None => Alg::NULL,
+        }
+    }
+}
+
+impl Marshal for Option<TpmiAlgKdf> {
+    const MAX_SIZE: usize = Alg::MAX_SIZE;
+    type MaxBuffer = [u8; Self::MAX_SIZE];
+
+    fn marshal(&self, dst: &mut Self::MaxBuffer) -> usize {
+        Alg::from(*self).marshal(dst)
+    }
+}
+
+impl<'a> Unmarshal<'a> for Option<TpmiAlgKdf> {
+    fn unmarshal(src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+        Alg::unmarshal(src)?.try_into()
+    }
+}
+
 /// `TPMI_ALG_CIPHER_MODE` interface type defined in TPM 2.0 Part 2: Structures, Section 9.26 (Table 57).
 ///
 /// Selects a symmetric block cipher encryption mode of operation (CTR, OFB, CBC, CFB, or ECB).

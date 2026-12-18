@@ -1,0 +1,36 @@
+authsize-rc: return TPM_RC_AUTHSIZE for invalid authorizationSize
+
+Classification: spec-deviation bug fix.
+
+Specification (TPM 2.0 Part 3, Section 5.5, items 3 and 4.3):
+Out-of-range `authorizationSize` (< 9 or > remaining command size) and excess
+bytes remaining after unmarshaling `MAX_SESSION_NUM` (3) sessions shall return
+`TPM_RC_AUTHSIZE` rather than `TPM_RC_SIZE`.
+
+diff --git a/TPMCmd/tpm/src/main/ExecCommand.c b/TPMCmd/tpm/src/main/ExecCommand.c
+--- a/TPMCmd/tpm/src/main/ExecCommand.c
++++ b/TPMCmd/tpm/src/main/ExecCommand.c
+@@ -243,7 +243,7 @@
+         // sessions are unmarshaled.
+         if(command.authSize < 9 || command.authSize > command.parameterSize)
+         {
+-            result = TPM_RC_SIZE;
++            result = TPM_RC_AUTHSIZE;
+             goto Cleanup;
+         }
+         command.parameterSize -= command.authSize;
+diff --git a/TPMCmd/tpm/src/main/SessionProcess.c b/TPMCmd/tpm/src/main/SessionProcess.c
+--- a/TPMCmd/tpm/src/main/SessionProcess.c
++++ b/TPMCmd/tpm/src/main/SessionProcess.c
+@@ -1221,10 +1221,10 @@
+         errorIndex = TPM_RC_S + g_rcIndex[sessionIndex];
+ 
+         // If maximum allowed number of sessions has been parsed, return a size
+         // error with a session number that is larger than the number of allowed
+         // sessions
+         if(sessionIndex == MAX_SESSION_NUM)
+-            return TPM_RCS_SIZE + errorIndex;
++            return TPM_RC_AUTHSIZE;
+         // make sure that the associated handle for each session starts out
+         // unassigned
+         s_associatedHandles[sessionIndex] = TPM_RH_UNASSIGNED;

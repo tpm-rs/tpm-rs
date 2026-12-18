@@ -117,3 +117,25 @@ fn owner_signer_obfuscated_endorsement_plain() {
     assert_eq!(sh_info.firmware_version, plain_firmware);
     assert_ne!(sh.firmware_version, plain_firmware);
 }
+
+/// Obfuscation KDFa for non-EH/PH signers uses `signer.public.name_alg` (not
+/// `CONTEXT_INTEGRITY_HASH_ALG`), verified differentially for SHA-1 and SHA-256 signers.
+#[test]
+fn obfuscation_uses_signer_name_alg() {
+    let mut sim = Tpm::new();
+    let mut sha1_tmpl = rsa_sign_template(Some(TpmtRsaScheme::Rsassa(TpmiAlgHash::Sha1)));
+    sha1_tmpl.name_alg = Some(TpmiAlgHash::Sha1);
+    let sha1_key = create_primary_in(&mut sim, Handle::RH_OWNER, sha1_tmpl);
+    let sha256_tmpl = rsa_sign_template(Some(TpmtRsaScheme::Rsassa(TpmiAlgHash::Sha256)));
+    let sha256_key = create_primary_in(&mut sim, Handle::RH_OWNER, sha256_tmpl);
+
+    let sha1_attest = get_time(&mut sim, Handle::RH_ENDORSEMENT, sha1_key, None, 2)
+        .expect("GetTime (SHA-1 signer) failed")
+        .time_info
+        .0;
+    let sha256_attest = get_time(&mut sim, Handle::RH_ENDORSEMENT, sha256_key, None, 2)
+        .expect("GetTime (SHA-256 signer) failed")
+        .time_info
+        .0;
+    assert_ne!(sha1_attest.firmware_version, sha256_attest.firmware_version);
+}

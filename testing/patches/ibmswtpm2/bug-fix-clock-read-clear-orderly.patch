@@ -1,0 +1,32 @@
+clock-read-clear-orderly: clear orderly state on ReadClock and unsigned attestations
+
+Classification: spec-deviation bug fix.
+
+Specification (TPM 2.0 Part 1, Section 33.3.3, "Orderly State"):
+Commands that read/return Clock (`TPM2_ReadClock`, unsigned `TPM2_GetTime`, etc.)
+must clear the orderly state (`NvClearOrderly`) so a subsequent `TPM2_Startup(STATE)`
+cannot resume with the stale orderly clock.
+
+diff --git a/src/Attest_spt.c b/src/Attest_spt.c
+--- a/src/Attest_spt.c
++++ b/src/Attest_spt.c
+@@ -156,7 +156,7 @@
+     if(signKey == NULL)
+ 	{
+ 	    signature->sigAlg = TPM_ALG_NULL;
+-	    result = TPM_RC_SUCCESS;
++	    result = NvClearOrderly();
+ 	}
+     else
+ 	{
+diff --git a/src/ClockCommands.c b/src/ClockCommands.c
+--- a/src/ClockCommands.c
++++ b/src/ClockCommands.c
+@@ -74,6 +74,7 @@
+ 	fprintf(f, "TPM2_ReadClock:\n");
+ 	fclose(f);
+     }
++    RETURN_IF_ORDERLY;
+     // Command Output
+     out->currentTime.time = g_time;
+     TimeFillInfo(&out->currentTime.clockInfo);

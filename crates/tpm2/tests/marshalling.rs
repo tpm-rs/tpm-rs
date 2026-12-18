@@ -62,7 +62,10 @@ fn test_marshal_enum_override() {
 #[test]
 #[cfg(feature = "sha256")]
 fn test_keyedhash_scheme_xor() {
-    let scheme = Some(TpmtKeyedHashScheme::Xor(TpmiAlgHash::Sha256));
+    let scheme = Some(TpmtKeyedHashScheme::Xor(TpmsSchemeXor {
+        hash_alg: TpmiAlgHash::Sha256,
+        kdf: Some(TpmiAlgKdf::Kdf1Sp800_108),
+    }));
     let mut buf = [0u8; <Option<TpmtKeyedHashScheme>>::MAX_SIZE];
     let n = scheme.marshal(&mut buf);
     assert_eq!(n, 6);
@@ -81,8 +84,30 @@ fn test_keyedhash_scheme_xor() {
         Ok(scheme)
     );
 
-    // Reject NULL or other KDFs with UnmarshalError::Kdf.
-    for bad_kdf in [Alg::NULL, Alg::KDF2] {
+    // Accept TPM_ALG_NULL and other implemented KDFs per TPM 2.0 Part 2 Table 166 (`TPMI_ALG_KDF+`).
+    for (wire_alg, expected_kdf) in [
+        (Alg::NULL, None),
+        (Alg::KDF2, Some(TpmiAlgKdf::Kdf2)),
+        (Alg::KDF1_SP800_56A, Some(TpmiAlgKdf::Kdf1Sp800_56a)),
+        (Alg::MGF1, Some(TpmiAlgKdf::Mgf1)),
+    ] {
+        let wire = [
+            Alg::XOR.id().to_be_bytes(),
+            Alg::SHA256.id().to_be_bytes(),
+            wire_alg.id().to_be_bytes(),
+        ]
+        .concat();
+        assert_eq!(
+            Option::<TpmtKeyedHashScheme>::unmarshal(&mut wire.as_slice()),
+            Ok(Some(TpmtKeyedHashScheme::Xor(TpmsSchemeXor {
+                hash_alg: TpmiAlgHash::Sha256,
+                kdf: expected_kdf,
+            })))
+        );
+    }
+
+    // Reject non-KDF algorithms with UnmarshalError::Kdf.
+    for bad_kdf in [Alg::SHA256, Alg::HMAC] {
         let wire = [
             Alg::XOR.id().to_be_bytes(),
             Alg::SHA256.id().to_be_bytes(),

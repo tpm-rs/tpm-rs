@@ -281,6 +281,9 @@ impl<P: Platform> Engine<'_, P> {
         qualifying_data: &[u8],
     ) -> Result<Option<OwnedSignature>, TpmRc> {
         let Some(signer) = signer else {
+            // Even when signing is skipped (TPM_RH_NULL signer), reading Time/Clock in an
+            // attestation structure requires clearing orderly state (Part 1, Section 33.3.3).
+            self.nv_clear_orderly()?;
             return Ok(None);
         };
         let scheme = scheme.ok_or_else(|| TpmRc::SCHEME.to_rc())?;

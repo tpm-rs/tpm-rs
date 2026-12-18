@@ -10,6 +10,7 @@ use crate::_common::{
     start_session_of_type, tpm2b_params, transact,
 };
 use testing::tpm::Tpm;
+use tpm2::errors::TpmRc;
 use tpm2::{Handle, TpmCc, TpmSe, TpmaObject};
 
 /// authorizationSize < 9, password nonce non-empty, handle errors (REFERENCE_H0) before session attribute errors.
@@ -25,7 +26,7 @@ fn auth_size_nonce_and_handle_error_order() {
         Some(&[]),
         &8u16.to_be_bytes(),
     );
-    assert_eq!(rc_of(&transact(&mut sim, &cmd)), RC_SIZE);
+    assert_eq!(rc_of(&transact(&mut sim, &cmd)), TpmRc::AUTHSIZE.get());
 
     // A password session must have an empty nonce.
     let rc = exec(
@@ -183,7 +184,7 @@ fn command_header_and_auth_area_sizes() {
         Some(&[]),
         &8u16.to_be_bytes(),
     );
-    assert_eq!(rc_of(&transact(&mut sim, &cmd)), RC_SIZE);
+    assert_eq!(rc_of(&transact(&mut sim, &cmd)), TpmRc::AUTHSIZE.get());
 
     // Session commands accept the same parameter sizes as commands without sessions: a large
     // (malformed) TPM2_LoadExternal reaches the command handler instead of a bare TPM_RC_SIZE.

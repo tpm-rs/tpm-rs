@@ -3,11 +3,12 @@
 
 use crate::_common::{
     ATTR_CONTINUE, AuthEntry, EMPTY_POLICY, NV_AUTHREAD, NV_AUTHWRITE, NV_NO_DA, RC_AUTH_TYPE,
-    RC_AUTH_UNAVAILABLE, RC_SUCCESS, create_sealed, define_nv_raw, hmac_entry, nv_read_public_name,
-    object_name, raw_entry, send_rc_with_auth_entries, set_owner_auth, start_session_of_type,
-    tpm2b_params, unseal_with_auth_entry,
+    RC_SUCCESS, create_sealed, define_nv_raw, hmac_entry, nv_read_public_name, object_name,
+    raw_entry, send_rc_with_auth_entries, set_owner_auth, start_session_of_type, tpm2b_params,
+    unseal_with_auth_entry,
 };
 use testing::tpm::Tpm;
+use tpm2::errors::{Position, TpmRc};
 use tpm2::{Handle, TpmCc, TpmSe, TpmaObject};
 
 /// DUP role, ADMIN role on non-objects and PCRs with an authPolicy require a policy session (TPM_RC_AUTH_TYPE otherwise)
@@ -100,17 +101,17 @@ fn dup_admin_and_pcr_policy_roles_require_policy_session() {
     set_owner_auth(&mut sim, b"x");
 }
 
-/// USER-role password/HMAC auth of an object with userWithAuth clear fails with TPM_RC_AUTH_UNAVAILABLE; its policy still works
+/// USER-role password/HMAC auth of an object with userWithAuth clear fails with TPM_RC_POLICY_FAIL + S1; its policy still works
 ///
 /// USER role authorization of an object with `userWithAuth` clear by a password or HMAC
-/// session: `TPM_RC_AUTH_UNAVAILABLE` (C `IsAuthValueAvailable()`), not `TPM_RC_AUTH_TYPE`.
+/// session: `TPM_RC_POLICY_FAIL + RC_S1` (TPM 2.0 Part 3, Section 5.6 item 7.1).
 #[test]
-fn user_role_without_user_with_auth_is_auth_unavailable() {
+fn user_role_without_user_with_auth_requires_policy_session() {
     let mut sim = Tpm::new();
     let item = create_sealed(&mut sim, TpmaObject::NO_DA, b"a", &EMPTY_POLICY);
     assert_eq!(
         unseal_with_auth_entry(&mut sim, item, AuthEntry::pw(b"a")),
-        RC_AUTH_UNAVAILABLE
+        TpmRc::POLICY_FAIL.with(Position::session(1)).get()
     );
 
     let session = start_session_of_type(&mut sim, TpmSe::HMAC);
@@ -118,7 +119,7 @@ fn user_role_without_user_with_auth_is_auth_unavailable() {
     let auth = hmac_entry(&session, TpmCc::Unseal, &names, &[], b"a", ATTR_CONTINUE);
     assert_eq!(
         unseal_with_auth_entry(&mut sim, item, auth),
-        RC_AUTH_UNAVAILABLE
+        TpmRc::POLICY_FAIL.with(Position::session(1)).get()
     );
 
     // The policy is still usable.

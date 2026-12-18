@@ -586,3 +586,34 @@ fn writeall_requires_full_write() {
     };
     execute_with_password_sessions(&mut sim, &write_cmd_full, 1, &[]).unwrap();
 }
+
+/// Self-authorized `NV_Read` of an unwritten index must return `TPM_RC_NV_UNINITIALIZED` before
+/// checking `authValue` and must not increment the dictionary attack counter (Part 3, Section 31.1).
+#[test]
+fn unwritten_self_auth_read_returns_nv_uninitialized_without_da() {
+    let mut sim = Tpm::new();
+    let nv_idx = Handle(0x0150_0060);
+    let define_cmd = NVDefineSpace {
+        auth_handle: Handle::RH_OWNER,
+        auth: Tpm2bAuth::from_bytes(b"correct").unwrap(),
+        public_info: Tpm2b(TpmsNvPublic {
+            nv_index: nv_idx,
+            name_alg: TpmiAlgHash::Sha256,
+            attributes: TpmaNv::OWNERWRITE | TpmaNv::AUTHREAD,
+            auth_policy: Tpm2bDigest::default(),
+            data_size: 8,
+        }),
+    };
+    execute_with_password_sessions(&mut sim, &define_cmd, 1, &[]).unwrap();
+
+    assert_eq!(get_tpm_property(&mut sim, TpmPt::LOCKOUT_COUNTER), 0);
+    let rc = send_rc_with_auth_entries(
+        &mut sim,
+        TpmCc::NVRead,
+        &[nv_idx.0, nv_idx.0],
+        &[AuthEntry::pw(b"wrong")],
+        &nv_read_params(8, 0),
+    );
+    assert_eq!(rc, TpmRc::NV_UNINITIALIZED.get());
+    assert_eq!(get_tpm_property(&mut sim, TpmPt::LOCKOUT_COUNTER), 0);
+}

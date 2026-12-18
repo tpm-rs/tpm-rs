@@ -312,8 +312,8 @@ impl<P: Platform> Engine<'_, P> {
         let key_len = match parms_and_id {
             OwnedPublicParmsAndId::Sym(sym_def, _) => (sym_def.key_bits() as usize) / 8,
             OwnedPublicParmsAndId::KeyedHash(scheme, _) => match scheme {
-                Some(TpmtKeyedHashScheme::Hmac(hash_alg))
-                | Some(TpmtKeyedHashScheme::Xor(hash_alg)) => hash_alg.digest_size(),
+                Some(TpmtKeyedHashScheme::Hmac(hash_alg)) => hash_alg.digest_size(),
+                Some(TpmtKeyedHashScheme::Xor(xor)) => xor.hash_alg.digest_size(),
                 None => name_alg.digest_size(),
             },
             OwnedPublicParmsAndId::Ecc(parms, _) => {
@@ -562,11 +562,11 @@ impl<P: Platform> Engine<'_, P> {
             && attrs.contains(TpmaObject::DECRYPT);
         let seed_len = if is_derivation_parent {
             if let crate::owned::OwnedPublicParmsAndId::KeyedHash(
-                Some(TpmtKeyedHashScheme::Xor(hash_alg)),
+                Some(TpmtKeyedHashScheme::Xor(xor)),
                 _,
             ) = &obj.public.parms_and_id
             {
-                name_alg = *hash_alg;
+                name_alg = xor.hash_alg;
             }
             let len = core::cmp::min(obj.private_len, parent_seed_val.len());
             parent_seed_val[..len].copy_from_slice(&obj.private[..len]);
@@ -826,7 +826,12 @@ impl<P: Platform> Engine<'_, P> {
                     if !matches!(scheme, Some(TpmtKeyedHashScheme::Hmac(_))) {
                         return Err(TpmRc::SCHEME.to_rc());
                     }
-                } else if !matches!(scheme, Some(TpmtKeyedHashScheme::Xor(_))) {
+                } else if !matches!(
+                    scheme,
+                    Some(TpmtKeyedHashScheme::Xor(xor))
+                        if !attrs.contains(TpmaObject::RESTRICTED)
+                            || xor.kdf == Some(tpm2::TpmiAlgKdf::Kdf1Sp800_108)
+                ) {
                     return Err(TpmRc::SCHEME.to_rc());
                 }
                 None

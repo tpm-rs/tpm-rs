@@ -1,0 +1,32 @@
+user-with-auth-policy-fail: return TPM_RC_POLICY_FAIL when userWithAuth is CLEAR
+
+Classification: spec-deviation bug fix.
+
+Specification (TPM 2.0 Part 3, Section 5.6, item 7.1):
+In USER role on an object whose sensitive portion is loaded (`publicOnly == CLEAR`)
+and whose `userWithAuth` attribute is CLEAR, non-policy authorization fails with
+`TPM_RC_POLICY_FAIL` (with session modifier) instead of `TPM_RC_AUTH_UNAVAILABLE`.
+
+diff --git a/TPMCmd/tpm/src/main/SessionProcess.c b/TPMCmd/tpm/src/main/SessionProcess.c
+--- a/TPMCmd/tpm/src/main/SessionProcess.c
++++ b/TPMCmd/tpm/src/main/SessionProcess.c
+@@ -1514,7 +1514,19 @@
+         // Note: The authValue is going to be "used" even if it is an EmptyAuth.
+         // and the session is bound.
+         if(!IsAuthValueAvailable(associatedHandle, command->index, sessionIndex))
++        {
++            if(HandleGetType(associatedHandle) == TPM_HT_TRANSIENT
++               && CommandAuthRole(command->index, sessionIndex) == AUTH_USER)
++            {
++                OBJECT* object = HandleToObject(associatedHandle);
++                if(object != NULL
++                   && !ObjectIsSequence(object)
++                   && object->attributes.publicOnly == CLEAR
++                   && !IS_ATTRIBUTE(object->publicArea.objectAttributes, TPMA_OBJECT, userWithAuth))
++                    return TPM_RC_POLICY_FAIL;
++            }
+             return TPM_RC_AUTH_UNAVAILABLE;
++        }
+     }
+     else
+     {

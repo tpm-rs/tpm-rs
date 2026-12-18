@@ -169,9 +169,8 @@ impl<P: Platform> Engine<'_, P> {
         // SYMCIPHER key it is its mode.
         let key_alg = match &key_obj.public.parms_and_id {
             OwnedPublicParmsAndId::KeyedHash(scheme, _) => match scheme {
-                Some(TpmtKeyedHashScheme::Hmac(hash)) | Some(TpmtKeyedHashScheme::Xor(hash)) => {
-                    Alg::from(*hash)
-                }
+                Some(TpmtKeyedHashScheme::Hmac(hash)) => Alg::from(*hash),
+                Some(TpmtKeyedHashScheme::Xor(xor)) => Alg::from(xor.hash_alg),
                 None => Alg::NULL,
             },
             OwnedPublicParmsAndId::Sym(sym, _) => Alg::from(sym.mode()),

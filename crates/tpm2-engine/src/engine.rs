@@ -2514,10 +2514,10 @@ impl<P: Platform> Engine<'_, P> {
             cmd_buf[auth_size_offset + 2],
             cmd_buf[auth_size_offset + 3],
         ]) as usize;
-        // Sanity check from the C reference `ExecuteCommand()`: the authorization area must be
-        // able to hold at least one minimal session (9 bytes) and must fit in the command.
+        // TPM 2.0 Part 3, Section 5.5 ("Session Area Validation"): `authorizationSize` must hold
+        // at least one minimal session (9 bytes) and fit in the remaining command bytes.
         if auth_size < 9 || request_size - (auth_size_offset + 4) < auth_size {
-            return Err(TpmRc::SIZE.to_rc());
+            return Err(TpmRc::AUTHSIZE);
         }
 
         let mut auth_sessions = [OwnedAuthCommand::default(); 3];
@@ -2526,7 +2526,7 @@ impl<P: Platform> Engine<'_, P> {
         let mut unmarsh = &cmd_buf[auth_size_offset + 4..auth_size_offset + 4 + auth_size];
         while !unmarsh.is_empty() {
             if auth_sessions_len >= 3 {
-                return Err(TpmRc::SIZE.with(Position::session(4)));
+                return Err(TpmRc::AUTHSIZE);
             }
             let auth = OwnedAuthCommand::unmarshal(&mut unmarsh)
                 .map_err(|e| e.with(Position::session((auth_sessions_len + 1) as u8)))?;
@@ -3002,6 +3002,69 @@ impl<P: Platform> Engine<'_, P> {
         }
     }
 
+    /// Returns whether `handle` is a loaded non-sequence object with `userWithAuth` clear in USER
+    /// role (TPM 2.0 Part 3, Section 5.6 item 7.1: non-policy authorization fails with
+    /// `TPM_RC_POLICY_FAIL`).
+    fn is_object_missing_user_with_auth(
+        &mut self,
+        cc: TpmCc,
+        handle_index: usize,
+        handle: u32,
+    ) -> bool {
+        matches!(
+            Handle(handle).handle_type(),
+            Some(TpmHt::Transient) | Some(TpmHt::Persistent)
+        ) && self.state.find_active_sequence(handle).is_none()
+            && command_auth_role(cc, handle_index) == AuthRole::User
+            && self.authorized_object(handle).is_some_and(|obj| {
+                !obj.public_only
+                    && !obj
+                        .public
+                        .object_attributes
+                        .contains(tpm2::TpmaObject::USER_WITH_AUTH)
+            })
+    }
+
+    /// Returns whether `cc` is an NV read command (`NV_Read` / `NV_Certify`) authorizing directly
+    /// against an NV Index whose `TPMA_NV_WRITTEN` attribute is clear (TPM 2.0 Part 3,
+    /// Section 31.1: must fail with `TPM_RC_NV_UNINITIALIZED` before checking the NV Index
+    /// `authValue` or dictionary attack logic).
+    fn is_nv_read_unwritten(&mut self, cc: TpmCc, handle: u32) -> bool {
+        (cc == TpmCc::NVRead || cc == TpmCc::NVCertify)
+            && Handle(handle).handle_type() == Some(TpmHt::NVIndex)
+            && self
+                .read_nv_index_public(handle)
+                .is_some_and(|(_, nv_public)| {
+                    !nv_public.attributes.contains(tpm2::TpmaNv::WRITTEN)
+                        && !matches!(
+                            nv_public.attributes.get_index_type(),
+                            Ok(tpm2::TpmNt::PinFail) | Ok(tpm2::TpmNt::PinPass)
+                        )
+                })
+    }
+
+    fn check_non_policy_session_auth(
+        &mut self,
+        cc: TpmCc,
+        h_idx: usize,
+        handle: u32,
+        pos: Position,
+    ) -> Result<(), TpmRc> {
+        if self.is_policy_session_required(cc, h_idx, handle) {
+            return Err(TpmRc::AUTH_TYPE);
+        }
+        if !self.is_auth_value_available(cc, h_idx, handle) {
+            if self.is_object_missing_user_with_auth(cc, h_idx, handle) {
+                return Err(TpmRc::POLICY_FAIL.with(pos));
+            }
+            return Err(TpmRc::AUTH_UNAVAILABLE);
+        }
+        if self.is_nv_read_unwritten(cc, handle) {
+            return Err(TpmRc::NV_UNINITIALIZED);
+        }
+        Ok(())
+    }
+
     /// Returns whether the entity-specific conditions of C `IsAuthPolicyAvailable()` that are
     /// not covered by `check_policy_auth_session` hold for `handle`:
     /// - objects whose sensitive area is not loaded (public-only) never have a policy available;
@@ -3239,16 +3302,12 @@ impl<P: Platform> Engine<'_, P> {
                 let da_protected = self.has_da_protection(handle);
 
                 // C `CheckAuthSession()`: a password session always uses the authValue, so DA
-                // lockout is checked first, then whether the authValue may be used at all.
-                if da_protected {
+                // lockout is checked first (except for unwritten NV read self-auth, Part 3
+                // Section 31.1), then whether the authValue may be used at all.
+                if da_protected && !self.is_nv_read_unwritten(cc, handle) {
                     self.check_da_lockout(lockout_auth)?;
                 }
-                if self.is_policy_session_required(cc, h_idx, handle) {
-                    return Err(TpmRc::AUTH_TYPE);
-                }
-                if !self.is_auth_value_available(cc, h_idx, handle) {
-                    return Err(TpmRc::AUTH_UNAVAILABLE);
-                }
+                self.check_non_policy_session_auth(cc, h_idx, handle, pos)?;
 
                 // C `CheckPWAuthSession()`: both values have their trailing zeros removed and
                 // must then be identical (same length and contents).
@@ -3435,21 +3494,20 @@ impl<P: Platform> Engine<'_, P> {
                 let mut da_protected = false;
                 if let Some(h) = entity_handle {
                     da_protected = self.has_da_protection(h);
-                    // DA lockout only matters if the authValue is going to be used.
-                    if include_auth && da_protected {
+                    // DA lockout only matters if the authValue is going to be used (and not on
+                    // unwritten NV read self-auth per Part 3, Section 31.1).
+                    if include_auth && da_protected && !self.is_nv_read_unwritten(cc, h) {
                         self.check_da_lockout(h == Handle::RH_LOCKOUT.0)?;
                     }
                     if is_policy {
                         if !self.is_entity_auth_policy_allowed(cc, h_idx, h) {
                             return Err(TpmRc::AUTH_UNAVAILABLE);
                         }
+                        if include_auth && self.is_nv_read_unwritten(cc, h) {
+                            return Err(TpmRc::NV_UNINITIALIZED);
+                        }
                     } else {
-                        if self.is_policy_session_required(cc, h_idx, h) {
-                            return Err(TpmRc::AUTH_TYPE);
-                        }
-                        if !self.is_auth_value_available(cc, h_idx, h) {
-                            return Err(TpmRc::AUTH_UNAVAILABLE);
-                        }
+                        self.check_non_policy_session_auth(cc, h_idx, h, pos)?;
                     }
                 }
 

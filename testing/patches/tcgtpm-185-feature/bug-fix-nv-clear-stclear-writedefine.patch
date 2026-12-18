@@ -1,0 +1,24 @@
+nv-clear-stclear-writedefine: allow CLEAR_STCLEAR and WRITEDEFINE together
+
+Classification: spec-deviation bug fix.
+
+Specification (TPM 2.0 Part 1, "TPMA_NV_CLEAR_STCLEAR"; Part 2, `TPMA_NV`):
+`TPMA_NV_CLEAR_STCLEAR` and `TPMA_NV_WRITEDEFINE` are permitted together; on
+`TPM2_Startup(CLEAR)`, `NvEntityStartup` clears `TPMA_NV_WRITTEN` and therefore
+unlocks `TPMA_NV_WRITELOCKED`.
+
+diff --git a/TPMCmd/tpm/src/command/NVStorage/NV_spt.c b/TPMCmd/tpm/src/command/NVStorage/NV_spt.c
+--- a/TPMCmd/tpm/src/command/NVStorage/NV_spt.c
++++ b/TPMCmd/tpm/src/command/NVStorage/NV_spt.c
+@@ -473,11 +473,6 @@
+        && !IS_ATTRIBUTE(attributes, TPMA_NV, POLICYWRITE))
+         return TPM_RCS_ATTRIBUTES + blamePublic;
+ 
+-    // An index with TPMA_NV_CLEAR_STCLEAR can't have TPMA_NV_WRITEDEFINE SET
+-    if(IS_ATTRIBUTE(attributes, TPMA_NV, CLEAR_STCLEAR)
+-       && IS_ATTRIBUTE(attributes, TPMA_NV, WRITEDEFINE))
+-        return TPM_RCS_ATTRIBUTES + blamePublic;
+-
+     // Make sure that the creator of the index can delete the index
+     if((IS_ATTRIBUTE(attributes, TPMA_NV, PLATFORMCREATE)
+         && authHandle == TPM_RH_OWNER)

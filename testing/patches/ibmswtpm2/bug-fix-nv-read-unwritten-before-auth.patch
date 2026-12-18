@@ -1,0 +1,35 @@
+nv-read-unwritten-before-auth: check TPMA_NV_WRITTEN before NV Index authValue on read
+
+Classification: spec-deviation bug fix.
+
+Specification (TPM 2.0 Part 3, Section 31.1, "NV Storage"):
+If an NV Index has been defined and not written, any read operation requiring read
+authorization shall fail with `TPM_RC_NV_UNINITIALIZED` before checking the NV Index
+`authValue` and without logging to dictionary attack logic.
+
+diff --git a/src/SessionProcess.c b/src/SessionProcess.c
+--- a/src/SessionProcess.c
++++ b/src/SessionProcess.c
+@@ -1424,6 +1424,22 @@
+     else
+ 	// Password session
+ 	authUsed = TRUE;
++    if((command->code == TPM_CC_NV_Read || command->code == TPM_CC_NV_Certify)
++       && HandleGetType(associatedHandle) == TPM_HT_NV_INDEX)
++    {
++	NV_INDEX* nvIndex = NvGetIndexInfo(associatedHandle, NULL);
++	if(nvIndex != NULL
++	   && !IS_ATTRIBUTE(nvIndex->publicArea.attributes, TPMA_NV, WRITTEN)
++	   && !IsNvPinFailIndex(nvIndex->publicArea.attributes)
++	   && !IsNvPinPassIndex(nvIndex->publicArea.attributes))
++	{
++	    BOOL authAllowed = (sessionHandleType == TPM_HT_POLICY_SESSION)
++				   ? IsAuthPolicyAvailable(associatedHandle, command->index, sessionIndex)
++				   : IsAuthValueAvailable(associatedHandle, command->index, sessionIndex);
++	    if(authAllowed)
++		return TPM_RC_NV_UNINITIALIZED;
++	}
++    }
+     // If the authorization session is going to use an authValue, then make sure
+     // that access to that authValue isn't locked out.
+     if(authUsed)

@@ -56,7 +56,10 @@ fn get_deriver(sim: &mut Tpm) -> Handle {
             | TpmaObject::RESTRICTED,
         auth_policy: Tpm2bDigest::default(),
         parms_and_id: PublicParmsAndId::KeyedHash(
-            Some(TpmtKeyedHashScheme::Xor(TpmiAlgHash::Sha256)),
+            Some(TpmtKeyedHashScheme::Xor(TpmsSchemeXor {
+                hash_alg: TpmiAlgHash::Sha256,
+                kdf: Some(TpmiAlgKdf::Kdf1Sp800_108),
+            })),
             Tpm2bDigest::default(),
         ),
     };

@@ -169,7 +169,10 @@ fn long_data_event_banks_and_start_error_order() {
         Handle::RH_OWNER,
         hmac_template(
             base_attrs() | TpmaObject::RESTRICTED | TpmaObject::DECRYPT,
-            Some(TpmtKeyedHashScheme::Xor(TpmiAlgHash::Sha256)),
+            Some(TpmtKeyedHashScheme::Xor(TpmsSchemeXor {
+                hash_alg: TpmiAlgHash::Sha256,
+                kdf: Some(TpmiAlgKdf::Kdf1Sp800_108),
+            })),
         ),
         b"",
     );

@@ -12,8 +12,8 @@ use tpm2::commands::LoadExternal;
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{
     Handle, PublicParmsAndId, Tpm2bAuth, Tpm2bDigest, Tpm2bMaxBuffer, Tpm2bSensitiveData,
-    Tpm2bSymKey, TpmaObject, TpmiAlgHash, TpmtKeyedHashScheme, TpmtPublic, TpmtSensitive,
-    TpmuSensitiveComposite,
+    Tpm2bSymKey, TpmaObject, TpmiAlgHash, TpmiAlgKdf, TpmsSchemeXor, TpmtKeyedHashScheme,
+    TpmtPublic, TpmtSensitive, TpmuSensitiveComposite,
 };
 
 /// 7. Test MAC with an empty input buffer (0 bytes).
@@ -603,7 +603,10 @@ fn hmac_rejects_unsupported_hash_alg() {
 fn hmac_rejects_xor_key_kdf2() {
     let mut sim = Tpm::new();
 
-    let scheme = TpmtKeyedHashScheme::Xor(TpmiAlgHash::Sha256);
+    let scheme = TpmtKeyedHashScheme::Xor(TpmsSchemeXor {
+        hash_alg: TpmiAlgHash::Sha256,
+        kdf: Some(TpmiAlgKdf::Kdf2),
+    });
     let in_public = tpm2::Tpm2b(TpmtPublic {
         name_alg: Some(TpmiAlgHash::Sha256),
         object_attributes: TpmaObject::DECRYPT | TpmaObject::USER_WITH_AUTH,

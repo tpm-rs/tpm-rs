@@ -2,13 +2,14 @@
 //! or keeps.
 
 use crate::_common::{
-    SU_CLEAR, clear, clear_control, create_storage_primary_with_auth, evict, flush_context, nv_off,
-    nv_on, nv_unavailable, object_exists, pcr_update_counter, power_cycle_with, read_clock,
+    SU_CLEAR, SU_STATE, clear, clear_control, create_primary_in, create_storage_primary_with_auth,
+    ecc_sign_template, evict, flush_context, nv_off, nv_on, nv_unavailable, object_exists,
+    pcr_update_counter, power_cycle_with, read_clock,
 };
 use testing::tpm::Tpm;
-use tpm2::Handle;
 use tpm2::commands::{Clear, ClearControl, ContextLoad, ContextSave};
 use tpm2::errors::TpmRc;
+use tpm2::{Handle, TpmaObject, TpmiAlgHash};
 
 /// After ClearControl(disable), Clear is TPM_RC_DISABLED and ClearControl(enable) via lockout is TPM_RC_AUTH_FAIL
 #[test]
@@ -113,5 +114,36 @@ fn nv_checked_before_disable_clear() {
     assert_eq!(
         clear(&mut sim, Handle::RH_LOCKOUT),
         Err(TpmRc::DISABLED.get())
+    );
+}
+
+/// `TPM2_Clear` preserves `clearCount` so `stClear` platform contexts saved before a TPM Restart
+/// cannot become loadable again (TPM 2.0 Part 1, "Clear Control"; Part 3, `TPM2_Clear`).
+#[test]
+fn clear_preserves_clear_count_keeps_stclear_platform_context_invalid() {
+    let mut sim = Tpm::new();
+    let handle = create_primary_in(
+        &mut sim,
+        Handle::RH_PLATFORM,
+        ecc_sign_template(TpmiAlgHash::Sha256, TpmaObject::ST_CLEAR),
+    );
+    let saved = sim
+        .execute(ContextSave {
+            save_handle: handle,
+        })
+        .expect("ContextSave failed");
+    flush_context(&mut sim, handle).unwrap();
+
+    // TPM Restart: increments `clearCount` (`0 -> 1`).
+    assert_eq!(power_cycle_with(&mut sim, Some(SU_STATE), SU_CLEAR), 0);
+    // Clear must NOT reset `clearCount` back to 0.
+    clear(&mut sim, Handle::RH_PLATFORM).unwrap();
+
+    let res = sim.execute(ContextLoad {
+        context: saved.context,
+    });
+    assert!(
+        res.is_err(),
+        "stClear platform context saved before Restart must stay invalid after Clear"
     );
 }

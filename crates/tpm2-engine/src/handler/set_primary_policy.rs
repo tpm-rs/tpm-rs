@@ -60,7 +60,10 @@ pub(crate) fn set_primary_policy<P: Platform>(
 
     let expected_size = match cmd.hash_alg {
         None => 0,
-        Some(alg) => alg.digest_size(),
+        Some(alg) => {
+            crate::pcr::check_hash_supported::<P>(alg, Position::parameter(2))?;
+            alg.digest_size()
+        }
     };
     if cmd.auth_policy.get_size() as usize != expected_size {
         return Err(TpmRc::SIZE.with(Position::parameter(1)));
