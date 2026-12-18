@@ -4,6 +4,7 @@
 //! [`IndexState`] (kept in [`Nv::index`](crate::state::Nv::index)). Every byte-addressable
 //! [`NvStorage`] medium implements [`IndexState`] through [`manager`].
 
+pub(crate) mod index;
 pub mod manager;
 pub mod nv_capacity;
 pub mod orderly_ram;

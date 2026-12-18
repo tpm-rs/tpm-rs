@@ -254,13 +254,14 @@ fn missing_object_rc(handle: Handle, pos: Position) -> Result<TpmRc, TpmRc> {
 }
 
 impl<P: Platform> Engine<'_, P> {
-    /// Validates that `handle` is a `TPMI_DH_OBJECT` (transient or persistent)
-    /// and looks up the loaded object in `state.objects`.
+    /// Looks up a loaded object in `state.objects` after verifying handle syntax
+    /// (`TPMI_DH_OBJECT`) and hierarchy enablement (`shEnable` for storage
+    /// hierarchy persistent and transient objects, Part 3 §5.4 items 2.1–2.2).
     ///
     /// Matches TPM 2.0 Part 3 §5.4 response codes:
     /// - Non-object handle type -> `TPM_RC_VALUE + pos`.
-    /// - Unloaded transient object -> `TPM_RC_REFERENCE_H0..H6`.
-    /// - Unloaded persistent object -> `TPM_RC_HANDLE + pos`.
+    /// - Unloaded transient object (or disabled transient hierarchy) -> `TPM_RC_REFERENCE_H0..H6`.
+    /// - Unloaded persistent object (or disabled persistent hierarchy) -> `TPM_RC_HANDLE + pos`.
     pub(crate) fn resolve_object(
         &self,
         handle: Handle,

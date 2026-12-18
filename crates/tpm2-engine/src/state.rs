@@ -324,6 +324,14 @@ pub struct OrderlyData {
 /// Data saved by `TPM2_Shutdown(STATE)` and cleared on TPM Reset or TPM Restart.
 #[doc(alias("STATE_CLEAR_DATA", "gc"))]
 pub struct ClearData<P: Platform> {
+    /// Platform NV enable (`phEnableNV`, defaults to `true`).
+    #[doc(alias = "phEnableNV")]
+    pub ph_enable_nv: bool,
+    /// Platform hierarchy authorization value (`platformAuth`, cleared on TPM Reset/Restart).
+    #[doc(alias = "platformAuth")]
+    pub platform_auth: [u8; TpmiAlgHash::MAX_DIGEST_BYTES],
+    /// Active byte length of [`Self::platform_auth`].
+    pub platform_auth_len: usize,
     /// Saved values of state-saved PCRs (`PcrAttributes::save_state`).
     #[doc(alias = "pcrSave")]
     pub pcr_save: <P::PcrState as PcrState>::Saved,
@@ -338,10 +346,27 @@ pub struct ClearData<P: Platform> {
 impl<P: Platform> Default for ClearData<P> {
     fn default() -> Self {
         Self {
+            ph_enable_nv: true,
+            platform_auth: [0u8; TpmiAlgHash::MAX_DIGEST_BYTES],
+            platform_auth_len: 0,
             pcr_save: P::PcrState::ZEROED_SAVED,
             sh_enable: true,
             eh_enable: true,
         }
+    }
+}
+
+impl<P: Platform> ClearData<P> {
+    /// Returns the active slice of [`Self::platform_auth`].
+    pub fn platform_auth(&self) -> &[u8] {
+        &self.platform_auth[..self.platform_auth_len]
+    }
+}
+
+impl<P: Platform> Drop for ClearData<P> {
+    fn drop(&mut self) {
+        self.platform_auth.zeroize();
+        self.platform_auth_len = 0;
     }
 }
 
@@ -405,6 +430,9 @@ pub struct PersistentData {
     /// Lifetime counter incremented on every TPM Reset; overflow enters failure mode.
     #[doc(alias = "totalResetCount")]
     pub total_reset_count: u64,
+    /// Highest value reached by any deleted NV counter (`s_maxCounter`).
+    #[doc(alias = "maxCounter")]
+    pub max_counter: u64,
     /// Storage (Owner) hierarchy proof (`shProof`).
     #[doc(alias = "shProof")]
     pub sh_proof: [u8; PROOF_SIZE],
@@ -414,6 +442,11 @@ pub struct PersistentData {
     /// Platform hierarchy proof (`phProof`).
     #[doc(alias = "phProof")]
     pub ph_proof: [u8; PROOF_SIZE],
+    /// Owner hierarchy authorization value (`ownerAuth`).
+    #[doc(alias = "ownerAuth")]
+    pub owner_auth: [u8; TpmiAlgHash::MAX_DIGEST_BYTES],
+    /// Active byte length of [`Self::owner_auth`].
+    pub owner_auth_len: usize,
 }
 
 impl PersistentData {
@@ -430,9 +463,12 @@ impl PersistentData {
             orderly_state: None,
             reset_count: 0,
             total_reset_count: 0,
+            max_counter: 0,
             sh_proof: *sh,
             eh_proof: *eh,
             ph_proof: *ph,
+            owner_auth: [0u8; TpmiAlgHash::MAX_DIGEST_BYTES],
+            owner_auth_len: 0,
         })
     }
 }
@@ -449,10 +485,20 @@ impl Default for PersistentData {
             orderly_state: None,
             reset_count: 0,
             total_reset_count: 0,
+            max_counter: 0,
             sh_proof: [0u8; PROOF_SIZE],
             eh_proof: [0u8; PROOF_SIZE],
             ph_proof: [0u8; PROOF_SIZE],
+            owner_auth: [0u8; TpmiAlgHash::MAX_DIGEST_BYTES],
+            owner_auth_len: 0,
         }
+    }
+}
+
+impl PersistentData {
+    /// Returns the active slice of [`Self::owner_auth`].
+    pub fn owner_auth(&self) -> &[u8] {
+        &self.owner_auth[..self.owner_auth_len]
     }
 }
 
@@ -461,5 +507,7 @@ impl Drop for PersistentData {
         self.sh_proof.zeroize();
         self.eh_proof.zeroize();
         self.ph_proof.zeroize();
+        self.owner_auth.zeroize();
+        self.owner_auth_len = 0;
     }
 }

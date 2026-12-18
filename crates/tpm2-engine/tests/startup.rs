@@ -110,6 +110,7 @@ fn startup_reset_restart_and_resume_lifecycle() {
         assert_eq!(engine.platform().reseed_calls, 3);
         assert_eq!(counters(engine.state()), (1, 1, 2, 1, None));
 
+        engine.state_mut().nv.orderly.clock_safe = true;
         shutdown(&mut engine, TpmSu::State).unwrap();
         shutdown(&mut engine, TpmSu::Clear).unwrap();
         assert_eq!(
@@ -118,7 +119,8 @@ fn startup_reset_restart_and_resume_lifecycle() {
         );
     }
 
-    // Boot 4 (Reset after Shutdown(Clear)): Startup(State) fails and preserves orderly_state.
+    // Boot 4 (Reset after Shutdown(Clear)): Startup(State) fails and preserves orderly_state;
+    // orderly Reset preserves `clock_safe`.
     {
         let mut engine = Engine::init(&mut platform, &mut state);
         assert_eq!(
@@ -132,14 +134,16 @@ fn startup_reset_restart_and_resume_lifecycle() {
 
         startup(&mut engine, TpmSu::Clear).unwrap();
         assert_eq!(counters(engine.state()), (2, 2, 0, 0, None));
+        assert!(engine.state().nv.orderly.clock_safe);
     }
 
-    // Boot 5 (unorderly Reset): no prior Shutdown.
+    // Boot 5 (unorderly Reset): no prior Shutdown clears `clock_safe`.
     {
         let mut engine = Engine::init(&mut platform, &mut state);
         startup(&mut engine, TpmSu::Clear).unwrap();
         assert_eq!(counters(engine.state()), (3, 3, 0, 0, None));
         assert_eq!(engine.state().nv.index.marker, 7);
+        assert!(!engine.state().nv.orderly.clock_safe);
     }
 }
 

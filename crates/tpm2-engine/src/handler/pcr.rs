@@ -5,8 +5,8 @@ use tpm2::commands::{PCREvent, PCRExtend, PCRRead, responses};
 use tpm2::crypto::hash;
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{
-    Locality, Tpm2bDigest, TpmiAlgHash, TpmlDigest, TpmlDigestValues, TpmlElement,
-    TpmlPcrSelection, TpmsPcrSelect, TpmsPcrSelection, TpmtHa, UnmarshalCommand,
+    Locality, Tpm2bDigest, TpmiAlgHash, TpmiStCommandTag, TpmlDigest, TpmlDigestValues,
+    TpmlElement, TpmlPcrSelection, TpmsPcrSelect, TpmsPcrSelection, TpmtHa, UnmarshalCommand,
 };
 
 use crate::Engine;
@@ -30,6 +30,7 @@ fn bank_present(pcrs: &impl PcrState, alg: TpmiAlgHash, pcr: Option<usize>) -> b
 pub(crate) fn pcr_read<P: Platform>(
     engine: &mut Engine<'_, P>,
     _locality: Locality,
+    _tag: TpmiStCommandTag,
     params: &[u8],
     rsp_body: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {
@@ -99,6 +100,7 @@ pub(crate) fn pcr_read<P: Platform>(
 pub(crate) fn pcr_extend<P: Platform>(
     engine: &mut Engine<'_, P>,
     locality: Locality,
+    _tag: TpmiStCommandTag,
     mut body: &[u8],
     _rsp_body: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {
@@ -137,6 +139,7 @@ pub(crate) fn pcr_extend<P: Platform>(
 pub(crate) fn pcr_event<P: Platform>(
     engine: &mut Engine<'_, P>,
     locality: Locality,
+    _tag: TpmiStCommandTag,
     mut body: &[u8],
     rsp_body: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {
