@@ -82,6 +82,9 @@ pub(crate) fn startup<P: Platform>(
             engine.state.nv.reset = ResetData::default();
             engine.state.nv.reset.null_proof = *new_null_proof;
             engine.state.nv.clear = ClearData::default();
+            if prev_orderly.is_none() {
+                engine.state.nv.orderly.clock_safe = false;
+            }
             engine.state.nv.persistent.reset_count =
                 engine.state.nv.persistent.reset_count.wrapping_add(1);
             engine.state.nv.persistent.total_reset_count = next_total_reset_count;
@@ -113,6 +116,9 @@ pub(crate) fn startup<P: Platform>(
         }
     }
 
+    engine.state.objects.clear();
+    engine.state.sessions.clear();
+    engine.state.ph_enable = true;
     engine.state.nv.persistent.orderly_state = None;
     engine.state.startup_locality = Some(locality);
     Ok(0)

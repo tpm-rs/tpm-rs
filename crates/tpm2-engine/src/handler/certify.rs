@@ -9,12 +9,12 @@ use tpm2::{
 };
 
 use crate::Engine;
-use crate::attest::resolve_attest_scheme;
+use crate::attest::{check_in_scheme_hash, resolve_attest_scheme};
 use crate::dispatch::MAX_RESPONSE_BODY;
 use crate::handler::{marshal_response, to_entity_handles, unmarshal_command};
 use crate::platform::Platform;
 
-/// Handles `TPM2_Certify` (Part 3, Section 18.1).
+/// Handles `TPM2_Certify` (Part 3, Section 18.2).
 pub(crate) fn certify<P: Platform>(
     engine: &mut Engine<'_, P>,
     _locality: Locality,
@@ -25,20 +25,23 @@ pub(crate) fn certify<P: Platform>(
     let [object_handle, raw_sign_handle] = raw_handles;
     let sign_handle = (raw_sign_handle != Handle::RH_NULL).then_some(raw_sign_handle);
 
-    // Handle area load-status checks in wire order (Part 3 §5.4) before parameter unmarshaling.
+    // Handle area load-status checks in wire order (Part 3 §5.4) before
+    // authorization checks and parameter unmarshaling.
     let certified = engine.resolve_object(object_handle, Position::handle(1))?;
     let signer = match sign_handle {
         None => None,
         Some(h) => Some(engine.resolve_object(h, Position::handle(2))?),
     };
 
-    let handles = to_entity_handles(raw_handles);
-    let cmd: Certify<'_> = unmarshal_command(&handles, body)?;
-
-    // `objectHandle` requires authorization, which is unavailable for public-only objects.
-    if !certified.key.has_private() {
+    // Authorization checks (Part 3 §5.6): sequence objects have `authValue`
+    // available even without private key material (`SequenceType::Verify`).
+    if !certified.has_auth_available() || signer.is_some_and(|s| !s.has_auth_available()) {
         return Err(TpmRc::AUTH_UNAVAILABLE);
     }
+
+    let handles = to_entity_handles(raw_handles);
+    let cmd: Certify<'_> = unmarshal_command(&handles, body)?;
+    check_in_scheme_hash::<P::Crypto>(cmd.in_scheme, Position::parameter(2))?;
 
     // 1. Validate signer key and scheme first (matching TCG reference order).
     let actual_scheme = resolve_attest_scheme(
@@ -73,6 +76,7 @@ pub(crate) fn certify<P: Platform>(
     let signature = engine.sign_attestation_block(
         sign_handle,
         actual_scheme,
+        Position::parameter(2),
         &attest_buf[..attest_len],
         &mut sig_buf,
     )?;

@@ -5,13 +5,14 @@ use tpm2::crypto::{Block, CipherInput, Direction, SymmetricKey, hmac, kdfa};
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{
     AlgSym, Locality, Marshal, Name, Tpm2bDigest, Tpm2bEncryptedSecret, Tpm2bIdObject, TpmaObject,
-    TpmiAlgHash, UnmarshalCommand,
+    TpmiAlgHash, TpmtRsaScheme, UnmarshalCommand,
 };
 use zeroize::Zeroizing;
 
 use crate::Engine;
 use crate::dispatch::MAX_RESPONSE_BODY;
 use crate::handler::{marshal_response, to_entity_handles, unmarshal_command};
+use crate::object::ObjectKey;
 use crate::platform::Platform;
 
 /// Handles `TPM2_MakeCredential` (Part 3, Section 12.6).
@@ -41,9 +42,15 @@ pub(crate) fn make_credential<P: Platform>(
     {
         return Err(TpmRc::TYPE.with(Position::handle(1)));
     }
-    let name_alg = protector
-        .name_alg
-        .ok_or(TpmRc::TYPE.with(Position::handle(1)))?;
+    if attrs.contains(TpmaObject::SIGN_ENCRYPT) || attrs.contains(TpmaObject::X509_SIGN) {
+        return Err(TpmRc::ATTRIBUTES.with(Position::handle(1)));
+    }
+    if let ObjectKey::Rsa { parms, .. } = &protector.key
+        && !matches!(parms.scheme, None | Some(TpmtRsaScheme::Oaep(_)))
+    {
+        return Err(TpmRc::VALUE.with(Position::handle(1)));
+    }
+    let name_alg = protector.name_alg;
     let protector_sym = protector
         .key
         .symmetric_params()

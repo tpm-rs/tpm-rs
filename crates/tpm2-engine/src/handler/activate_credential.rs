@@ -4,14 +4,15 @@ use tpm2::commands::{ActivateCredential, responses};
 use tpm2::crypto::{Block, CipherInput, Crypto, Direction, SymmetricKey, hmac, kdfa};
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{
-    AlgSym, Locality, Name, Tpm2bDigest, Tpm2bIdObject, TpmaObject, TpmiAlgHash, Unmarshal,
-    UnmarshalCommand,
+    AlgSym, Locality, Name, Tpm2bDigest, Tpm2bIdObject, TpmaObject, TpmiAlgHash, TpmtRsaScheme,
+    Unmarshal, UnmarshalCommand,
 };
 use zeroize::Zeroizing;
 
 use crate::Engine;
 use crate::dispatch::MAX_RESPONSE_BODY;
 use crate::handler::{marshal_response, to_entity_handles, unmarshal_command};
+use crate::object::ObjectKey;
 use crate::platform::Platform;
 
 /// Handles `TPM2_ActivateCredential` (Part 3, Section 12.5).
@@ -24,17 +25,19 @@ pub(crate) fn activate_credential<P: Platform>(
     let raw_handles = ActivateCredential::unmarshal_handles(&mut body)?;
     let [activate_handle, key_handle] = raw_handles;
 
-    // Handle area load-status checks in wire order (Part 3 §5.4) before parameter unmarshaling.
+    // Handle area load-status checks in wire order (Part 3 §5.4) before
+    // authorization checks and parameter unmarshaling.
     let activate_obj = engine.resolve_object(activate_handle, Position::handle(1))?;
     let key_obj = engine.resolve_object(key_handle, Position::handle(2))?;
 
-    let handles = to_entity_handles(raw_handles);
-    let cmd: ActivateCredential<'_> = unmarshal_command(&handles, body)?;
-
-    // Both handles require authorization, which is unavailable for public-only objects.
-    if !activate_obj.key.has_private() || !key_obj.key.has_private() {
+    // Authorization check (Part 3 §5.6): both handles require authorization,
+    // which is unavailable for non-sequence public-only objects.
+    if !activate_obj.has_auth_available() || !key_obj.has_auth_available() {
         return Err(TpmRc::AUTH_UNAVAILABLE);
     }
+
+    let handles = to_entity_handles(raw_handles);
+    let cmd: ActivateCredential<'_> = unmarshal_command(&handles, body)?;
 
     // 1. Validate decryption (protector) object.
     if key_obj.sequence.is_some() {
@@ -47,18 +50,31 @@ pub(crate) fn activate_credential<P: Platform>(
     {
         return Err(TpmRc::TYPE.with(Position::handle(2)));
     }
-    let name_alg = key_obj
-        .name_alg
-        .ok_or(TpmRc::TYPE.with(Position::handle(2)))?;
+    if attrs.contains(TpmaObject::SIGN_ENCRYPT) || attrs.contains(TpmaObject::X509_SIGN) {
+        return Err(TpmRc::ATTRIBUTES.with(Position::handle(2)));
+    }
+    if let ObjectKey::Rsa { parms, .. } = &key_obj.key
+        && !matches!(parms.scheme, None | Some(TpmtRsaScheme::Oaep(_)))
+    {
+        return Err(TpmRc::VALUE.with(Position::handle(2)));
+    }
+    let name_alg = key_obj.name_alg;
     let key_sym = key_obj
         .key
         .symmetric_params()
         .ok_or(TpmRc::TYPE.with(Position::handle(2)))?;
     let digest_size = name_alg.digest_size();
 
-    // 2. Validate activated object (rejecting sequence objects) and capture its Name.
+    // 2. Validate activated object (rejecting sequence objects and #364
+    //    disallowed attributes) and capture its Name.
     if activate_obj.sequence.is_some() {
         return Err(TpmRc::TYPE.with(Position::handle(1)));
+    }
+    let act_attrs = activate_obj.object_attributes;
+    if act_attrs.contains(TpmaObject::X509_SIGN)
+        || (act_attrs.contains(TpmaObject::SIGN_ENCRYPT) && act_attrs.contains(TpmaObject::DECRYPT))
+    {
+        return Err(TpmRc::ATTRIBUTES.with(Position::handle(1)));
     }
     let mut activate_name_buf = [0u8; Name::MAX_BYTES];
     let activate_name_len = activate_obj

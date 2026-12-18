@@ -4,12 +4,12 @@ use tpm2::commands::{GetSessionAuditDigest, responses};
 use tpm2::crypto::{MAX_SIGNATURE_BYTES, SignatureBuffer};
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{
-    Handle, Locality, Marshal, Tpm2b, Tpm2bDigest, TpmsAttest, TpmsSessionAuditInfo, TpmuAttest,
-    Unmarshal, UnmarshalCommand,
+    Handle, Locality, Marshal, Tpm2b, Tpm2bDigest, TpmHt, TpmsAttest, TpmsSessionAuditInfo,
+    TpmuAttest, Unmarshal, UnmarshalCommand,
 };
 
 use crate::Engine;
-use crate::attest::resolve_attest_scheme;
+use crate::attest::{check_in_scheme_hash, resolve_attest_scheme};
 use crate::dispatch::MAX_RESPONSE_BODY;
 use crate::handler::{marshal_response, to_entity_handles, unmarshal_command};
 use crate::platform::Platform;
@@ -23,22 +23,38 @@ pub(crate) fn get_session_audit_digest<P: Platform>(
     rsp_body: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {
     let raw_handles = GetSessionAuditDigest::unmarshal_handles(&mut body)?;
-    let [_privacy_admin_handle, raw_sign_handle, session_handle] = raw_handles;
+    let [privacy_admin_handle, raw_sign_handle, session_handle] = raw_handles;
     let sign_handle = (raw_sign_handle != Handle::RH_NULL).then_some(raw_sign_handle);
 
-    // Handle area load-status checks in wire order (Part 3 §5.4) before parameter unmarshaling.
+    // Handle area validation in wire order (Part 3 §5.4) before authorization
+    // checks and parameter unmarshaling.
+    if privacy_admin_handle != Handle::RH_ENDORSEMENT {
+        return Err(TpmRc::VALUE.with(Position::handle(1)));
+    }
+    if !engine.state.is_hierarchy_enabled(privacy_admin_handle) {
+        return Err(TpmRc::HIERARCHY.with(Position::handle(1)));
+    }
     let signer = match sign_handle {
         None => None,
         Some(h) => Some(engine.resolve_object(h, Position::handle(2))?),
     };
+    if session_handle.handle_type() != Some(TpmHt::HMACSession) {
+        return Err(TpmRc::VALUE.with(Position::handle(3)));
+    }
     let session = engine
         .state
         .sessions
         .get(session_handle)
         .ok_or(TpmRc::REFERENCE_H2)?;
 
+    // Authorization check (Part 3 §5.6) for `@signHandle`.
+    if signer.is_some_and(|s| !s.has_auth_available()) {
+        return Err(TpmRc::AUTH_UNAVAILABLE);
+    }
+
     let handles = to_entity_handles(raw_handles);
     let cmd: GetSessionAuditDigest<'_> = unmarshal_command(&handles, body)?;
+    check_in_scheme_hash::<P::Crypto>(cmd.in_scheme, Position::parameter(2))?;
 
     // 1. Validate signer key and scheme before checking the session's audit attribute.
     let actual_scheme = resolve_attest_scheme(
@@ -70,6 +86,7 @@ pub(crate) fn get_session_audit_digest<P: Platform>(
     let signature = engine.sign_attestation_block(
         sign_handle,
         actual_scheme,
+        Position::parameter(2),
         &attest_buf[..attest_len],
         &mut sig_buf,
     )?;

@@ -10,7 +10,6 @@ use tpm2::crypto::{
     RsaPrivateKey, RsaPublicKey, backend::Random, hash, hmac, kdfa,
 };
 use tpm2::errors::{Position, TpmRc};
-use tpm2::limits::{SensitiveData, Tag};
 use tpm2::{
     AlgSym, Handle, Marshal, Name, NameBuf, ObjectHandle, Tpm2bData, Tpm2bDigest,
     Tpm2bEncryptedSecret, Tpm2bIdObject, TpmEccCurve, TpmGenerated, TpmSu, TpmaObject,
@@ -20,7 +19,7 @@ use tpm2::{
     TpmtSignature, TpmtSymDefObject, TpmtTkCreation, TpmuAttest,
 };
 use tpm2_client::{ClientError, run_command};
-use tpm2_engine::object::{LoadedObject, ObjectKey, SequenceType};
+use tpm2_engine::object::{KeyedHashSecret, LoadedObject, ObjectKey, SequenceType};
 use tpm2_engine::pcr::PcClientSha256Pcrs;
 use tpm2_engine::platform::{EvictData, FixedSlots, IndexData, Platform};
 use tpm2_engine::state::{OrderlyState, PROOF_SIZE, Session, SessionKind, State};
@@ -1091,20 +1090,17 @@ fn make_hmac_signer(
     hierarchy: Handle,
     secret_bytes: &[u8],
 ) -> LoadedObject<MockCrypto> {
-    let mut secret = [0u8; SensitiveData::CAP];
-    secret[..secret_bytes.len()].copy_from_slice(secret_bytes);
     LoadedObject {
         handle,
         hierarchy,
         object_attributes: TpmaObject::SIGN_ENCRYPT | TpmaObject::USER_WITH_AUTH,
-        name_alg: Some(TpmiAlgHash::Sha256),
+        name_alg: TpmiAlgHash::Sha256,
         name: sha256_name(b"hmac-signer-name"),
         qualified_name: sha256_name(b"hmac-signer-qname"),
         sequence: None,
         key: ObjectKey::KeyedHash {
             scheme: Some(TpmtKeyedHashScheme::Hmac(TpmiAlgHash::Sha256)),
-            secret,
-            secret_len: secret_bytes.len(),
+            secret: Some(KeyedHashSecret::new(secret_bytes).unwrap()),
         },
     }
 }
@@ -1132,7 +1128,7 @@ fn make_ecc_signer(
         handle,
         hierarchy,
         object_attributes: TpmaObject::SIGN_ENCRYPT | TpmaObject::RESTRICTED,
-        name_alg: Some(TpmiAlgHash::Sha256),
+        name_alg: TpmiAlgHash::Sha256,
         name: sha256_name(b"ecc-signer-name"),
         qualified_name: sha256_name(b"ecc-signer-qname"),
         sequence: None,
@@ -1171,7 +1167,7 @@ fn make_mldsa_signer(
         handle,
         hierarchy,
         object_attributes: TpmaObject::SIGN_ENCRYPT | TpmaObject::RESTRICTED,
-        name_alg: Some(TpmiAlgHash::Sha256),
+        name_alg: TpmiAlgHash::Sha256,
         name: sha256_name(b"mldsa-signer-name"),
         qualified_name: sha256_name(b"mldsa-signer-qname"),
         sequence: None,
@@ -1198,7 +1194,7 @@ fn make_rsa_protector(handle: Handle) -> LoadedObject<MockCrypto> {
         handle,
         hierarchy: Handle::RH_ENDORSEMENT,
         object_attributes: TpmaObject::DECRYPT | TpmaObject::RESTRICTED,
-        name_alg: Some(TpmiAlgHash::Sha256),
+        name_alg: TpmiAlgHash::Sha256,
         name: sha256_name(b"rsa-ek-name"),
         qualified_name: sha256_name(b"rsa-ek-qname"),
         sequence: None,
@@ -1232,7 +1228,7 @@ fn make_mlkem_protector(handle: Handle) -> LoadedObject<MockCrypto> {
         handle,
         hierarchy: Handle::RH_ENDORSEMENT,
         object_attributes: TpmaObject::DECRYPT | TpmaObject::RESTRICTED,
-        name_alg: Some(TpmiAlgHash::Sha256),
+        name_alg: TpmiAlgHash::Sha256,
         name: sha256_name(b"mlkem-ek-name"),
         qualified_name: sha256_name(b"mlkem-ek-qname"),
         sequence: None,
@@ -1265,7 +1261,7 @@ fn make_ecc_protector(handle: Handle) -> LoadedObject<MockCrypto> {
         handle,
         hierarchy: Handle::RH_ENDORSEMENT,
         object_attributes: TpmaObject::DECRYPT | TpmaObject::RESTRICTED,
-        name_alg: Some(TpmiAlgHash::Sha256),
+        name_alg: TpmiAlgHash::Sha256,
         name: sha256_name(b"ecc-ek-name"),
         qualified_name: sha256_name(b"ecc-ek-qname"),
         sequence: None,
@@ -1323,11 +1319,11 @@ fn make_and_activate_credential_rsa_mlkem_and_ecc() {
             handle: target,
             hierarchy: Handle::RH_OWNER,
             object_attributes: TpmaObject::SIGN_ENCRYPT,
-            name_alg: Some(TpmiAlgHash::Sha256),
+            name_alg: TpmiAlgHash::Sha256,
             name: target_name.clone(),
             qualified_name: sha256_name(b"target-ak-qname"),
             sequence: None,
-            key: ObjectKey::Sym,
+            key: ObjectKey::Sym { has_private: true },
         })
         .unwrap();
     engine
@@ -1337,11 +1333,11 @@ fn make_and_activate_credential_rsa_mlkem_and_ecc() {
             handle: other_target,
             hierarchy: Handle::RH_OWNER,
             object_attributes: TpmaObject::SIGN_ENCRYPT,
-            name_alg: Some(TpmiAlgHash::Sha256),
+            name_alg: TpmiAlgHash::Sha256,
             name: other_name,
             qualified_name: sha256_name(b"other-ak-qname"),
             sequence: None,
-            key: ObjectKey::Sym,
+            key: ObjectKey::Sym { has_private: true },
         })
         .unwrap();
     engine
@@ -1351,11 +1347,11 @@ fn make_and_activate_credential_rsa_mlkem_and_ecc() {
             handle: seq_obj,
             hierarchy: Handle::RH_NULL,
             object_attributes: TpmaObject::empty(),
-            name_alg: None,
+            name_alg: TpmiAlgHash::Sha256,
             name: NameBuf::Empty,
             qualified_name: NameBuf::Empty,
             sequence: Some(SequenceType::Hash),
-            key: ObjectKey::Sym,
+            key: ObjectKey::Sym { has_private: true },
         })
         .unwrap();
 
@@ -1365,11 +1361,11 @@ fn make_and_activate_credential_rsa_mlkem_and_ecc() {
             handle: Handle(0x8000_0007),
             hierarchy: Handle::RH_NULL,
             object_attributes: TpmaObject::empty(),
-            name_alg: None,
+            name_alg: TpmiAlgHash::Sha256,
             name: NameBuf::Empty,
             qualified_name: NameBuf::Empty,
             sequence: Some(SequenceType::Event),
-            key: ObjectKey::Sym,
+            key: ObjectKey::Sym { has_private: true },
         }),
         Err(TpmRc::OBJECT_MEMORY)
     );
@@ -1514,6 +1510,7 @@ fn make_and_activate_credential_rsa_mlkem_and_ecc() {
 fn certify_signatures_obfuscation_and_orderly_clear() {
     let mut platform = CryptoPlatform::default();
     let mut state = State::default();
+    state.nv.persistent.orderly_state = Some(OrderlyState::Clear);
     state.nv.persistent.sh_proof = [0xAB; PROOF_SIZE];
     state.nv.orderly.clock = 123_456;
     state.nv.orderly.clock_safe = true;
@@ -1544,11 +1541,11 @@ fn certify_signatures_obfuscation_and_orderly_clear() {
             handle: cert_obj_handle,
             hierarchy: Handle::RH_OWNER,
             object_attributes: TpmaObject::DECRYPT,
-            name_alg: Some(TpmiAlgHash::Sha256),
+            name_alg: TpmiAlgHash::Sha256,
             name: cert_name.clone(),
             qualified_name: cert_qname.clone(),
             sequence: None,
-            key: ObjectKey::Sym,
+            key: ObjectKey::Sym { has_private: true },
         })
         .unwrap();
 
@@ -1765,11 +1762,11 @@ fn certify_creation_valid_and_invalid_tickets() {
             handle: obj_handle,
             hierarchy: Handle::RH_ENDORSEMENT,
             object_attributes: TpmaObject::DECRYPT,
-            name_alg: Some(TpmiAlgHash::Sha256),
+            name_alg: TpmiAlgHash::Sha256,
             name: obj_name.clone(),
             qualified_name: sha256_name(b"created-obj-qname"),
             sequence: None,
-            key: ObjectKey::Sym,
+            key: ObjectKey::Sym { has_private: true },
         })
         .unwrap();
 
@@ -1929,11 +1926,11 @@ fn certify_creation_null_ticket_invalidated_by_tpm_reset() {
                 handle: obj_handle,
                 hierarchy: Handle::RH_NULL,
                 object_attributes: TpmaObject::DECRYPT,
-                name_alg: Some(TpmiAlgHash::Sha256),
+                name_alg: TpmiAlgHash::Sha256,
                 name: obj_name.clone(),
                 qualified_name: sha256_name(b"created-null-obj-qname"),
                 sequence: None,
-                key: ObjectKey::Sym,
+                key: ObjectKey::Sym { has_private: true },
             })
             .unwrap();
     };
@@ -2065,11 +2062,11 @@ fn get_session_audit_digest_exclusive_non_exclusive_and_errors() {
             handle: non_signer_handle,
             hierarchy: Handle::RH_OWNER,
             object_attributes: TpmaObject::DECRYPT,
-            name_alg: Some(TpmiAlgHash::Sha256),
+            name_alg: TpmiAlgHash::Sha256,
             name: sha256_name(b"non-signer"),
             qualified_name: sha256_name(b"non-signer-q"),
             sequence: None,
-            key: ObjectKey::Sym,
+            key: ObjectKey::Sym { has_private: true },
         })
         .unwrap();
 
@@ -2120,7 +2117,7 @@ fn get_session_audit_digest_exclusive_non_exclusive_and_errors() {
     // Session store is full (4/4); inserting a 5th fails with SESSION_MEMORY.
     assert_eq!(
         engine.state_mut().sessions.insert(Session {
-            handle: Handle(0x0200_0004),
+            handle: Handle(0x0300_0004),
             kind: SessionKind::Trial {
                 digest: TpmtHaBuf::zeroed(TpmiAlgHash::Sha256),
             },
@@ -2461,7 +2458,7 @@ fn certify_hash_eddsa_and_unsupported_scheme_does_not_enter_failure_mode() {
             handle: eddsa_handle,
             hierarchy: Handle::RH_ENDORSEMENT,
             object_attributes: TpmaObject::SIGN_ENCRYPT | TpmaObject::RESTRICTED,
-            name_alg: Some(TpmiAlgHash::Sha256),
+            name_alg: TpmiAlgHash::Sha256,
             name: sha256_name(b"ed25519ph-signer"),
             qualified_name: sha256_name(b"ed25519ph-signer-q"),
             sequence: None,
@@ -2493,7 +2490,7 @@ fn certify_hash_eddsa_and_unsupported_scheme_does_not_enter_failure_mode() {
             handle: sm2_handle,
             hierarchy: Handle::RH_ENDORSEMENT,
             object_attributes: TpmaObject::SIGN_ENCRYPT | TpmaObject::RESTRICTED,
-            name_alg: Some(TpmiAlgHash::Sha256),
+            name_alg: TpmiAlgHash::Sha256,
             name: sha256_name(b"sm2-signer"),
             qualified_name: sha256_name(b"sm2-signer-q"),
             sequence: None,
@@ -2517,11 +2514,11 @@ fn certify_hash_eddsa_and_unsupported_scheme_does_not_enter_failure_mode() {
             handle: target_handle,
             hierarchy: Handle::RH_OWNER,
             object_attributes: TpmaObject::DECRYPT,
-            name_alg: Some(TpmiAlgHash::Sha256),
+            name_alg: TpmiAlgHash::Sha256,
             name: sha256_name(b"target"),
             qualified_name: sha256_name(b"target-q"),
             sequence: None,
-            key: ObjectKey::Sym,
+            key: ObjectKey::Sym { has_private: true },
         })
         .unwrap();
 
@@ -2565,7 +2562,10 @@ fn certify_hash_eddsa_and_unsupported_scheme_does_not_enter_failure_mode() {
         &mut rsp_buf,
     )
     .unwrap_err();
-    assert_eq!(err, ClientError::Tpm(TpmRc::SCHEME.to_rc()));
+    assert_eq!(
+        err,
+        ClientError::Tpm(TpmRc::SCHEME.with(Position::parameter(2)))
+    );
     assert!(engine.state().failure.is_none());
 }
 
@@ -2593,11 +2593,11 @@ fn attest_and_quote_reject_unsupported_hashes_with_position() {
             handle: target_handle,
             hierarchy: Handle::RH_OWNER,
             object_attributes: TpmaObject::DECRYPT,
-            name_alg: Some(TpmiAlgHash::Sha256),
+            name_alg: TpmiAlgHash::Sha256,
             name: sha256_name(b"target"),
             qualified_name: sha256_name(b"target-q"),
             sequence: None,
-            key: ObjectKey::Sym,
+            key: ObjectKey::Sym { has_private: true },
         })
         .unwrap();
 
@@ -2673,11 +2673,11 @@ fn unloaded_handles_return_reference_h_or_handle_in_wire_order() {
             handle: loaded_non_signer_non_protector,
             hierarchy: Handle::RH_OWNER,
             object_attributes: TpmaObject::DECRYPT,
-            name_alg: Some(TpmiAlgHash::Sha256),
+            name_alg: TpmiAlgHash::Sha256,
             name: sha256_name(b"sym-obj"),
             qualified_name: sha256_name(b"sym-obj-q"),
             sequence: None,
-            key: ObjectKey::Sym,
+            key: ObjectKey::Sym { has_private: true },
         })
         .unwrap();
     engine
@@ -3311,11 +3311,11 @@ fn certify_creation_rejects_fw_and_svn_limited_hierarchies() {
             handle: obj_handle,
             hierarchy: Handle::RH_OWNER,
             object_attributes: TpmaObject::DECRYPT,
-            name_alg: Some(TpmiAlgHash::Sha256),
+            name_alg: TpmiAlgHash::Sha256,
             name: obj_name.clone(),
             qualified_name: sha256_name(b"limited-hierarchy-created-obj-qname"),
             sequence: None,
-            key: ObjectKey::Sym,
+            key: ObjectKey::Sym { has_private: true },
         })
         .unwrap();
 
@@ -3452,7 +3452,8 @@ fn public_only_keys_return_auth_unavailable_without_latching_failure() {
             ObjectKey::Mldsa { private, .. } => *private = None,
             ObjectKey::HashMldsa { private, .. } => *private = None,
             ObjectKey::Mlkem { private, .. } => *private = None,
-            ObjectKey::KeyedHash { .. } | ObjectKey::Sym => {}
+            ObjectKey::KeyedHash { secret, .. } => *secret = None,
+            ObjectKey::Sym { has_private } => *has_private = false,
         }
         assert!(!obj.key.has_private());
     }
@@ -3467,11 +3468,11 @@ fn public_only_keys_return_auth_unavailable_without_latching_failure() {
         handle: priv_obj_handle,
         hierarchy: Handle::RH_OWNER,
         object_attributes: TpmaObject::DECRYPT,
-        name_alg: Some(TpmiAlgHash::Sha256),
+        name_alg: TpmiAlgHash::Sha256,
         name: priv_obj_name.clone(),
         qualified_name: sha256_name(b"private-object-qname"),
         sequence: None,
-        key: ObjectKey::Sym,
+        key: ObjectKey::Sym { has_private: true },
     };
     assert!(priv_obj.key.has_private());
     engine.state_mut().objects.insert(priv_obj).unwrap();
@@ -3678,7 +3679,7 @@ fn quote_curve25519_eddsa_and_hasheddsa() {
                 handle,
                 hierarchy: Handle::RH_ENDORSEMENT,
                 object_attributes: TpmaObject::SIGN_ENCRYPT | TpmaObject::RESTRICTED,
-                name_alg: Some(TpmiAlgHash::Sha256),
+                name_alg: TpmiAlgHash::Sha256,
                 name: sha256_name(b"ed25519-quote-signer"),
                 qualified_name: sha256_name(b"ed25519-quote-signer-q"),
                 sequence: None,
@@ -3777,4 +3778,367 @@ fn quote_curve25519_eddsa_and_hasheddsa() {
                 .unwrap()
         );
     }
+}
+
+#[test]
+fn review_fixes_audit_hierarchy_obfuscation_and_validation_order() {
+    let mut platform = CryptoPlatform::default();
+    let mut state = State::default();
+    state.nv.persistent.sh_proof = [0xAB; PROOF_SIZE];
+    state.nv.orderly.clock = 55;
+    let mut engine = start_engine(&mut platform, &mut state);
+    let mut rsp_buf = [0u8; MAX_RESPONSE_SIZE];
+
+    // 1. SessionStore::insert enforces handle type matches SessionKind.
+    assert_eq!(
+        engine.state_mut().sessions.insert(Session {
+            handle: Handle(0x0200_0001),
+            kind: SessionKind::Policy {
+                digest: TpmtHaBuf::zeroed(TpmiAlgHash::Sha256),
+            },
+        }),
+        Err(TpmRc::HANDLE.to_rc())
+    );
+
+    // 2. Intervening unaudited command clears exclusive audit; failed command does not.
+    let audit_sess = Handle(0x0200_0001);
+    engine
+        .state_mut()
+        .sessions
+        .insert(Session {
+            handle: audit_sess,
+            kind: SessionKind::Audit {
+                digest: TpmtHaBuf::zeroed(TpmiAlgHash::Sha256),
+                exclusive: true,
+            },
+        })
+        .unwrap();
+    // Failing command leaves exclusivity intact.
+    let _ = run_command(
+        &GetSessionAuditDigest {
+            privacy_admin_handle: Handle::RH_OWNER,
+            sign_handle: None,
+            session_handle: audit_sess,
+            qualifying_data: Tpm2bData::new(b"").unwrap(),
+            in_scheme: None,
+        },
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap_err();
+    assert!(
+        engine
+            .state()
+            .sessions
+            .get(audit_sess)
+            .unwrap()
+            .is_exclusive_audit()
+    );
+    // Successful unaudited command (GetRandom) clears exclusivity.
+    run_command(
+        &tpm2::commands::GetRandom { bytes_requested: 4 },
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap();
+    assert!(
+        !engine
+            .state()
+            .sessions
+            .get(audit_sess)
+            .unwrap()
+            .is_exclusive_audit()
+    );
+
+    // 3. Disabled ehEnable returns HIERARCHY + H1 in GetSessionAuditDigest and
+    //    REFERENCE_H* for transient objects in resolve_object.
+    let (mut ecc_sha384_signer, _) = make_ecc_signer(Handle(0x8000_0001), Handle::RH_OWNER);
+    ecc_sha384_signer.name_alg = TpmiAlgHash::Sha384;
+    let eh_obj = LoadedObject {
+        handle: Handle(0x8000_0002),
+        hierarchy: Handle::RH_ENDORSEMENT,
+        object_attributes: TpmaObject::DECRYPT,
+        name_alg: TpmiAlgHash::Sha256,
+        name: sha256_name(b"eh-obj"),
+        qualified_name: sha256_name(b"eh-obj-q"),
+        sequence: None,
+        key: ObjectKey::Sym { has_private: true },
+    };
+    engine
+        .state_mut()
+        .objects
+        .insert(ecc_sha384_signer)
+        .unwrap();
+    engine.state_mut().objects.insert(eh_obj).unwrap();
+
+    engine.state_mut().nv.clear.eh_enable = false;
+    assert_eq!(
+        run_command(
+            &GetSessionAuditDigest {
+                privacy_admin_handle: Handle::RH_ENDORSEMENT,
+                sign_handle: None,
+                session_handle: audit_sess,
+                qualifying_data: Tpm2bData::new(b"").unwrap(),
+                in_scheme: None,
+            },
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap_err(),
+        ClientError::Tpm(TpmRc::HIERARCHY.with(Position::handle(1)))
+    );
+    assert_eq!(
+        run_command(
+            &Certify {
+                object_handle: make_obj_handle(Handle(0x8000_0002)),
+                sign_handle: None,
+                qualifying_data: Tpm2bData::new(b"").unwrap(),
+                in_scheme: None,
+            },
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap_err(),
+        ClientError::Tpm(TpmRc::REFERENCE_H0)
+    );
+    engine.state_mut().nv.clear.eh_enable = true;
+
+    // 4. fill_in_attest_info obfuscates with signer.name_alg (Sha384) rather
+    //    than CONTEXT_INTEGRITY_HASH_ALG (Sha256).
+    let rsp = run_command(
+        &Certify {
+            object_handle: make_obj_handle(Handle(0x8000_0002)),
+            sign_handle: Some(make_obj_handle(Handle(0x8000_0001))),
+            qualifying_data: Tpm2bData::new(b"").unwrap(),
+            in_scheme: None,
+        },
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap();
+    let mut qn_buf = [0u8; Name::MAX_BYTES];
+    let qn_bytes = rsp.certify_info.0.qualified_signer.to_bytes(&mut qn_buf);
+    let mut obf384 = [0u8; 16];
+    kdfa::<MockCrypto>(
+        TpmiAlgHash::Sha384,
+        &[0xAB; PROOF_SIZE],
+        c"OBFUSCATE",
+        (qn_bytes, &[]),
+        &mut obf384,
+    )
+    .unwrap();
+    assert_eq!(
+        rsp.certify_info.0.firmware_version,
+        engine
+            .platform()
+            .firmware_version
+            .wrapping_add(u64::from_le_bytes(obf384[..8].try_into().unwrap()))
+    );
+
+    // 5. SequenceType::Verify in Certify returns TYPE + H1 (not AUTH_UNAVAILABLE),
+    //    while public-only Sym and KeyedHash return AUTH_UNAVAILABLE.
+    engine
+        .state_mut()
+        .objects
+        .insert(LoadedObject {
+            handle: Handle(0x8000_0003),
+            hierarchy: Handle::RH_OWNER,
+            object_attributes: TpmaObject::empty(),
+            name_alg: TpmiAlgHash::Sha256,
+            name: NameBuf::Empty,
+            qualified_name: NameBuf::Empty,
+            sequence: Some(SequenceType::Verify),
+            key: ObjectKey::Sym { has_private: false },
+        })
+        .unwrap();
+    assert_eq!(
+        run_command(
+            &Certify {
+                object_handle: make_obj_handle(Handle(0x8000_0003)),
+                sign_handle: None,
+                qualifying_data: Tpm2bData::new(b"").unwrap(),
+                in_scheme: None,
+            },
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap_err(),
+        ClientError::Tpm(TpmRc::TYPE.with(Position::handle(1)))
+    );
+
+    engine
+        .state_mut()
+        .objects
+        .insert(LoadedObject {
+            handle: Handle(0x8000_0004),
+            hierarchy: Handle::RH_OWNER,
+            object_attributes: TpmaObject::SIGN_ENCRYPT | TpmaObject::USER_WITH_AUTH,
+            name_alg: TpmiAlgHash::Sha256,
+            name: sha256_name(b"pub-hmac"),
+            qualified_name: sha256_name(b"pub-hmac-q"),
+            sequence: None,
+            key: ObjectKey::KeyedHash {
+                scheme: Some(TpmtKeyedHashScheme::Hmac(TpmiAlgHash::Sha256)),
+                secret: None,
+            },
+        })
+        .unwrap();
+    assert_eq!(
+        run_command(
+            &Quote {
+                sign_handle: Some(make_obj_handle(Handle(0x8000_0004))),
+                qualifying_data: Tpm2bData::new(b"").unwrap(),
+                in_scheme: None,
+                pcr_select: TpmlPcrSelection::default(),
+            },
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap_err(),
+        ClientError::Tpm(TpmRc::AUTH_UNAVAILABLE)
+    );
+
+    // 6. CertifyCreation stage ordering: public-only signer -> AUTH_UNAVAILABLE
+    //    before sequence check; unsupported inScheme hash -> HASH + P3 before sequence check.
+    assert_eq!(
+        run_command(
+            &CertifyCreation {
+                sign_handle: Some(make_obj_handle(Handle(0x8000_0004))),
+                object_handle: make_obj_handle(Handle(0x8000_0003)),
+                qualifying_data: Tpm2bData::new(b"").unwrap(),
+                creation_hash: Tpm2bDigest::new(&[0u8; 32]).unwrap(),
+                in_scheme: None,
+                creation_ticket: TpmtTkCreation::Creation(
+                    Handle::RH_OWNER,
+                    Tpm2bDigest::new(&[0u8; 32]).unwrap(),
+                ),
+            },
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap_err(),
+        ClientError::Tpm(TpmRc::AUTH_UNAVAILABLE)
+    );
+    assert_eq!(
+        run_command(
+            &CertifyCreation {
+                sign_handle: Some(make_obj_handle(Handle(0x8000_0001))),
+                object_handle: make_obj_handle(Handle(0x8000_0003)),
+                qualifying_data: Tpm2bData::new(b"").unwrap(),
+                creation_hash: Tpm2bDigest::new(&[0u8; 32]).unwrap(),
+                in_scheme: Some(TpmtSigScheme::Ecdsa(TpmiAlgHash::Sm3_256)),
+                creation_ticket: TpmtTkCreation::Creation(
+                    Handle::RH_OWNER,
+                    Tpm2bDigest::new(&[0u8; 32]).unwrap(),
+                ),
+            },
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap_err(),
+        ClientError::Tpm(TpmRc::HASH.with(Position::parameter(3)))
+    );
+
+    // 7. Quote stage ordering: unsupported PCRselect hash -> HASH + P3 before
+    //    signHandle KEY + H1 check.
+    assert_eq!(
+        run_command(
+            &Quote {
+                sign_handle: Some(make_obj_handle(Handle(0x8000_0002))),
+                qualifying_data: Tpm2bData::new(b"").unwrap(),
+                in_scheme: None,
+                pcr_select: TpmlPcrSelection::new(&[TpmsPcrSelection {
+                    hash: TpmiAlgHash::Sm3_256,
+                    selection: TpmsPcrSelect::default(),
+                }])
+                .unwrap(),
+            },
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap_err(),
+        ClientError::Tpm(TpmRc::HASH.with(Position::parameter(3)))
+    );
+
+    // 8. RSA `secret >= modulus` returns VALUE + P2 (not SIZE + P2), and
+    //    disallowed RSA protector scheme returns VALUE + handle.
+    let rsa_handle = Handle(0x8000_0005);
+    engine
+        .state_mut()
+        .objects
+        .insert(make_rsa_protector(rsa_handle))
+        .unwrap();
+    let max_secret = [0xFFu8; 256];
+    assert_eq!(
+        run_command(
+            &ActivateCredential {
+                activate_handle: make_obj_handle(Handle(0x8000_0002)),
+                key_handle: make_obj_handle(rsa_handle),
+                credential_blob: Tpm2bIdObject::new(&[0u8; 4]).unwrap(),
+                secret: Tpm2bEncryptedSecret::new(&max_secret).unwrap(),
+            },
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap_err(),
+        ClientError::Tpm(TpmRc::VALUE.with(Position::parameter(2)))
+    );
+
+    let mut bad_rsa = make_rsa_protector(Handle(0x8000_0006));
+    if let ObjectKey::Rsa { parms, .. } = &mut bad_rsa.key {
+        parms.scheme = Some(TpmtRsaScheme::Rsassa(TpmiAlgHash::Sha256));
+    }
+    engine.state_mut().objects.insert(bad_rsa).unwrap();
+    assert_eq!(
+        run_command(
+            &MakeCredential {
+                handle: make_obj_handle(Handle(0x8000_0006)),
+                credential: Tpm2bDigest::new(b"cred").unwrap(),
+                object_name: sha256_name(b"eh-obj").as_name(),
+            },
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap_err(),
+        ClientError::Tpm(TpmRc::VALUE.with(Position::handle(1)))
+    );
+
+    // 9. #364 rejections: dual-use, X509_SIGN, and wildcard asymmetric scheme.
+    let (mut dual_use, _) = make_ecc_signer(Handle(0x8000_0006), Handle::RH_OWNER);
+    dual_use.object_attributes |= TpmaObject::DECRYPT;
+    engine.state_mut().objects.insert(dual_use).unwrap();
+    assert_eq!(
+        run_command(
+            &Certify {
+                object_handle: make_obj_handle(Handle(0x8000_0002)),
+                sign_handle: Some(make_obj_handle(Handle(0x8000_0006))),
+                qualifying_data: Tpm2bData::new(b"").unwrap(),
+                in_scheme: None,
+            },
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap_err(),
+        ClientError::Tpm(TpmRc::ATTRIBUTES.with(Position::handle(2)))
+    );
+
+    let (mut wildcard_ecc, _) = make_ecc_signer(Handle(0x8000_0006), Handle::RH_OWNER);
+    if let ObjectKey::Ecc { parms, .. } = &mut wildcard_ecc.key {
+        parms.scheme = None;
+    }
+    engine.state_mut().objects.insert(wildcard_ecc).unwrap();
+    assert_eq!(
+        run_command(
+            &Certify {
+                object_handle: make_obj_handle(Handle(0x8000_0002)),
+                sign_handle: Some(make_obj_handle(Handle(0x8000_0006))),
+                qualifying_data: Tpm2bData::new(b"").unwrap(),
+                in_scheme: Some(TpmtSigScheme::Ecdsa(TpmiAlgHash::Sha256)),
+            },
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap_err(),
+        ClientError::Tpm(TpmRc::SCHEME.with(Position::parameter(2)))
+    );
 }

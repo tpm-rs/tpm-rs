@@ -44,6 +44,7 @@ impl<'a, P: Platform> Engine<'a, P> {
     pub fn init(platform: &'a mut P, state: &'a mut State<P>) -> Self {
         state.failure = None;
         state.startup_locality = None;
+        state.ph_enable = false;
         state.rng = Default::default();
         state.objects.clear();
         state.sessions.clear();
@@ -128,16 +129,23 @@ impl<'a, P: Platform> Engine<'a, P> {
         //
         // Until then the engine differs from a conformant TPM in two ways:
         // - Every command sent with `TPM_ST_SESSIONS` fails with
-        //   `TPM_RC_AUTH_CONTEXT`. Standard clients send `TPM2_PCR_Extend` and
-        //   `TPM2_PCR_Event` with an empty password session, so they fail here.
+        //   `TPM_RC_AUTH_CONTEXT`. Standard clients send auth-requiring commands
+        //   with a password/HMAC/policy session, so they fail here.
         // - Commands whose handles require authorization (`TPM2_PCR_Extend`,
-        //   `TPM2_PCR_Event`) run when sent with `TPM_ST_NO_SESSIONS`. A
-        //   conformant TPM returns `TPM_RC_AUTH_MISSING`.
+        //   `TPM2_PCR_Event`, `TPM2_ActivateCredential`, `TPM2_Certify`,
+        //   `TPM2_CertifyCreation`, `TPM2_Quote`, `TPM2_GetSessionAuditDigest`)
+        //   run when sent with `TPM_ST_NO_SESSIONS`. A conformant TPM returns
+        //   `TPM_RC_AUTH_MISSING` and enforces password/HMAC/policy and
+        //   ADMIN/USER roles.
         if hdr.tag == TpmiStCommandTag::Sessions {
             return Err(TpmRc::AUTH_CONTEXT);
         }
 
-        handler(self, locality, cmd, rsp_body)
+        let rsp_len = handler(self, locality, cmd, rsp_body)?;
+        if hdr.code != TpmCc::Startup {
+            self.state.sessions.clear_exclusive_audit();
+        }
+        Ok(rsp_len)
     }
 }
 

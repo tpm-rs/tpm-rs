@@ -1,13 +1,14 @@
 mod common;
 
 use common::{
-    NO_SESSIONS, TestPlatform, counters, exec_rc, exec_rc_at, get_random, raw_cmd, shutdown,
-    shutdown_at, startup, startup_at, stir_random,
+    NO_SESSIONS, TestCrypto, TestPlatform, counters, exec_rc, exec_rc_at, get_random, raw_cmd,
+    shutdown, shutdown_at, startup, startup_at, stir_random,
 };
 use tpm2::errors::{Position, TpmRc};
-use tpm2::{Locality, TpmCc, TpmSu};
+use tpm2::{Locality, NameBuf, TpmCc, TpmSu, TpmaObject, TpmiAlgHash};
 use tpm2_client::ClientError;
-use tpm2_engine::state::{OrderlyState, PROOF_SIZE, State};
+use tpm2_engine::object::{LoadedObject, ObjectKey};
+use tpm2_engine::state::{OrderlyState, PROOF_SIZE, PersistentData, Session, SessionKind, State};
 use tpm2_engine::{Engine, MAX_RESPONSE_SIZE};
 
 #[test]
@@ -434,5 +435,65 @@ fn startup_locality_validation_and_resume_matching() {
             counters(engine.state()),
             (1, 1, 4, 1, Some(OrderlyState::Clear))
         );
+    }
+}
+
+#[test]
+fn startup_clears_clock_safe_on_disorderly_reset_and_flushes_volatile_stores() {
+    let mut platform = TestPlatform::default();
+    let mut state = State::<TestPlatform>::default();
+    state.nv.persistent = PersistentData::provision(&mut common::TestRng::default()).unwrap();
+    assert_ne!(state.nv.persistent.sh_proof, [0u8; PROOF_SIZE]);
+    assert_ne!(state.nv.persistent.eh_proof, [0u8; PROOF_SIZE]);
+    assert_ne!(state.nv.persistent.ph_proof, [0u8; PROOF_SIZE]);
+
+    // Orderly Shutdown(Clear) preserves `clock_safe = true`.
+    state.nv.orderly.clock_safe = true;
+    state.nv.persistent.orderly_state = Some(OrderlyState::Clear);
+    {
+        let mut engine = Engine::init(&mut platform, &mut state);
+        startup(&mut engine, TpmSu::Clear).unwrap();
+        assert!(engine.state().nv.orderly.clock_safe);
+        assert!(engine.state().ph_enable);
+        assert!(engine.state().nv.clear.sh_enable);
+        assert!(engine.state().nv.clear.eh_enable);
+    }
+
+    // Non-orderly shutdown (`orderly_state == None`) clears `clock_safe` and
+    // flushes pre-populated transient objects/sessions on Startup.
+    state.nv.orderly.clock_safe = true;
+    {
+        let mut engine = Engine::init(&mut platform, &mut state);
+        let obj_handle = tpm2::Handle(0x8000_0001);
+        let sess_handle = tpm2::Handle(0x0200_0001);
+        engine
+            .state_mut()
+            .objects
+            .insert(LoadedObject {
+                handle: obj_handle,
+                hierarchy: tpm2::Handle::RH_OWNER,
+                object_attributes: TpmaObject::DECRYPT,
+                name_alg: TpmiAlgHash::Sha256,
+                name: NameBuf::Empty,
+                qualified_name: NameBuf::Empty,
+                sequence: None,
+                key: ObjectKey::<TestCrypto>::Sym { has_private: true },
+            })
+            .unwrap();
+        engine
+            .state_mut()
+            .sessions
+            .insert(Session {
+                handle: sess_handle,
+                kind: SessionKind::Hmac {
+                    auth_hash: TpmiAlgHash::Sha256,
+                },
+            })
+            .unwrap();
+
+        startup(&mut engine, TpmSu::Clear).unwrap();
+        assert!(!engine.state().nv.orderly.clock_safe);
+        assert!(engine.state().objects.get(obj_handle).is_none());
+        assert!(engine.state().sessions.get(sess_handle).is_none());
     }
 }
