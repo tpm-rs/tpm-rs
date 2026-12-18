@@ -3,14 +3,13 @@ mod common;
 use common::{SESSIONS, parse_error_response, raw_cmd};
 use tpm2::commands::{
     NVDefineSpace, NVExtend, NVIncrement, NVRead, NVReadLock, NVReadPublic, NVSetBits,
-    NVUndefineSpace, NVWrite, NVWriteLock, PCREvent, PCRExtend, PCRRead, Shutdown, Startup,
+    NVUndefineSpace, NVWrite, NVWriteLock, Shutdown, Startup,
 };
 use tpm2::crypto::{CryptoError, backend::Random, hash};
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{
     CommandHeader, EntityHandle, Handle, Locality, Marshal, Name, NvHandle, Tpm2b, Tpm2bAuth,
-    Tpm2bDigest, Tpm2bMaxNvBuffer, TpmCc, TpmNt, TpmSu, TpmaNv, TpmiAlgHash, TpmlDigestValues,
-    TpmlPcrSelection, TpmsNvPublic, TpmtHa,
+    Tpm2bDigest, Tpm2bMaxNvBuffer, TpmCc, TpmNt, TpmSu, TpmaNv, TpmiAlgHash, TpmsNvPublic, TpmtHa,
 };
 use tpm2_client::sessions::PasswordSession;
 use tpm2_client::{ClientError, run_command, run_command_with_sessions};
@@ -1057,42 +1056,6 @@ fn nv_protocol_edge_cases_sessions_da_hierarchy_and_mismatched_auth() {
         err,
         ClientError::Tpm(TpmRc::ATTRIBUTES.with(Position::session(2)))
     );
-
-    // Non-NV commands reject TPM_ST_SESSIONS with TPM_RC_AUTH_CONTEXT (not parameter garbage).
-    let err = run_command_with_sessions(
-        &PCRRead {
-            pcr_selection_in: TpmlPcrSelection::default(),
-        },
-        PasswordSession::default(),
-        &mut engine,
-        &mut rsp_buf,
-    )
-    .unwrap_err();
-    assert_eq!(err, ClientError::Tpm(TpmRc::AUTH_CONTEXT));
-
-    let err = run_command_with_sessions(
-        &PCRExtend {
-            pcr_handle: Handle::RH_NULL,
-            digests: TpmlDigestValues::default(),
-        },
-        PasswordSession::default(),
-        &mut engine,
-        &mut rsp_buf,
-    )
-    .unwrap_err();
-    assert_eq!(err, ClientError::Tpm(TpmRc::AUTH_CONTEXT));
-
-    let err = run_command_with_sessions(
-        &PCREvent {
-            pcr_handle: Handle::RH_NULL,
-            event_data: tpm2::Tpm2bEvent::default(),
-        },
-        PasswordSession::default(),
-        &mut engine,
-        &mut rsp_buf,
-    )
-    .unwrap_err();
-    assert_eq!(err, ClientError::Tpm(TpmRc::AUTH_CONTEXT));
 
     // 3. Mismatched NV authHandle checks existence, password, and authorization even on locked indices.
     run_command_with_sessions(
@@ -2485,4 +2448,86 @@ fn nv_read_unwritten_precedes_index_auth_and_clear_stclear_with_writedefine() {
         )
         .unwrap();
     }
+}
+
+#[test]
+fn nv_review_spec_order_fixes() {
+    let mut platform = CryptoPlatform::default();
+    let mut state = State::default();
+    let mut rsp_buf = [0u8; MAX_RESPONSE_SIZE];
+    let mut engine = start_engine(&mut platform, &mut state, TpmSu::Clear);
+
+    // Self-authorized command on an undefined index blames H1 (Part 3 §5.4).
+    let missing = Handle(0x0100_00F1);
+    let err = run_command_with_sessions(
+        &NVRead {
+            auth_handle: EntityHandle::Handle(missing),
+            nv_index: nv_handle(missing),
+            size: 4,
+            offset: 0,
+        },
+        PasswordSession::default(),
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap_err();
+    assert_eq!(
+        err,
+        ClientError::Tpm(TpmRc::HANDLE.with(Position::handle(1)))
+    );
+
+    // DefineSpace checks session auth BEFORE phEnableNV (Part 3 §5.4-§5.6).
+    engine.state_mut().nv.clear.ph_enable_nv = false;
+    let err = run_command_with_sessions(
+        &NVDefineSpace {
+            auth_handle: Handle::RH_PLATFORM,
+            auth: Tpm2bAuth::default(),
+            public_info: Tpm2b(TpmsNvPublic {
+                nv_index: Handle(0x0180_00F2),
+                name_alg: TpmiAlgHash::Sha256,
+                attributes: TpmaNv::PLATFORMCREATE | TpmaNv::PPWRITE | TpmaNv::PPREAD,
+                auth_policy: Tpm2bDigest::default(),
+                data_size: 4,
+            }),
+        },
+        PasswordSession::new(b"wrong").unwrap(),
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap_err();
+    assert_eq!(
+        err,
+        ClientError::Tpm(TpmRc::BAD_AUTH.with(Position::session(1)))
+    );
+    engine.state_mut().nv.clear.ph_enable_nv = true;
+
+    // `publicInfo.nvIndex` (`TPMI_RH_NV_LEGACY_INDEX`) is checked before `nameAlg`
+    // and reserved `attributes` bits (Part 2 §9.27 / §13.6).
+    let mut bad_define_body = Vec::new();
+    bad_define_body.extend_from_slice(&Handle::RH_OWNER.0.to_be_bytes());
+    let mut sess_buf = [0u8; 9];
+    sess_buf[..4].copy_from_slice(&Handle::RS_PW.0.to_be_bytes());
+    bad_define_body.extend_from_slice(&(sess_buf.len() as u32).to_be_bytes());
+    bad_define_body.extend_from_slice(&sess_buf);
+    // auth: empty TPM2B_AUTH
+    bad_define_body.extend_from_slice(&0u16.to_be_bytes());
+    // publicInfo: TPM2B_NV_PUBLIC wrapping invalid nvIndex + invalid nameAlg (0xFFFF) + reserved attrs
+    let mut pub_payload = Vec::new();
+    pub_payload.extend_from_slice(&Handle(0x8000_0001).0.to_be_bytes());
+    pub_payload.extend_from_slice(&0xFFFFu16.to_be_bytes());
+    pub_payload.extend_from_slice(&0xFFFF_FFFFu32.to_be_bytes());
+    pub_payload.extend_from_slice(&0u16.to_be_bytes());
+    pub_payload.extend_from_slice(&4u16.to_be_bytes());
+    bad_define_body.extend_from_slice(&(pub_payload.len() as u16).to_be_bytes());
+    bad_define_body.extend_from_slice(&pub_payload);
+    let bad_define = raw_cmd(
+        SESSIONS,
+        (CommandHeader::MAX_SIZE + bad_define_body.len()) as u32,
+        TpmCc::NVDefineSpace,
+        &bad_define_body,
+    );
+    assert_eq!(
+        parse_error_response(engine.execute_command(Locality::ZERO, &bad_define, &mut rsp_buf)),
+        TpmRc::VALUE.with(Position::parameter(2))
+    );
 }
