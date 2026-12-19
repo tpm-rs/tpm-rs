@@ -488,12 +488,12 @@ fn startup_clears_clock_safe_on_disorderly_reset_and_flushes_volatile_stores() {
         engine
             .state_mut()
             .sessions
-            .insert(Session {
-                handle: sess_handle,
-                kind: SessionKind::Hmac {
+            .insert(Session::new(
+                sess_handle,
+                SessionKind::Hmac {
                     auth_hash: TpmiAlgHash::Sha256,
                 },
-            })
+            ))
             .unwrap();
 
         startup(&mut engine, TpmSu::Clear).unwrap();
