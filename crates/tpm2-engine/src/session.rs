@@ -195,7 +195,23 @@ where
 {
     let mut param_buf = Zeroizing::new([0u8; N]);
     let param_len = rsp.marshal(&mut param_buf);
-    write_response_bytes(&param_buf[..param_len], sessions, dst)
+    write_response_bytes(None, &param_buf[..param_len], sessions, dst)
+}
+
+/// Marshals a single-handle response (`handle || params`, or
+/// `handle || parameterSize || params || sessions` when `sessions.tag` is
+/// [`TpmiStCommandTag::Sessions`]) into `dst`.
+pub(crate) fn marshal_handle_response_with_sessions<R, const N: usize>(
+    rsp: &R,
+    sessions: &ParsedSessions<'_>,
+    dst: &mut [u8; MAX_RESPONSE_BODY],
+) -> Result<usize, TpmRc>
+where
+    R: Response<Handle = Handle, MaxBuffer = [u8; N]>,
+{
+    let mut param_buf = Zeroizing::new([0u8; N]);
+    let param_len = rsp.marshal(&mut param_buf);
+    write_response_bytes(Some(rsp.handle()), &param_buf[..param_len], sessions, dst)
 }
 
 /// Marshals an empty response body (zero handles, zero parameters) along with
@@ -204,23 +220,33 @@ pub(crate) fn marshal_empty_response_with_sessions(
     sessions: &ParsedSessions<'_>,
     dst: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {
-    write_response_bytes(&[], sessions, dst)
+    write_response_bytes(None, &[], sessions, dst)
 }
 
 fn write_response_bytes(
+    handle: Option<Handle>,
     params: &[u8],
     sessions: &ParsedSessions<'_>,
     dst: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {
-    if sessions.tag != TpmiStCommandTag::Sessions {
-        if params.len() > dst.len() {
+    let mut offset = 0usize;
+    if let Some(h) = handle {
+        let handle_bytes = h.0.to_be_bytes();
+        if offset + handle_bytes.len() > dst.len() {
             return Err(TpmRc::FAILURE);
         }
-        dst[..params.len()].copy_from_slice(params);
-        return Ok(params.len());
+        dst[offset..offset + handle_bytes.len()].copy_from_slice(&handle_bytes);
+        offset += handle_bytes.len();
     }
 
-    let mut offset = 0usize;
+    if sessions.tag != TpmiStCommandTag::Sessions {
+        if offset + params.len() > dst.len() {
+            return Err(TpmRc::FAILURE);
+        }
+        dst[offset..offset + params.len()].copy_from_slice(params);
+        return Ok(offset + params.len());
+    }
+
     let param_size_bytes = (params.len() as u32).to_be_bytes();
     if offset + 4 + params.len() > dst.len() {
         return Err(TpmRc::FAILURE);

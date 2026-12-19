@@ -8,7 +8,7 @@ use tpm2::commands::{
     GetSessionAuditDigest, HMAC, HierarchyChangeAuth, MakeCredential, NVDefineSpace, NVExtend,
     NVIncrement, NVRead, NVReadLock, NVReadPublic, NVSetBits, NVUndefineSpace, NVWrite,
     NVWriteLock, PCREvent, PCRExtend, PCRRead, Quote, ReadClock, SetPrimaryPolicy, Shutdown,
-    SignDigest, Startup, StirRandom, Unseal, VerifyDigestSignature,
+    SignDigest, StartAuthSession, Startup, StirRandom, Unseal, VerifyDigestSignature,
 };
 use tpm2::errors::TpmRc;
 use tpm2::{
@@ -73,6 +73,7 @@ pub const MAX_COMMAND_SIZE: usize = max(&[
     cmd_max_size::<ReadClock>(),
     cmd_max_size::<SetPrimaryPolicy<'_>>(),
     cmd_max_size::<SignDigest<'_>>(),
+    cmd_max_size::<StartAuthSession<'_>>(),
     cmd_max_size::<Unseal<'_>>(),
     cmd_max_size::<VerifyDigestSignature<'_>>(),
 ]);
@@ -118,6 +119,7 @@ pub const MAX_RESPONSE_SIZE: usize = max(&[
     rsp_max_size::<ReadClock>(),
     rsp_max_size::<SetPrimaryPolicy<'_>>(),
     rsp_max_size::<SignDigest<'_>>(),
+    rsp_max_size::<StartAuthSession<'_>>(),
     rsp_max_size::<Unseal<'_>>(),
     rsp_max_size::<VerifyDigestSignature<'_>>(),
 ]);
@@ -167,6 +169,7 @@ pub(crate) fn handler<P: Platform>(code: TpmCc) -> Option<Handler<P>> {
         TpmCc::ReadClock => handler::clock::read_clock,
         TpmCc::SetPrimaryPolicy => handler::hierarchy::set_primary_policy,
         TpmCc::SignDigest => handler::sign_digest::sign_digest,
+        TpmCc::StartAuthSession => handler::start_auth_session::start_auth_session,
         TpmCc::Unseal => handler::crypto_ops::unseal,
         TpmCc::VerifyDigestSignature => handler::sign_digest::verify_digest_signature,
         _ => return None,

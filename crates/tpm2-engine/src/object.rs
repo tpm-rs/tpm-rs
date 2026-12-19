@@ -304,7 +304,7 @@ impl<C: Crypto, S: SlotStorage<Item = LoadedObject<C>>> ObjectStore<S> {
     }
 }
 
-const fn reference_handle_rc(pos: Position) -> TpmRc {
+pub(crate) const fn reference_handle_rc(pos: Position) -> TpmRc {
     match pos.handle_num() {
         Some(1) => TpmRc::REFERENCE_H0,
         Some(2) => TpmRc::REFERENCE_H1,

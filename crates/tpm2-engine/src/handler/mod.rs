@@ -11,6 +11,7 @@ pub(crate) mod pcr;
 pub(crate) mod quote;
 pub(crate) mod random;
 pub(crate) mod sign_digest;
+pub(crate) mod start_auth_session;
 pub(crate) mod startup;
 
 use tpm2::errors::TpmRc;
