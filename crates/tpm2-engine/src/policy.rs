@@ -1,9 +1,13 @@
-//! Shared policy session helpers and entity resolution used by
-//! `TPM2_StartAuthSession` and the `TPM2_Policy*` command handlers.
+//! Shared policy session helpers, authorization timeout/ticket math, and
+//! entity resolution used by `TPM2_StartAuthSession` and the `TPM2_Policy*`
+//! command handlers.
 
-use tpm2::crypto::{Crypto, HashContext, hash};
+use tpm2::crypto::{Crypto, HashContext, HmacContext, hash};
 use tpm2::errors::{Position, TpmRc};
-use tpm2::{Handle, Name, NameBuf, TpmCc, TpmHt, TpmaNv, TpmiAlgHash, TpmtHaBuf};
+use tpm2::{
+    Handle, Name, NameBuf, Tpm2bDigest, TpmCc, TpmHt, TpmSt, TpmaNv, TpmiAlgHash, TpmtHaBuf,
+};
+use zeroize::Zeroizing;
 
 use crate::Engine;
 use crate::nv::index::NvIndexHeader;
@@ -11,6 +15,50 @@ use crate::object::reference_handle_rc;
 use crate::pcr::PcrState;
 use crate::platform::Platform;
 use crate::state::Session;
+
+/// Byte length of the TPM-specific `timeout` buffer returned by
+/// `TPM2_PolicySigned` and `TPM2_PolicySecret`.
+pub(crate) const AUTH_TIMEOUT_SIZE: usize = 8;
+
+/// High bit of the encoded `timeout` buffer indicating that the authorization
+/// expires on TPM Reset (`nonceTPM` was empty).
+const AUTH_TIMEOUT_EXPIRATION_BIT: u64 = 1 << 63;
+
+/// Encodes `auth_timeout` and `expires_on_reset` into the 8-byte `TPM2B_TIMEOUT`
+/// payload returned by `TPM2_PolicySigned` and `TPM2_PolicySecret`.
+pub(crate) const fn encode_auth_timeout(
+    auth_timeout: u64,
+    expires_on_reset: bool,
+) -> [u8; AUTH_TIMEOUT_SIZE] {
+    let mut val = auth_timeout & !AUTH_TIMEOUT_EXPIRATION_BIT;
+    if expires_on_reset {
+        val |= AUTH_TIMEOUT_EXPIRATION_BIT;
+    }
+    val.to_be_bytes()
+}
+
+/// Computes the absolute expiration timestamp (in TPM `Time` milliseconds) for
+/// `TPM2_PolicySigned` and `TPM2_PolicySecret` (`ComputeAuthTimeout`,
+/// Part 3 §23.3 / §23.4).
+///
+/// Returns `0` when `expiration == 0` (no time limit). Uses `unsigned_abs()` so
+/// `i32::MIN` (`0x8000_0000`) is handled without signed overflow.
+pub(crate) const fn compute_auth_timeout(
+    time_ms: u64,
+    start_time: u64,
+    expiration: i32,
+    nonce_tpm: &[u8],
+) -> u64 {
+    if expiration == 0 {
+        return 0;
+    }
+    let exp_ms = (expiration.unsigned_abs() as u64).saturating_mul(1000);
+    if nonce_tpm.is_empty() {
+        exp_ms.saturating_add(time_ms % 1000)
+    } else {
+        start_time.saturating_add(exp_ms)
+    }
+}
 
 /// Computes the bind value (`u1.boundEntity`) of a bound HMAC session
 /// (`SessionComputeBoundEntity`, Part 1 §19.6.5).
@@ -198,6 +246,93 @@ impl<P: Platform> Engine<'_, P> {
             },
             _ => Err(TpmRc::VALUE.with(pos)),
         }
+    }
+
+    /// Validates `nonceTPM`, `auth_timeout`, and `cpHashA` against `session`
+    /// (`PolicyParameterChecks`, Part 3 §23.3 / §23.4).
+    pub(crate) fn policy_parameter_checks(
+        &self,
+        session: &Session,
+        auth_timeout: u64,
+        cp_hash_a: &[u8],
+        nonce_tpm: &[u8],
+        blame: (Position, Position, Position),
+    ) -> Result<(), TpmRc> {
+        let (blame_nonce, blame_cp_hash, blame_expiration) = blame;
+        let policy = session.policy().ok_or(TpmRc::FAILURE)?;
+
+        if !nonce_tpm.is_empty() && !P::Crypto::ct_eq(nonce_tpm, session.nonce_tpm.as_slice()) {
+            return Err(TpmRc::NONCE.with(blame_nonce));
+        }
+
+        if auth_timeout != 0
+            && (auth_timeout < self.state.time_ms
+                || policy.epoch != self.state.nv.persistent.time_epoch)
+        {
+            return Err(TpmRc::EXPIRED.with(blame_expiration));
+        }
+
+        if !cp_hash_a.is_empty() {
+            if cp_hash_a.len() != policy.digest.digest().len() {
+                return Err(TpmRc::SIZE.with(blame_cp_hash));
+            }
+            if let Some(existing) = &policy.cp_hash
+                && existing.digest() != cp_hash_a
+            {
+                return Err(TpmRc::CPHASH);
+            }
+        }
+
+        Ok(())
+    }
+
+    /// Computes the HMAC digest for a `TPMT_TK_AUTH` ticket (`TicketComputeAuth`,
+    /// Part 2 §10.4.5):
+    ///
+    /// `HMAC(proof, tag || cpHashA || policyRef || entityName || timeout_masked
+    ///       [|| timeEpoch [|| totalResetCount]])`
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn compute_auth_ticket<'a>(
+        &self,
+        tag: TpmSt,
+        hierarchy: Handle,
+        hierarchy_pos: Position,
+        cp_hash_a: &[u8],
+        policy_ref: &[u8],
+        entity_name: &[u8],
+        auth_timeout: u64,
+        expires_on_reset: bool,
+        out_buf: &'a mut [u8; TpmiAlgHash::MAX_DIGEST_BYTES],
+    ) -> Result<Tpm2bDigest<'a>, TpmRc> {
+        let proof = self
+            .resolve_hierarchy_proof(hierarchy)
+            .map_err(|rc| position_limited_hierarchy(rc, hierarchy_pos))?;
+
+        let mut ctx = HmacContext::<P::Crypto>::new(P::CONTEXT_INTEGRITY_HASH_ALG, proof)
+            .map_err(|e| e.map_unsupported(TpmRc::HASH.to_rc()))?;
+        let mut feed = |bytes: &[u8]| {
+            ctx.update(bytes)
+                .map_err(|e| e.map_unsupported(TpmRc::HASH.to_rc()))
+        };
+        feed(&tag.id().to_be_bytes())?;
+        feed(cp_hash_a)?;
+        feed(policy_ref)?;
+        feed(entity_name)?;
+        let timeout_masked = auth_timeout & !AUTH_TIMEOUT_EXPIRATION_BIT;
+        feed(&timeout_masked.to_be_bytes())?;
+        if auth_timeout != 0 {
+            feed(&self.state.nv.persistent.time_epoch.to_be_bytes())?;
+            if expires_on_reset {
+                feed(&self.state.nv.persistent.total_reset_count.to_be_bytes())?;
+            }
+        }
+        let mut mac_buf = Zeroizing::new([0u8; TpmiAlgHash::MAX_DIGEST_BYTES]);
+        let mac = ctx
+            .finalize(&mut *mac_buf)
+            .map_err(|e| e.map_unsupported(TpmRc::HASH.to_rc()))?;
+        let len = mac.digest().len();
+        out_buf[..len].copy_from_slice(mac.digest());
+        Tpm2bDigest::new(&out_buf[..len]).ok_or(TpmRc::FAILURE)
     }
 
     /// Computes the entity `Name` and owning ticket hierarchy (`EntityGetHierarchy`)
