@@ -47,9 +47,27 @@ pub(crate) fn start_auth_session<P: Platform>(
     let handles = to_entity_handles(raw_handles);
     let cmd: StartAuthSession<'_> = unmarshal_command(&handles, body)?;
 
-    // Validate `authHash` support and `nonceCaller` length (16..=digest_size).
+    // Validate backend support for `symmetric` (P4) and `authHash` (P5) in wire
+    // order (Part 3 §5.8.2) before command action validation.
+    if let Some(sym) = cmd.symmetric {
+        match sym {
+            TpmtSymDef::Obj(sym_obj) => {
+                let zero_key = [0u8; AlgSym::MAX_KEY_BYTES];
+                let key = SymmetricKey::new(sym_obj.alg, &zero_key[..sym_obj.alg.key_bytes()])
+                    .ok_or(TpmRc::FAILURE)?;
+                SymmetricContext::<P::Crypto>::new(key).map_err(|e| {
+                    e.map_unsupported(TpmRc::SYMMETRIC.with(Position::parameter(4)))
+                })?;
+            }
+            TpmtSymDef::Xor(xor_hash) => {
+                check_hash_supported::<P::Crypto>(xor_hash)
+                    .map_err(|e| e.map_unsupported(TpmRc::HASH.with(Position::parameter(4))))?;
+            }
+        }
+    }
     check_hash_supported::<P::Crypto>(cmd.auth_hash)
         .map_err(|e| e.map_unsupported(TpmRc::HASH.with(Position::parameter(5))))?;
+    // Validate `nonceCaller` length (16..=digest_size).
     let digest_size = cmd.auth_hash.digest_size();
     let nonce_caller = cmd.nonce_caller.as_slice();
     if nonce_caller.len() < MIN_NONCE_CALLER_BYTES || nonce_caller.len() > digest_size {
@@ -143,26 +161,11 @@ pub(crate) fn start_auth_session<P: Platform>(
         bind_auth_len = stripped.len();
     }
 
-    // Validate `symmetric` parameter (Part 3 §11.1): block ciphers must use CFB
-    // mode and be supported by the crypto backend; XOR must use a supported hash.
-    if let Some(sym) = cmd.symmetric {
-        match sym {
-            TpmtSymDef::Obj(sym_obj) => {
-                if sym_obj.mode != Some(TpmiAlgSymMode::Cipher(TpmiAlgCipherMode::Cfb)) {
-                    return Err(TpmRc::MODE.with(Position::parameter(4)));
-                }
-                let zero_key = [0u8; AlgSym::MAX_KEY_BYTES];
-                let key = SymmetricKey::new(sym_obj.alg, &zero_key[..sym_obj.alg.key_bytes()])
-                    .ok_or(TpmRc::FAILURE)?;
-                SymmetricContext::<P::Crypto>::new(key).map_err(|e| {
-                    e.map_unsupported(TpmRc::SYMMETRIC.with(Position::parameter(4)))
-                })?;
-            }
-            TpmtSymDef::Xor(xor_hash) => {
-                check_hash_supported::<P::Crypto>(xor_hash)
-                    .map_err(|e| e.map_unsupported(TpmRc::HASH.with(Position::parameter(4))))?;
-            }
-        }
+    // Validate `symmetric` mode (Part 3 §11.1): block ciphers must use CFB mode.
+    if let Some(TpmtSymDef::Obj(sym_obj)) = cmd.symmetric
+        && sym_obj.mode != Some(TpmiAlgSymMode::Cipher(TpmiAlgCipherMode::Cfb))
+    {
+        return Err(TpmRc::MODE.with(Position::parameter(4)));
     }
 
     // Allocate handle before drawing `nonceTPM` so a full table consumes no RNG.
@@ -176,7 +179,7 @@ pub(crate) fn start_auth_session<P: Platform>(
         .map_err(|_| TpmRc::FAILURE)?;
     let nonce_tpm_slice = &nonce_tpm_bytes[..nonce_caller.len()];
 
-    // Derive `sessionKey` for non-trial salted or bound sessions (Part 1 §19.6.8).
+    // Derive `sessionKey` for non-trial salted or bound sessions (Part 1 §16.6.8).
     let mut session_key = AuthBuf::default();
     if cmd.session_type != TpmSe::Trial && (tpm_key != Handle::RH_NULL || bind != Handle::RH_NULL) {
         let mut secret = Zeroizing::new([0u8; 2 * TpmiAlgHash::MAX_DIGEST_BYTES]);
@@ -196,7 +199,7 @@ pub(crate) fn start_auth_session<P: Platform>(
         session_key = AuthBuf::from_slice(&derived[..digest_size]).ok_or(TpmRc::FAILURE)?;
     }
 
-    // Only HMAC sessions are bound to an entity (`SessionCreate`, Part 1 §19.6.5).
+    // Only HMAC sessions are bound to an entity (`SessionCreate`, Part 1 §16.6.10).
     let bound_entity = if let Some(ref entity) = resolved_bind
         && cmd.session_type == TpmSe::HMAC
     {

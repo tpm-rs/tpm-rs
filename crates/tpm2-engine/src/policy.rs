@@ -10,7 +10,7 @@ use crate::pcr::PcrState;
 use crate::platform::Platform;
 
 /// Computes the bind value (`u1.boundEntity`) of a bound HMAC session
-/// (`SessionComputeBoundEntity`, Part 1 §19.6.5).
+/// (`SessionComputeBoundEntity`, Part 1 §16.6.10).
 ///
 /// Zero-pads `name` to `Name::MAX_BYTES` and XORs the trailing-zero-stripped
 /// `auth` into the last `auth.len()` bytes.
@@ -86,9 +86,6 @@ impl<P: Platform> Engine<'_, P> {
                     Ok(ResolvedEntity::Permanent(handle))
                 }
                 Handle::RH_LOCKOUT => Ok(ResolvedEntity::Permanent(handle)),
-                h if (Handle::RH_AUTH_00.0..=Handle::RH_AUTH_FF.0).contains(&h.0) => {
-                    Err(TpmRc::HANDLE.with(pos))
-                }
                 _ => Err(TpmRc::VALUE.with(pos)),
             },
             _ => Err(TpmRc::VALUE.with(pos)),
@@ -107,7 +104,7 @@ impl<P: Platform> Engine<'_, P> {
                 if obj.sequence.is_some() {
                     Ok((NameBuf::Empty, Handle::RH_NULL))
                 } else {
-                    Ok((obj.name.clone(), obj.hierarchy))
+                    Ok((obj.name.clone(), obj.hierarchy.normalize_hierarchy()))
                 }
             }
             ResolvedEntity::NvIndex(hdr) => {
