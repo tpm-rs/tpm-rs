@@ -1846,7 +1846,7 @@ fn policy_secret_entities_timeouts_tickets_and_epoch() {
         Err(ClientError::Tpm(TpmRc::BAD_AUTH.with(Position::session(1))))
     );
 
-    // Wrong nonceTPM -> NONCE + P1.
+    // Wrong nonceTPM -> VALUE + P1 (Part 3 §23.2.2 item 1).
     assert_eq!(
         run_command_with_sessions(
             &PolicySecret {
@@ -1861,7 +1861,7 @@ fn policy_secret_entities_timeouts_tickets_and_epoch() {
             &mut engine,
             &mut rsp,
         ),
-        Err(ClientError::Tpm(TpmRc::NONCE.with(Position::parameter(1))))
+        Err(ClientError::Tpm(TpmRc::VALUE.with(Position::parameter(1))))
     );
 
     // Valid PolicySecret with negative expiration (-10s relative to start_time = 0)
@@ -2220,7 +2220,7 @@ fn policy_signed_asymmetric_keys_tickets_and_364_restrictions() {
         expected_digest
     );
 
-    // Corrupted signature -> SIGNATURE + P5; wrong scheme (HMAC sig) -> SCHEME + P5.
+    // Corrupted signature -> POLICY_FAIL (Part 3 §23.3.1); wrong scheme (HMAC sig) -> SCHEME + P5.
     assert_eq!(
         exec_policy_signed(
             &mut engine,
@@ -2259,7 +2259,7 @@ fn policy_signed_asymmetric_keys_tickets_and_364_restrictions() {
                 auth: bad_ec_sig,
             },
         ),
-        Err(TpmRc::SIGNATURE.with(Position::parameter(5)))
+        Err(TpmRc::POLICY_FAIL.to_rc())
     );
 
     // 2. Ed25519 (pure EdDSA) PolicySigned.
