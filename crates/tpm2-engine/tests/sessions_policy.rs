@@ -1,17 +1,25 @@
 use core::cell::Cell;
 
-use tpm2::commands::{HierarchyChangeAuth, StartAuthSession, Startup};
+use tpm2::commands::{
+    HierarchyChangeAuth, NVDefineSpace, NVReadLock, NVWrite, PCRExtend, PolicyAuthValue,
+    PolicyAuthorize, PolicyCommandCode, PolicyGetDigest, PolicyNV, PolicyOR, PolicyPCR,
+    PolicyPassword, PolicyRestart, StartAuthSession, Startup, VerifyDigestSignature,
+};
 use tpm2::crypto::backend::Random;
 use tpm2::crypto::{
-    CryptoError, EccCoordBuffer, EccPrivateKey, EccPublicKey, MlkemPrivateKey, MlkemPubKeyBuffer,
-    MlkemPublicKey, kdfa, kdfe,
+    CryptoError, EccCoordBuffer, EccPrivateKey, EccPublicKey, MAX_SIGNATURE_BYTES, MlkemPrivateKey,
+    MlkemPubKeyBuffer, MlkemPublicKey, SignatureBuffer, hash, hmac, kdfa, kdfe,
 };
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{
-    AlgSym, EntityHandle, Handle, Marshal, Name, NameBuf, ObjectHandle, Tpm2bAuth,
-    Tpm2bEncryptedSecret, Tpm2bNonce, TpmEccCurve, TpmHt, TpmSe, TpmSu, TpmaObject,
-    TpmiAlgCipherMode, TpmiAlgHash, TpmiAlgSymMode, TpmiMlkemParms, TpmsEccParms, TpmsEccPoint,
-    TpmsMlkemParms, TpmtEccScheme, TpmtHaBuf, TpmtSymDef, TpmtSymDefObject,
+    AlgSym, Command, CommandHeader, EntityHandle, Handle, Locality, Marshal, Name, NameBuf,
+    NvHandle, ObjectHandle, ResponseHeader, Ticket, Tpm2b, Tpm2bAuth, Tpm2bDigest,
+    Tpm2bEncryptedSecret, Tpm2bMaxNvBuffer, Tpm2bNonce, Tpm2bOperand, Tpm2bSignatureCtx, TpmCc,
+    TpmEccCurve, TpmEo, TpmHt, TpmSe, TpmSt, TpmSu, TpmaNv, TpmaObject, TpmiAlgCipherMode,
+    TpmiAlgHash, TpmiAlgSymMode, TpmiMlkemParms, TpmiStCommandTag, TpmlDigest, TpmlDigestValues,
+    TpmlElement, TpmlPcrSelection, TpmsEccParms, TpmsEccPoint, TpmsMlkemParms, TpmsNvPublic,
+    TpmsPcrSelect, TpmsPcrSelection, TpmtEccScheme, TpmtHa, TpmtHaBuf, TpmtSigScheme, TpmtSymDef,
+    TpmtSymDefObject, TpmtTkVerified, Unmarshal, UnmarshalResponse,
 };
 use tpm2_client::sessions::PasswordSession;
 use tpm2_client::{ClientError, run_command, run_command_with_sessions};
@@ -59,6 +67,38 @@ fn new_provisioned_state() -> State<PolicyPlatform> {
     state
 }
 
+fn exec_verify_digest(
+    engine: &mut Engine<'_, PolicyPlatform>,
+    cmd: &VerifyDigestSignature<'_>,
+) -> Result<(Handle, Vec<u8>), TpmRc> {
+    let mut params = [0u8; VerifyDigestSignature::MAX_SIZE];
+    let param_len = cmd.marshal(&mut params);
+    let total = CommandHeader::MAX_SIZE + Handle::MAX_SIZE + param_len;
+    let mut wire = Vec::with_capacity(total);
+    let mut hdr = [0u8; CommandHeader::MAX_SIZE];
+    CommandHeader {
+        tag: TpmiStCommandTag::NoSessions,
+        size: total as u32,
+        code: VerifyDigestSignature::CMD_CODE,
+    }
+    .marshal(&mut hdr);
+    wire.extend_from_slice(&hdr);
+    wire.extend_from_slice(&cmd.key_handle.handle.0.to_be_bytes());
+    wire.extend_from_slice(&params[..param_len]);
+
+    let mut rsp_buf = [0u8; MAX_RESPONSE_SIZE];
+    let out = engine.execute_command(Locality::ZERO, &wire, &mut rsp_buf);
+    let mut cursor: &[u8] = out;
+    let rsp_hdr = ResponseHeader::unmarshal(&mut cursor).unwrap();
+    rsp_hdr.rc?;
+    let rsp = tpm2::commands::responses::VerifyDigestSignature::unmarshal((), &mut cursor).unwrap();
+    assert!(cursor.is_empty());
+    Ok((
+        rsp.validation.hierarchy(),
+        rsp.validation.digest().as_slice().to_vec(),
+    ))
+}
+
 fn startup(engine: &mut Engine<'_, PolicyPlatform>, su: TpmSu) {
     let mut rsp = [0u8; MAX_RESPONSE_SIZE];
     run_command(&Startup { startup_type: su }, engine, &mut rsp).unwrap();
@@ -75,6 +115,22 @@ fn make_name(tag_byte: u8, alg: TpmiAlgHash) -> NameBuf {
     let mut digest = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
     digest[..alg.digest_size()].fill(tag_byte);
     NameBuf::Digest(TpmtHaBuf::new(alg, &digest[..alg.digest_size()]).unwrap())
+}
+
+fn sha256(parts: &[&[u8]]) -> Vec<u8> {
+    let mut out = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
+    hash::<RustCrypto>(TpmiAlgHash::Sha256, parts, &mut out)
+        .unwrap()
+        .digest()
+        .to_vec()
+}
+
+fn sha384(parts: &[&[u8]]) -> Vec<u8> {
+    let mut out = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
+    hash::<RustCrypto>(TpmiAlgHash::Sha384, parts, &mut out)
+        .unwrap()
+        .digest()
+        .to_vec()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -100,6 +156,21 @@ fn start_session(
     };
     let out = run_command(&cmd, engine, &mut rsp)?;
     Ok((out.session_handle, out.nonce_tpm.as_slice().to_vec()))
+}
+
+fn get_policy_digest(
+    engine: &mut Engine<'_, PolicyPlatform>,
+    session: Handle,
+) -> Result<Vec<u8>, TestClientError> {
+    let mut rsp = [0u8; MAX_RESPONSE_SIZE];
+    let out = run_command(
+        &PolicyGetDigest {
+            policy_session: session,
+        },
+        engine,
+        &mut rsp,
+    )?;
+    Ok(out.policy_digest.as_slice().to_vec())
 }
 
 fn make_ecdsa_key(
@@ -204,15 +275,7 @@ fn start_auth_session_unbound_salted_bound_and_errors() {
     .unwrap();
     assert_eq!(h_policy.handle_type(), Some(TpmHt::PolicySession));
     assert_eq!(
-        engine
-            .state()
-            .sessions
-            .get(h_policy)
-            .unwrap()
-            .policy()
-            .unwrap()
-            .digest
-            .digest(),
+        get_policy_digest(&mut engine, h_policy).unwrap(),
         vec![0u8; 32]
     );
 
@@ -229,15 +292,7 @@ fn start_auth_session_unbound_salted_bound_and_errors() {
     .unwrap();
     assert_eq!(h_trial.handle_type(), Some(TpmHt::PolicySession));
     assert_eq!(
-        engine
-            .state()
-            .sessions
-            .get(h_trial)
-            .unwrap()
-            .policy()
-            .unwrap()
-            .digest
-            .digest(),
+        get_policy_digest(&mut engine, h_trial).unwrap(),
         vec![0u8; 48]
     );
 
@@ -630,4 +685,958 @@ fn start_auth_session_unbound_salted_bound_and_errors() {
         ),
         Err(ClientError::Tpm(TpmRc::KEY.with(Position::handle(1))))
     );
+}
+
+#[test]
+fn policy_basic_commands_or_and_restart() {
+    let mut platform = PolicyPlatform::default();
+    let mut state = new_provisioned_state();
+    let mut engine = Engine::init(&mut platform, &mut state);
+    startup(&mut engine, TpmSu::Clear);
+
+    let (h_policy, _) = start_session(
+        &mut engine,
+        None,
+        Handle::RH_NULL,
+        &[0x10u8; 16],
+        &[],
+        TpmSe::Policy,
+        None,
+        TpmiAlgHash::Sha256,
+    )
+    .unwrap();
+    let (h_trial, _) = start_session(
+        &mut engine,
+        None,
+        Handle::RH_NULL,
+        &[0x20u8; 16],
+        &[],
+        TpmSe::Trial,
+        None,
+        TpmiAlgHash::Sha256,
+    )
+    .unwrap();
+    let (h_hmac, _) = start_session(
+        &mut engine,
+        None,
+        Handle::RH_NULL,
+        &[0x30u8; 16],
+        &[],
+        TpmSe::HMAC,
+        None,
+        TpmiAlgHash::Sha256,
+    )
+    .unwrap();
+
+    let mut rsp = [0u8; MAX_RESPONSE_SIZE];
+
+    // 1. PolicyAuthValue vs PolicyPassword produce identical digests (both hash
+    //    TPM_CC_PolicyAuthValue), while flipping mutually exclusive session flags.
+    run_command(
+        &PolicyAuthValue {
+            policy_session: h_policy,
+        },
+        &mut engine,
+        &mut rsp,
+    )
+    .unwrap();
+    let d_auth_val = get_policy_digest(&mut engine, h_policy).unwrap();
+    let expected_auth_val = sha256(&[&[0u8; 32], &TpmCc::PolicyAuthValue.code().to_be_bytes()]);
+    assert_eq!(d_auth_val, expected_auth_val);
+    {
+        let p = engine
+            .state()
+            .sessions
+            .get(h_policy)
+            .unwrap()
+            .policy()
+            .unwrap();
+        assert!(p.is_auth_value_needed);
+        assert!(!p.is_password_needed);
+    }
+
+    run_command(
+        &PolicyPassword {
+            policy_session: h_trial,
+        },
+        &mut engine,
+        &mut rsp,
+    )
+    .unwrap();
+    assert_eq!(
+        get_policy_digest(&mut engine, h_trial).unwrap(),
+        expected_auth_val
+    );
+    {
+        let p = engine
+            .state()
+            .sessions
+            .get(h_trial)
+            .unwrap()
+            .policy()
+            .unwrap();
+        assert!(!p.is_password_needed);
+        assert!(!p.is_auth_value_needed);
+    }
+
+    // Restart policy session and verify PolicyPassword sets `is_password_needed`.
+    run_command(
+        &PolicyRestart {
+            session_handle: h_policy,
+        },
+        &mut engine,
+        &mut rsp,
+    )
+    .unwrap();
+    assert_eq!(
+        get_policy_digest(&mut engine, h_policy).unwrap(),
+        vec![0u8; 32]
+    );
+    run_command(
+        &PolicyPassword {
+            policy_session: h_policy,
+        },
+        &mut engine,
+        &mut rsp,
+    )
+    .unwrap();
+    assert_eq!(
+        get_policy_digest(&mut engine, h_policy).unwrap(),
+        expected_auth_val
+    );
+    {
+        let p = engine
+            .state()
+            .sessions
+            .get(h_policy)
+            .unwrap()
+            .policy()
+            .unwrap();
+        assert!(p.is_password_needed);
+        assert!(!p.is_auth_value_needed);
+    }
+
+    // 2. PolicyCommandCode: valid, repeat same code, conflict -> VALUE + P1,
+    //    unimplemented -> POLICY_CC + P1.
+    run_command(
+        &PolicyRestart {
+            session_handle: h_policy,
+        },
+        &mut engine,
+        &mut rsp,
+    )
+    .unwrap();
+    assert_eq!(
+        run_command(
+            &PolicyCommandCode {
+                policy_session: h_policy,
+                code: TpmCc::FieldUpgradeStart,
+            },
+            &mut engine,
+            &mut rsp,
+        ),
+        Err(ClientError::Tpm(
+            TpmRc::POLICY_CC.with(Position::parameter(1))
+        ))
+    );
+    run_command(
+        &PolicyCommandCode {
+            policy_session: h_policy,
+            code: TpmCc::Unseal,
+        },
+        &mut engine,
+        &mut rsp,
+    )
+    .unwrap();
+    let branch_a = get_policy_digest(&mut engine, h_policy).unwrap();
+    assert_eq!(
+        branch_a,
+        sha256(&[
+            &[0u8; 32],
+            &TpmCc::PolicyCommandCode.code().to_be_bytes(),
+            &TpmCc::Unseal.code().to_be_bytes(),
+        ])
+    );
+    // Conflicting code fails with VALUE + P1 even when the new code is unimplemented.
+    assert_eq!(
+        run_command(
+            &PolicyCommandCode {
+                policy_session: h_policy,
+                code: TpmCc::FieldUpgradeStart,
+            },
+            &mut engine,
+            &mut rsp,
+        ),
+        Err(ClientError::Tpm(TpmRc::VALUE.with(Position::parameter(1))))
+    );
+    // Same code again is allowed.
+    run_command(
+        &PolicyCommandCode {
+            policy_session: h_policy,
+            code: TpmCc::Unseal,
+        },
+        &mut engine,
+        &mut rsp,
+    )
+    .unwrap();
+    let branch_a2 = get_policy_digest(&mut engine, h_policy).unwrap();
+
+    // 3. PolicyOR: non-matching list -> VALUE + P1; matching list zeroes and hashes.
+    let fake_branch = [0xAAu8; 32];
+    let other_branch = [0xBBu8; 32];
+    let bad_list = TpmlDigest::new(&[
+        Tpm2bDigest::new(&fake_branch).unwrap(),
+        Tpm2bDigest::new(&other_branch).unwrap(),
+    ])
+    .unwrap();
+    assert_eq!(
+        run_command(
+            &PolicyOR {
+                policy_session: h_policy,
+                p_hash_list: bad_list,
+            },
+            &mut engine,
+            &mut rsp,
+        ),
+        Err(ClientError::Tpm(TpmRc::VALUE.with(Position::parameter(1))))
+    );
+    // Trial session accepts any 2..=8 list regardless of current digest.
+    let good_list = TpmlDigest::new(&[
+        Tpm2bDigest::new(&fake_branch).unwrap(),
+        Tpm2bDigest::new(&branch_a2).unwrap(),
+    ])
+    .unwrap();
+    run_command(
+        &PolicyOR {
+            policy_session: h_policy,
+            p_hash_list: good_list,
+        },
+        &mut engine,
+        &mut rsp,
+    )
+    .unwrap();
+    run_command(
+        &PolicyOR {
+            policy_session: h_trial,
+            p_hash_list: good_list,
+        },
+        &mut engine,
+        &mut rsp,
+    )
+    .unwrap();
+    let expected_or = sha256(&[
+        &[0u8; 32],
+        &TpmCc::PolicyOR.code().to_be_bytes(),
+        &fake_branch,
+        &branch_a2,
+    ]);
+    assert_eq!(
+        get_policy_digest(&mut engine, h_policy).unwrap(),
+        expected_or
+    );
+    assert_eq!(
+        get_policy_digest(&mut engine, h_trial).unwrap(),
+        expected_or
+    );
+
+    // 4. Policy session handle error checks: unloaded -> REFERENCE_H0,
+    //    HMAC session in same 24-bit slot -> HANDLE + H1.
+    let unloaded_policy = Handle(0x0300_0009);
+    assert_eq!(
+        get_policy_digest(&mut engine, unloaded_policy),
+        Err(ClientError::Tpm(TpmRc::REFERENCE_H0))
+    );
+    let hmac_slot_as_policy = Handle(0x0300_0000 | (h_hmac.0 & 0x00FF_FFFF));
+    assert_eq!(
+        get_policy_digest(&mut engine, hmac_slot_as_policy),
+        Err(ClientError::Tpm(TpmRc::HANDLE.with(Position::handle(1))))
+    );
+}
+
+#[test]
+fn policy_pcr_counter_filtering_and_trial() {
+    let mut platform = PolicyPlatform::default();
+    let mut state = new_provisioned_state();
+    let mut engine = Engine::init(&mut platform, &mut state);
+    startup(&mut engine, TpmSu::Clear);
+
+    let mut rsp = [0u8; MAX_RESPONSE_SIZE];
+
+    // Extend PCR 0 (increments pcrUpdateCounter).
+    let ext = [0x42u8; 32];
+    run_command_with_sessions(
+        &PCRExtend {
+            pcr_handle: Handle(0),
+            digests: TpmlDigestValues::new(&[TpmtHa::Sha256(&ext)]).unwrap(),
+        },
+        PasswordSession::default(),
+        &mut engine,
+        &mut rsp,
+    )
+    .unwrap();
+
+    // PCR 0 starts at [0; 32] (locality 0) then extends with `ext`.
+    let pcr0_val = sha256(&[&[0u8; 32], &ext]);
+    let composite = sha256(&[&pcr0_val]);
+
+    // Selection requests both allocated SHA-256 (PCR 0) and unallocated SHA-384 (PCR 0).
+    let sel_in = TpmlPcrSelection::new(&[
+        TpmsPcrSelection {
+            hash: TpmiAlgHash::Sha256,
+            selection: TpmsPcrSelect::new(&[0x01, 0x00, 0x00]).unwrap(),
+        },
+        TpmsPcrSelection {
+            hash: TpmiAlgHash::Sha384,
+            selection: TpmsPcrSelect::new(&[0x01, 0x00, 0x00]).unwrap(),
+        },
+    ])
+    .unwrap();
+    let sel_filtered = TpmlPcrSelection::new(&[
+        TpmsPcrSelection {
+            hash: TpmiAlgHash::Sha256,
+            selection: TpmsPcrSelect::new(&[0x01, 0x00, 0x00]).unwrap(),
+        },
+        TpmsPcrSelection {
+            hash: TpmiAlgHash::Sha384,
+            selection: TpmsPcrSelect::new(&[0x00, 0x00, 0x00]).unwrap(),
+        },
+    ])
+    .unwrap();
+    let mut sel_bytes = [0u8; TpmlPcrSelection::MAX_SIZE];
+    let sel_len = sel_filtered.marshal(&mut sel_bytes);
+
+    let (h_policy, _) = start_session(
+        &mut engine,
+        None,
+        Handle::RH_NULL,
+        &[0x11u8; 16],
+        &[],
+        TpmSe::Policy,
+        None,
+        TpmiAlgHash::Sha256,
+    )
+    .unwrap();
+    let (h_trial, _) = start_session(
+        &mut engine,
+        None,
+        Handle::RH_NULL,
+        &[0x22u8; 16],
+        &[],
+        TpmSe::Trial,
+        None,
+        TpmiAlgHash::Sha256,
+    )
+    .unwrap();
+
+    // Wrong pcrDigest on non-trial -> VALUE + P1.
+    assert_eq!(
+        run_command(
+            &PolicyPCR {
+                policy_session: h_policy,
+                pcr_digest: Tpm2bDigest::new(&[0xFFu8; 32]).unwrap(),
+                pcrs: sel_in,
+            },
+            &mut engine,
+            &mut rsp,
+        ),
+        Err(ClientError::Tpm(TpmRc::VALUE.with(Position::parameter(1))))
+    );
+
+    // Matching pcrDigest succeeds and produces expected digest.
+    run_command(
+        &PolicyPCR {
+            policy_session: h_policy,
+            pcr_digest: Tpm2bDigest::new(&composite).unwrap(),
+            pcrs: sel_in,
+        },
+        &mut engine,
+        &mut rsp,
+    )
+    .unwrap();
+    let expected = sha256(&[
+        &[0u8; 32],
+        &TpmCc::PolicyPCR.code().to_be_bytes(),
+        &sel_bytes[..sel_len],
+        &composite,
+    ]);
+    assert_eq!(get_policy_digest(&mut engine, h_policy).unwrap(), expected);
+
+    // Extending PCR 16 (no_increment) does NOT trigger PCR_CHANGED.
+    run_command_with_sessions(
+        &PCRExtend {
+            pcr_handle: Handle(16),
+            digests: TpmlDigestValues::new(&[TpmtHa::Sha256(&ext)]).unwrap(),
+        },
+        PasswordSession::default(),
+        &mut engine,
+        &mut rsp,
+    )
+    .unwrap();
+    run_command(
+        &PolicyPCR {
+            policy_session: h_policy,
+            pcr_digest: Tpm2bDigest::default(),
+            pcrs: sel_in,
+        },
+        &mut engine,
+        &mut rsp,
+    )
+    .unwrap();
+
+    // Extending PCR 1 (increments pcrUpdateCounter) causes PCR_CHANGED.
+    run_command_with_sessions(
+        &PCRExtend {
+            pcr_handle: Handle(1),
+            digests: TpmlDigestValues::new(&[TpmtHa::Sha256(&ext)]).unwrap(),
+        },
+        PasswordSession::default(),
+        &mut engine,
+        &mut rsp,
+    )
+    .unwrap();
+    assert_eq!(
+        run_command(
+            &PolicyPCR {
+                policy_session: h_policy,
+                pcr_digest: Tpm2bDigest::default(),
+                pcrs: sel_in,
+            },
+            &mut engine,
+            &mut rsp,
+        ),
+        Err(ClientError::Tpm(TpmRc::PCR_CHANGED))
+    );
+
+    // Trial session accepts caller-provided arbitrary `pcrDigest`.
+    let custom_digest = [0x99u8; 32];
+    run_command(
+        &PolicyPCR {
+            policy_session: h_trial,
+            pcr_digest: Tpm2bDigest::new(&custom_digest).unwrap(),
+            pcrs: sel_in,
+        },
+        &mut engine,
+        &mut rsp,
+    )
+    .unwrap();
+    assert_eq!(
+        get_policy_digest(&mut engine, h_trial).unwrap(),
+        sha256(&[
+            &[0u8; 32],
+            &TpmCc::PolicyPCR.code().to_be_bytes(),
+            &sel_bytes[..sel_len],
+            &custom_digest,
+        ])
+    );
+}
+
+#[test]
+fn policy_nv_all_operations_auth_and_trial() {
+    let mut platform = PolicyPlatform::default();
+    let mut state = new_provisioned_state();
+    let mut engine = Engine::init(&mut platform, &mut state);
+    startup(&mut engine, TpmSu::Clear);
+
+    let mut rsp = [0u8; MAX_RESPONSE_SIZE];
+    let idx = Handle(0x0100_0010);
+    let nv_public = TpmsNvPublic {
+        nv_index: idx,
+        name_alg: TpmiAlgHash::Sha256,
+        attributes: TpmaNv::OWNERWRITE
+            | TpmaNv::OWNERREAD
+            | TpmaNv::AUTHREAD
+            | TpmaNv::READ_STCLEAR,
+        auth_policy: Tpm2bDigest::default(),
+        data_size: 4,
+    };
+    run_command_with_sessions(
+        &NVDefineSpace {
+            auth_handle: Handle::RH_OWNER,
+            auth: Tpm2bAuth::new(b"nvpw").unwrap(),
+            public_info: Tpm2b(nv_public),
+        },
+        PasswordSession::default(),
+        &mut engine,
+        &mut rsp,
+    )
+    .unwrap();
+
+    // Compute NV Index Name (`nameAlg || H(TPMS_NV_PUBLIC)`). Note: NV_Write
+    // sets `WRITTEN`, which changes `nvName`!
+    let (h_policy, _) = start_session(
+        &mut engine,
+        None,
+        Handle::RH_NULL,
+        &[0x11u8; 16],
+        &[],
+        TpmSe::Policy,
+        None,
+        TpmiAlgHash::Sha256,
+    )
+    .unwrap();
+    let (h_trial, _) = start_session(
+        &mut engine,
+        None,
+        Handle::RH_NULL,
+        &[0x22u8; 16],
+        &[],
+        TpmSe::Trial,
+        None,
+        TpmiAlgHash::Sha256,
+    )
+    .unwrap();
+
+    // Unwritten NV index: Policy fails with NV_UNINITIALIZED; Trial succeeds.
+    let nv_h = NvHandle {
+        handle: idx,
+        digest: TpmtHa::DEFAULT,
+    };
+    assert_eq!(
+        run_command_with_sessions(
+            &PolicyNV {
+                auth_handle: EntityHandle::Handle(Handle::RH_OWNER),
+                nv_index: nv_h,
+                policy_session: h_policy,
+                operand_b: Tpm2bOperand::new(&[0x80, 0x00]).unwrap(),
+                offset: 0,
+                operation: TpmEo::Eq,
+            },
+            PasswordSession::default(),
+            &mut engine,
+            &mut rsp,
+        ),
+        Err(ClientError::Tpm(TpmRc::NV_UNINITIALIZED))
+    );
+    run_command_with_sessions(
+        &PolicyNV {
+            auth_handle: EntityHandle::Handle(Handle::RH_OWNER),
+            nv_index: nv_h,
+            policy_session: h_trial,
+            operand_b: Tpm2bOperand::new(&[0x80, 0x00]).unwrap(),
+            offset: 0,
+            operation: TpmEo::Eq,
+        },
+        PasswordSession::default(),
+        &mut engine,
+        &mut rsp,
+    )
+    .unwrap();
+
+    // Write `[0x80, 0x0F, 0x00, 0x01]` into NV index.
+    run_command_with_sessions(
+        &NVWrite {
+            auth_handle: EntityHandle::Handle(Handle::RH_OWNER),
+            nv_index: nv_h,
+            data: Tpm2bMaxNvBuffer::new(&[0x80, 0x0F, 0x00, 0x01]).unwrap(),
+            offset: 0,
+        },
+        PasswordSession::default(),
+        &mut engine,
+        &mut rsp,
+    )
+    .unwrap();
+
+    // Compute written NV Name.
+    let mut pub_written = nv_public;
+    pub_written.attributes |= TpmaNv::WRITTEN;
+    let mut pub_bytes = [0u8; TpmsNvPublic::MAX_SIZE];
+    let pub_len = pub_written.marshal(&mut pub_bytes);
+    let mut nv_name_buf = [0u8; Name::MAX_BYTES];
+    let mut pub_hash = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
+    let nv_ha =
+        hash::<RustCrypto>(TpmiAlgHash::Sha256, &[&pub_bytes[..pub_len]], &mut pub_hash).unwrap();
+    let nv_name_bytes = Name::Digest(nv_ha).to_bytes(&mut nv_name_buf).to_vec();
+
+    // Test all 12 comparison ops against `operandA = [0x80, 0x0F]` at offset 0:
+    // Signed: 0x800F (-32753) < 0x7FFF (+32767); Unsigned: 0x800F (32783) > 0x7FFF (32767).
+    let cases: &[(TpmEo, &[u8], bool)] = &[
+        (TpmEo::Eq, &[0x80, 0x0F], true),
+        (TpmEo::Eq, &[0x80, 0x0E], false),
+        (TpmEo::Neq, &[0x80, 0x0E], true),
+        (TpmEo::Neq, &[0x80, 0x0F], false),
+        (TpmEo::SignedLT, &[0x7F, 0xFF], true),
+        (TpmEo::SignedGT, &[0x7F, 0xFF], false),
+        (TpmEo::UnsignedGT, &[0x7F, 0xFF], true),
+        (TpmEo::UnsignedLT, &[0x7F, 0xFF], false),
+        (TpmEo::SignedGE, &[0x80, 0x0F], true),
+        (TpmEo::SignedLE, &[0x80, 0x0F], true),
+        (TpmEo::UnsignedGE, &[0x80, 0x0F], true),
+        (TpmEo::UnsignedLE, &[0x80, 0x0F], true),
+        (TpmEo::BitSet, &[0x80, 0x05], true),
+        (TpmEo::BitSet, &[0x80, 0x10], false),
+        (TpmEo::BitClear, &[0x7F, 0xF0], true),
+        (TpmEo::BitClear, &[0x00, 0x01], false),
+    ];
+
+    for &(op, operand_b, should_pass) in cases {
+        run_command(
+            &PolicyRestart {
+                session_handle: h_policy,
+            },
+            &mut engine,
+            &mut rsp,
+        )
+        .unwrap();
+        let res = run_command_with_sessions(
+            &PolicyNV {
+                auth_handle: EntityHandle::Handle(idx),
+                nv_index: nv_h,
+                policy_session: h_policy,
+                operand_b: Tpm2bOperand::new(operand_b).unwrap(),
+                offset: 0,
+                operation: op,
+            },
+            PasswordSession::new(b"nvpw").unwrap(),
+            &mut engine,
+            &mut rsp,
+        );
+        if should_pass {
+            res.unwrap();
+            let args = sha256(&[operand_b, &0u16.to_be_bytes(), &(op as u16).to_be_bytes()]);
+            let expected = sha256(&[
+                &[0u8; 32],
+                &TpmCc::PolicyNV.code().to_be_bytes(),
+                &args,
+                &nv_name_bytes,
+            ]);
+            assert_eq!(get_policy_digest(&mut engine, h_policy).unwrap(), expected);
+        } else {
+            assert_eq!(res, Err(ClientError::Tpm(TpmRc::POLICY)), "op={op:?}");
+        }
+    }
+
+    // Out-of-bounds offset -> VALUE + P2; operand past end -> SIZE + P1.
+    assert_eq!(
+        run_command_with_sessions(
+            &PolicyNV {
+                auth_handle: EntityHandle::Handle(Handle::RH_OWNER),
+                nv_index: nv_h,
+                policy_session: h_policy,
+                operand_b: Tpm2bOperand::new(&[0x01]).unwrap(),
+                offset: 5,
+                operation: TpmEo::Eq,
+            },
+            PasswordSession::default(),
+            &mut engine,
+            &mut rsp,
+        ),
+        Err(ClientError::Tpm(TpmRc::VALUE.with(Position::parameter(2))))
+    );
+    assert_eq!(
+        run_command_with_sessions(
+            &PolicyNV {
+                auth_handle: EntityHandle::Handle(Handle::RH_OWNER),
+                nv_index: nv_h,
+                policy_session: h_policy,
+                operand_b: Tpm2bOperand::new(&[0x01, 0x02, 0x03]).unwrap(),
+                offset: 2,
+                operation: TpmEo::Eq,
+            },
+            PasswordSession::default(),
+            &mut engine,
+            &mut rsp,
+        ),
+        Err(ClientError::Tpm(TpmRc::SIZE.with(Position::parameter(1))))
+    );
+
+    // Read-locked index -> NV_LOCKED.
+    run_command_with_sessions(
+        &NVReadLock {
+            auth_handle: EntityHandle::Handle(Handle::RH_OWNER),
+            nv_index: nv_h,
+        },
+        PasswordSession::default(),
+        &mut engine,
+        &mut rsp,
+    )
+    .unwrap();
+    assert_eq!(
+        run_command_with_sessions(
+            &PolicyNV {
+                auth_handle: EntityHandle::Handle(Handle::RH_OWNER),
+                nv_index: nv_h,
+                policy_session: h_policy,
+                operand_b: Tpm2bOperand::new(&[0x80]).unwrap(),
+                offset: 0,
+                operation: TpmEo::Eq,
+            },
+            PasswordSession::default(),
+            &mut engine,
+            &mut rsp,
+        ),
+        Err(ClientError::Tpm(TpmRc::NV_LOCKED))
+    );
+}
+
+#[test]
+fn policy_authorize_end_to_end_with_verify_digest_signature() {
+    let mut platform = PolicyPlatform::default();
+    let mut state = new_provisioned_state();
+    let mut engine = Engine::init(&mut platform, &mut state);
+    startup(&mut engine, TpmSu::Clear);
+
+    let mut rsp = [0u8; MAX_RESPONSE_SIZE];
+
+    // Load an ECDSA P-384 authority key.
+    let h_auth = Handle(0x8000_0001);
+    let (auth_obj, auth_priv) = make_ecdsa_key(
+        h_auth,
+        Handle::RH_OWNER,
+        TpmEccCurve::NistP384,
+        Some(TpmtEccScheme::Ecdsa(TpmiAlgHash::Sha384)),
+        TpmaObject::SIGN_ENCRYPT | TpmaObject::USER_WITH_AUTH,
+        false,
+        b"",
+    );
+    let auth_key_name = auth_obj.name.clone();
+    engine.state_mut().objects.insert(auth_obj).unwrap();
+
+    // Build a policy in a session (`PolicyCommandCode(Unseal)`).
+    let (h_policy, _) = start_session(
+        &mut engine,
+        None,
+        Handle::RH_NULL,
+        &[0x11u8; 16],
+        &[],
+        TpmSe::Policy,
+        None,
+        TpmiAlgHash::Sha256,
+    )
+    .unwrap();
+    run_command(
+        &PolicyCommandCode {
+            policy_session: h_policy,
+            code: TpmCc::Unseal,
+        },
+        &mut engine,
+        &mut rsp,
+    )
+    .unwrap();
+    let approved_policy = get_policy_digest(&mut engine, h_policy).unwrap();
+    let policy_ref = b"branch-ref";
+
+    // Sign `H_sha384(approvedPolicy || policyRef)` and verify with `TPM2_VerifyDigestSignature`
+    // to obtain a live `TPM_ST_DIGEST_VERIFIED` ticket.
+    let a_hash = sha384(&[&approved_policy, policy_ref]);
+    let mut rng = <RustCrypto as Random>::Rng::default();
+    let mut sig_buf: SignatureBuffer = [0u8; MAX_SIGNATURE_BYTES];
+    let sig = auth_priv
+        .sign(
+            &mut rng,
+            TpmtSigScheme::Ecdsa(TpmiAlgHash::Sha384),
+            &a_hash,
+            &mut sig_buf,
+        )
+        .unwrap();
+    let (ticket_hierarchy, ticket_digest) = exec_verify_digest(
+        &mut engine,
+        &VerifyDigestSignature {
+            key_handle: obj_handle(h_auth),
+            context: Tpm2bSignatureCtx::default(),
+            digest: Tpm2bDigest::new(&a_hash).unwrap(),
+            signature: sig,
+        },
+    )
+    .unwrap();
+    assert_eq!(ticket_hierarchy, Handle::RH_OWNER);
+
+    // Mismatched `approvedPolicy` -> VALUE + P1.
+    assert_eq!(
+        run_command(
+            &PolicyAuthorize {
+                policy_session: h_policy,
+                approved_policy: Tpm2bDigest::new(&[0xEEu8; 32]).unwrap(),
+                policy_ref: Tpm2bNonce::new(policy_ref).unwrap(),
+                key_sign: auth_key_name.as_name(),
+                check_ticket: TpmtTkVerified::DigestVerified(
+                    ticket_hierarchy,
+                    TpmiAlgHash::Sha384,
+                    Tpm2bDigest::new(&ticket_digest).unwrap(),
+                ),
+            },
+            &mut engine,
+            &mut rsp,
+        ),
+        Err(ClientError::Tpm(TpmRc::VALUE.with(Position::parameter(1))))
+    );
+
+    // NULL ticket rejected -> VALUE + P4.
+    assert_eq!(
+        run_command(
+            &PolicyAuthorize {
+                policy_session: h_policy,
+                approved_policy: Tpm2bDigest::new(&approved_policy).unwrap(),
+                policy_ref: Tpm2bNonce::new(policy_ref).unwrap(),
+                key_sign: auth_key_name.as_name(),
+                check_ticket: TpmtTkVerified::DigestVerified(
+                    Handle::RH_NULL,
+                    TpmiAlgHash::Sha384,
+                    Tpm2bDigest::default(),
+                ),
+            },
+            &mut engine,
+            &mut rsp,
+        ),
+        Err(ClientError::Tpm(TpmRc::VALUE.with(Position::parameter(4))))
+    );
+
+    // Non-digest `keySign` -> SIZE + P3.
+    assert_eq!(
+        run_command(
+            &PolicyAuthorize {
+                policy_session: h_policy,
+                approved_policy: Tpm2bDigest::new(&approved_policy).unwrap(),
+                policy_ref: Tpm2bNonce::new(policy_ref).unwrap(),
+                key_sign: Name::Handle(Handle::RH_OWNER),
+                check_ticket: TpmtTkVerified::DigestVerified(
+                    ticket_hierarchy,
+                    TpmiAlgHash::Sha384,
+                    Tpm2bDigest::new(&ticket_digest).unwrap(),
+                ),
+            },
+            &mut engine,
+            &mut rsp,
+        ),
+        Err(ClientError::Tpm(TpmRc::SIZE.with(Position::parameter(3))))
+    );
+
+    // FW-limited ticket hierarchy -> FW_LIMITED + P4.
+    assert_eq!(
+        run_command(
+            &PolicyAuthorize {
+                policy_session: h_policy,
+                approved_policy: Tpm2bDigest::new(&approved_policy).unwrap(),
+                policy_ref: Tpm2bNonce::new(policy_ref).unwrap(),
+                key_sign: auth_key_name.as_name(),
+                check_ticket: TpmtTkVerified::Verified(
+                    Handle::RH_FW_OWNER,
+                    Tpm2bDigest::new(&[0x11u8; 32]).unwrap(),
+                ),
+            },
+            &mut engine,
+            &mut rsp,
+        ),
+        Err(ClientError::Tpm(
+            TpmRc::FW_LIMITED.with(Position::parameter(4))
+        ))
+    );
+
+    // Valid `TPM_ST_DIGEST_VERIFIED` ticket succeeds!
+    run_command(
+        &PolicyAuthorize {
+            policy_session: h_policy,
+            approved_policy: Tpm2bDigest::new(&approved_policy).unwrap(),
+            policy_ref: Tpm2bNonce::new(policy_ref).unwrap(),
+            key_sign: auth_key_name.as_name(),
+            check_ticket: TpmtTkVerified::DigestVerified(
+                ticket_hierarchy,
+                TpmiAlgHash::Sha384,
+                Tpm2bDigest::new(&ticket_digest).unwrap(),
+            ),
+        },
+        &mut engine,
+        &mut rsp,
+    )
+    .unwrap();
+
+    let mut ks_buf = [0u8; Name::MAX_BYTES];
+    let ks_bytes = auth_key_name.as_name().to_bytes(&mut ks_buf);
+    let step1 = sha256(&[
+        &[0u8; 32],
+        &TpmCc::PolicyAuthorize.code().to_be_bytes(),
+        ks_bytes,
+    ]);
+    let expected = sha256(&[&step1, policy_ref]);
+    assert_eq!(get_policy_digest(&mut engine, h_policy).unwrap(), expected);
+
+    // Trial session skips ticket verification and produces identical digest.
+    let (h_trial, _) = start_session(
+        &mut engine,
+        None,
+        Handle::RH_NULL,
+        &[0x22u8; 16],
+        &[],
+        TpmSe::Trial,
+        None,
+        TpmiAlgHash::Sha256,
+    )
+    .unwrap();
+    run_command(
+        &PolicyAuthorize {
+            policy_session: h_trial,
+            approved_policy: Tpm2bDigest::default(),
+            policy_ref: Tpm2bNonce::new(policy_ref).unwrap(),
+            key_sign: auth_key_name.as_name(),
+            check_ticket: TpmtTkVerified::Verified(Handle::RH_NULL, Tpm2bDigest::default()),
+        },
+        &mut engine,
+        &mut rsp,
+    )
+    .unwrap();
+    assert_eq!(get_policy_digest(&mut engine, h_trial).unwrap(), expected);
+
+    // Also test `TPM_ST_VERIFIED` and `TPM_ST_MESSAGE_VERIFIED` tickets.
+    let sh_proof = engine.state().nv.persistent.sh_proof;
+    let cur = get_policy_digest(&mut engine, h_policy).unwrap();
+    let verified_a_hash = sha256(&[&cur, policy_ref]); // keySign.nameAlg = SHA-256
+    let mut mac_buf = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
+    let verified_mac = hmac::<RustCrypto>(
+        PolicyPlatform::CONTEXT_INTEGRITY_HASH_ALG,
+        &sh_proof,
+        &[
+            &TpmSt::VERIFIED.id().to_be_bytes(),
+            &verified_a_hash,
+            ks_bytes,
+        ],
+        &mut mac_buf,
+    )
+    .unwrap()
+    .digest()
+    .to_vec();
+    run_command(
+        &PolicyAuthorize {
+            policy_session: h_policy,
+            approved_policy: Tpm2bDigest::new(&cur).unwrap(),
+            policy_ref: Tpm2bNonce::new(policy_ref).unwrap(),
+            key_sign: auth_key_name.as_name(),
+            check_ticket: TpmtTkVerified::Verified(
+                Handle::RH_OWNER,
+                Tpm2bDigest::new(&verified_mac).unwrap(),
+            ),
+        },
+        &mut engine,
+        &mut rsp,
+    )
+    .unwrap();
+
+    let cur2 = get_policy_digest(&mut engine, h_policy).unwrap();
+    let msg_mac = hmac::<RustCrypto>(
+        PolicyPlatform::CONTEXT_INTEGRITY_HASH_ALG,
+        &sh_proof,
+        &[
+            &TpmSt::MESSAGE_VERIFIED.id().to_be_bytes(),
+            &cur2,
+            policy_ref,
+            ks_bytes,
+        ],
+        &mut mac_buf,
+    )
+    .unwrap()
+    .digest()
+    .to_vec();
+    run_command(
+        &PolicyAuthorize {
+            policy_session: h_policy,
+            approved_policy: Tpm2bDigest::new(&cur2).unwrap(),
+            policy_ref: Tpm2bNonce::new(policy_ref).unwrap(),
+            key_sign: auth_key_name.as_name(),
+            check_ticket: TpmtTkVerified::MessageVerified(
+                Handle::RH_OWNER,
+                Tpm2bDigest::new(&msg_mac).unwrap(),
+            ),
+        },
+        &mut engine,
+        &mut rsp,
+    )
+    .unwrap();
 }
