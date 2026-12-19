@@ -278,6 +278,12 @@ impl<P: Platform> Engine<'_, P> {
         nv_index: Handle,
         pos: Position,
     ) -> Result<NvIndexHeader, TpmRc> {
+        if matches!(
+            nv_index.handle_type(),
+            Some(TpmHt::ExternalNV | TpmHt::PermanentNV)
+        ) {
+            return Err(TpmRc::VALUE.with(pos));
+        }
         let header = self.nv_read_index_header(nv_index, TpmRc::HANDLE.with(pos))?;
         let enabled = if header.attributes.contains(TpmaNv::PLATFORMCREATE) {
             self.state.nv.clear.ph_enable_nv

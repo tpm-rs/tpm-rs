@@ -26,7 +26,6 @@ pub(crate) fn policy_command_code<P: Platform>(
     let cmd: PolicyCommandCode = unmarshal_command(&handles, body)?;
 
     let session = engine.resolve_policy_session_mut(raw_handles[0], Position::handle(1))?;
-    let is_trial = session.is_trial();
     let policy = session.policy_mut().ok_or(TpmRc::FAILURE)?;
 
     // Part 3 §23.11: reject conflicting commandCode before checking whether
@@ -43,9 +42,7 @@ pub(crate) fn policy_command_code<P: Platform>(
     let cc_bytes = cmd.code.code().to_be_bytes();
     policy.digest =
         extend_policy_digest::<P::Crypto>(&policy.digest, TpmCc::PolicyCommandCode, &[&cc_bytes])?;
-    if !is_trial {
-        policy.command_code = Some(cmd.code);
-    }
+    policy.command_code = Some(cmd.code);
 
     marshal_empty_response_with_sessions(&sessions, rsp_body)
 }

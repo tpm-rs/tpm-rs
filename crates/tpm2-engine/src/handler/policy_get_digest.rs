@@ -10,7 +10,7 @@ use crate::handler::{to_entity_handles, unmarshal_command};
 use crate::platform::Platform;
 use crate::session::{marshal_response_with_sessions, parse_sessions};
 
-/// Handles `TPM2_PolicyGetDigest` (Part 3, Section 23.22).
+/// Handles `TPM2_PolicyGetDigest` (Part 3, Section 23.19).
 pub(crate) fn policy_get_digest<P: Platform>(
     engine: &mut Engine<'_, P>,
     _locality: Locality,
