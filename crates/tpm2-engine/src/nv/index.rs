@@ -1,12 +1,12 @@
 //! NV Index header decoding, access/attribute validation, and per-boot
 //! lifecycle operations for [`Engine`].
 
-use tpm2::crypto::check_hash_supported;
+use tpm2::crypto::{Crypto, check_hash_supported, hash};
 use tpm2::errors::{Position, TpmRc};
 use tpm2::limits::MAX_NV_BUFFER_SIZE;
 use tpm2::{
-    Handle, Tpm2b, Tpm2bAuth, Tpm2bDigest, Tpm2bNvPublic, TpmHt, TpmNt, TpmaNv, TpmiAlgHash,
-    TpmsNvPublic,
+    Handle, Marshal, NameBuf, Tpm2b, Tpm2bAuth, Tpm2bDigest, Tpm2bNvPublic, TpmHt, TpmNt, TpmaNv,
+    TpmiAlgHash, TpmsNvPublic,
 };
 use zeroize::{Zeroize, Zeroizing};
 
@@ -66,6 +66,22 @@ impl NvIndexHeader {
 
     fn as_auth(&self) -> Result<Tpm2bAuth<'_>, TpmRc> {
         Tpm2bAuth::new(&self.auth[..self.auth_len]).ok_or(TpmRc::FAILURE)
+    }
+
+    /// Returns the stored NV Index authorization value bytes.
+    pub(crate) fn auth_slice(&self) -> &[u8] {
+        &self.auth[..self.auth_len]
+    }
+
+    /// Computes the NV Index `Name` (`nameAlg || H_nameAlg(TPMS_NV_PUBLIC)`).
+    pub(crate) fn compute_name<C: Crypto>(&self) -> Result<NameBuf, TpmRc> {
+        let public = self.as_public_with_attrs(self.attributes)?.0;
+        let mut pub_buf = [0u8; TpmsNvPublic::MAX_SIZE];
+        let pub_len = public.marshal(&mut pub_buf);
+        let mut digest_buf = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
+        let digest = hash::<C>(self.name_alg, &[&pub_buf[..pub_len]], &mut digest_buf)
+            .map_err(|e| e.map_unsupported(TpmRc::HASH.to_rc()))?;
+        Ok(NameBuf::Digest(digest.to_buf()))
     }
 
     fn as_public_with_attrs(&self, attributes: TpmaNv) -> Result<Tpm2bNvPublic<'_>, TpmRc> {
