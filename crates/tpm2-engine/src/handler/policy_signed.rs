@@ -111,7 +111,6 @@ fn verify_policy_signature<C: Crypto>(
 ) -> Result<(), TpmRc> {
     let scheme_err = || TpmRc::SCHEME.with(Position::parameter(5));
     let key_scheme_err = || TpmRc::SCHEME.with(Position::handle(1));
-    let sig_err = || TpmRc::SIGNATURE.with(Position::parameter(5));
 
     let valid = match (&obj.key, scheme, signature) {
         (
@@ -195,7 +194,7 @@ fn verify_policy_signature<C: Crypto>(
     };
 
     if !valid {
-        return Err(sig_err());
+        return Err(TpmRc::POLICY_FAIL.to_rc());
     }
     Ok(())
 }
@@ -220,6 +219,23 @@ pub(crate) fn policy_signed<P: Platform>(
     let sessions = parse_sessions(tag, &mut body, 0, &engine.state.sessions)?;
     let handles = to_entity_handles(raw_handles);
     let cmd: PolicySigned<'_> = unmarshal_command(&handles, body)?;
+
+    // Validate backend hash support for any hash-carrying `cmd.auth` variant
+    // at parameter-unmarshaling time, including on trial sessions (Part 3 §5.8.2).
+    let sig_hash = match cmd.auth {
+        TpmtSignature::Hmac(ha) => Some(ha.hash_alg()),
+        TpmtSignature::Rsassa(sig) | TpmtSignature::Rsapss(sig) => Some(sig.hash),
+        TpmtSignature::Ecdsa(sig)
+        | TpmtSignature::Ecdaa(sig)
+        | TpmtSignature::Sm2(sig)
+        | TpmtSignature::Ecschnorr(sig) => Some(sig.hash),
+        TpmtSignature::HashMldsa(sig) => Some(sig.hash),
+        TpmtSignature::Eddsa(_) | TpmtSignature::HashEddsa(_) | TpmtSignature::Mldsa(_) => None,
+    };
+    if let Some(h) = sig_hash {
+        check_hash_supported::<P::Crypto>(h)
+            .map_err(|e| e.map_unsupported(TpmRc::HASH.with(Position::parameter(5))))?;
+    }
 
     // Validate `authObject` is an asymmetric signing key with an explicit
     // non-null signing scheme (#364).
