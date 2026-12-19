@@ -264,7 +264,7 @@ impl<P: Platform> Engine<'_, P> {
         let policy = session.policy().ok_or(TpmRc::FAILURE)?;
 
         if !nonce_tpm.is_empty() && !P::Crypto::ct_eq(nonce_tpm, session.nonce_tpm.as_slice()) {
-            return Err(TpmRc::NONCE.with(blame_nonce));
+            return Err(TpmRc::VALUE.with(blame_nonce));
         }
 
         if auth_timeout != 0
@@ -289,7 +289,7 @@ impl<P: Platform> Engine<'_, P> {
     }
 
     /// Computes the HMAC digest for a `TPMT_TK_AUTH` ticket (`TicketComputeAuth`,
-    /// Part 2 §10.4.5):
+    /// Part 2 §10.6.6):
     ///
     /// `HMAC(proof, tag || cpHashA || policyRef || entityName || timeout_masked
     ///       [|| timeEpoch [|| totalResetCount]])`
@@ -322,7 +322,7 @@ impl<P: Platform> Engine<'_, P> {
         feed(entity_name)?;
         let timeout_masked = auth_timeout & !AUTH_TIMEOUT_EXPIRATION_BIT;
         feed(&timeout_masked.to_be_bytes())?;
-        if auth_timeout != 0 {
+        if timeout_masked != 0 {
             feed(&self.state.nv.persistent.time_epoch.to_be_bytes())?;
             if expires_on_reset {
                 feed(&self.state.nv.persistent.total_reset_count.to_be_bytes())?;
