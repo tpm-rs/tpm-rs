@@ -5,12 +5,14 @@ use core::cell::Cell;
 use tpm2::commands::{
     HierarchyChangeAuth, NVDefineSpace, NVReadLock, NVWrite, PCRExtend, PolicyAuthValue,
     PolicyAuthorize, PolicyCommandCode, PolicyGetDigest, PolicyNV, PolicyOR, PolicyPCR,
-    PolicyPassword, PolicyRestart, StartAuthSession, Startup, VerifyDigestSignature,
+    PolicyPassword, PolicyRestart, PolicySecret, PolicySigned, Shutdown, StartAuthSession, Startup,
+    VerifyDigestSignature,
 };
 use tpm2::crypto::backend::Random;
 use tpm2::crypto::{
-    CryptoError, EccCoordBuffer, EccPrivateKey, EccPublicKey, MAX_SIGNATURE_BYTES, MlkemPrivateKey,
-    MlkemPubKeyBuffer, MlkemPublicKey, SignatureBuffer, hash, hmac, kdfa, kdfe,
+    CryptoError, EccCoordBuffer, EccPrivateKey, EccPublicKey, MAX_SIGNATURE_BYTES, MldsaPrivateKey,
+    MldsaPublicKey, MlkemPrivateKey, MlkemPubKeyBuffer, MlkemPublicKey, SignatureBuffer, hash,
+    hmac, kdfa, kdfe,
 };
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{
@@ -18,19 +20,21 @@ use tpm2::{
     NvHandle, ObjectHandle, ResponseHeader, Ticket, Tpm2b, Tpm2bAuth, Tpm2bDigest,
     Tpm2bEncryptedSecret, Tpm2bMaxNvBuffer, Tpm2bNonce, Tpm2bOperand, Tpm2bSignatureCtx, TpmCc,
     TpmEccCurve, TpmEo, TpmHt, TpmSe, TpmSt, TpmSu, TpmaNv, TpmaObject, TpmiAlgCipherMode,
-    TpmiAlgHash, TpmiAlgSymMode, TpmiMlkemParms, TpmiStCommandTag, TpmlDigest, TpmlDigestValues,
-    TpmlElement, TpmlPcrSelection, TpmsEccParms, TpmsEccPoint, TpmsMlkemParms, TpmsNvPublic,
-    TpmsPcrSelect, TpmsPcrSelection, TpmtEccScheme, TpmtHa, TpmtHaBuf, TpmtSigScheme, TpmtSymDef,
-    TpmtSymDefObject, TpmtTkVerified, Unmarshal, UnmarshalResponse,
+    TpmiAlgHash, TpmiAlgSymMode, TpmiMldsaParms, TpmiMlkemParms, TpmiStCommandTag, TpmlDigest,
+    TpmlDigestValues, TpmlElement, TpmlPcrSelection, TpmsEccParms, TpmsEccPoint,
+    TpmsHashMldsaParms, TpmsMldsaParms, TpmsMlkemParms, TpmsNvPublic, TpmsPcrSelect,
+    TpmsPcrSelection, TpmtEccScheme, TpmtHa, TpmtHaBuf, TpmtKeyedHashScheme, TpmtSigScheme,
+    TpmtSignature, TpmtSymDef, TpmtSymDefObject, TpmtTkAuth, TpmtTkVerified, Unmarshal,
+    UnmarshalResponse,
 };
 use tpm2_client::sessions::PasswordSession;
 use tpm2_client::{ClientError, run_command, run_command_with_sessions};
 use tpm2_engine::nv::nv_capacity::NV_MEMORY_SIZE;
 use tpm2_engine::nv::ram_storage_mock::RamStorageMock;
-use tpm2_engine::object::{AuthBuf, KeyedHashSecret, LoadedObject, ObjectKey};
+use tpm2_engine::object::{AuthBuf, KeyedHashSecret, LoadedObject, ObjectKey, SequenceType};
 use tpm2_engine::pcr::PcClientSha256Pcrs;
 use tpm2_engine::platform::{EvictData, FixedSlots, Platform};
-use tpm2_engine::state::{PersistentData, PolicyState, Session, SessionKind, State};
+use tpm2_engine::state::{PROOF_SIZE, PersistentData, PolicyState, Session, SessionKind, State};
 use tpm2_engine::{Engine, MAX_RESPONSE_SIZE, ResponseBufferTooSmall};
 use tpm2_rustcrypto::RustCrypto;
 
@@ -101,9 +105,49 @@ fn exec_verify_digest(
     ))
 }
 
+fn exec_policy_signed(
+    engine: &mut Engine<'_, PolicyPlatform>,
+    cmd: &PolicySigned<'_>,
+) -> Result<(Vec<u8>, Handle, Vec<u8>), TpmRc> {
+    let mut params = [0u8; PolicySigned::MAX_SIZE];
+    let param_len = cmd.marshal(&mut params);
+    let total = CommandHeader::MAX_SIZE + 2 * Handle::MAX_SIZE + param_len;
+    let mut wire = Vec::with_capacity(total);
+    let mut hdr = [0u8; CommandHeader::MAX_SIZE];
+    CommandHeader {
+        tag: TpmiStCommandTag::NoSessions,
+        size: total as u32,
+        code: PolicySigned::CMD_CODE,
+    }
+    .marshal(&mut hdr);
+    wire.extend_from_slice(&hdr);
+    wire.extend_from_slice(&cmd.auth_object.handle.0.to_be_bytes());
+    wire.extend_from_slice(&cmd.policy_session.0.to_be_bytes());
+    wire.extend_from_slice(&params[..param_len]);
+
+    let mut rsp_buf = [0u8; MAX_RESPONSE_SIZE];
+    let out = engine.execute_command(Locality::ZERO, &wire, &mut rsp_buf);
+    let mut cursor: &[u8] = out;
+    let rsp_hdr = ResponseHeader::unmarshal(&mut cursor).unwrap();
+    rsp_hdr.rc?;
+    let rsp = tpm2::commands::responses::PolicySigned::unmarshal((), &mut cursor).unwrap();
+    assert!(cursor.is_empty());
+    assert_eq!(rsp.policy_ticket.tag(), TpmSt::AUTH_SIGNED);
+    Ok((
+        rsp.timeout.as_slice().to_vec(),
+        rsp.policy_ticket.hierarchy(),
+        rsp.policy_ticket.digest().as_slice().to_vec(),
+    ))
+}
+
 fn startup(engine: &mut Engine<'_, PolicyPlatform>, su: TpmSu) {
     let mut rsp = [0u8; MAX_RESPONSE_SIZE];
     run_command(&Startup { startup_type: su }, engine, &mut rsp).unwrap();
+}
+
+fn shutdown(engine: &mut Engine<'_, PolicyPlatform>, su: TpmSu) {
+    let mut rsp = [0u8; MAX_RESPONSE_SIZE];
+    run_command(&Shutdown { shutdown_type: su }, engine, &mut rsp).unwrap();
 }
 
 fn obj_handle(handle: Handle) -> ObjectHandle<'static> {
@@ -227,6 +271,93 @@ fn make_ecdsa_key(
         },
     };
     (obj, priv_key)
+}
+
+fn make_mldsa_key(
+    handle: Handle,
+    hierarchy: Handle,
+    parameter_set: TpmiMldsaParms,
+    prehash: Option<TpmiAlgHash>,
+    attrs: TpmaObject,
+) -> (LoadedObject<RustCrypto>, MldsaPrivateKey<RustCrypto>) {
+    let mut rng = <RustCrypto as Random>::Rng::default();
+    let priv_key = MldsaPrivateKey::<RustCrypto>::generate(&mut rng, parameter_set).unwrap();
+    let mut pk_buf = [0u8; TpmiMldsaParms::MAX_PUB_KEY_BYTES];
+    let pk = priv_key.public(&mut pk_buf).unwrap();
+    let pub_key = MldsaPublicKey::<RustCrypto>::load(parameter_set, pk)
+        .unwrap()
+        .unwrap();
+    let key = match prehash {
+        None => ObjectKey::Mldsa {
+            parms: TpmsMldsaParms {
+                parameter_set,
+                allow_external_mu: false,
+            },
+            public: pub_key,
+            private: None,
+        },
+        Some(hash_alg) => ObjectKey::HashMldsa {
+            parms: TpmsHashMldsaParms {
+                parameter_set,
+                hash_alg,
+            },
+            public: pub_key,
+            private: None,
+        },
+    };
+    let obj = LoadedObject {
+        handle,
+        hierarchy,
+        object_attributes: attrs,
+        name_alg: TpmiAlgHash::Sha256,
+        name: make_name(handle.0 as u8, TpmiAlgHash::Sha256),
+        qualified_name: make_name((handle.0 as u8).wrapping_add(0x60), TpmiAlgHash::Sha256),
+        auth_value: AuthBuf::default(),
+        sequence: None,
+        key,
+    };
+    (obj, priv_key)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn expected_auth_ticket_hmac(
+    proof: &[u8; PROOF_SIZE],
+    tag: TpmSt,
+    cp_hash_a: &[u8],
+    policy_ref: &[u8],
+    entity_name: &[u8],
+    auth_timeout: u64,
+    time_epoch: u32,
+    expires_on_reset: bool,
+    total_reset_count: u64,
+) -> Vec<u8> {
+    let tag_bytes = tag.id().to_be_bytes();
+    let timeout_masked = (auth_timeout & !(1u64 << 63)).to_be_bytes();
+    let epoch_bytes = time_epoch.to_be_bytes();
+    let reset_bytes = total_reset_count.to_be_bytes();
+    let mut parts: Vec<&[u8]> = vec![
+        &tag_bytes,
+        cp_hash_a,
+        policy_ref,
+        entity_name,
+        &timeout_masked,
+    ];
+    if auth_timeout != 0 {
+        parts.push(&epoch_bytes);
+        if expires_on_reset {
+            parts.push(&reset_bytes);
+        }
+    }
+    let mut out = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
+    hmac::<RustCrypto>(
+        PolicyPlatform::CONTEXT_INTEGRITY_HASH_ALG,
+        proof,
+        &parts,
+        &mut out,
+    )
+    .unwrap()
+    .digest()
+    .to_vec()
 }
 
 #[test]
@@ -2406,4 +2537,734 @@ fn policy_authorize_rejects_backend_unsupported_key_sign_hash_before_size() {
             "total_len={total_len}"
         );
     }
+}
+
+#[test]
+fn policy_secret_entities_timeouts_tickets_and_epoch() {
+    let mut platform = PolicyPlatform {
+        now_ms: Cell::new(10_250),
+    };
+    let mut state = new_provisioned_state();
+    let mut engine = Engine::init(&mut platform, &mut state);
+    startup(&mut engine, TpmSu::Clear);
+    let epoch1 = engine.state().nv.persistent.time_epoch;
+    let total_resets = engine.state().nv.persistent.total_reset_count;
+    let sh_proof = engine.state().nv.persistent.sh_proof;
+    let null_proof = engine.state().nv.reset.null_proof;
+
+    let mut rsp = [0u8; MAX_RESPONSE_SIZE];
+
+    // Set Owner auth to `"secret-pw"`.
+    run_command_with_sessions(
+        &HierarchyChangeAuth {
+            auth_handle: Handle::RH_OWNER,
+            new_auth: Tpm2bAuth::new(b"secret-pw").unwrap(),
+        },
+        PasswordSession::default(),
+        &mut engine,
+        &mut rsp,
+    )
+    .unwrap();
+
+    let (h_policy, nonce_tpm) = start_session(
+        &mut engine,
+        None,
+        Handle::RH_NULL,
+        &[0x11u8; 16],
+        &[],
+        TpmSe::Policy,
+        None,
+        TpmiAlgHash::Sha256,
+    )
+    .unwrap();
+    let (h_trial, _) = start_session(
+        &mut engine,
+        None,
+        Handle::RH_NULL,
+        &[0x22u8; 16],
+        &[],
+        TpmSe::Trial,
+        None,
+        TpmiAlgHash::Sha256,
+    )
+    .unwrap();
+
+    let cp_hash = [0x55u8; 32];
+    let policy_ref = b"sec-ref";
+
+    // Wrong password -> BAD_AUTH + S1.
+    assert_eq!(
+        run_command_with_sessions(
+            &PolicySecret {
+                auth_handle: EntityHandle::Handle(Handle::RH_OWNER),
+                policy_session: h_policy,
+                nonce_tpm: Tpm2bNonce::new(&nonce_tpm).unwrap(),
+                cp_hash_a: Tpm2bDigest::new(&cp_hash).unwrap(),
+                policy_ref: Tpm2bNonce::new(policy_ref).unwrap(),
+                expiration: -10,
+            },
+            PasswordSession::new(b"wrong").unwrap(),
+            &mut engine,
+            &mut rsp,
+        ),
+        Err(ClientError::Tpm(TpmRc::BAD_AUTH.with(Position::session(1))))
+    );
+
+    // Wrong nonceTPM -> NONCE + P1.
+    assert_eq!(
+        run_command_with_sessions(
+            &PolicySecret {
+                auth_handle: EntityHandle::Handle(Handle::RH_OWNER),
+                policy_session: h_policy,
+                nonce_tpm: Tpm2bNonce::new(&[0xFFu8; 16]).unwrap(),
+                cp_hash_a: Tpm2bDigest::default(),
+                policy_ref: Tpm2bNonce::default(),
+                expiration: 0,
+            },
+            PasswordSession::new(b"secret-pw").unwrap(),
+            &mut engine,
+            &mut rsp,
+        ),
+        Err(ClientError::Tpm(TpmRc::NONCE.with(Position::parameter(1))))
+    );
+
+    // Valid PolicySecret with negative expiration (-10s relative to start_time = 0)
+    // and cpHashA -> returns 8-byte timeout + TpmtTkAuth::Secret ticket.
+    let out = run_command_with_sessions(
+        &PolicySecret {
+            auth_handle: EntityHandle::Handle(Handle::RH_OWNER),
+            policy_session: h_policy,
+            nonce_tpm: Tpm2bNonce::new(&nonce_tpm).unwrap(),
+            cp_hash_a: Tpm2bDigest::new(&cp_hash).unwrap(),
+            policy_ref: Tpm2bNonce::new(policy_ref).unwrap(),
+            expiration: -10,
+        },
+        PasswordSession::new(b"secret-pw").unwrap(),
+        &mut engine,
+        &mut rsp,
+    )
+    .unwrap();
+    let expected_timeout = 10_000u64; // start_time (0) + 10 * 1000
+    assert_eq!(out.timeout.as_slice(), &expected_timeout.to_be_bytes());
+    let expected_mac = expected_auth_ticket_hmac(
+        &sh_proof,
+        TpmSt::AUTH_SECRET,
+        &cp_hash,
+        policy_ref,
+        &Handle::RH_OWNER.0.to_be_bytes(),
+        expected_timeout,
+        epoch1,
+        false,
+        total_resets,
+    );
+    assert_eq!(
+        out.policy_ticket,
+        TpmtTkAuth::Secret(Handle::RH_OWNER, Tpm2bDigest::new(&expected_mac).unwrap())
+    );
+
+    // Verify two-step policyDigest matches Trial session.
+    let step1 = sha256(&[
+        &[0u8; 32],
+        &TpmCc::PolicySecret.code().to_be_bytes(),
+        &Handle::RH_OWNER.0.to_be_bytes(),
+    ]);
+    let expected_digest = sha256(&[&step1, policy_ref]);
+    assert_eq!(
+        get_policy_digest(&mut engine, h_policy).unwrap(),
+        expected_digest
+    );
+
+    let trial_out = run_command_with_sessions(
+        &PolicySecret {
+            auth_handle: EntityHandle::Handle(Handle::RH_OWNER),
+            policy_session: h_trial,
+            nonce_tpm: Tpm2bNonce::default(),
+            cp_hash_a: Tpm2bDigest::default(),
+            policy_ref: Tpm2bNonce::new(policy_ref).unwrap(),
+            expiration: -10,
+        },
+        PasswordSession::new(b"secret-pw").unwrap(),
+        &mut engine,
+        &mut rsp,
+    )
+    .unwrap();
+    assert!(trial_out.timeout.as_slice().is_empty());
+    assert_eq!(
+        trial_out.policy_ticket,
+        TpmtTkAuth::Secret(Handle::RH_NULL, Tpm2bDigest::default())
+    );
+    assert_eq!(
+        get_policy_digest(&mut engine, h_trial).unwrap(),
+        expected_digest
+    );
+
+    // Conflicting cpHashA -> CPHASH; wrong length -> SIZE + P2.
+    assert_eq!(
+        run_command_with_sessions(
+            &PolicySecret {
+                auth_handle: EntityHandle::Handle(Handle::RH_OWNER),
+                policy_session: h_policy,
+                nonce_tpm: Tpm2bNonce::default(),
+                cp_hash_a: Tpm2bDigest::new(&[0x66u8; 32]).unwrap(),
+                policy_ref: Tpm2bNonce::default(),
+                expiration: 0,
+            },
+            PasswordSession::new(b"secret-pw").unwrap(),
+            &mut engine,
+            &mut rsp,
+        ),
+        Err(ClientError::Tpm(TpmRc::CPHASH))
+    );
+    assert_eq!(
+        run_command_with_sessions(
+            &PolicySecret {
+                auth_handle: EntityHandle::Handle(Handle::RH_OWNER),
+                policy_session: h_policy,
+                nonce_tpm: Tpm2bNonce::default(),
+                cp_hash_a: Tpm2bDigest::new(&[0x66u8; 16]).unwrap(),
+                policy_ref: Tpm2bNonce::default(),
+                expiration: 0,
+            },
+            PasswordSession::new(b"secret-pw").unwrap(),
+            &mut engine,
+            &mut rsp,
+        ),
+        Err(ClientError::Tpm(TpmRc::SIZE.with(Position::parameter(2))))
+    );
+
+    // Empty nonceTPM + negative expiration = i32::MIN (handles abs without overflow,
+    // sets expiresOnReset bit 63, includes totalResetCount in ticket HMAC).
+    let h_seq = Handle(0x8000_000A);
+    engine
+        .state_mut()
+        .objects
+        .insert(LoadedObject {
+            handle: h_seq,
+            hierarchy: Handle::RH_NULL,
+            object_attributes: TpmaObject::empty(),
+            name_alg: TpmiAlgHash::Sha256,
+            name: NameBuf::Empty,
+            qualified_name: NameBuf::Empty,
+            auth_value: AuthBuf::from_slice(b"seqpw").unwrap(),
+            sequence: Some(SequenceType::Hash),
+            key: ObjectKey::Sym { has_private: false },
+        })
+        .unwrap();
+    let seq_out = run_command_with_sessions(
+        &PolicySecret {
+            auth_handle: EntityHandle::Empty(h_seq),
+            policy_session: h_policy,
+            nonce_tpm: Tpm2bNonce::default(),
+            cp_hash_a: Tpm2bDigest::new(&cp_hash).unwrap(),
+            policy_ref: Tpm2bNonce::new(policy_ref).unwrap(),
+            expiration: i32::MIN,
+        },
+        PasswordSession::new(b"seqpw").unwrap(),
+        &mut engine,
+        &mut rsp,
+    )
+    .unwrap();
+    // time_ms = 0 so time_ms % 1000 = 0; auth_timeout = 2^31 * 1000.
+    let min_timeout = (1u64 << 31) * 1000;
+    let encoded_min = (min_timeout | (1u64 << 63)).to_be_bytes();
+    assert_eq!(seq_out.timeout.as_slice(), &encoded_min);
+    let expected_seq_mac = expected_auth_ticket_hmac(
+        &null_proof,
+        TpmSt::AUTH_SECRET,
+        &cp_hash,
+        policy_ref,
+        &[], // sequence object has empty Name
+        min_timeout,
+        epoch1,
+        true,
+        total_resets,
+    );
+    assert_eq!(
+        seq_out.policy_ticket,
+        TpmtTkAuth::Secret(
+            Handle::RH_NULL,
+            Tpm2bDigest::new(&expected_seq_mac).unwrap()
+        )
+    );
+
+    // Advance platform time past 10_000ms -> expiration of 5s from start_time=0 fails EXPIRED + P4.
+    engine
+        .platform()
+        .now_ms
+        .set(engine.platform().now_ms.get() + 15_000);
+    assert_eq!(
+        run_command_with_sessions(
+            &PolicySecret {
+                auth_handle: EntityHandle::Handle(Handle::RH_OWNER),
+                policy_session: h_policy,
+                nonce_tpm: Tpm2bNonce::new(&nonce_tpm).unwrap(),
+                cp_hash_a: Tpm2bDigest::default(),
+                policy_ref: Tpm2bNonce::default(),
+                expiration: 5,
+            },
+            PasswordSession::new(b"secret-pw").unwrap(),
+            &mut engine,
+            &mut rsp,
+        ),
+        Err(ClientError::Tpm(
+            TpmRc::EXPIRED.with(Position::parameter(4))
+        ))
+    );
+
+    // Power cycle (Shutdown(STATE) + Engine::init + Startup(STATE)) advances `time_epoch`.
+    shutdown(&mut engine, TpmSu::State);
+    let mut engine = Engine::init(&mut platform, &mut state);
+    startup(&mut engine, TpmSu::State);
+    assert_eq!(
+        engine.state().nv.persistent.time_epoch,
+        epoch1.wrapping_add(1)
+    );
+}
+
+#[test]
+fn policy_signed_asymmetric_keys_tickets_and_364_restrictions() {
+    let mut platform = PolicyPlatform::default();
+    let mut state = new_provisioned_state();
+    let mut engine = Engine::init(&mut platform, &mut state);
+    startup(&mut engine, TpmSu::Clear);
+    let epoch = engine.state().nv.persistent.time_epoch;
+    let total_resets = engine.state().nv.persistent.total_reset_count;
+    let sh_proof = engine.state().nv.persistent.sh_proof;
+
+    let mut rsp = [0u8; MAX_RESPONSE_SIZE];
+    let mut rng = <RustCrypto as Random>::Rng::default();
+
+    // Load public-only ECDSA P-256, Ed25519 (EdDSA), pure ML-DSA-44, and HashML-DSA-44 keys.
+    let h_ec = Handle(0x8000_0001);
+    let (ec_obj, ec_priv) = make_ecdsa_key(
+        h_ec,
+        Handle::RH_OWNER,
+        TpmEccCurve::NistP256,
+        Some(TpmtEccScheme::Ecdsa(TpmiAlgHash::Sha256)),
+        TpmaObject::SIGN_ENCRYPT,
+        false, // public-only signing key MUST work for PolicySigned!
+        b"",
+    );
+    let ec_name = ec_obj.name.clone();
+    engine.state_mut().objects.insert(ec_obj).unwrap();
+
+    let h_ed = Handle(0x8000_0002);
+    let (ed_obj, ed_priv) = make_ecdsa_key(
+        h_ed,
+        Handle::RH_OWNER,
+        TpmEccCurve::Curve25519,
+        Some(TpmtEccScheme::Eddsa),
+        TpmaObject::SIGN_ENCRYPT,
+        false,
+        b"",
+    );
+    engine.state_mut().objects.insert(ed_obj).unwrap();
+
+    let h_mldsa = Handle(0x8000_0003);
+    let (mldsa_obj, mldsa_priv) = make_mldsa_key(
+        h_mldsa,
+        Handle::RH_OWNER,
+        TpmiMldsaParms::Mldsa44,
+        None,
+        TpmaObject::SIGN_ENCRYPT,
+    );
+    engine.state_mut().objects.insert(mldsa_obj).unwrap();
+
+    let h_hmldsa = Handle(0x8000_0004);
+    let (hmldsa_obj, hmldsa_priv) = make_mldsa_key(
+        h_hmldsa,
+        Handle::RH_OWNER,
+        TpmiMldsaParms::Mldsa44,
+        Some(TpmiAlgHash::Sha256),
+        TpmaObject::SIGN_ENCRYPT,
+    );
+    engine.state_mut().objects.insert(hmldsa_obj).unwrap();
+
+    let (h_policy, nonce_tpm) = start_session(
+        &mut engine,
+        None,
+        Handle::RH_NULL,
+        &[0x11u8; 16],
+        &[],
+        TpmSe::Policy,
+        None,
+        TpmiAlgHash::Sha256,
+    )
+    .unwrap();
+    let (h_trial, _) = start_session(
+        &mut engine,
+        None,
+        Handle::RH_NULL,
+        &[0x22u8; 16],
+        &[],
+        TpmSe::Trial,
+        None,
+        TpmiAlgHash::Sha256,
+    )
+    .unwrap();
+
+    let cp_hash = [0x33u8; 32];
+    let policy_ref = b"signed-ref";
+    let expiration: i32 = -30;
+    let exp_bytes = expiration.to_be_bytes();
+    let tbs_digest = sha256(&[&nonce_tpm, &exp_bytes, &cp_hash, policy_ref]);
+
+    // 1. ECDSA P-256 PolicySigned + ticket verification + Trial parity.
+    let mut sig_buf: SignatureBuffer = [0u8; MAX_SIGNATURE_BYTES];
+    let ec_sig = ec_priv
+        .sign(
+            &mut rng,
+            TpmtSigScheme::Ecdsa(TpmiAlgHash::Sha256),
+            &tbs_digest,
+            &mut sig_buf,
+        )
+        .unwrap();
+    let (out_timeout, out_ticket_hier, out_ticket_digest) = exec_policy_signed(
+        &mut engine,
+        &PolicySigned {
+            auth_object: obj_handle(h_ec),
+            policy_session: h_policy,
+            nonce_tpm: Tpm2bNonce::new(&nonce_tpm).unwrap(),
+            cp_hash_a: Tpm2bDigest::new(&cp_hash).unwrap(),
+            policy_ref: Tpm2bNonce::new(policy_ref).unwrap(),
+            expiration,
+            auth: ec_sig,
+        },
+    )
+    .unwrap();
+    let expected_timeout = 30_000u64;
+    assert_eq!(out_timeout.as_slice(), &expected_timeout.to_be_bytes());
+    let mut name_buf = [0u8; Name::MAX_BYTES];
+    let ec_name_bytes = ec_name.as_name().to_bytes(&mut name_buf);
+    let expected_mac = expected_auth_ticket_hmac(
+        &sh_proof,
+        TpmSt::AUTH_SIGNED,
+        &cp_hash,
+        policy_ref,
+        ec_name_bytes,
+        expected_timeout,
+        epoch,
+        false,
+        total_resets,
+    );
+    assert_eq!(out_ticket_hier, Handle::RH_OWNER);
+    assert_eq!(out_ticket_digest, expected_mac);
+
+    let step1 = sha256(&[
+        &[0u8; 32],
+        &TpmCc::PolicySigned.code().to_be_bytes(),
+        ec_name_bytes,
+    ]);
+    let expected_digest = sha256(&[&step1, policy_ref]);
+    assert_eq!(
+        get_policy_digest(&mut engine, h_policy).unwrap(),
+        expected_digest
+    );
+
+    // Trial session produces identical digest with dummy signature.
+    let dummy_sig = TpmtSignature::Hmac(TpmtHa::Sha256(&[0u8; 32]));
+    let (trial_timeout, trial_hier, trial_digest) = exec_policy_signed(
+        &mut engine,
+        &PolicySigned {
+            auth_object: obj_handle(h_ec),
+            policy_session: h_trial,
+            nonce_tpm: Tpm2bNonce::default(),
+            cp_hash_a: Tpm2bDigest::default(),
+            policy_ref: Tpm2bNonce::new(policy_ref).unwrap(),
+            expiration,
+            auth: dummy_sig,
+        },
+    )
+    .unwrap();
+    assert!(trial_timeout.is_empty());
+    assert_eq!(trial_hier, Handle::RH_NULL);
+    assert!(trial_digest.is_empty());
+    assert_eq!(
+        get_policy_digest(&mut engine, h_trial).unwrap(),
+        expected_digest
+    );
+
+    // Corrupted signature -> SIGNATURE + P5; wrong scheme (HMAC sig) -> SCHEME + P5.
+    assert_eq!(
+        exec_policy_signed(
+            &mut engine,
+            &PolicySigned {
+                auth_object: obj_handle(h_ec),
+                policy_session: h_policy,
+                nonce_tpm: Tpm2bNonce::new(&nonce_tpm).unwrap(),
+                cp_hash_a: Tpm2bDigest::new(&cp_hash).unwrap(),
+                policy_ref: Tpm2bNonce::new(policy_ref).unwrap(),
+                expiration,
+                auth: dummy_sig,
+            },
+        ),
+        Err(TpmRc::SCHEME.with(Position::parameter(5)))
+    );
+    let bad_tbs = sha256(&[b"wrong message"]);
+    let mut bad_sig_buf: SignatureBuffer = [0u8; MAX_SIGNATURE_BYTES];
+    let bad_ec_sig = ec_priv
+        .sign(
+            &mut rng,
+            TpmtSigScheme::Ecdsa(TpmiAlgHash::Sha256),
+            &bad_tbs,
+            &mut bad_sig_buf,
+        )
+        .unwrap();
+    assert_eq!(
+        exec_policy_signed(
+            &mut engine,
+            &PolicySigned {
+                auth_object: obj_handle(h_ec),
+                policy_session: h_policy,
+                nonce_tpm: Tpm2bNonce::new(&nonce_tpm).unwrap(),
+                cp_hash_a: Tpm2bDigest::new(&cp_hash).unwrap(),
+                policy_ref: Tpm2bNonce::new(policy_ref).unwrap(),
+                expiration,
+                auth: bad_ec_sig,
+            },
+        ),
+        Err(TpmRc::SIGNATURE.with(Position::parameter(5)))
+    );
+
+    // 2. Ed25519 (pure EdDSA) PolicySigned.
+    run_command(
+        &PolicyRestart {
+            session_handle: h_policy,
+        },
+        &mut engine,
+        &mut rsp,
+    )
+    .unwrap();
+    let mut ed_sig_buf: SignatureBuffer = [0u8; MAX_SIGNATURE_BYTES];
+    let ed_sig = ed_priv
+        .sign_message(
+            &[&nonce_tpm, &exp_bytes, &cp_hash, policy_ref],
+            &mut ed_sig_buf,
+        )
+        .unwrap();
+    exec_policy_signed(
+        &mut engine,
+        &PolicySigned {
+            auth_object: obj_handle(h_ed),
+            policy_session: h_policy,
+            nonce_tpm: Tpm2bNonce::new(&nonce_tpm).unwrap(),
+            cp_hash_a: Tpm2bDigest::new(&cp_hash).unwrap(),
+            policy_ref: Tpm2bNonce::new(policy_ref).unwrap(),
+            expiration,
+            auth: ed_sig,
+        },
+    )
+    .unwrap();
+
+    // 3. Pure ML-DSA-44 PolicySigned (signs raw `toBeSigned` message with empty context).
+    let mut mldsa_sig_buf: SignatureBuffer = [0u8; MAX_SIGNATURE_BYTES];
+    let mldsa_sig = mldsa_priv
+        .sign_message(
+            &mut rng,
+            &[],
+            &[&nonce_tpm, &exp_bytes, &cp_hash, policy_ref],
+            &mut mldsa_sig_buf,
+        )
+        .unwrap();
+    exec_policy_signed(
+        &mut engine,
+        &PolicySigned {
+            auth_object: obj_handle(h_mldsa),
+            policy_session: h_policy,
+            nonce_tpm: Tpm2bNonce::new(&nonce_tpm).unwrap(),
+            cp_hash_a: Tpm2bDigest::new(&cp_hash).unwrap(),
+            policy_ref: Tpm2bNonce::new(policy_ref).unwrap(),
+            expiration,
+            auth: mldsa_sig,
+        },
+    )
+    .unwrap();
+
+    // 4. HashML-DSA-44 PolicySigned (signs SHA-256 pre-hash of `toBeSigned`).
+    let mut hmldsa_sig_buf: SignatureBuffer = [0u8; MAX_SIGNATURE_BYTES];
+    let hmldsa_sig = hmldsa_priv
+        .sign_prehash(
+            &mut rng,
+            TpmiAlgHash::Sha256,
+            &[],
+            &tbs_digest,
+            &mut hmldsa_sig_buf,
+        )
+        .unwrap();
+    exec_policy_signed(
+        &mut engine,
+        &PolicySigned {
+            auth_object: obj_handle(h_hmldsa),
+            policy_session: h_policy,
+            nonce_tpm: Tpm2bNonce::new(&nonce_tpm).unwrap(),
+            cp_hash_a: Tpm2bDigest::new(&cp_hash).unwrap(),
+            policy_ref: Tpm2bNonce::new(policy_ref).unwrap(),
+            expiration,
+            auth: hmldsa_sig,
+        },
+    )
+    .unwrap();
+
+    // 5. #364 restrictions:
+    //    - KeyedHash (HMAC) key rejected with KEY + H1 (both Policy and Trial!).
+    let h_kh = Handle(0x8000_0005);
+    engine
+        .state_mut()
+        .objects
+        .insert(LoadedObject {
+            handle: h_kh,
+            hierarchy: Handle::RH_OWNER,
+            object_attributes: TpmaObject::SIGN_ENCRYPT,
+            name_alg: TpmiAlgHash::Sha256,
+            name: make_name(5, TpmiAlgHash::Sha256),
+            qualified_name: make_name(0x45, TpmiAlgHash::Sha256),
+            auth_value: AuthBuf::default(),
+            sequence: None,
+            key: ObjectKey::KeyedHash {
+                scheme: Some(TpmtKeyedHashScheme::Hmac(TpmiAlgHash::Sha256)),
+                secret: KeyedHashSecret::new(b"hmac-key"),
+            },
+        })
+        .unwrap();
+    for sess in [h_policy, h_trial] {
+        assert_eq!(
+            exec_policy_signed(
+                &mut engine,
+                &PolicySigned {
+                    auth_object: obj_handle(h_kh),
+                    policy_session: sess,
+                    nonce_tpm: Tpm2bNonce::default(),
+                    cp_hash_a: Tpm2bDigest::default(),
+                    policy_ref: Tpm2bNonce::default(),
+                    expiration: 0,
+                    auth: dummy_sig,
+                },
+            ),
+            Err(TpmRc::KEY.with(Position::handle(1)))
+        );
+    }
+
+    //    - Dual-use (SIGN_ENCRYPT | DECRYPT) -> ATTRIBUTES + H1.
+    let h_dual = Handle(0x8000_0006);
+    let (dual_obj, _) = make_ecdsa_key(
+        h_dual,
+        Handle::RH_OWNER,
+        TpmEccCurve::NistP256,
+        Some(TpmtEccScheme::Ecdsa(TpmiAlgHash::Sha256)),
+        TpmaObject::SIGN_ENCRYPT | TpmaObject::DECRYPT,
+        false,
+        b"",
+    );
+    engine.state_mut().objects.insert(dual_obj).unwrap();
+    assert_eq!(
+        exec_policy_signed(
+            &mut engine,
+            &PolicySigned {
+                auth_object: obj_handle(h_dual),
+                policy_session: h_policy,
+                nonce_tpm: Tpm2bNonce::default(),
+                cp_hash_a: Tpm2bDigest::default(),
+                policy_ref: Tpm2bNonce::default(),
+                expiration: 0,
+                auth: dummy_sig,
+            },
+        ),
+        Err(TpmRc::ATTRIBUTES.with(Position::handle(1)))
+    );
+
+    //    - Deprecated `X509_SIGN` -> ATTRIBUTES + H1.
+    let h_x509 = Handle(0x8000_0007);
+    let (x509_obj, _) = make_ecdsa_key(
+        h_x509,
+        Handle::RH_OWNER,
+        TpmEccCurve::NistP256,
+        Some(TpmtEccScheme::Ecdsa(TpmiAlgHash::Sha256)),
+        TpmaObject::SIGN_ENCRYPT | TpmaObject::X509_SIGN,
+        false,
+        b"",
+    );
+    engine.state_mut().objects.insert(x509_obj).unwrap();
+    assert_eq!(
+        exec_policy_signed(
+            &mut engine,
+            &PolicySigned {
+                auth_object: obj_handle(h_x509),
+                policy_session: h_policy,
+                nonce_tpm: Tpm2bNonce::default(),
+                cp_hash_a: Tpm2bDigest::default(),
+                policy_ref: Tpm2bNonce::default(),
+                expiration: 0,
+                auth: dummy_sig,
+            },
+        ),
+        Err(TpmRc::ATTRIBUTES.with(Position::handle(1)))
+    );
+
+    //    - Wildcard asymmetric scheme (`scheme == None`) -> SCHEME + H1.
+    let h_wild = Handle(0x8000_0008);
+    let (wild_obj, _) = make_ecdsa_key(
+        h_wild,
+        Handle::RH_OWNER,
+        TpmEccCurve::NistP256,
+        None,
+        TpmaObject::SIGN_ENCRYPT,
+        false,
+        b"",
+    );
+    engine.state_mut().objects.insert(wild_obj).unwrap();
+    assert_eq!(
+        exec_policy_signed(
+            &mut engine,
+            &PolicySigned {
+                auth_object: obj_handle(h_wild),
+                policy_session: h_policy,
+                nonce_tpm: Tpm2bNonce::default(),
+                cp_hash_a: Tpm2bDigest::default(),
+                policy_ref: Tpm2bNonce::default(),
+                expiration: 0,
+                auth: dummy_sig,
+            },
+        ),
+        Err(TpmRc::SCHEME.with(Position::handle(1)))
+    );
+
+    //    - FW-limited key hierarchy when requesting ticket (`expiration < 0`) ->
+    //      FW_LIMITED + H1 without mutating policyDigest.
+    let h_fw = Handle(0x8000_0009);
+    let (fw_obj, fw_priv) = make_ecdsa_key(
+        h_fw,
+        Handle::RH_FW_OWNER,
+        TpmEccCurve::NistP256,
+        Some(TpmtEccScheme::Ecdsa(TpmiAlgHash::Sha256)),
+        TpmaObject::SIGN_ENCRYPT,
+        false,
+        b"",
+    );
+    engine.state_mut().objects.insert(fw_obj).unwrap();
+    let before = get_policy_digest(&mut engine, h_policy).unwrap();
+    let mut fw_sig_buf: SignatureBuffer = [0u8; MAX_SIGNATURE_BYTES];
+    let fw_sig = fw_priv
+        .sign(
+            &mut rng,
+            TpmtSigScheme::Ecdsa(TpmiAlgHash::Sha256),
+            &tbs_digest,
+            &mut fw_sig_buf,
+        )
+        .unwrap();
+    assert_eq!(
+        exec_policy_signed(
+            &mut engine,
+            &PolicySigned {
+                auth_object: obj_handle(h_fw),
+                policy_session: h_policy,
+                nonce_tpm: Tpm2bNonce::new(&nonce_tpm).unwrap(),
+                cp_hash_a: Tpm2bDigest::new(&cp_hash).unwrap(),
+                policy_ref: Tpm2bNonce::new(policy_ref).unwrap(),
+                expiration,
+                auth: fw_sig,
+            },
+        ),
+        Err(TpmRc::FW_LIMITED.with(Position::handle(1)))
+    );
+    assert_eq!(get_policy_digest(&mut engine, h_policy).unwrap(), before);
 }
