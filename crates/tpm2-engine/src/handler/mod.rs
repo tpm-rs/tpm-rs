@@ -17,6 +17,8 @@ pub(crate) mod policy_or;
 pub(crate) mod policy_password;
 pub(crate) mod policy_pcr;
 pub(crate) mod policy_restart;
+pub(crate) mod policy_secret;
+pub(crate) mod policy_signed;
 pub(crate) mod quote;
 pub(crate) mod random;
 pub(crate) mod sign_digest;
