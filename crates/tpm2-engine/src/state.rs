@@ -2,10 +2,12 @@
 
 use tpm2::crypto::{CryptoError, Rng, backend::Random};
 use tpm2::errors::TpmRc;
-use tpm2::{AlgSym, Handle, Locality, TpmHt, TpmiAlgHash, TpmtHa, TpmtHaBuf};
+use tpm2::{
+    AlgSym, Handle, Locality, Name, TpmCc, TpmHt, TpmSe, TpmiAlgHash, TpmtHa, TpmtHaBuf, TpmtSymDef,
+};
 use zeroize::{Zeroize, Zeroizing};
 
-use crate::object::ObjectStore;
+use crate::object::{AuthBuf, ObjectStore};
 use crate::pcr::PcrState;
 use crate::platform::{Platform, SlotStorage};
 
@@ -41,6 +43,73 @@ pub const NV_CLOCK_UPDATE_INTERVAL: u64 = 1 << 22;
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct FailureData {}
 
+/// Policy-session state maintained for [`SessionKind::Policy`] and
+/// [`SessionKind::Trial`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PolicyState {
+    /// Running `policyDigest` tagged with the session's `authHash`.
+    pub digest: TpmtHaBuf,
+    /// Command code bound by `TPM2_PolicyCommandCode`, if any.
+    pub command_code: Option<TpmCc>,
+    /// Command parameter hash (`cpHashA`) bound by `TPM2_PolicySigned` /
+    /// `TPM2_PolicySecret`, if any.
+    pub cp_hash: Option<TpmtHaBuf>,
+    /// Elapsed milliseconds since `_TPM_Init` when the policy session started.
+    pub start_time: u64,
+    /// Expiration timestamp in milliseconds (`0` = no timeout set).
+    pub timeout: u64,
+    /// `time_epoch` when the policy session's timing interval started.
+    pub epoch: u32,
+    /// Set by `TPM2_PolicyAuthValue` (clears `is_password_needed`).
+    pub is_auth_value_needed: bool,
+    /// Set by `TPM2_PolicyPassword` (clears `is_auth_value_needed`).
+    pub is_password_needed: bool,
+    /// `pcrUpdateCounter` captured by `TPM2_PolicyPCR` on non-trial sessions.
+    pub pcr_counter: Option<u32>,
+}
+
+impl PolicyState {
+    /// Creates a fresh policy state with a zeroed `policyDigest` for `auth_hash`.
+    pub const fn new(auth_hash: TpmiAlgHash, start_time: u64, epoch: u32) -> Self {
+        Self {
+            digest: TpmtHaBuf::zeroed(auth_hash),
+            command_code: None,
+            cp_hash: None,
+            start_time,
+            timeout: 0,
+            epoch,
+            is_auth_value_needed: false,
+            is_password_needed: false,
+            pcr_counter: None,
+        }
+    }
+
+    /// Resets policy evaluation state (`SessionResetPolicyData`, `TPM2_PolicyRestart`),
+    /// zeroizing `policyDigest` and clearing bound constraints while preserving
+    /// `start_time` and `epoch`.
+    pub fn reset(&mut self) {
+        self.digest.digest_mut().zeroize();
+        self.command_code = None;
+        if let Some(cp_hash) = &mut self.cp_hash {
+            cp_hash.digest_mut().zeroize();
+        }
+        self.cp_hash = None;
+        self.timeout = 0;
+        self.is_auth_value_needed = false;
+        self.is_password_needed = false;
+        self.pcr_counter = None;
+    }
+}
+
+impl Drop for PolicyState {
+    fn drop(&mut self) {
+        self.digest.digest_mut().zeroize();
+        if let Some(cp_hash) = &mut self.cp_hash {
+            cp_hash.digest_mut().zeroize();
+        }
+    }
+}
+
 /// Kind of active TPM session and its associated running digest.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SessionKind {
@@ -56,29 +125,75 @@ pub enum SessionKind {
         /// Whether this session is currently the TPM's exclusive audit session.
         exclusive: bool,
     },
-    /// Policy session with its running `policyDigest` tagged with `authHash`.
-    Policy { digest: TpmtHaBuf },
-    /// Trial policy session with its running `policyDigest` tagged with `authHash`.
-    Trial { digest: TpmtHaBuf },
+    /// Policy session with its running `policyDigest` and policy state.
+    Policy(PolicyState),
+    /// Trial policy session with its running `policyDigest` and policy state.
+    Trial(PolicyState),
 }
 
 /// Active TPM session stored in [`SessionStore`].
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct Session {
     /// Session handle (`0x02xx_xxxx` for HMAC/audit, `0x03xx_xxxx` for policy/trial).
     pub handle: Handle,
     /// Session kind and running digest state.
     pub kind: SessionKind,
+    /// Latest TPM-generated nonce (`nonceTPM`), zeroized on drop.
+    pub nonce_tpm: AuthBuf,
+    /// Derived session key (`sessionKey`), zeroized on drop.
+    pub session_key: AuthBuf,
+    /// Optional symmetric cipher parameters for parameter encryption/decryption.
+    pub symmetric: Option<TpmtSymDef>,
+    /// Bind value (`u1.boundEntity`) for bound HMAC sessions, zeroized on drop.
+    pub bound_entity: Option<[u8; Name::MAX_BYTES]>,
+    /// Whether the session was started with a DA-protected bind entity (`isDaBound`).
+    pub is_da_bound: bool,
+    /// Whether the session is DA-bound to `TPM_RH_LOCKOUT` (`isLockoutBound`).
+    pub is_lockout_bound: bool,
 }
 
 impl Session {
+    /// Constructs a [`Session`] with empty nonce/key and no bind or symmetric parameters.
+    pub fn new(handle: Handle, kind: SessionKind) -> Self {
+        Self {
+            handle,
+            kind,
+            nonce_tpm: AuthBuf::default(),
+            session_key: AuthBuf::default(),
+            symmetric: None,
+            bound_entity: None,
+            is_da_bound: false,
+            is_lockout_bound: false,
+        }
+    }
+
     /// Returns the session's authorization hash algorithm (`authHash`).
     pub const fn auth_hash(&self) -> TpmiAlgHash {
         match &self.kind {
             SessionKind::Hmac { auth_hash } => *auth_hash,
-            SessionKind::Audit { digest, .. }
-            | SessionKind::Policy { digest }
-            | SessionKind::Trial { digest } => digest.hash_alg(),
+            SessionKind::Audit { digest, .. } => digest.hash_alg(),
+            SessionKind::Policy(p) | SessionKind::Trial(p) => p.digest.hash_alg(),
+        }
+    }
+
+    /// Returns whether this session is a trial policy session.
+    pub const fn is_trial(&self) -> bool {
+        matches!(self.kind, SessionKind::Trial(_))
+    }
+
+    /// Returns the policy state if this is a policy or trial session.
+    pub const fn policy(&self) -> Option<&PolicyState> {
+        match &self.kind {
+            SessionKind::Policy(p) | SessionKind::Trial(p) => Some(p),
+            _ => None,
+        }
+    }
+
+    /// Returns a mutable reference to the policy state if this is a policy or trial session.
+    pub fn policy_mut(&mut self) -> Option<&mut PolicyState> {
+        match &mut self.kind {
+            SessionKind::Policy(p) | SessionKind::Trial(p) => Some(p),
+            _ => None,
         }
     }
 
@@ -104,13 +219,13 @@ impl Session {
 
 impl Drop for Session {
     fn drop(&mut self) {
-        match &mut self.kind {
-            SessionKind::Hmac { .. } => {}
-            SessionKind::Audit { digest, .. }
-            | SessionKind::Policy { digest }
-            | SessionKind::Trial { digest } => {
-                digest.digest_mut().zeroize();
-            }
+        if let SessionKind::Audit { digest, .. } = &mut self.kind {
+            digest.digest_mut().zeroize();
+        }
+        self.nonce_tpm.clear();
+        self.session_key.clear();
+        if let Some(bound) = &mut self.bound_entity {
+            bound.zeroize();
         }
     }
 }
@@ -203,6 +318,49 @@ impl<S: SlotStorage<Item = Session>> SessionStore<S> {
             .find(|s| (s.handle.0 & SESSION_INDEX_MASK) == target_index)
     }
 
+    /// Looks up a mutable session reference by the 24-bit session index
+    /// (`handle.0 & 0x00FF_FFFF`).
+    ///
+    /// Callers must verify `session.handle == handle` if an exact MSO match
+    /// (`TPM_HT_HMAC_SESSION` vs `TPM_HT_POLICY_SESSION`) is required.
+    pub fn get_mut(&mut self, handle: Handle) -> Option<&mut Session> {
+        if !matches!(
+            handle.handle_type(),
+            Some(TpmHt::HMACSession | TpmHt::PolicySession)
+        ) {
+            return None;
+        }
+        let target_index = handle.0 & SESSION_INDEX_MASK;
+        self.slots
+            .as_mut_slice()
+            .iter_mut()
+            .flatten()
+            .find(|s| (s.handle.0 & SESSION_INDEX_MASK) == target_index)
+    }
+
+    /// Allocates a free session handle for `session_type`, returning
+    /// [`TpmRc::SESSION_MEMORY`] if no session slot is available.
+    pub fn allocate_handle(&self, session_type: TpmSe) -> Result<Handle, TpmRc> {
+        let slots = self.slots.as_slice();
+        if slots.iter().all(Option::is_some) {
+            return Err(TpmRc::SESSION_MEMORY);
+        }
+        let prefix = match session_type {
+            TpmSe::HMAC => u32::from(u8::from(TpmHt::HMACSession)) << 24,
+            TpmSe::Policy | TpmSe::Trial => u32::from(u8::from(TpmHt::PolicySession)) << 24,
+        };
+        for idx in 0..=SESSION_INDEX_MASK {
+            let in_use = slots
+                .iter()
+                .flatten()
+                .any(|s| (s.handle.0 & SESSION_INDEX_MASK) == idx);
+            if !in_use {
+                return Ok(Handle(prefix | idx));
+            }
+        }
+        Err(TpmRc::SESSION_MEMORY)
+    }
+
     /// Marks the audit session with `handle` as the sole exclusive audit
     /// session, clearing exclusivity on all other audit sessions.
     ///
@@ -264,6 +422,9 @@ pub struct State<P: Platform> {
     pub(crate) clock_ms: u64,
     /// Last reading returned by [`Platform::time_ms`].
     pub(crate) last_timer_ms: u64,
+    /// Set on `_TPM_Init` so the first [`Engine::update_time`] call advances
+    /// [`PersistentData::time_epoch`] (`_plat__TimerWasStopped`).
+    pub(crate) timer_stopped: bool,
 }
 
 impl<P: Platform> State<P> {
@@ -284,6 +445,7 @@ impl<P: Platform> State<P> {
             time_ms: 0,
             clock_ms: 0,
             last_timer_ms: 0,
+            timer_stopped: true,
         }
     }
 
@@ -474,6 +636,10 @@ pub struct PersistentData {
     /// Lifetime counter incremented on every TPM Reset; overflow enters failure mode.
     #[doc(alias = "totalResetCount")]
     pub total_reset_count: u64,
+    /// Time epoch counter (`CLOCK_NONCE`) incremented whenever the TPM timer
+    /// stops across power cycles (`_TPM_Init`).
+    #[doc(alias = "timeEpoch")]
+    pub time_epoch: u32,
     /// Highest value reached by any deleted NV counter (`s_maxCounter`).
     #[doc(alias = "maxCounter")]
     pub max_counter: u64,
@@ -535,6 +701,7 @@ impl PersistentData {
             orderly_state: None,
             reset_count: 0,
             total_reset_count: 0,
+            time_epoch: 0,
             max_counter: 0,
             disable_clear: false,
             sp_seed: *sp,
@@ -566,6 +733,7 @@ impl Default for PersistentData {
             orderly_state: None,
             reset_count: 0,
             total_reset_count: 0,
+            time_epoch: 0,
             max_counter: 0,
             disable_clear: false,
             sp_seed: [0u8; PRIMARY_SEED_SIZE],

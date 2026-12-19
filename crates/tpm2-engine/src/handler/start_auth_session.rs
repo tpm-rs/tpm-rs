@@ -1,0 +1,251 @@
+//! Handler for `TPM2_StartAuthSession` (`0x00000176`).
+
+use tpm2::commands::{StartAuthSession, responses};
+use tpm2::crypto::{Rng, SymmetricContext, SymmetricKey, check_hash_supported, kdfa};
+use tpm2::errors::{Position, TpmRc};
+use tpm2::{
+    AlgSym, Handle, Locality, Name, Tpm2bNonce, TpmNt, TpmSe, TpmaNv, TpmaObject,
+    TpmiAlgCipherMode, TpmiAlgHash, TpmiAlgSymMode, TpmiStCommandTag, TpmtSymDef, UnmarshalCommand,
+};
+use zeroize::Zeroizing;
+
+use crate::Engine;
+use crate::dispatch::MAX_RESPONSE_BODY;
+use crate::handler::{to_entity_handles, unmarshal_command};
+use crate::object::AuthBuf;
+use crate::platform::Platform;
+use crate::policy::{ResolvedEntity, compute_bound_entity};
+use crate::session::{marshal_handle_response_with_sessions, parse_sessions, strip_trailing_zeros};
+use crate::state::{PolicyState, Session, SessionKind};
+
+/// Minimum allowed byte length of `nonceCaller` (`16` bytes, Part 3 §11.1).
+const MIN_NONCE_CALLER_BYTES: usize = 16;
+
+/// Handles `TPM2_StartAuthSession` (Part 3, Section 11.1).
+pub(crate) fn start_auth_session<P: Platform>(
+    engine: &mut Engine<'_, P>,
+    _locality: Locality,
+    tag: TpmiStCommandTag,
+    mut body: &[u8],
+    rsp_body: &mut [u8; MAX_RESPONSE_BODY],
+) -> Result<usize, TpmRc> {
+    let raw_handles = StartAuthSession::unmarshal_handles(&mut body)?;
+    let [tpm_key, bind] = raw_handles;
+
+    // Handle load-status checks in wire order (Part 3 §5.4) before session
+    // parsing and parameter unmarshaling.
+    if tpm_key != Handle::RH_NULL {
+        let _ = engine.resolve_object(tpm_key, Position::handle(1))?;
+    }
+    let resolved_bind = if bind != Handle::RH_NULL {
+        Some(engine.resolve_entity(bind, Position::handle(2))?)
+    } else {
+        None
+    };
+
+    let sessions = parse_sessions(tag, &mut body, 0)?;
+    let handles = to_entity_handles(raw_handles);
+    let cmd: StartAuthSession<'_> = unmarshal_command(&handles, body)?;
+
+    // Validate `authHash` support and `nonceCaller` length (16..=digest_size).
+    check_hash_supported::<P::Crypto>(cmd.auth_hash)
+        .map_err(|e| e.map_unsupported(TpmRc::HASH.with(Position::parameter(5))))?;
+    let digest_size = cmd.auth_hash.digest_size();
+    let nonce_caller = cmd.nonce_caller.as_slice();
+    if nonce_caller.len() < MIN_NONCE_CALLER_BYTES || nonce_caller.len() > digest_size {
+        return Err(TpmRc::SIZE.with(Position::parameter(1)));
+    }
+
+    // Validate `tpmKey` and decrypt `encryptedSalt` (Part 3 §11.1).
+    let mut decrypted_salt = Zeroizing::new([0u8; TpmiAlgHash::MAX_DIGEST_BYTES]);
+    let decrypted_salt_len = if tpm_key != Handle::RH_NULL {
+        let key_obj = engine.resolve_object(tpm_key, Position::handle(1))?;
+        if key_obj.sequence.is_some() || !key_obj.key.is_asymmetric() {
+            return Err(TpmRc::KEY.with(Position::handle(1)));
+        }
+        if cmd.encrypted_salt.as_slice().is_empty() {
+            return Err(TpmRc::VALUE.with(Position::parameter(2)));
+        }
+        if !key_obj.key.has_private() {
+            return Err(TpmRc::HANDLE.with(Position::handle(1)));
+        }
+        let attrs = key_obj.object_attributes;
+        if !attrs.contains(TpmaObject::DECRYPT)
+            || attrs.intersects(TpmaObject::SIGN_ENCRYPT | TpmaObject::X509_SIGN)
+        {
+            return Err(TpmRc::ATTRIBUTES.with(Position::handle(1)));
+        }
+        engine
+            .crypt_secret_decrypt(
+                tpm_key,
+                c"SECRET",
+                cmd.encrypted_salt.as_slice(),
+                &mut decrypted_salt,
+            )
+            .map_err(|e| {
+                if e == TpmRc::FAILURE {
+                    TpmRc::FAILURE
+                } else {
+                    TpmRc::VALUE.with(Position::parameter(2))
+                }
+            })?
+    } else {
+        if !cmd.encrypted_salt.as_slice().is_empty() {
+            return Err(TpmRc::VALUE.with(Position::parameter(2)));
+        }
+        0
+    };
+
+    // Retrieve `bind` authorization value, DA flags, and Name (for bound HMAC sessions).
+    let mut bind_auth_buf = Zeroizing::new([0u8; TpmiAlgHash::MAX_DIGEST_BYTES]);
+    let mut bind_auth_len = 0usize;
+    let mut is_da_bound = false;
+    let mut is_lockout_bound = false;
+    if let Some(ref entity) = resolved_bind {
+        let auth_slice: &[u8] = match entity {
+            ResolvedEntity::Object(h) => {
+                let obj = engine.state.objects.get(*h).ok_or(TpmRc::FAILURE)?;
+                if !obj.has_auth_available() {
+                    return Err(TpmRc::HANDLE.with(Position::handle(2)));
+                }
+                is_da_bound =
+                    obj.sequence.is_none() && !obj.object_attributes.contains(TpmaObject::NO_DA);
+                obj.auth_value.as_slice()
+            }
+            ResolvedEntity::NvIndex(hdr) => {
+                if matches!(
+                    hdr.attributes.get_index_type(),
+                    Some(TpmNt::PinPass | TpmNt::PinFail)
+                ) {
+                    return Err(TpmRc::HANDLE.with(Position::handle(2)));
+                }
+                is_da_bound = !hdr.attributes.contains(TpmaNv::NO_DA);
+                hdr.auth_slice()
+            }
+            ResolvedEntity::Pcr(_) => &[],
+            ResolvedEntity::Permanent(h) => match *h {
+                Handle::RH_OWNER => engine.state.nv.persistent.owner_auth(),
+                Handle::RH_ENDORSEMENT => engine.state.nv.persistent.endorsement_auth(),
+                Handle::RH_PLATFORM => engine.state.nv.clear.platform_auth(),
+                Handle::RH_LOCKOUT => {
+                    is_da_bound = true;
+                    is_lockout_bound = true;
+                    engine.state.nv.persistent.lockout_auth()
+                }
+                _ => return Err(TpmRc::HANDLE.with(Position::handle(2))),
+            },
+        };
+        let stripped = strip_trailing_zeros(auth_slice);
+        if stripped.len() > bind_auth_buf.len() {
+            return Err(TpmRc::FAILURE);
+        }
+        bind_auth_buf[..stripped.len()].copy_from_slice(stripped);
+        bind_auth_len = stripped.len();
+    }
+
+    // Validate `symmetric` parameter (Part 3 §11.1): block ciphers must use CFB
+    // mode and be supported by the crypto backend; XOR must use a supported hash.
+    if let Some(sym) = cmd.symmetric {
+        match sym {
+            TpmtSymDef::Obj(sym_obj) => {
+                if sym_obj.mode != Some(TpmiAlgSymMode::Cipher(TpmiAlgCipherMode::Cfb)) {
+                    return Err(TpmRc::MODE.with(Position::parameter(4)));
+                }
+                let zero_key = [0u8; AlgSym::MAX_KEY_BYTES];
+                let key = SymmetricKey::new(sym_obj.alg, &zero_key[..sym_obj.alg.key_bytes()])
+                    .ok_or(TpmRc::FAILURE)?;
+                SymmetricContext::<P::Crypto>::new(key).map_err(|e| {
+                    e.map_unsupported(TpmRc::SYMMETRIC.with(Position::parameter(4)))
+                })?;
+            }
+            TpmtSymDef::Xor(xor_hash) => {
+                check_hash_supported::<P::Crypto>(xor_hash)
+                    .map_err(|e| e.map_unsupported(TpmRc::HASH.with(Position::parameter(4))))?;
+            }
+        }
+    }
+
+    // Allocate handle before drawing `nonceTPM` so a full table consumes no RNG.
+    let session_handle = engine.state.sessions.allocate_handle(cmd.session_type)?;
+
+    let mut nonce_tpm_bytes = Zeroizing::new([0u8; TpmiAlgHash::MAX_DIGEST_BYTES]);
+    engine
+        .state
+        .rng
+        .fill_bytes(&mut nonce_tpm_bytes[..nonce_caller.len()])
+        .map_err(|_| TpmRc::FAILURE)?;
+    let nonce_tpm_slice = &nonce_tpm_bytes[..nonce_caller.len()];
+
+    // Derive `sessionKey` for non-trial salted or bound sessions (Part 1 §19.6.8).
+    let mut session_key = AuthBuf::default();
+    if cmd.session_type != TpmSe::Trial && (tpm_key != Handle::RH_NULL || bind != Handle::RH_NULL) {
+        let mut secret = Zeroizing::new([0u8; 2 * TpmiAlgHash::MAX_DIGEST_BYTES]);
+        let secret_len = bind_auth_len + decrypted_salt_len;
+        secret[..bind_auth_len].copy_from_slice(&bind_auth_buf[..bind_auth_len]);
+        secret[bind_auth_len..secret_len].copy_from_slice(&decrypted_salt[..decrypted_salt_len]);
+
+        let mut derived = Zeroizing::new([0u8; TpmiAlgHash::MAX_DIGEST_BYTES]);
+        kdfa::<P::Crypto>(
+            cmd.auth_hash,
+            &secret[..secret_len],
+            c"ATH",
+            (nonce_tpm_slice, nonce_caller),
+            &mut derived[..digest_size],
+        )
+        .map_err(|e| e.map_unsupported(TpmRc::HASH.with(Position::parameter(5))))?;
+        session_key = AuthBuf::from_slice(&derived[..digest_size]).ok_or(TpmRc::FAILURE)?;
+    }
+
+    // Only HMAC sessions are bound to an entity (`SessionCreate`, Part 1 §19.6.5).
+    let bound_entity = if let Some(ref entity) = resolved_bind
+        && cmd.session_type == TpmSe::HMAC
+    {
+        let (bind_name, _) = engine.entity_name_and_hierarchy(entity)?;
+        let mut name_buf = [0u8; Name::MAX_BYTES];
+        let name_bytes = bind_name.as_name().to_bytes(&mut name_buf);
+        Some(compute_bound_entity(
+            name_bytes,
+            &bind_auth_buf[..bind_auth_len],
+        )?)
+    } else {
+        None
+    };
+
+    let kind = match cmd.session_type {
+        TpmSe::HMAC => SessionKind::Hmac {
+            auth_hash: cmd.auth_hash,
+        },
+        TpmSe::Policy => SessionKind::Policy(PolicyState::new(
+            cmd.auth_hash,
+            engine.state.time_ms,
+            engine.state.nv.persistent.time_epoch,
+        )),
+        TpmSe::Trial => SessionKind::Trial(PolicyState::new(
+            cmd.auth_hash,
+            engine.state.time_ms,
+            engine.state.nv.persistent.time_epoch,
+        )),
+    };
+
+    let session = Session {
+        handle: session_handle,
+        kind,
+        nonce_tpm: AuthBuf::from_slice(nonce_tpm_slice).ok_or(TpmRc::FAILURE)?,
+        session_key,
+        symmetric: cmd.symmetric,
+        bound_entity,
+        is_da_bound,
+        is_lockout_bound,
+    };
+    engine.state.sessions.insert(session)?;
+
+    let nonce_tpm = Tpm2bNonce::new(nonce_tpm_slice).ok_or(TpmRc::FAILURE)?;
+    marshal_handle_response_with_sessions(
+        &responses::StartAuthSession {
+            session_handle,
+            nonce_tpm,
+        },
+        &sessions,
+        rsp_body,
+    )
+}

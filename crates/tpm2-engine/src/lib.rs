@@ -13,6 +13,7 @@ pub mod nv;
 pub mod object;
 pub mod pcr;
 pub mod platform;
+mod policy;
 mod session;
 pub mod state;
 
@@ -61,6 +62,7 @@ impl<'a, P: Platform> Engine<'a, P> {
         state.time_ms = 0;
         state.clock_ms = state.nv.orderly.clock;
         state.last_timer_ms = platform.time_ms();
+        state.timer_stopped = true;
         Self { platform, state }
     }
 
@@ -86,6 +88,12 @@ impl<'a, P: Platform> Engine<'a, P> {
     /// [`OrderlyData::clock_safe`](state::OrderlyData::clock_safe).
     pub(crate) fn update_time(&mut self) {
         const CLOCK_UPDATE_MASK: u64 = NV_CLOCK_UPDATE_INTERVAL - 1;
+
+        if self.state.timer_stopped {
+            self.state.timer_stopped = false;
+            self.state.nv.persistent.time_epoch =
+                self.state.nv.persistent.time_epoch.wrapping_add(1);
+        }
 
         let now = self.platform.time_ms();
         let Some(elapsed) = now.checked_sub(self.state.last_timer_ms) else {
