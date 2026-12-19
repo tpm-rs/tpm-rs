@@ -22,7 +22,7 @@ use tpm2_client::{ClientError, run_command};
 use tpm2_engine::object::{KeyedHashSecret, LoadedObject, ObjectKey, SequenceType};
 use tpm2_engine::pcr::PcClientSha256Pcrs;
 use tpm2_engine::platform::{EvictData, FixedSlots, Platform};
-use tpm2_engine::state::{OrderlyState, PROOF_SIZE, Session, SessionKind, State};
+use tpm2_engine::state::{OrderlyState, PROOF_SIZE, PolicyState, Session, SessionKind, State};
 use tpm2_engine::{Engine, MAX_RESPONSE_SIZE};
 
 /// Self-contained deterministic fake [`tpm2::crypto::Crypto`] backend for
@@ -2093,54 +2093,50 @@ fn get_session_audit_digest_exclusive_non_exclusive_and_errors() {
     engine
         .state_mut()
         .sessions
-        .insert(Session {
-            handle: audit_sess,
-            kind: SessionKind::Audit {
+        .insert(Session::new(
+            audit_sess,
+            SessionKind::Audit {
                 digest: audit_digest.clone(),
                 exclusive: true,
             },
-        })
+        ))
         .unwrap();
     engine
         .state_mut()
         .sessions
-        .insert(Session {
-            handle: non_audit_sess,
-            kind: SessionKind::Hmac {
+        .insert(Session::new(
+            non_audit_sess,
+            SessionKind::Hmac {
                 auth_hash: TpmiAlgHash::Sha256,
             },
-        })
+        ))
         .unwrap();
     engine
         .state_mut()
         .sessions
-        .insert(Session {
-            handle: policy_sess,
-            kind: SessionKind::Policy {
-                digest: TpmtHaBuf::zeroed(TpmiAlgHash::Sha256),
-            },
-        })
+        .insert(Session::new(
+            policy_sess,
+            SessionKind::Policy(PolicyState::new(TpmiAlgHash::Sha256, 0, 0)),
+        ))
         .unwrap();
     engine
         .state_mut()
         .sessions
-        .insert(Session {
-            handle: audit_sess_2,
-            kind: SessionKind::Audit {
+        .insert(Session::new(
+            audit_sess_2,
+            SessionKind::Audit {
                 digest: TpmtHaBuf::zeroed(TpmiAlgHash::Sha384),
                 exclusive: false,
             },
-        })
+        ))
         .unwrap();
 
     // Session store is full (4/4); inserting a 5th fails with SESSION_MEMORY.
     assert_eq!(
-        engine.state_mut().sessions.insert(Session {
-            handle: Handle(0x0300_0005),
-            kind: SessionKind::Trial {
-                digest: TpmtHaBuf::zeroed(TpmiAlgHash::Sha256),
-            },
-        }),
+        engine.state_mut().sessions.insert(Session::new(
+            Handle(0x0300_0005),
+            SessionKind::Trial(PolicyState::new(TpmiAlgHash::Sha256, 0, 0)),
+        )),
         Err(TpmRc::SESSION_MEMORY)
     );
 
@@ -2724,13 +2720,13 @@ fn unloaded_handles_return_reference_h_or_handle_in_wire_order() {
     engine
         .state_mut()
         .sessions
-        .insert(Session {
-            handle: loaded_audit_sess,
-            kind: SessionKind::Audit {
+        .insert(Session::new(
+            loaded_audit_sess,
+            SessionKind::Audit {
                 digest: TpmtHaBuf::new(TpmiAlgHash::Sha256, &[0xAA; 32]).unwrap(),
                 exclusive: true,
             },
-        })
+        ))
         .unwrap();
 
     let empty_data = Tpm2bData::new(b"").unwrap();
@@ -3524,13 +3520,13 @@ fn public_only_keys_return_auth_unavailable_without_latching_failure() {
     engine
         .state_mut()
         .sessions
-        .insert(Session {
-            handle: audit_session_handle,
-            kind: SessionKind::Audit {
+        .insert(Session::new(
+            audit_session_handle,
+            SessionKind::Audit {
                 digest: TpmtHaBuf::zeroed(TpmiAlgHash::Sha256),
                 exclusive: true,
             },
-        })
+        ))
         .unwrap();
 
     let mut rsp_buf = [0u8; MAX_RESPONSE_SIZE];
@@ -3835,12 +3831,10 @@ fn review_fixes_audit_hierarchy_obfuscation_and_validation_order() {
 
     // 1. SessionStore::insert enforces handle type matches SessionKind.
     assert_eq!(
-        engine.state_mut().sessions.insert(Session {
-            handle: Handle(0x0200_0001),
-            kind: SessionKind::Policy {
-                digest: TpmtHaBuf::zeroed(TpmiAlgHash::Sha256),
-            },
-        }),
+        engine.state_mut().sessions.insert(Session::new(
+            Handle(0x0200_0001),
+            SessionKind::Policy(PolicyState::new(TpmiAlgHash::Sha256, 0, 0)),
+        )),
         Err(TpmRc::HANDLE.to_rc())
     );
 
@@ -3849,13 +3843,13 @@ fn review_fixes_audit_hierarchy_obfuscation_and_validation_order() {
     engine
         .state_mut()
         .sessions
-        .insert(Session {
-            handle: audit_sess,
-            kind: SessionKind::Audit {
+        .insert(Session::new(
+            audit_sess,
+            SessionKind::Audit {
                 digest: TpmtHaBuf::zeroed(TpmiAlgHash::Sha256),
                 exclusive: true,
             },
-        })
+        ))
         .unwrap();
     // Failing command leaves exclusivity intact.
     let _ = run_command(
@@ -3904,12 +3898,10 @@ fn review_fixes_audit_hierarchy_obfuscation_and_validation_order() {
     engine
         .state_mut()
         .sessions
-        .insert(Session {
-            handle: Handle(0x0300_0001),
-            kind: SessionKind::Policy {
-                digest: TpmtHaBuf::zeroed(TpmiAlgHash::Sha256),
-            },
-        })
+        .insert(Session::new(
+            Handle(0x0300_0001),
+            SessionKind::Policy(PolicyState::new(TpmiAlgHash::Sha256, 0, 0)),
+        ))
         .unwrap();
     assert_eq!(
         engine.state().sessions.get(audit_sess).unwrap().handle,
