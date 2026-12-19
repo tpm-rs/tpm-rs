@@ -33,13 +33,33 @@ pub(crate) fn policy_authorize<P: Platform>(
     let handles = to_entity_handles(raw_handles);
     let cmd: PolicyAuthorize<'_> = unmarshal_command(&handles, body)?;
 
-    // `keySign` must be a digest Name (`nameAlg || H(public)`), not empty or a 4-byte handle.
-    let Name::Digest(key_sign_ha) = cmd.key_sign else {
-        return Err(TpmRc::SIZE.with(Position::parameter(3)));
+    // Validate backend hash support for `DigestVerified` ticket `digest_alg`
+    // at parameter-unmarshaling time, including on trial sessions (Part 3 §5.8.2).
+    if let TpmtTkVerified::DigestVerified(_, digest_alg, _) = cmd.check_ticket {
+        check_hash_supported::<P::Crypto>(digest_alg)
+            .map_err(|e| e.map_unsupported(TpmRc::HASH.with(Position::parameter(4))))?;
+    }
+
+    // `keySign` must be a valid digest Name (`nameAlg || H(public)`).
+    // Part 3 §23.16.1: return `TPM_RC_SIZE + P3` for size < 2, `TPM_RC_HASH + P3`
+    // when the first two octets are not a supported hash algorithm, and
+    // `TPM_RC_SIZE + P3` when the remaining length does not match its digest size.
+    let key_sign_alg = match cmd.key_sign {
+        Name::Empty => return Err(TpmRc::SIZE.with(Position::parameter(3))),
+        Name::Handle(h) => {
+            let alg = TpmiAlgHash::try_from(Alg::new((h.0 >> 16) as u16))
+                .map_err(|_| TpmRc::HASH.with(Position::parameter(3)))?;
+            check_hash_supported::<P::Crypto>(alg)
+                .map_err(|e| e.map_unsupported(TpmRc::HASH.with(Position::parameter(3))))?;
+            return Err(TpmRc::SIZE.with(Position::parameter(3)));
+        }
+        Name::Digest(key_sign_ha) => {
+            let alg = key_sign_ha.hash_alg();
+            check_hash_supported::<P::Crypto>(alg)
+                .map_err(|e| e.map_unsupported(TpmRc::HASH.with(Position::parameter(3))))?;
+            alg
+        }
     };
-    let key_sign_alg = key_sign_ha.hash_alg();
-    check_hash_supported::<P::Crypto>(key_sign_alg)
-        .map_err(|e| e.map_unsupported(TpmRc::HASH.with(Position::parameter(3))))?;
 
     let mut key_sign_buf = [0u8; Name::MAX_BYTES];
     let key_sign_bytes = cmd.key_sign.to_bytes(&mut key_sign_buf);
@@ -61,14 +81,15 @@ pub(crate) fn policy_authorize<P: Platform>(
             .map_err(|rc| {
                 let positioned = position_limited_hierarchy(rc, Position::parameter(4));
                 if positioned == TpmRc::VALUE.to_rc() {
-                    TpmRc::VALUE.with(Position::parameter(4))
+                    TpmRc::POLICY
                 } else {
                     positioned
                 }
             })?;
-        // A `TPM_RH_NULL` ticket or empty digest never validates in `PolicyAuthorize`.
+        // A `TPM_RH_NULL` ticket or empty digest never validates in `PolicyAuthorize`
+        // (Part 3 §23.16.1: invalid ticket returns `TPM_RC_POLICY`).
         if ticket_hierarchy == Handle::RH_NULL || cmd.check_ticket.digest().as_slice().is_empty() {
-            return Err(TpmRc::VALUE.with(Position::parameter(4)));
+            return Err(TpmRc::POLICY);
         }
 
         let approved_bytes = cmd.approved_policy.as_slice();
@@ -114,8 +135,6 @@ pub(crate) fn policy_authorize<P: Platform>(
                     .len()
             }
             TpmtTkVerified::DigestVerified(_, digest_alg, _) => {
-                check_hash_supported::<P::Crypto>(digest_alg)
-                    .map_err(|e| e.map_unsupported(TpmRc::HASH.with(Position::parameter(4))))?;
                 let mut a_hash_buf = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
                 let a_hash = hash::<P::Crypto>(
                     digest_alg,
@@ -145,7 +164,7 @@ pub(crate) fn policy_authorize<P: Platform>(
             cmd.check_ticket.digest().as_slice(),
             &expected_buf[..expected_len],
         ) {
-            return Err(TpmRc::VALUE.with(Position::parameter(4)));
+            return Err(TpmRc::POLICY);
         }
     }
 

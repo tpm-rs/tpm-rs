@@ -1595,7 +1595,10 @@ fn policy_pcr_counter_filtering_and_trial() {
         Err(ClientError::Tpm(TpmRc::PCR_CHANGED))
     );
 
-    // Trial session accepts caller-provided arbitrary `pcrDigest`.
+    // Trial session accepts caller-provided arbitrary `pcrDigest` and hashes
+    // unmodified input `pcrs` (Part 3 §23.7.1).
+    let mut sel_in_bytes = [0u8; TpmlPcrSelection::MAX_SIZE];
+    let sel_in_len = sel_in.marshal(&mut sel_in_bytes);
     let custom_digest = [0x99u8; 32];
     run_command(
         &PolicyPCR {
@@ -1612,7 +1615,7 @@ fn policy_pcr_counter_filtering_and_trial() {
         sha256(&[
             &[0u8; 32],
             &TpmCc::PolicyPCR.code().to_be_bytes(),
-            &sel_bytes[..sel_len],
+            &sel_in_bytes[..sel_in_len],
             &custom_digest,
         ])
     );
@@ -1793,7 +1796,7 @@ fn policy_nv_all_operations_auth_and_trial() {
         }
     }
 
-    // Out-of-bounds offset -> VALUE + P2; operand past end -> SIZE + P1.
+    // Out-of-bounds offset -> VALUE + P2; operand past end -> NV_RANGE.
     assert_eq!(
         run_command_with_sessions(
             &PolicyNV {
@@ -1824,7 +1827,7 @@ fn policy_nv_all_operations_auth_and_trial() {
             &mut engine,
             &mut rsp,
         ),
-        Err(ClientError::Tpm(TpmRc::SIZE.with(Position::parameter(1))))
+        Err(ClientError::Tpm(TpmRc::NV_RANGE))
     );
 
     // Read-locked index -> NV_LOCKED.
@@ -1948,7 +1951,7 @@ fn policy_authorize_end_to_end_with_verify_digest_signature() {
         Err(ClientError::Tpm(TpmRc::VALUE.with(Position::parameter(1))))
     );
 
-    // NULL ticket rejected -> VALUE + P4.
+    // NULL ticket rejected -> POLICY (Part 3 §23.16.1).
     assert_eq!(
         run_command(
             &PolicyAuthorize {
@@ -1965,10 +1968,10 @@ fn policy_authorize_end_to_end_with_verify_digest_signature() {
             &mut engine,
             &mut rsp,
         ),
-        Err(ClientError::Tpm(TpmRc::VALUE.with(Position::parameter(4))))
+        Err(ClientError::Tpm(TpmRc::POLICY))
     );
 
-    // Non-digest `keySign` -> SIZE + P3.
+    // 4-byte `keySign` with invalid hash prefix -> HASH + P3 (Part 3 §23.16.1).
     assert_eq!(
         run_command(
             &PolicyAuthorize {
@@ -1985,7 +1988,7 @@ fn policy_authorize_end_to_end_with_verify_digest_signature() {
             &mut engine,
             &mut rsp,
         ),
-        Err(ClientError::Tpm(TpmRc::SIZE.with(Position::parameter(3))))
+        Err(ClientError::Tpm(TpmRc::HASH.with(Position::parameter(3))))
     );
 
     // FW-limited ticket hierarchy -> FW_LIMITED + P4.

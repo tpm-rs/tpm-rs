@@ -116,7 +116,7 @@ pub(crate) fn policy_nv<P: Platform>(
             return Err(TpmRc::VALUE.with(Position::parameter(2)));
         }
         if usize::from(header.data_size - cmd.offset) < operand_b.len() {
-            return Err(TpmRc::SIZE.with(Position::parameter(1)));
+            return Err(TpmRc::NV_RANGE);
         }
 
         let mut operand_a = Zeroizing::new([0u8; Tpm2bOperand::CAP]);
