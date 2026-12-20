@@ -88,7 +88,8 @@ pub enum AlgSym {
 }
 
 impl AlgSym {
-    const ALL: &[Self] = &[
+    /// All feature-enabled symmetric block cipher and key-size variants.
+    pub const ALL: &[Self] = &[
         #[cfg(feature = "aes128")]
         Self::Aes128,
         #[cfg(feature = "aes192")]

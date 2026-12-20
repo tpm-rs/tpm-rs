@@ -38,7 +38,7 @@ pub(crate) fn pcr_read<P: Platform>(
     mut body: &[u8],
     rsp_body: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {
-    let sessions = parse_sessions(tag, &mut body, 0)?;
+    let sessions = parse_sessions(tag, &mut body, 0, &engine.state.sessions)?;
     let cmd: PCRRead = unmarshal_command(&[], body)?;
 
     let mut sel_out = [TpmsPcrSelection::DEFAULT; TpmlPcrSelection::CAP];
@@ -114,7 +114,7 @@ pub(crate) fn pcr_extend<P: Platform>(
     let pcr =
         check_pcr_handle_or_null(&engine.state.pcrs, handles[0].handle(), Position::handle(1))?;
 
-    let sessions = parse_sessions(tag, &mut body, 1)?;
+    let sessions = parse_sessions(tag, &mut body, 1, &engine.state.sessions)?;
     let auth = require_single_auth(&sessions)?;
     // PCRs (and `TPM_RH_NULL`) are exempt from DA protection and currently use
     // an empty authorization value (`PCR_SetAuthValue` is not implemented).
@@ -161,7 +161,7 @@ pub(crate) fn pcr_event<P: Platform>(
     let pcr =
         check_pcr_handle_or_null(&engine.state.pcrs, handles[0].handle(), Position::handle(1))?;
 
-    let sessions = parse_sessions(tag, &mut body, 1)?;
+    let sessions = parse_sessions(tag, &mut body, 1, &engine.state.sessions)?;
     let auth = require_single_auth(&sessions)?;
     if !verify_password_auth::<P::Crypto>(auth, &[]) {
         return Err(TpmRc::BAD_AUTH.with(Position::session(1)));

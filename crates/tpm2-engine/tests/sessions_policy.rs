@@ -331,7 +331,7 @@ fn start_auth_session_unbound_salted_bound_and_errors() {
         assert!(!sess.is_da_bound);
     }
 
-    // 3. Session table is now full (4/4) -> SESSION_MEMORY.
+    // 3. Session table is now full (4/4) -> SESSION_HANDLES (Part 3 §11.1).
     assert_eq!(
         start_session(
             &mut engine,
@@ -343,7 +343,7 @@ fn start_auth_session_unbound_salted_bound_and_errors() {
             None,
             TpmiAlgHash::Sha256,
         ),
-        Err(ClientError::Tpm(TpmRc::SESSION_MEMORY))
+        Err(ClientError::Tpm(TpmRc::SESSION_HANDLES))
     );
 
     // Clear sessions to test policy-lockout bind, ML-KEM salt, and errors.
@@ -629,5 +629,493 @@ fn start_auth_session_unbound_salted_bound_and_errors() {
             TpmiAlgHash::Sha256,
         ),
         Err(ClientError::Tpm(TpmRc::KEY.with(Position::handle(1))))
+    );
+
+    // ML-DSA tpmKey with DECRYPT set -> KEY + H1 (not VALUE + P2).
+    let h_mldsa = Handle(0x8000_0008);
+    let dsa_priv = tpm2::crypto::MldsaPrivateKey::<RustCrypto>::generate(
+        &mut rng,
+        tpm2::TpmiMldsaParms::Mldsa44,
+    )
+    .unwrap();
+    let mut dsa_pk_buf = [0u8; tpm2::TpmiMldsaParms::MAX_PUB_KEY_BYTES];
+    let dsa_pk = dsa_priv.public(&mut dsa_pk_buf).unwrap();
+    let dsa_pub =
+        tpm2::crypto::MldsaPublicKey::<RustCrypto>::load(tpm2::TpmiMldsaParms::Mldsa44, dsa_pk)
+            .unwrap()
+            .unwrap();
+    engine
+        .state_mut()
+        .objects
+        .insert(LoadedObject {
+            handle: h_mldsa,
+            hierarchy: Handle::RH_OWNER,
+            object_attributes: TpmaObject::DECRYPT,
+            name_alg: TpmiAlgHash::Sha256,
+            name: make_name(8, TpmiAlgHash::Sha256),
+            qualified_name: make_name(0x48, TpmiAlgHash::Sha256),
+            auth_value: AuthBuf::default(),
+            sequence: None,
+            key: ObjectKey::Mldsa {
+                parms: tpm2::TpmsMldsaParms {
+                    parameter_set: tpm2::TpmiMldsaParms::Mldsa44,
+                    allow_external_mu: false,
+                },
+                public: dsa_pub,
+                private: Some(dsa_priv),
+            },
+        })
+        .unwrap();
+    assert_eq!(
+        start_session(
+            &mut engine,
+            Some(h_mldsa),
+            Handle::RH_NULL,
+            &nonce_caller,
+            &[1, 2, 3],
+            TpmSe::HMAC,
+            None,
+            TpmiAlgHash::Sha256,
+        ),
+        Err(ClientError::Tpm(TpmRc::KEY.with(Position::handle(1))))
+    );
+}
+
+/// Backend supporting AES-128 (not AES-192 or SM4) and Hash-SHA384 (not
+/// HMAC-SHA384), used to test backend-level symmetric key-size and HMAC error
+/// codes in `TPM2_StartAuthSession`.
+struct PartialCrypto;
+impl tpm2::crypto::backend::Random for PartialCrypto {
+    type Rng = <RustCrypto as Random>::Rng;
+    type Drbg = <RustCrypto as Random>::Drbg;
+}
+impl tpm2::crypto::backend::Hash for PartialCrypto {
+    type Sha1 = !;
+    type Sha256 = <RustCrypto as tpm2::crypto::backend::Hash>::Sha256;
+    type Sha384 = <RustCrypto as tpm2::crypto::backend::Hash>::Sha384;
+    type Sha512 = !;
+    type Sm3_256 = !;
+    type Sha3_256 = !;
+    type Sha3_384 = !;
+    type Sha3_512 = !;
+}
+impl tpm2::crypto::backend::Hmac for PartialCrypto {
+    type Sha1 = !;
+    type Sha256 = <RustCrypto as tpm2::crypto::backend::Hmac>::Sha256;
+    type Sha384 = !;
+    type Sha512 = !;
+    type Sm3_256 = !;
+    type Sha3_256 = !;
+    type Sha3_384 = !;
+    type Sha3_512 = !;
+}
+impl tpm2::crypto::backend::Cmac for PartialCrypto {
+    type Aes128 = !;
+    type Aes192 = !;
+    type Aes256 = !;
+    type Sm4_128 = !;
+    type Camellia128 = !;
+    type Camellia192 = !;
+    type Camellia256 = !;
+}
+impl tpm2::crypto::backend::Symmetric for PartialCrypto {
+    type Aes128 = <RustCrypto as tpm2::crypto::backend::Symmetric>::Aes128;
+    type Aes192 = !;
+    type Aes256 = !;
+    type Sm4_128 = !;
+    type Camellia128 = !;
+    type Camellia192 = !;
+    type Camellia256 = !;
+}
+struct DummyRsa2048;
+
+impl tpm2::crypto::backend::PrivateKey<256, 128, PartialCrypto, u32> for DummyRsa2048 {
+    type PublicKey = DummyRsa2048;
+
+    fn generate(_: &mut <PartialCrypto as Random>::Rng, _: u32) -> Result<Self, CryptoError> {
+        Ok(Self)
+    }
+    fn generate_deterministic(
+        _: &mut <PartialCrypto as Random>::Drbg,
+        _: u32,
+    ) -> Result<Self, CryptoError> {
+        Ok(Self)
+    }
+    fn load(_: Self::PublicKey, _: &[u8; 128]) -> Result<Option<Self>, CryptoError> {
+        Ok(Some(Self))
+    }
+    fn store(&self, _: &mut [u8; 128]) -> Result<(), CryptoError> {
+        Ok(())
+    }
+    fn as_public(&self) -> &Self::PublicKey {
+        self
+    }
+    fn load_public(_: u32, _: &[u8; 256]) -> Result<Option<Self::PublicKey>, CryptoError> {
+        Ok(Some(Self))
+    }
+    fn store_public(_: &Self::PublicKey, out: &mut [u8; 256]) -> Result<(), CryptoError> {
+        out.fill(0xFF);
+        Ok(())
+    }
+}
+
+impl tpm2::crypto::backend::RsaKey<256, 128, PartialCrypto> for DummyRsa2048 {
+    fn exponent(_: &Self::PublicKey) -> u32 {
+        65537
+    }
+    fn raw_encrypt(
+        _: &Self::PublicKey,
+        _: &[u8; 256],
+        _: &mut [u8; 256],
+    ) -> Result<Option<()>, CryptoError> {
+        Err(CryptoError::Unsupported)
+    }
+    fn raw_decrypt(
+        &self,
+        _: &mut <PartialCrypto as Random>::Rng,
+        _: &[u8; 256],
+        _: &mut [u8; 256],
+    ) -> Result<Option<()>, CryptoError> {
+        Err(CryptoError::Unsupported)
+    }
+    fn oaep_encrypt(
+        _: &Self::PublicKey,
+        _: &mut <PartialCrypto as Random>::Rng,
+        _: TpmiAlgHash,
+        _: &[u8],
+        _: &[u8],
+        _: &mut [u8; 256],
+    ) -> Result<Option<()>, CryptoError> {
+        Err(CryptoError::Unsupported)
+    }
+    fn oaep_decrypt(
+        &self,
+        _: &mut <PartialCrypto as Random>::Rng,
+        _: TpmiAlgHash,
+        _: &[u8],
+        _: &[u8; 256],
+        _: &mut [u8; 256],
+    ) -> Result<Option<usize>, CryptoError> {
+        Err(CryptoError::Unsupported)
+    }
+    fn rsaes_encrypt(
+        _: &Self::PublicKey,
+        _: &mut <PartialCrypto as Random>::Rng,
+        _: &[u8],
+        _: &mut [u8; 256],
+    ) -> Result<Option<()>, CryptoError> {
+        Err(CryptoError::Unsupported)
+    }
+    fn rsaes_decrypt(
+        &self,
+        _: &mut <PartialCrypto as Random>::Rng,
+        _: &[u8; 256],
+        _: &mut [u8; 256],
+    ) -> Result<Option<usize>, CryptoError> {
+        Err(CryptoError::Unsupported)
+    }
+    fn rsassa_sign(
+        &self,
+        _: &mut <PartialCrypto as Random>::Rng,
+        _: tpm2::TpmtHa<'_>,
+        _: &mut [u8; 256],
+    ) -> Result<(), CryptoError> {
+        Err(CryptoError::Unsupported)
+    }
+    fn rsassa_verify(
+        _: &Self::PublicKey,
+        _: tpm2::TpmtHa<'_>,
+        _: &[u8; 256],
+    ) -> Result<bool, CryptoError> {
+        Err(CryptoError::Unsupported)
+    }
+    fn rsapss_sign(
+        &self,
+        _: &mut <PartialCrypto as Random>::Rng,
+        _: tpm2::TpmtHa<'_>,
+        _: &mut [u8; 256],
+    ) -> Result<(), CryptoError> {
+        Err(CryptoError::Unsupported)
+    }
+    fn rsapss_verify(
+        _: &Self::PublicKey,
+        _: tpm2::TpmtHa<'_>,
+        _: &[u8; 256],
+    ) -> Result<bool, CryptoError> {
+        Err(CryptoError::Unsupported)
+    }
+}
+
+impl tpm2::crypto::backend::Rsa for PartialCrypto {
+    type Rsa1024 = !;
+    type Rsa2048 = DummyRsa2048;
+    type Rsa3072 = !;
+    type Rsa4096 = !;
+}
+impl tpm2::crypto::backend::Ecc for PartialCrypto {
+    type NistP192 = !;
+    type NistP224 = !;
+    type NistP256 = !;
+    type NistP384 = !;
+    type NistP521 = !;
+    type BNP256 = !;
+    type BNP638 = !;
+    type SM2P256 = !;
+    type BpP256R1 = !;
+    type BpP384R1 = !;
+    type BpP512R1 = !;
+    type Ed25519 = !;
+    type Ed448 = !;
+    type X25519 = !;
+    type X448 = !;
+}
+impl tpm2::crypto::backend::Mldsa for PartialCrypto {
+    type Mldsa44 = !;
+    type Mldsa65 = !;
+    type Mldsa87 = !;
+}
+impl tpm2::crypto::backend::Mlkem for PartialCrypto {
+    type Mlkem512 = !;
+    type Mlkem768 = !;
+    type Mlkem1024 = !;
+}
+impl tpm2::crypto::Crypto for PartialCrypto {
+    fn ct_eq(a: &[u8], b: &[u8]) -> bool {
+        <RustCrypto as tpm2::crypto::Crypto>::ct_eq(a, b)
+    }
+}
+
+#[derive(Default)]
+struct PartialPlatform;
+impl Platform for PartialPlatform {
+    type Crypto = PartialCrypto;
+    type IndexData = RamStorageMock<{ NV_MEMORY_SIZE as usize }>;
+    type EvictData = DummyEvict;
+    type PcrState = PcClientSha256Pcrs;
+    type ObjectSlots = FixedSlots<LoadedObject<Self::Crypto>, 4>;
+    type SessionSlots = FixedSlots<Session, 4>;
+
+    fn reseed(&mut self, _rng: &mut <Self::Crypto as Random>::Rng) -> Result<(), CryptoError> {
+        Ok(())
+    }
+    fn time_ms(&self) -> u64 {
+        0
+    }
+}
+
+#[test]
+fn start_auth_session_partial_backend_error_codes() {
+    let mut platform = PartialPlatform;
+    let mut state = State::<PartialPlatform>::default();
+    let mut engine = Engine::init(&mut platform, &mut state);
+    let mut rsp = [0u8; MAX_RESPONSE_SIZE];
+    run_command(
+        &Startup {
+            startup_type: TpmSu::Clear,
+        },
+        &mut engine,
+        &mut rsp,
+    )
+    .unwrap();
+
+    let nonce_caller = [0x11u8; 20];
+
+    // Unsupported key size in a supported cipher family (AES-192 when AES-128 is supported) -> VALUE + P4.
+    assert_eq!(
+        run_command(
+            &StartAuthSession {
+                tpm_key: None,
+                bind: EntityHandle::Handle(Handle::RH_NULL),
+                nonce_caller: Tpm2bNonce::new(&nonce_caller).unwrap(),
+                encrypted_salt: Tpm2bEncryptedSecret::new(&[]).unwrap(),
+                session_type: TpmSe::HMAC,
+                symmetric: Some(TpmtSymDef::Obj(TpmtSymDefObject {
+                    alg: AlgSym::Aes192,
+                    mode: Some(TpmiAlgSymMode::Cipher(TpmiAlgCipherMode::Cfb)),
+                })),
+                auth_hash: TpmiAlgHash::Sha256,
+            },
+            &mut engine,
+            &mut rsp,
+        )
+        .unwrap_err(),
+        ClientError::Tpm(TpmRc::VALUE.with(Position::parameter(4)))
+    );
+
+    // Unsupported cipher family (SM4) -> SYMMETRIC + P4.
+    assert_eq!(
+        run_command(
+            &StartAuthSession {
+                tpm_key: None,
+                bind: EntityHandle::Handle(Handle::RH_NULL),
+                nonce_caller: Tpm2bNonce::new(&nonce_caller).unwrap(),
+                encrypted_salt: Tpm2bEncryptedSecret::new(&[]).unwrap(),
+                session_type: TpmSe::HMAC,
+                symmetric: Some(TpmtSymDef::Obj(TpmtSymDefObject {
+                    alg: AlgSym::Sm4_128,
+                    mode: Some(TpmiAlgSymMode::Cipher(TpmiAlgCipherMode::Cfb)),
+                })),
+                auth_hash: TpmiAlgHash::Sha256,
+            },
+            &mut engine,
+            &mut rsp,
+        )
+        .unwrap_err(),
+        ClientError::Tpm(TpmRc::SYMMETRIC.with(Position::parameter(4)))
+    );
+
+    // Hash supported for Hash but NOT Hmac (Sha384): rejected on both xor (P4) and authHash (P5).
+    assert_eq!(
+        run_command(
+            &StartAuthSession {
+                tpm_key: None,
+                bind: EntityHandle::Handle(Handle::RH_NULL),
+                nonce_caller: Tpm2bNonce::new(&nonce_caller).unwrap(),
+                encrypted_salt: Tpm2bEncryptedSecret::new(&[]).unwrap(),
+                session_type: TpmSe::HMAC,
+                symmetric: Some(TpmtSymDef::Xor(TpmiAlgHash::Sha384)),
+                auth_hash: TpmiAlgHash::Sha256,
+            },
+            &mut engine,
+            &mut rsp,
+        )
+        .unwrap_err(),
+        ClientError::Tpm(TpmRc::HASH.with(Position::parameter(4)))
+    );
+    assert_eq!(
+        run_command(
+            &StartAuthSession {
+                tpm_key: None,
+                bind: EntityHandle::Handle(Handle::RH_NULL),
+                nonce_caller: Tpm2bNonce::new(&nonce_caller).unwrap(),
+                encrypted_salt: Tpm2bEncryptedSecret::new(&[]).unwrap(),
+                session_type: TpmSe::HMAC,
+                symmetric: None,
+                auth_hash: TpmiAlgHash::Sha384,
+            },
+            &mut engine,
+            &mut rsp,
+        )
+        .unwrap_err(),
+        ClientError::Tpm(TpmRc::HASH.with(Position::parameter(5)))
+    );
+
+    // RSA tpmKey with non-OAEP/non-NULL scheme (RSAES) -> VALUE + H1 (Part 3 §11.1).
+    let mut rng = <PartialCrypto as Random>::Rng::default();
+    let h_rsa_rsaes = Handle(0x8000_0001);
+    let rsa_priv = tpm2::crypto::RsaPrivateKey::<PartialCrypto>::generate(
+        &mut rng,
+        tpm2::TpmiRsaKeyBits::Rsa2048,
+        65537,
+    )
+    .unwrap();
+    let mut mod_buf = [0u8; tpm2::TpmiRsaKeyBits::MAX_PUB_KEY_BYTES];
+    let modulus = rsa_priv.modulus(&mut mod_buf).unwrap();
+    let rsa_pub = tpm2::crypto::RsaPublicKey::<PartialCrypto>::load(
+        tpm2::TpmiRsaKeyBits::Rsa2048,
+        65537,
+        modulus,
+    )
+    .unwrap()
+    .unwrap();
+    engine
+        .state_mut()
+        .objects
+        .insert(LoadedObject {
+            handle: h_rsa_rsaes,
+            hierarchy: Handle::RH_OWNER,
+            object_attributes: TpmaObject::DECRYPT,
+            name_alg: TpmiAlgHash::Sha256,
+            name: make_name(1, TpmiAlgHash::Sha256),
+            qualified_name: make_name(0x41, TpmiAlgHash::Sha256),
+            auth_value: AuthBuf::default(),
+            sequence: None,
+            key: ObjectKey::Rsa {
+                parms: tpm2::TpmsRsaParms {
+                    symmetric: None,
+                    scheme: Some(tpm2::TpmtRsaScheme::Rsaes),
+                    key_bits: tpm2::TpmiRsaKeyBits::Rsa2048,
+                    exponent: 0,
+                },
+                public: rsa_pub,
+                private: Some(rsa_priv),
+            },
+        })
+        .unwrap();
+    assert_eq!(
+        run_command(
+            &StartAuthSession {
+                tpm_key: Some(obj_handle(h_rsa_rsaes)),
+                bind: EntityHandle::Handle(Handle::RH_NULL),
+                nonce_caller: Tpm2bNonce::new(&nonce_caller).unwrap(),
+                encrypted_salt: Tpm2bEncryptedSecret::new(&[1, 2, 3]).unwrap(),
+                session_type: TpmSe::HMAC,
+                symmetric: None,
+                auth_hash: TpmiAlgHash::Sha256,
+            },
+            &mut engine,
+            &mut rsp,
+        )
+        .unwrap_err(),
+        ClientError::Tpm(TpmRc::VALUE.with(Position::handle(1)))
+    );
+
+    // RSA tpmKey with backend-unsupported OAEP decrypt -> SCHEME + H1 (not VALUE + P2).
+    let h_rsa_unsup_oaep = Handle(0x8000_0002);
+    let rsa_priv2 = tpm2::crypto::RsaPrivateKey::<PartialCrypto>::generate(
+        &mut rng,
+        tpm2::TpmiRsaKeyBits::Rsa2048,
+        65537,
+    )
+    .unwrap();
+    let mut mod_buf2 = [0u8; tpm2::TpmiRsaKeyBits::MAX_PUB_KEY_BYTES];
+    let modulus2 = rsa_priv2.modulus(&mut mod_buf2).unwrap();
+    let rsa_pub2 = tpm2::crypto::RsaPublicKey::<PartialCrypto>::load(
+        tpm2::TpmiRsaKeyBits::Rsa2048,
+        65537,
+        modulus2,
+    )
+    .unwrap()
+    .unwrap();
+    engine
+        .state_mut()
+        .objects
+        .insert(LoadedObject {
+            handle: h_rsa_unsup_oaep,
+            hierarchy: Handle::RH_OWNER,
+            object_attributes: TpmaObject::DECRYPT,
+            name_alg: TpmiAlgHash::Sha256,
+            name: make_name(2, TpmiAlgHash::Sha256),
+            qualified_name: make_name(0x42, TpmiAlgHash::Sha256),
+            auth_value: AuthBuf::default(),
+            sequence: None,
+            key: ObjectKey::Rsa {
+                parms: tpm2::TpmsRsaParms {
+                    symmetric: None,
+                    scheme: Some(tpm2::TpmtRsaScheme::Oaep(TpmiAlgHash::Sha256)),
+                    key_bits: tpm2::TpmiRsaKeyBits::Rsa2048,
+                    exponent: 0,
+                },
+                public: rsa_pub2,
+                private: Some(rsa_priv2),
+            },
+        })
+        .unwrap();
+    assert_eq!(
+        run_command(
+            &StartAuthSession {
+                tpm_key: Some(obj_handle(h_rsa_unsup_oaep)),
+                bind: EntityHandle::Handle(Handle::RH_NULL),
+                nonce_caller: Tpm2bNonce::new(&nonce_caller).unwrap(),
+                encrypted_salt: Tpm2bEncryptedSecret::new(&[0u8; 256]).unwrap(),
+                session_type: TpmSe::HMAC,
+                symmetric: None,
+                auth_hash: TpmiAlgHash::Sha256,
+            },
+            &mut engine,
+            &mut rsp,
+        )
+        .unwrap_err(),
+        ClientError::Tpm(TpmRc::SCHEME.with(Position::handle(1)))
     );
 }

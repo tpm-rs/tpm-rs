@@ -181,7 +181,7 @@ pub(crate) fn sign_digest<P: Platform>(
     let handle = raw_handles[0];
     let obj = engine.resolve_object(handle, Position::handle(1))?;
 
-    let sessions = parse_sessions(tag, &mut body, 1)?;
+    let sessions = parse_sessions(tag, &mut body, 1, &engine.state.sessions)?;
     let auth = require_single_auth(&sessions)?;
     authorize_object_user::<P>(obj, auth)?;
     let handles = to_entity_handles(raw_handles);
@@ -352,7 +352,7 @@ pub(crate) fn verify_digest_signature<P: Platform>(
 ) -> Result<usize, TpmRc> {
     let raw_handles = VerifyDigestSignature::unmarshal_handles(&mut body)?;
     let obj = engine.resolve_object(raw_handles[0], Position::handle(1))?;
-    let sessions = parse_sessions(tag, &mut body, 0)?;
+    let sessions = parse_sessions(tag, &mut body, 0, &engine.state.sessions)?;
     let handles = to_entity_handles(raw_handles);
     let cmd: VerifyDigestSignature<'_> = unmarshal_command(&handles, body)?;
     // Part 2 §9.31, §11.3.6 / Part 3 §5.8.2: validate that any `TPMI_ALG_HASH`

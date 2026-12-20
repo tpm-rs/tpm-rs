@@ -16,7 +16,7 @@ pub(crate) fn read_clock<P: Platform>(
     mut body: &[u8],
     rsp_body: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {
-    let sessions = parse_sessions(tag, &mut body, 0)?;
+    let sessions = parse_sessions(tag, &mut body, 0, &engine.state.sessions)?;
     let _cmd: ReadClock = unmarshal_command(&[], body)?;
     // Part 1 §33.3.3: any command that uses `Clock` after `TPM2_Shutdown`
     // clears the orderly-shutdown indicator so a subsequent power loss cannot

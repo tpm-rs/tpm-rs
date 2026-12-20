@@ -65,7 +65,7 @@ fn resolve_nv_handles_and_sessions<'a, P: Platform>(
             let header = engine.nv_accessible_index_header(nv_index, Position::handle(2))?;
             (auth_header, header)
         };
-    let sessions = parse_sessions(tag, body, 1)?;
+    let sessions = parse_sessions(tag, body, 1, &engine.state.sessions)?;
     Ok((sessions, auth_header, header))
 }
 
@@ -104,7 +104,7 @@ pub(crate) fn nv_define_space<P: Platform>(
     let raw_handles = NVDefineSpace::unmarshal_handles(&mut body)?;
     let auth_handle = raw_handles[0];
     engine.check_nv_hierarchy_enabled(auth_handle, Position::handle(1))?;
-    let sessions = parse_sessions(tag, &mut body, 1)?;
+    let sessions = parse_sessions(tag, &mut body, 1, &engine.state.sessions)?;
     engine.authorize_nv_handle(&sessions, 0, auth_handle, Position::handle(1), None, true)?;
     let handles = to_entity_handles(raw_handles);
     let cmd: NVDefineSpace<'_> = unmarshal_command(&handles, body)?;
@@ -211,7 +211,7 @@ pub(crate) fn nv_undefine_space<P: Platform>(
     let [auth_handle, nv_index] = raw_handles;
     engine.check_nv_hierarchy_enabled(auth_handle, Position::handle(1))?;
     let header = engine.nv_accessible_index_header(nv_index, Position::handle(2))?;
-    let sessions = parse_sessions(tag, &mut body, 1)?;
+    let sessions = parse_sessions(tag, &mut body, 1, &engine.state.sessions)?;
     engine.authorize_nv_handle(&sessions, 0, auth_handle, Position::handle(1), None, true)?;
     let handles = to_entity_handles(raw_handles);
     let cmd: NVUndefineSpace<'_> = unmarshal_command(&handles, body)?;
@@ -260,7 +260,7 @@ pub(crate) fn nv_read_public<P: Platform>(
         return Err(TpmRc::HANDLE.with(Position::handle(1)));
     }
 
-    let sessions = parse_sessions(tag, &mut body, 0)?;
+    let sessions = parse_sessions(tag, &mut body, 0, &engine.state.sessions)?;
     let handles = to_entity_handles(raw_handles);
     let _cmd: NVReadPublic<'_> = unmarshal_command(&handles, body)?;
 

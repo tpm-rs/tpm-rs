@@ -73,7 +73,7 @@ pub(crate) fn hierarchy_change_auth<P: Platform>(
     let handle = raw_handles[0];
     let (expected_auth, auth_err) = hierarchy_auth_info(engine, handle, true)?;
 
-    let sessions = parse_sessions(tag, &mut body, 1)?;
+    let sessions = parse_sessions(tag, &mut body, 1, &engine.state.sessions)?;
     let auth = require_single_auth(&sessions)?;
     if !verify_password_auth::<P::Crypto>(auth, expected_auth) {
         return Err(auth_err);
@@ -113,7 +113,7 @@ pub(crate) fn set_primary_policy<P: Platform>(
     let handle = raw_handles[0];
     let (expected_auth, auth_err) = hierarchy_auth_info(engine, handle, true)?;
 
-    let sessions = parse_sessions(tag, &mut body, 1)?;
+    let sessions = parse_sessions(tag, &mut body, 1, &engine.state.sessions)?;
     let auth = require_single_auth(&sessions)?;
     if !verify_password_auth::<P::Crypto>(auth, expected_auth) {
         return Err(auth_err);
@@ -164,7 +164,7 @@ pub(crate) fn clear<P: Platform>(
     let handle = raw_handles[0];
     let (expected_auth, auth_err) = hierarchy_auth_info(engine, handle, false)?;
 
-    let sessions = parse_sessions(tag, &mut body, 1)?;
+    let sessions = parse_sessions(tag, &mut body, 1, &engine.state.sessions)?;
     let auth = require_single_auth(&sessions)?;
     if !verify_password_auth::<P::Crypto>(auth, expected_auth) {
         return Err(auth_err);

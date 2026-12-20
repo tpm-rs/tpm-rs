@@ -10,6 +10,8 @@ use tpm2::{
 use zeroize::Zeroizing;
 
 use crate::dispatch::MAX_RESPONSE_BODY;
+use crate::platform::SlotStorage;
+use crate::state::{SESSION_INDEX_MASK, Session, SessionStore};
 
 /// Maximum number of authorization sessions per command (`MAX_SESSION_NUM`).
 pub(crate) const MAX_SESSIONS: usize = 3;
@@ -52,10 +54,11 @@ pub(crate) fn require_single_auth<'a>(
 /// Parses the authorization area following the handle area when `tag` is
 /// [`TpmiStCommandTag::Sessions`], validating that any `TPM_RS_PW` session
 /// corresponds to one of the command's `n_auth` authorized handles.
-pub(crate) fn parse_sessions<'a>(
+pub(crate) fn parse_sessions<'a, S: SlotStorage<Item = Session>>(
     tag: TpmiStCommandTag,
     body: &mut &'a [u8],
     n_auth: usize,
+    sessions: &SessionStore<S>,
 ) -> Result<ParsedSessions<'a>, TpmRc> {
     let empty_auth = TpmsAuthCommand {
         session_handle: Handle::RS_PW,
@@ -100,15 +103,18 @@ pub(crate) fn parse_sessions<'a>(
         // (Part 2 §9.8 & §8.4).
         let session_handle = Handle::unmarshal(&mut auth_slice).map_err(|e| e.with(session_pos))?;
         let is_pw = session_handle == Handle::RS_PW;
-        if !is_pw
-            && !matches!(
+        if !is_pw {
+            let valid_type = matches!(
                 session_handle.handle_type(),
                 Some(TpmHt::HMACSession | TpmHt::PolicySession)
-            )
-        {
-            // Part 2 §9.8 (`TPMI_SH_AUTH_SESSION`) and `tcgtpm` specify `TPM_RC_VALUE`
-            // here, whereas Part 3 §5.5 item 4.1 specifies `TPM_RC_HANDLE`.
-            return Err(TpmRc::VALUE.with(session_pos));
+            );
+            let index = (session_handle.0 & SESSION_INDEX_MASK) as usize;
+            if !valid_type || index >= sessions.capacity() {
+                // Part 2 §7.2 & §9.8 (`TPMI_SH_AUTH_SESSION`) and `tcgtpm`
+                // (`Marshal.c`) specify `TPM_RC_VALUE` here, whereas Part 3
+                // §5.5 item 4.1 specifies `TPM_RC_HANDLE`.
+                return Err(TpmRc::VALUE.with(session_pos));
+            }
         }
         let nonce = Tpm2bNonce::unmarshal(&mut auth_slice).map_err(|e| e.with(session_pos))?;
         let session_attributes =
@@ -138,7 +144,17 @@ pub(crate) fn parse_sessions<'a>(
                 return Err(TpmRc::NONCE.with(session_pos));
             }
         } else {
-            // HMAC and policy sessions are not loaded in the engine yet.
+            let Some(loaded) = sessions.get(session_handle) else {
+                return Err(reference_session_rc(session_num));
+            };
+            // Part 3 §5.5 item 4.2 Note (`SessionProcess.c:1278-1280`): when
+            // HMAC and policy sessions share a slot table, the handle MSO must
+            // match the loaded session's type.
+            if loaded.handle != session_handle {
+                return Err(TpmRc::HANDLE.with(session_pos));
+            }
+            // TODO: wire loaded HMAC / policy / audit / parameter-encryption
+            // session execution in a follow-up PR; fail closed until then.
             return Err(reference_session_rc(session_num));
         }
 
@@ -285,15 +301,17 @@ mod tests {
     };
     use tpm2::errors::{Position, TpmRc};
     use tpm2::{
-        Handle, Tpm2bAuth, Tpm2bDigest, Tpm2bNonce, TpmaSession, TpmiStCommandTag, TpmsAuthCommand,
+        Handle, Tpm2bAuth, Tpm2bDigest, Tpm2bNonce, TpmaSession, TpmiAlgHash, TpmiStCommandTag,
+        TpmsAuthCommand,
     };
-
-    use crate::dispatch::MAX_RESPONSE_BODY;
 
     use super::{
         ParsedSessions, marshal_empty_response_with_sessions, marshal_response_with_sessions,
         parse_sessions, verify_password_auth,
     };
+    use crate::dispatch::MAX_RESPONSE_BODY;
+    use crate::platform::FixedSlots;
+    use crate::state::{Session, SessionKind, SessionStore};
 
     #[derive(Default)]
     struct DummyRng;
@@ -417,8 +435,9 @@ mod tests {
     const PW_MIN: [u8; 9] = [0x40, 0x00, 0x00, 0x09, 0x00, 0x00, 0x00, 0x00, 0x00];
 
     fn run_parse(body_bytes: &[u8], n_auth: usize) -> Result<usize, TpmRc> {
+        let sessions = SessionStore::<FixedSlots<Session, 4>>::default();
         let mut cursor = body_bytes;
-        parse_sessions(TpmiStCommandTag::Sessions, &mut cursor, n_auth).map(|s| s.count)
+        parse_sessions(TpmiStCommandTag::Sessions, &mut cursor, n_auth, &sessions).map(|s| s.count)
     }
 
     #[test]
@@ -472,8 +491,18 @@ mod tests {
 
     #[test]
     fn parse_sessions_handles_attributes_and_nonces() {
-        // Invalid handle types -> VALUE + S1 (even if reserved bits or truncated hmac follow).
-        for bad_handle in [0x8000_0000u32, 0x4000_0001, 0x0100_0000, 0xFF00_0000] {
+        // Invalid handle types and out-of-range session indices -> VALUE + S1
+        // (even if reserved bits or truncated hmac follow).
+        for bad_handle in [
+            0x8000_0000u32,
+            0x4000_0001,
+            0x0100_0000,
+            0xFF00_0000,
+            0x0200_0004,
+            0x0200_FFFF,
+            0x0300_0004,
+            0x0300_FFFF,
+        ] {
             let mut buf = [0u8; 4 + 9];
             buf[..4].copy_from_slice(&9u32.to_be_bytes());
             buf[4..8].copy_from_slice(&bad_handle.to_be_bytes());
@@ -567,6 +596,31 @@ mod tests {
             assert_eq!(run_parse(&three, 2), Err(expected_s3));
         }
 
+        // Loaded session referenced with mismatched MSO (policy handle for loaded HMAC) -> HANDLE + S1.
+        let mut loaded_sessions = SessionStore::<FixedSlots<Session, 4>>::default();
+        loaded_sessions
+            .insert(Session::new(
+                Handle(0x0200_0000),
+                SessionKind::Hmac {
+                    auth_hash: TpmiAlgHash::Sha256,
+                },
+            ))
+            .unwrap();
+        let mut mismatch_buf = [0u8; 4 + 9];
+        mismatch_buf[..4].copy_from_slice(&9u32.to_be_bytes());
+        mismatch_buf[4..8].copy_from_slice(&0x0300_0000u32.to_be_bytes());
+        let mut mismatch_cursor = &mismatch_buf[..];
+        assert_eq!(
+            parse_sessions(
+                TpmiStCommandTag::Sessions,
+                &mut mismatch_cursor,
+                1,
+                &loaded_sessions
+            )
+            .err(),
+            Some(TpmRc::HANDLE.with(Position::session(1)))
+        );
+
         // Extra TPM_RS_PW sessions -> ATTRIBUTES + S(n_auth + 1).
         let mut two_pw = [0u8; 4 + 18];
         two_pw[..4].copy_from_slice(&18u32.to_be_bytes());
@@ -588,21 +642,23 @@ mod tests {
         one_pw_plus_param[4..13].copy_from_slice(&PW_MIN);
         one_pw_plus_param[10] = TpmaSession::CONTINUE_SESSION.bits();
         one_pw_plus_param[13..15].copy_from_slice(&[0xDE, 0xAD]);
+        let empty_sessions = SessionStore::<FixedSlots<Session, 4>>::default();
         let mut cursor = &one_pw_plus_param[..];
-        let parsed = parse_sessions(TpmiStCommandTag::Sessions, &mut cursor, 1).unwrap();
+        let parsed =
+            parse_sessions(TpmiStCommandTag::Sessions, &mut cursor, 1, &empty_sessions).unwrap();
         assert_eq!(parsed.count, 1);
         assert_eq!(cursor, &[0xDE, 0xAD]);
 
         // `TPM_ST_NO_SESSIONS` on a command requiring auth (`n_auth > 0`) returns AUTH_MISSING.
         let mut empty = &[][..];
         assert_eq!(
-            parse_sessions(TpmiStCommandTag::NoSessions, &mut empty, 1)
+            parse_sessions(TpmiStCommandTag::NoSessions, &mut empty, 1, &empty_sessions)
                 .err()
                 .unwrap(),
             TpmRc::AUTH_MISSING
         );
         assert_eq!(
-            parse_sessions(TpmiStCommandTag::NoSessions, &mut empty, 0)
+            parse_sessions(TpmiStCommandTag::NoSessions, &mut empty, 0, &empty_sessions)
                 .unwrap()
                 .count,
             0

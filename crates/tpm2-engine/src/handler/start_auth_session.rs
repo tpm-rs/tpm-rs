@@ -1,18 +1,22 @@
 //! Handler for `TPM2_StartAuthSession` (`0x00000176`).
 
 use tpm2::commands::{StartAuthSession, responses};
-use tpm2::crypto::{Rng, SymmetricContext, SymmetricKey, check_hash_supported, kdfa};
+use tpm2::crypto::{
+    Crypto, CryptoError, HmacContext, Rng, SymmetricContext, SymmetricKey, check_hash_supported,
+    kdfa,
+};
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{
-    AlgSym, Handle, Locality, Name, Tpm2bNonce, TpmNt, TpmSe, TpmaNv, TpmaObject,
-    TpmiAlgCipherMode, TpmiAlgHash, TpmiAlgSymMode, TpmiStCommandTag, TpmtSymDef, UnmarshalCommand,
+    Alg, AlgSym, Handle, Locality, Name, Tpm2bNonce, TpmNt, TpmSe, TpmaNv, TpmaObject,
+    TpmiAlgCipherMode, TpmiAlgHash, TpmiAlgSymMode, TpmiStCommandTag, TpmtRsaScheme, TpmtSymDef,
+    UnmarshalCommand,
 };
 use zeroize::Zeroizing;
 
 use crate::Engine;
 use crate::dispatch::MAX_RESPONSE_BODY;
 use crate::handler::{to_entity_handles, unmarshal_command};
-use crate::object::AuthBuf;
+use crate::object::{AuthBuf, ObjectKey};
 use crate::platform::Platform;
 use crate::policy::{ResolvedEntity, compute_bound_entity};
 use crate::session::{marshal_handle_response_with_sessions, parse_sessions, strip_trailing_zeros};
@@ -20,6 +24,29 @@ use crate::state::{PolicyState, Session, SessionKind};
 
 /// Minimum allowed byte length of `nonceCaller` (`16` bytes, Part 3 §11.1).
 const MIN_NONCE_CALLER_BYTES: usize = 16;
+
+/// Returns whether `C` supports at least one key size in symmetric cipher
+/// family `alg` (`Alg::AES`, `Alg::SM4`, `Alg::CAMELLIA`).
+fn sym_family_supported<C: Crypto>(alg: Alg) -> Result<bool, CryptoError> {
+    let zero_key = [0u8; AlgSym::MAX_KEY_BYTES];
+    for &a in AlgSym::ALL.iter().filter(|a| a.algorithm() == alg) {
+        if let Some(key) = SymmetricKey::new(a, &zero_key[..a.key_bytes()]) {
+            match SymmetricContext::<C>::new(key) {
+                Ok(_) => return Ok(true),
+                Err(CryptoError::Unsupported) => {}
+                Err(CryptoError::Internal) => return Err(CryptoError::Internal),
+            }
+        }
+    }
+    Ok(false)
+}
+
+/// Verifies that `C` supports both hashing and HMAC for `alg`.
+fn check_hash_and_hmac_supported<C: Crypto>(alg: TpmiAlgHash, pos: Position) -> Result<(), TpmRc> {
+    check_hash_supported::<C>(alg).map_err(|e| e.map_unsupported(TpmRc::HASH.with(pos)))?;
+    HmacContext::<C>::new(alg, &[]).map_err(|e| e.map_unsupported(TpmRc::HASH.with(pos)))?;
+    Ok(())
+}
 
 /// Handles `TPM2_StartAuthSession` (Part 3, Section 11.1).
 pub(crate) fn start_auth_session<P: Platform>(
@@ -43,7 +70,7 @@ pub(crate) fn start_auth_session<P: Platform>(
         None
     };
 
-    let sessions = parse_sessions(tag, &mut body, 0)?;
+    let sessions = parse_sessions(tag, &mut body, 0, &engine.state.sessions)?;
     let handles = to_entity_handles(raw_handles);
     let cmd: StartAuthSession<'_> = unmarshal_command(&handles, body)?;
 
@@ -55,18 +82,27 @@ pub(crate) fn start_auth_session<P: Platform>(
                 let zero_key = [0u8; AlgSym::MAX_KEY_BYTES];
                 let key = SymmetricKey::new(sym_obj.alg, &zero_key[..sym_obj.alg.key_bytes()])
                     .ok_or(TpmRc::FAILURE)?;
-                SymmetricContext::<P::Crypto>::new(key).map_err(|e| {
-                    e.map_unsupported(TpmRc::SYMMETRIC.with(Position::parameter(4)))
-                })?;
+                match SymmetricContext::<P::Crypto>::new(key) {
+                    Ok(_) => {}
+                    Err(CryptoError::Unsupported) => {
+                        let rc = if sym_family_supported::<P::Crypto>(sym_obj.alg.algorithm())
+                            .map_err(|_| TpmRc::FAILURE)?
+                        {
+                            TpmRc::VALUE
+                        } else {
+                            TpmRc::SYMMETRIC
+                        };
+                        return Err(rc.with(Position::parameter(4)));
+                    }
+                    Err(CryptoError::Internal) => return Err(TpmRc::FAILURE),
+                }
             }
             TpmtSymDef::Xor(xor_hash) => {
-                check_hash_supported::<P::Crypto>(xor_hash)
-                    .map_err(|e| e.map_unsupported(TpmRc::HASH.with(Position::parameter(4))))?;
+                check_hash_and_hmac_supported::<P::Crypto>(xor_hash, Position::parameter(4))?;
             }
         }
     }
-    check_hash_supported::<P::Crypto>(cmd.auth_hash)
-        .map_err(|e| e.map_unsupported(TpmRc::HASH.with(Position::parameter(5))))?;
+    check_hash_and_hmac_supported::<P::Crypto>(cmd.auth_hash, Position::parameter(5))?;
     // Validate `nonceCaller` length (16..=digest_size).
     let digest_size = cmd.auth_hash.digest_size();
     let nonce_caller = cmd.nonce_caller.as_slice();
@@ -93,6 +129,15 @@ pub(crate) fn start_auth_session<P: Platform>(
         {
             return Err(TpmRc::ATTRIBUTES.with(Position::handle(1)));
         }
+        match &key_obj.key {
+            ObjectKey::Rsa { parms, .. } => {
+                if !matches!(parms.scheme, None | Some(TpmtRsaScheme::Oaep(_))) {
+                    return Err(TpmRc::VALUE.with(Position::handle(1)));
+                }
+            }
+            ObjectKey::Ecc { .. } | ObjectKey::Mlkem { .. } => {}
+            _ => return Err(TpmRc::KEY.with(Position::handle(1))),
+        }
         engine
             .crypt_secret_decrypt(
                 tpm_key,
@@ -103,6 +148,12 @@ pub(crate) fn start_auth_session<P: Platform>(
             .map_err(|e| {
                 if e == TpmRc::FAILURE {
                     TpmRc::FAILURE
+                } else if let Some((
+                    fmt1 @ (TpmRc::HASH | TpmRc::CURVE | TpmRc::SCHEME | TpmRc::KEY_SIZE),
+                    _,
+                )) = e.to_fmt1()
+                {
+                    fmt1.with(Position::handle(1))
                 } else {
                     TpmRc::VALUE.with(Position::parameter(2))
                 }
