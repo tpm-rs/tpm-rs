@@ -41,7 +41,7 @@ impl Platform for CryptoPlatform {
     type EvictData = DummyEvictData;
     type PcrState = ();
     type ObjectSlots = FixedSlots<LoadedObject<Self::Crypto>, 4>;
-    type SessionSlots = FixedSlots<Session, 0>;
+    type SessionSlots = FixedSlots<Session, 4>;
 
     fn reseed(&mut self, _rng: &mut <Self::Crypto as Random>::Rng) -> Result<(), CryptoError> {
         Ok(())

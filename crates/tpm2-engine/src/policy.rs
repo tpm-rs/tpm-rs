@@ -104,7 +104,7 @@ impl<P: Platform> Engine<'_, P> {
                 if obj.sequence.is_some() {
                     Ok((NameBuf::Empty, Handle::RH_NULL))
                 } else {
-                    Ok((obj.name.clone(), obj.hierarchy.normalize_hierarchy()))
+                    Ok((obj.name.clone(), obj.hierarchy))
                 }
             }
             ResolvedEntity::NvIndex(hdr) => {

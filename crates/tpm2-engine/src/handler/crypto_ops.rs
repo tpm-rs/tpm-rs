@@ -59,7 +59,7 @@ pub(crate) fn hmac_cmd<P: Platform>(
     let raw_handles = HMAC::unmarshal_handles(&mut body)?;
     let obj = engine.resolve_object(raw_handles[0], Position::handle(1))?;
 
-    let sessions = parse_sessions(tag, &mut body, 1)?;
+    let sessions = parse_sessions(tag, &mut body, 1, &engine.state.sessions)?;
     let auth = require_single_auth(&sessions)?;
     authorize_object_user::<P>(obj, auth)?;
     let handles = to_entity_handles(raw_handles);
@@ -137,7 +137,7 @@ pub(crate) fn unseal<P: Platform>(
     let raw_handles = Unseal::unmarshal_handles(&mut body)?;
     let obj = engine.resolve_object(raw_handles[0], Position::handle(1))?;
 
-    let sessions = parse_sessions(tag, &mut body, 1)?;
+    let sessions = parse_sessions(tag, &mut body, 1, &engine.state.sessions)?;
     let auth = require_single_auth(&sessions)?;
     authorize_object_user::<P>(obj, auth)?;
     let handles = to_entity_handles(raw_handles);
@@ -197,7 +197,7 @@ pub(crate) fn encapsulate<P: Platform>(
             _ => false,
         },
     )?;
-    let sessions = parse_sessions(tag, &mut body, 0)?;
+    let sessions = parse_sessions(tag, &mut body, 0, &engine.state.sessions)?;
     let handles = to_entity_handles(raw_handles);
     let _cmd: Encapsulate<'_> = unmarshal_command(&handles, body)?;
 
@@ -242,7 +242,7 @@ pub(crate) fn decapsulate<P: Platform>(
     let raw_handles = Decapsulate::unmarshal_handles(&mut body)?;
     let obj = engine.resolve_object(raw_handles[0], Position::handle(1))?;
 
-    let sessions = parse_sessions(tag, &mut body, 1)?;
+    let sessions = parse_sessions(tag, &mut body, 1, &engine.state.sessions)?;
     let auth = require_single_auth(&sessions)?;
     authorize_object_user::<P>(obj, auth)?;
     let handles = to_entity_handles(raw_handles);

@@ -30,7 +30,7 @@ const _: () = assert!(
         && PRIMARY_SEED_SIZE >= 2 * AlgSym::MAX_KEY_BYTES
 );
 
-const SESSION_INDEX_MASK: u32 = 0x00FF_FFFF;
+pub(crate) const SESSION_INDEX_MASK: u32 = 0x00FF_FFFF;
 
 /// Non-volatile clock update granularity in milliseconds (`TPM_PT_CLOCK_UPDATE`,
 /// `2^22` ms ≈ 69.9 minutes).
@@ -242,6 +242,11 @@ impl<S: SlotStorage> Default for SessionStore<S> {
 }
 
 impl<S: SlotStorage<Item = Session>> SessionStore<S> {
+    /// Returns the maximum number of active session slots (`MAX_ACTIVE_SESSIONS`).
+    pub fn capacity(&self) -> usize {
+        self.slots.as_slice().len()
+    }
+
     /// Clears all active sessions, dropping every slot in place so sensitive
     /// session material is zeroized.
     pub fn clear(&mut self) {
@@ -339,11 +344,11 @@ impl<S: SlotStorage<Item = Session>> SessionStore<S> {
     }
 
     /// Allocates a free session handle for `session_type`, returning
-    /// [`TpmRc::SESSION_MEMORY`] if no session slot is available.
+    /// [`TpmRc::SESSION_HANDLES`] if no session slot is available.
     pub fn allocate_handle(&self, session_type: TpmSe) -> Result<Handle, TpmRc> {
         let slots = self.slots.as_slice();
         if slots.iter().all(Option::is_some) {
-            return Err(TpmRc::SESSION_MEMORY);
+            return Err(TpmRc::SESSION_HANDLES);
         }
         let prefix = match session_type {
             TpmSe::HMAC => u32::from(u8::from(TpmHt::HMACSession)) << 24,
@@ -358,7 +363,7 @@ impl<S: SlotStorage<Item = Session>> SessionStore<S> {
                 return Ok(Handle(prefix | idx));
             }
         }
-        Err(TpmRc::SESSION_MEMORY)
+        Err(TpmRc::SESSION_HANDLES)
     }
 
     /// Marks the audit session with `handle` as the sole exclusive audit

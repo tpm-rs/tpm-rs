@@ -19,7 +19,7 @@ pub(crate) fn get_random<P: Platform>(
     mut body: &[u8],
     rsp_body: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {
-    let sessions = parse_sessions(tag, &mut body, 0)?;
+    let sessions = parse_sessions(tag, &mut body, 0, &engine.state.sessions)?;
     let cmd: GetRandom = unmarshal_command(&[], body)?;
     let count = usize::from(cmd.bytes_requested).min(Tpm2bDigest::CAP);
 
@@ -46,7 +46,7 @@ pub(crate) fn stir_random<P: Platform>(
     mut body: &[u8],
     rsp_body: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {
-    let sessions = parse_sessions(tag, &mut body, 0)?;
+    let sessions = parse_sessions(tag, &mut body, 0, &engine.state.sessions)?;
     let cmd: StirRandom<'_> = unmarshal_command(&[], body)?;
     engine
         .state
