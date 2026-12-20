@@ -132,12 +132,7 @@ fn build_verified_ticket<'a, P: Platform>(
         let mut name_buf = [0u8; Name::MAX_BYTES];
         let name_bytes = key_name.as_name().to_bytes(&mut name_buf);
         let ticket_digest = compute_digest_verified_ticket(
-            engine,
-            hierarchy,
-            hash_alg,
-            digest,
-            name_bytes,
-            ticket_buf,
+            engine, hierarchy, hash_alg, digest, name_bytes, ticket_buf,
         )?;
         Ok(TpmtTkVerified::DigestVerified(
             hierarchy,
