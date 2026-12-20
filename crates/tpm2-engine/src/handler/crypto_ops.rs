@@ -3,7 +3,8 @@
 
 use tpm2::commands::{Decapsulate, Encapsulate, HMAC, Unseal, responses};
 use tpm2::crypto::{
-    CryptoError, MlkemCiphertextBuffer, MlkemSharedSecretBuffer, check_hash_supported, hmac,
+    CryptoError, HmacContext, MlkemCiphertextBuffer, MlkemSharedSecretBuffer, check_hash_supported,
+    hmac,
 };
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{
@@ -65,6 +66,8 @@ pub(crate) fn hmac_cmd<P: Platform>(
     let cmd: HMAC<'_> = unmarshal_command(&handles, body)?;
     if let Some(h) = cmd.hash_alg {
         check_hash_supported::<P::Crypto>(h)
+            .map_err(|e| e.map_unsupported(TpmRc::HASH.with(Position::parameter(2))))?;
+        HmacContext::<P::Crypto>::new(h, &[])
             .map_err(|e| e.map_unsupported(TpmRc::HASH.with(Position::parameter(2))))?;
     }
 

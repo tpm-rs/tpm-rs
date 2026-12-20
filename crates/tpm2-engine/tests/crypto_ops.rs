@@ -2,9 +2,9 @@ mod common;
 
 use common::TestPlatform;
 use tpm2::commands::{Clear, Decapsulate, Encapsulate, HMAC, Startup, Unseal};
-use tpm2::crypto::backend::Random;
+use tpm2::crypto::backend::{Cmac, Ecc, Hash, Hmac, Mldsa, Mlkem, Random, Rsa, Symmetric};
 use tpm2::crypto::{
-    CryptoError, MlkemCiphertextBuffer, MlkemPrivateKey, MlkemPubKeyBuffer, MlkemPublicKey,
+    Crypto, CryptoError, MlkemCiphertextBuffer, MlkemPrivateKey, MlkemPubKeyBuffer, MlkemPublicKey,
     MlkemSharedSecretBuffer,
 };
 use tpm2::errors::{Position, TpmRc};
@@ -1262,5 +1262,160 @@ fn clear_flushes_owner_and_endorsement_objects_only() {
     assert_eq!(
         exec_unseal(&mut engine, Handle(0x8000_0003), b"").unwrap(),
         b"null-data"
+    );
+}
+
+#[test]
+fn hmac_rejects_hash_without_hmac_backend_with_hash_p2() {
+    struct HashOnlyCrypto;
+
+    impl Random for HashOnlyCrypto {
+        type Rng = common::TestRng;
+        type Drbg = common::TestRng;
+    }
+    impl Hash for HashOnlyCrypto {
+        type Sha1 = !;
+        type Sha256 = <RustCrypto as Hash>::Sha256;
+        type Sha384 = !;
+        type Sha512 = !;
+        type Sm3_256 = !;
+        type Sha3_256 = !;
+        type Sha3_384 = !;
+        type Sha3_512 = !;
+    }
+    impl Hmac for HashOnlyCrypto {
+        type Sha1 = !;
+        type Sha256 = !;
+        type Sha384 = !;
+        type Sha512 = !;
+        type Sm3_256 = !;
+        type Sha3_256 = !;
+        type Sha3_384 = !;
+        type Sha3_512 = !;
+    }
+    impl Cmac for HashOnlyCrypto {
+        type Aes128 = !;
+        type Aes192 = !;
+        type Aes256 = !;
+        type Sm4_128 = !;
+        type Camellia128 = !;
+        type Camellia192 = !;
+        type Camellia256 = !;
+    }
+    impl Symmetric for HashOnlyCrypto {
+        type Aes128 = !;
+        type Aes192 = !;
+        type Aes256 = !;
+        type Sm4_128 = !;
+        type Camellia128 = !;
+        type Camellia192 = !;
+        type Camellia256 = !;
+    }
+    impl Rsa for HashOnlyCrypto {
+        type Rsa1024 = !;
+        type Rsa2048 = !;
+        type Rsa3072 = !;
+        type Rsa4096 = !;
+    }
+    impl Ecc for HashOnlyCrypto {
+        type NistP192 = !;
+        type NistP224 = !;
+        type NistP256 = !;
+        type NistP384 = !;
+        type NistP521 = !;
+        type BNP256 = !;
+        type BNP638 = !;
+        type SM2P256 = !;
+        type BpP256R1 = !;
+        type BpP384R1 = !;
+        type BpP512R1 = !;
+        type Ed25519 = !;
+        type Ed448 = !;
+        type X25519 = !;
+        type X448 = !;
+    }
+    impl Mldsa for HashOnlyCrypto {
+        type Mldsa44 = !;
+        type Mldsa65 = !;
+        type Mldsa87 = !;
+    }
+    impl Mlkem for HashOnlyCrypto {
+        type Mlkem512 = !;
+        type Mlkem768 = !;
+        type Mlkem1024 = !;
+    }
+    impl Crypto for HashOnlyCrypto {
+        fn ct_eq(a: &[u8], b: &[u8]) -> bool {
+            a == b
+        }
+    }
+
+    #[derive(Default)]
+    struct HashOnlyPlatform;
+    impl Platform for HashOnlyPlatform {
+        type Crypto = HashOnlyCrypto;
+        type IndexData = RamStorageMock<{ NV_MEMORY_SIZE as usize }>;
+        type EvictData = DummyNv;
+        type ObjectSlots = FixedSlots<LoadedObject<Self::Crypto>, 2>;
+        type SessionSlots = FixedSlots<Session, 0>;
+        type PcrState = ();
+
+        fn reseed(&mut self, _rng: &mut common::TestRng) -> Result<(), CryptoError> {
+            Ok(())
+        }
+        fn time_ms(&self) -> u64 {
+            0
+        }
+    }
+
+    let mut platform = HashOnlyPlatform;
+    let mut state = State::<HashOnlyPlatform>::default();
+    let mut engine = Engine::init(&mut platform, &mut state);
+    let mut rsp = [0u8; MAX_RESPONSE_SIZE];
+    run_command(
+        &Startup {
+            startup_type: TpmSu::Clear,
+        },
+        &mut engine,
+        &mut rsp,
+    )
+    .unwrap();
+
+    // Key uses HMAC-SHA384; passing `hash_alg = Some(Sha256)` on a backend with
+    // Hash::Sha256 but Hmac::Sha256 = ! must return HASH + P2 before scheme comparison.
+    let h = Handle(0x8000_0000);
+    engine
+        .state_mut()
+        .objects
+        .insert(LoadedObject {
+            handle: h,
+            hierarchy: Handle::RH_OWNER,
+            object_attributes: TpmaObject::SIGN_ENCRYPT | TpmaObject::USER_WITH_AUTH,
+            name_alg: TpmiAlgHash::Sha256,
+            name: NameBuf::default(),
+            qualified_name: NameBuf::default(),
+            auth_value: AuthBuf::default(),
+            sequence: None,
+            key: ObjectKey::KeyedHash {
+                scheme: Some(TpmtKeyedHashScheme::Hmac(TpmiAlgHash::Sha384)),
+                secret: Some(KeyedHashSecret::new(b"secret").unwrap()),
+            },
+        })
+        .unwrap();
+
+    let pw = PasswordSession::new(b"").unwrap();
+    assert_eq!(
+        run_command_with_sessions(
+            &HMAC {
+                handle: obj_handle(h),
+                buffer: Tpm2bMaxBuffer::new(b"msg").unwrap(),
+                hash_alg: Some(TpmiAlgHash::Sha256),
+            },
+            pw,
+            &mut engine,
+            &mut rsp,
+        )
+        .unwrap_err(),
+        ClientError::Tpm(TpmRc::HASH.with(Position::parameter(2)))
     );
 }

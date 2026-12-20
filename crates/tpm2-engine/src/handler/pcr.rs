@@ -11,7 +11,7 @@ use tpm2::{
 
 use crate::Engine;
 use crate::dispatch::MAX_RESPONSE_BODY;
-use crate::handler::{marshal_response, to_entity_handles, unmarshal_command};
+use crate::handler::{to_entity_handles, unmarshal_command};
 use crate::pcr::{PcrState, check_hash_supported, check_pcr_handle_or_null};
 use crate::platform::Platform;
 use crate::session::{
@@ -34,11 +34,12 @@ fn bank_present(pcrs: &impl PcrState, alg: TpmiAlgHash, pcr: Option<usize>) -> b
 pub(crate) fn pcr_read<P: Platform>(
     engine: &mut Engine<'_, P>,
     _locality: Locality,
-    _tag: TpmiStCommandTag,
-    params: &[u8],
+    tag: TpmiStCommandTag,
+    mut body: &[u8],
     rsp_body: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {
-    let cmd: PCRRead = unmarshal_command(&[], params)?;
+    let sessions = parse_sessions(tag, &mut body, 0)?;
+    let cmd: PCRRead = unmarshal_command(&[], body)?;
 
     let mut sel_out = [TpmsPcrSelection::DEFAULT; TpmlPcrSelection::CAP];
     let mut sel_count = 0usize;
@@ -90,14 +91,15 @@ pub(crate) fn pcr_read<P: Platform>(
     let pcr_selection_out = TpmlPcrSelection::new(&sel_out[..sel_count]).ok_or(TpmRc::FAILURE)?;
     let pcr_values = TpmlDigest::new(&pcr_values_arr[..val_count]).ok_or(TpmRc::FAILURE)?;
 
-    Ok(marshal_response(
+    marshal_response_with_sessions(
         &responses::PCRRead {
             pcr_update_counter: engine.state.nv.reset.pcr_update_counter,
             pcr_selection_out,
             pcr_values,
         },
+        &sessions,
         rsp_body,
-    ))
+    )
 }
 
 /// Handles `TPM2_PCR_Extend` (Part 3, Section 22.2).

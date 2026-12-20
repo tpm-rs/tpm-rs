@@ -9,6 +9,7 @@ use crate::dispatch::MAX_RESPONSE_BODY;
 use crate::handler::unmarshal_command;
 use crate::pcr::PcrState;
 use crate::platform::Platform;
+use crate::session::{marshal_empty_response_with_sessions, parse_sessions};
 use crate::state::{ClearData, OrderlyState, PROOF_SIZE, ResetData};
 
 enum StartupKind {
@@ -144,11 +145,12 @@ pub(crate) fn startup<P: Platform>(
 pub(crate) fn shutdown<P: Platform>(
     engine: &mut Engine<'_, P>,
     _locality: Locality,
-    _tag: TpmiStCommandTag,
-    params: &[u8],
-    _rsp_body: &mut [u8; MAX_RESPONSE_BODY],
+    tag: TpmiStCommandTag,
+    mut body: &[u8],
+    rsp_body: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {
-    let cmd: Shutdown = unmarshal_command(&[], params)?;
+    let sessions = parse_sessions(tag, &mut body, 0)?;
+    let cmd: Shutdown = unmarshal_command(&[], body)?;
     let startup_locality = engine.state.startup_locality.ok_or(TpmRc::INITIALIZE)?;
     crate::nv::orderly_ram::save(&mut engine.state.nv.index).map_err(|_| TpmRc::FAILURE)?;
     if cmd.shutdown_type == TpmSu::State {
@@ -163,5 +165,5 @@ pub(crate) fn shutdown<P: Platform>(
         TpmSu::Clear => OrderlyState::Clear,
         TpmSu::State => OrderlyState::State { startup_locality },
     });
-    Ok(0)
+    marshal_empty_response_with_sessions(&sessions, rsp_body)
 }

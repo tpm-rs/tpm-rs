@@ -117,21 +117,31 @@ fn header_validation_and_precedence() {
             &raw_cmd(SESSIONS, 10, TpmCc::ReadClock, &[]),
             TpmRc::INSUFFICIENT.to_rc(),
         ),
+        (
+            &raw_cmd(SESSIONS, 10, TpmCc::PCRRead, &[]),
+            TpmRc::INSUFFICIENT.to_rc(),
+        ),
     ];
     for &(cmd, expected) in post_startup {
         assert_eq!(exec_rc(&mut engine, cmd), expected);
     }
 
     // 0-auth commands reject a password session (lacks decrypt/encrypt/audit)
-    // with ATTRIBUTES + S1 via `parse_sessions(..., 0)`.
+    // with ATTRIBUTES + S1 and an unloaded HMAC session with REFERENCE_S0 via
+    // each handler's `parse_sessions(..., 0)`.
     let mut pw_sess = Vec::new();
     pw_sess.extend_from_slice(&9u32.to_be_bytes());
     pw_sess.extend_from_slice(&Handle::RS_PW.0.to_be_bytes());
     pw_sess.extend_from_slice(&[0, 0, 0, 0, 0]);
+    let mut hmac_sess = Vec::new();
+    hmac_sess.extend_from_slice(&9u32.to_be_bytes());
+    hmac_sess.extend_from_slice(&0x0200_0000u32.to_be_bytes());
+    hmac_sess.extend_from_slice(&[0, 0, 0, 0, 0]);
     for code in [
         TpmCc::Shutdown,
         TpmCc::GetRandom,
         TpmCc::StirRandom,
+        TpmCc::PCRRead,
         TpmCc::ReadClock,
     ] {
         assert_eq!(
@@ -140,6 +150,14 @@ fn header_validation_and_precedence() {
                 &raw_cmd(SESSIONS, (10 + pw_sess.len()) as u32, code, &pw_sess),
             ),
             TpmRc::ATTRIBUTES.with(Position::session(1)),
+            "{code:?}"
+        );
+        assert_eq!(
+            exec_rc(
+                &mut engine,
+                &raw_cmd(SESSIONS, (10 + hmac_sess.len()) as u32, code, &hmac_sess),
+            ),
+            TpmRc::REFERENCE_S0,
             "{code:?}"
         );
     }
