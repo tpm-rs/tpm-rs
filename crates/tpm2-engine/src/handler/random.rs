@@ -32,11 +32,7 @@ pub(crate) fn get_random<P: Platform>(
         .map_err(|_| TpmRc::FAILURE)?;
 
     let random_bytes = Tpm2bDigest::new(out).unwrap();
-    marshal_response_with_sessions(
-        &responses::GetRandom { random_bytes },
-        &sessions,
-        rsp_body,
-    )
+    marshal_response_with_sessions(&responses::GetRandom { random_bytes }, &sessions, rsp_body)
 }
 
 /// Handles `TPM2_StirRandom`.

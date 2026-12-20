@@ -1655,8 +1655,10 @@ fn disabled_hierarchy_hashcheck_tickets_are_rejected() {
 
     let owner_tk =
         TpmtTkHashcheck::Hashcheck(Handle::RH_OWNER, Tpm2bDigest::new(&owner_mac).unwrap());
-    let endorse_tk =
-        TpmtTkHashcheck::Hashcheck(Handle::RH_ENDORSEMENT, Tpm2bDigest::new(&endorse_mac).unwrap());
+    let endorse_tk = TpmtTkHashcheck::Hashcheck(
+        Handle::RH_ENDORSEMENT,
+        Tpm2bDigest::new(&endorse_mac).unwrap(),
+    );
     let plat_tk =
         TpmtTkHashcheck::Hashcheck(Handle::RH_PLATFORM, Tpm2bDigest::new(&plat_mac).unwrap());
 
@@ -1702,10 +1704,13 @@ fn make_hash_mldsa(
     hierarchy: Handle,
     attrs: TpmaObject,
     parms: TpmsHashMldsaParms,
-) -> (LoadedObject<RustCrypto>, MldsaPublicKey<RustCrypto>, NameBuf) {
+) -> (
+    LoadedObject<RustCrypto>,
+    MldsaPublicKey<RustCrypto>,
+    NameBuf,
+) {
     let mut rng = <RustCrypto as Random>::Rng::default();
-    let priv_key =
-        MldsaPrivateKey::<RustCrypto>::generate(&mut rng, parms.parameter_set).unwrap();
+    let priv_key = MldsaPrivateKey::<RustCrypto>::generate(&mut rng, parms.parameter_set).unwrap();
     let mut pk_buf: MldsaPubKeyBuffer = [0u8; TpmiMldsaParms::MAX_PUB_KEY_BYTES];
     let pk_2b = priv_key.public(&mut pk_buf).unwrap();
     let pub_key = MldsaPublicKey::<RustCrypto>::load(parms.parameter_set, pk_2b)
@@ -1759,8 +1764,8 @@ fn hash_mldsa_sign_verify_context_and_tickets() {
     engine.state_mut().objects.insert(obj).unwrap();
 
     for ctx in [&[][..], b"app-ctx", &max_ctx[..]] {
-        let sig = exec_sign_digest(&mut engine, h_unres, b"", ctx, &digest256, null_hashcheck())
-            .unwrap();
+        let sig =
+            exec_sign_digest(&mut engine, h_unres, b"", ctx, &digest256, null_hashcheck()).unwrap();
         let OwnedSignature::HashMldsa {
             hash: sig_hash,
             signature: ref sig_bytes,
@@ -1772,8 +1777,8 @@ fn hash_mldsa_sign_verify_context_and_tickets() {
         assert_eq!(sig_bytes.len(), TpmiMldsaParms::Mldsa44.sig_bytes());
         assert!(pub_key.verify(ctx, &digest256, sig.as_tpmt()).unwrap());
 
-        let ticket = exec_verify_digest(&mut engine, h_unres, ctx, &digest256, sig.as_tpmt())
-            .unwrap();
+        let ticket =
+            exec_verify_digest(&mut engine, h_unres, ctx, &digest256, sig.as_tpmt()).unwrap();
         assert_eq!(
             ticket,
             OwnedVerifiedTicket::DigestVerified {
@@ -1802,11 +1807,25 @@ fn hash_mldsa_sign_verify_context_and_tickets() {
 
     // Wrong digest size -> SIZE + P2; wrong signature hash / scheme -> SCHEME + P3.
     assert_eq!(
-        exec_sign_digest(&mut engine, h_unres, b"", b"ctx", &digest512, null_hashcheck()),
+        exec_sign_digest(
+            &mut engine,
+            h_unres,
+            b"",
+            b"ctx",
+            &digest512,
+            null_hashcheck()
+        ),
         Err(ClientError::Tpm(TpmRc::SIZE.with(Position::parameter(2))))
     );
-    let sig =
-        exec_sign_digest(&mut engine, h_unres, b"", b"ctx", &digest256, null_hashcheck()).unwrap();
+    let sig = exec_sign_digest(
+        &mut engine,
+        h_unres,
+        b"",
+        b"ctx",
+        &digest256,
+        null_hashcheck(),
+    )
+    .unwrap();
     let OwnedSignature::HashMldsa {
         signature: ref sig_bytes,
         ..
@@ -1819,7 +1838,13 @@ fn hash_mldsa_sign_verify_context_and_tickets() {
         signature: sig_bytes.clone(),
     };
     assert_eq!(
-        exec_verify_digest(&mut engine, h_unres, b"ctx", &digest256, wrong_hash_sig.as_tpmt()),
+        exec_verify_digest(
+            &mut engine,
+            h_unres,
+            b"ctx",
+            &digest256,
+            wrong_hash_sig.as_tpmt()
+        ),
         Err(TpmRc::SCHEME.with(Position::parameter(3)))
     );
     let pure_sig = OwnedSignature::Mldsa(sig_bytes.clone());
@@ -1842,14 +1867,24 @@ fn hash_mldsa_sign_verify_context_and_tickets() {
     engine.state_mut().objects.insert(res_obj).unwrap();
 
     assert_eq!(
-        exec_sign_digest(&mut engine, h_res, b"", b"r-ctx", &digest512, null_hashcheck()),
+        exec_sign_digest(
+            &mut engine,
+            h_res,
+            b"",
+            b"r-ctx",
+            &digest512,
+            null_hashcheck()
+        ),
         Err(ClientError::Tpm(TpmRc::TICKET.with(Position::parameter(3))))
     );
     let mac = compute_hashcheck_hmac(&[0x22; PROOF_SIZE], TpmiAlgHash::Sha512, &digest512);
     let ticket = TpmtTkHashcheck::Hashcheck(Handle::RH_OWNER, Tpm2bDigest::new(&mac).unwrap());
-    let res_sig =
-        exec_sign_digest(&mut engine, h_res, b"", b"r-ctx", &digest512, ticket).unwrap();
-    assert!(res_pub.verify(b"r-ctx", &digest512, res_sig.as_tpmt()).unwrap());
+    let res_sig = exec_sign_digest(&mut engine, h_res, b"", b"r-ctx", &digest512, ticket).unwrap();
+    assert!(
+        res_pub
+            .verify(b"r-ctx", &digest512, res_sig.as_tpmt())
+            .unwrap()
+    );
     assert_eq!(
         exec_verify_digest(&mut engine, h_res, b"r-ctx", &digest512, res_sig.as_tpmt()).unwrap(),
         OwnedVerifiedTicket::Verified {
@@ -1946,7 +1981,14 @@ fn hash_eddsa_curve25519_sign_verify_and_tickets() {
     // Non-empty context -> VALUE + P1; wrong prehash length -> SIZE + P2;
     // tampered signature -> SIGNATURE + P3.
     assert_eq!(
-        exec_sign_digest(&mut engine, h_ph, b"", b"ctx", &prehash512, null_hashcheck()),
+        exec_sign_digest(
+            &mut engine,
+            h_ph,
+            b"",
+            b"ctx",
+            &prehash512,
+            null_hashcheck()
+        ),
         Err(ClientError::Tpm(TpmRc::VALUE.with(Position::parameter(1))))
     );
     assert_eq!(
@@ -2423,8 +2465,15 @@ fn rsa_and_sm2_sign_and_verify_digest() {
     );
     engine.state_mut().objects.insert(rsassa_obj).unwrap();
 
-    let rsassa_sig =
-        exec_sign_digest(&mut engine, h_rsassa, b"", b"", &digest256, null_hashcheck()).unwrap();
+    let rsassa_sig = exec_sign_digest(
+        &mut engine,
+        h_rsassa,
+        b"",
+        b"",
+        &digest256,
+        null_hashcheck(),
+    )
+    .unwrap();
     let OwnedSignature::Rsassa {
         hash: sig_hash,
         sig: ref sig_bytes,
@@ -2450,11 +2499,25 @@ fn rsa_and_sm2_sign_and_verify_digest() {
 
     // Non-empty context -> VALUE + P1; wrong digest size -> SIZE + P2; tampered -> SIGNATURE + P3.
     assert_eq!(
-        exec_sign_digest(&mut engine, h_rsassa, b"", b"ctx", &digest256, null_hashcheck()),
+        exec_sign_digest(
+            &mut engine,
+            h_rsassa,
+            b"",
+            b"ctx",
+            &digest256,
+            null_hashcheck()
+        ),
         Err(ClientError::Tpm(TpmRc::VALUE.with(Position::parameter(1))))
     );
     assert_eq!(
-        exec_sign_digest(&mut engine, h_rsassa, b"", b"", &digest384, null_hashcheck()),
+        exec_sign_digest(
+            &mut engine,
+            h_rsassa,
+            b"",
+            b"",
+            &digest384,
+            null_hashcheck()
+        ),
         Err(ClientError::Tpm(TpmRc::SIZE.with(Position::parameter(2))))
     );
     let mut bad_rsa = sig_bytes.clone();
@@ -2487,7 +2550,14 @@ fn rsa_and_sm2_sign_and_verify_digest() {
     engine.state_mut().objects.insert(rsapss_obj).unwrap();
 
     assert_eq!(
-        exec_sign_digest(&mut engine, h_rsapss, b"", b"", &digest384, null_hashcheck()),
+        exec_sign_digest(
+            &mut engine,
+            h_rsapss,
+            b"",
+            b"",
+            &digest384,
+            null_hashcheck()
+        ),
         Err(ClientError::Tpm(TpmRc::TICKET.with(Position::parameter(3))))
     );
     let pss_mac = compute_hashcheck_hmac(&[0x44; PROOF_SIZE], TpmiAlgHash::Sha384, &digest384);
