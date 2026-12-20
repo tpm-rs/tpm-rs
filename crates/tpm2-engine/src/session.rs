@@ -252,14 +252,22 @@ fn write_response_bytes(
 
 #[cfg(test)]
 mod tests {
+    use tpm2::commands::responses;
     use tpm2::crypto::{
         Crypto, CryptoError, Drbg, Rng,
         backend::{Cmac, Ecc, Hash, Hmac, Mldsa, Mlkem, Random, Rsa, Symmetric},
     };
     use tpm2::errors::{Position, TpmRc};
-    use tpm2::{Handle, Tpm2bAuth, Tpm2bNonce, TpmaSession, TpmiStCommandTag, TpmsAuthCommand};
+    use tpm2::{
+        Handle, Tpm2bAuth, Tpm2bDigest, Tpm2bNonce, TpmaSession, TpmiStCommandTag, TpmsAuthCommand,
+    };
 
-    use super::{parse_sessions, verify_password_auth};
+    use crate::dispatch::MAX_RESPONSE_BODY;
+
+    use super::{
+        ParsedSessions, marshal_empty_response_with_sessions, marshal_response_with_sessions,
+        parse_sessions, verify_password_auth,
+    };
 
     #[derive(Default)]
     struct DummyRng;
@@ -579,5 +587,59 @@ mod tests {
         one_pw[..4].copy_from_slice(&9u32.to_be_bytes());
         one_pw[4..13].copy_from_slice(&PW_MIN);
         assert_eq!(run_parse(&one_pw, 2), Err(TpmRc::AUTH_MISSING));
+    }
+
+    #[test]
+    fn marshal_with_sessions_frames_parameter_size_and_auth_responses() {
+        let auth_entry = TpmsAuthCommand {
+            session_handle: Handle::RS_PW,
+            nonce: Tpm2bNonce::default(),
+            session_attributes: TpmaSession(0),
+            hmac: Tpm2bAuth::default(),
+        };
+        let no_sessions = ParsedSessions {
+            tag: TpmiStCommandTag::NoSessions,
+            auths: [auth_entry; super::MAX_SESSIONS],
+            count: 0,
+        };
+        let one_session = ParsedSessions {
+            tag: TpmiStCommandTag::Sessions,
+            auths: [auth_entry; super::MAX_SESSIONS],
+            count: 1,
+        };
+
+        let rsp = responses::GetRandom {
+            random_bytes: Tpm2bDigest::new(&[0xDE, 0xAD, 0xBE, 0xEF]).unwrap(),
+        };
+        let mut dst = [0u8; MAX_RESPONSE_BODY];
+
+        // NoSessions: bare parameter bytes (`size = 4` + 4 data bytes = 6 bytes).
+        let len = marshal_response_with_sessions(&rsp, &no_sessions, &mut dst).unwrap();
+        assert_eq!(&dst[..len], &[0x00, 0x04, 0xDE, 0xAD, 0xBE, 0xEF]);
+
+        // Sessions: 4-byte parameterSize (6) || 6 param bytes || 5-byte TPMS_AUTH_RESPONSE.
+        let len = marshal_response_with_sessions(&rsp, &one_session, &mut dst).unwrap();
+        assert_eq!(
+            &dst[..len],
+            &[
+                0x00, 0x00, 0x00, 0x06, // parameterSize
+                0x00, 0x04, 0xDE, 0xAD, 0xBE, 0xEF, // randomBytes
+                0x00, 0x00, 0x01, 0x00, 0x00, // TPMS_AUTH_RESPONSE (continueSession = 1)
+            ]
+        );
+
+        // Empty response with NoSessions -> 0 bytes; with Sessions -> parameterSize(0) || authRsp.
+        assert_eq!(
+            marshal_empty_response_with_sessions(&no_sessions, &mut dst).unwrap(),
+            0
+        );
+        let len = marshal_empty_response_with_sessions(&one_session, &mut dst).unwrap();
+        assert_eq!(
+            &dst[..len],
+            &[
+                0x00, 0x00, 0x00, 0x00, // parameterSize = 0
+                0x00, 0x00, 0x01, 0x00, 0x00, // TPMS_AUTH_RESPONSE
+            ]
+        );
     }
 }

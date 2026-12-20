@@ -5,18 +5,22 @@ use tpm2::{Locality, Tpm2bDigest, TpmiStCommandTag};
 
 use crate::Engine;
 use crate::dispatch::MAX_RESPONSE_BODY;
-use crate::handler::{marshal_response, unmarshal_command};
+use crate::handler::unmarshal_command;
 use crate::platform::Platform;
+use crate::session::{
+    marshal_empty_response_with_sessions, marshal_response_with_sessions, parse_sessions,
+};
 
 /// Handles `TPM2_GetRandom`.
 pub(crate) fn get_random<P: Platform>(
     engine: &mut Engine<'_, P>,
     _locality: Locality,
-    _tag: TpmiStCommandTag,
-    params: &[u8],
+    tag: TpmiStCommandTag,
+    mut body: &[u8],
     rsp_body: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {
-    let cmd: GetRandom = unmarshal_command(&[], params)?;
+    let sessions = parse_sessions(tag, &mut body, 0)?;
+    let cmd: GetRandom = unmarshal_command(&[], body)?;
     let count = usize::from(cmd.bytes_requested).min(Tpm2bDigest::CAP);
 
     let mut random_buf = [0u8; Tpm2bDigest::CAP];
@@ -28,10 +32,11 @@ pub(crate) fn get_random<P: Platform>(
         .map_err(|_| TpmRc::FAILURE)?;
 
     let random_bytes = Tpm2bDigest::new(out).unwrap();
-    Ok(marshal_response(
+    marshal_response_with_sessions(
         &responses::GetRandom { random_bytes },
+        &sessions,
         rsp_body,
-    ))
+    )
 }
 
 /// Handles `TPM2_StirRandom`.
@@ -41,15 +46,16 @@ pub(crate) fn get_random<P: Platform>(
 pub(crate) fn stir_random<P: Platform>(
     engine: &mut Engine<'_, P>,
     _locality: Locality,
-    _tag: TpmiStCommandTag,
-    params: &[u8],
-    _rsp_body: &mut [u8; MAX_RESPONSE_BODY],
+    tag: TpmiStCommandTag,
+    mut body: &[u8],
+    rsp_body: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {
-    let cmd: StirRandom<'_> = unmarshal_command(&[], params)?;
+    let sessions = parse_sessions(tag, &mut body, 0)?;
+    let cmd: StirRandom<'_> = unmarshal_command(&[], body)?;
     engine
         .state
         .rng
         .stir_bytes(cmd.in_data.as_slice())
         .map_err(|_| TpmRc::FAILURE)?;
-    Ok(0)
+    marshal_empty_response_with_sessions(&sessions, rsp_body)
 }

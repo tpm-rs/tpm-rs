@@ -209,20 +209,6 @@ impl<'a, P: Platform> Engine<'a, P> {
             self.update_time();
         }
 
-        // Zero-auth, zero-handle commands may still carry non-authorizing
-        // sessions (audit/encryption); validate their session area with
-        // `n_auth = 0` before dispatching.
-        if matches!(
-            hdr.code,
-            TpmCc::Shutdown
-                | TpmCc::GetRandom
-                | TpmCc::StirRandom
-                | TpmCc::PCRRead
-                | TpmCc::ReadClock
-        ) {
-            let _ = session::parse_sessions(hdr.tag, &mut cmd, 0)?;
-        }
-
         let body_len = handler(self, locality, hdr.tag, cmd, rsp_body)?;
         if hdr.code != TpmCc::Startup {
             self.state.sessions.clear_exclusive_audit();

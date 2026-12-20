@@ -3,19 +3,23 @@ mod common;
 use tpm2::commands::responses::VerifyDigestSignature as VerifyDigestSignatureRsp;
 use tpm2::commands::{Shutdown, SignDigest, Startup, VerifyDigestSignature};
 use tpm2::crypto::backend::{
-    Cmac, Ecc, Hash, Hmac, Mldsa, MldsaKey, Mlkem, PrivateKey, Random, Rsa, Symmetric,
+    Cmac, Ecc, EccCurve, Hash, Hmac, Mldsa, MldsaKey, Mlkem, PrivateKey, Random, Rsa, RsaKey,
+    Symmetric,
 };
 use tpm2::crypto::{
     Crypto, CryptoError, EccCoordBuffer, EccPrivateKey, EccPublicKey, MldsaPrivateKey,
-    MldsaPubKeyBuffer, MldsaPublicKey, MlkemPrivateKey, MlkemPubKeyBuffer, MlkemPublicKey, hmac,
+    MldsaPubKeyBuffer, MldsaPublicKey, MlkemPrivateKey, MlkemPubKeyBuffer, MlkemPublicKey, Rng,
+    RsaModulusBuffer, RsaPrivateKey, RsaPublicKey, hash, hmac,
 };
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{
     Alg, CommandHeader, Handle, Locality, Marshal, Name, NameBuf, ObjectHandle, ResponseHeader,
-    Tpm2bDigest, Tpm2bSignatureCtx, Tpm2bSignatureMldsa, TpmCc, TpmEccCurve, TpmSt, TpmSu,
-    TpmaObject, TpmiAlgHash, TpmiMldsaParms, TpmiMlkemParms, TpmiStCommandTag, TpmsEccParms,
-    TpmsMldsaParms, TpmsMlkemParms, TpmsSignatureEcc, TpmtEccScheme, TpmtHa, TpmtHaBuf,
-    TpmtSignature, TpmtTkHashcheck, TpmtTkVerified, Unmarshal, UnmarshalResponse,
+    Tpm2bDigest, Tpm2bEccParameter, Tpm2bPublicKeyRsa, Tpm2bSignatureCtx, Tpm2bSignatureEddsa,
+    Tpm2bSignatureMldsa, TpmCc, TpmEccCurve, TpmSt, TpmSu, TpmaObject, TpmiAlgHash, TpmiMldsaParms,
+    TpmiMlkemParms, TpmiRsaKeyBits, TpmiStCommandTag, TpmsEccParms, TpmsHashMldsaParms,
+    TpmsMldsaParms, TpmsMlkemParms, TpmsRsaParms, TpmsSignatureEcc, TpmsSignatureHashMldsa,
+    TpmsSignatureRsa, TpmtEccScheme, TpmtHa, TpmtHaBuf, TpmtRsaScheme, TpmtSignature,
+    TpmtTkHashcheck, TpmtTkVerified, Unmarshal, UnmarshalResponse,
 };
 use tpm2_client::sessions::PasswordSession;
 use tpm2_client::{ClientError, run_command, run_command_with_sessions};
@@ -119,22 +123,58 @@ fn compute_verified_hmac(
 #[derive(Debug, PartialEq, Eq)]
 enum OwnedSignature {
     Mldsa(Vec<u8>),
+    HashMldsa {
+        hash: TpmiAlgHash,
+        signature: Vec<u8>,
+    },
+    Rsassa {
+        hash: TpmiAlgHash,
+        sig: Vec<u8>,
+    },
+    Rsapss {
+        hash: TpmiAlgHash,
+        sig: Vec<u8>,
+    },
     Ecdsa {
         hash: TpmiAlgHash,
         r: Vec<u8>,
         s: Vec<u8>,
     },
+    Sm2 {
+        hash: TpmiAlgHash,
+        r: Vec<u8>,
+        s: Vec<u8>,
+    },
+    HashEddsa(Vec<u8>),
 }
 
 impl OwnedSignature {
     fn from_tpmt(sig: TpmtSignature<'_>) -> Self {
         match sig {
             TpmtSignature::Mldsa(b) => Self::Mldsa(b.as_slice().to_vec()),
+            TpmtSignature::HashMldsa(h) => Self::HashMldsa {
+                hash: h.hash,
+                signature: h.signature.as_slice().to_vec(),
+            },
+            TpmtSignature::Rsassa(r) => Self::Rsassa {
+                hash: r.hash,
+                sig: r.sig.as_slice().to_vec(),
+            },
+            TpmtSignature::Rsapss(r) => Self::Rsapss {
+                hash: r.hash,
+                sig: r.sig.as_slice().to_vec(),
+            },
             TpmtSignature::Ecdsa(e) => Self::Ecdsa {
                 hash: e.hash,
                 r: e.signature_r.as_slice().to_vec(),
                 s: e.signature_s.as_slice().to_vec(),
             },
+            TpmtSignature::Sm2(e) => Self::Sm2 {
+                hash: e.hash,
+                r: e.signature_r.as_slice().to_vec(),
+                s: e.signature_s.as_slice().to_vec(),
+            },
+            TpmtSignature::HashEddsa(b) => Self::HashEddsa(b.as_slice().to_vec()),
             other => panic!("unexpected signature variant: {other:?}"),
         }
     }
@@ -142,11 +182,31 @@ impl OwnedSignature {
     fn as_tpmt(&self) -> TpmtSignature<'_> {
         match self {
             Self::Mldsa(b) => TpmtSignature::Mldsa(Tpm2bSignatureMldsa::new(b).unwrap()),
+            Self::HashMldsa { hash, signature } => {
+                TpmtSignature::HashMldsa(TpmsSignatureHashMldsa {
+                    hash: *hash,
+                    signature: Tpm2bSignatureMldsa::new(signature).unwrap(),
+                })
+            }
+            Self::Rsassa { hash, sig } => TpmtSignature::Rsassa(TpmsSignatureRsa {
+                hash: *hash,
+                sig: Tpm2bPublicKeyRsa::new(sig).unwrap(),
+            }),
+            Self::Rsapss { hash, sig } => TpmtSignature::Rsapss(TpmsSignatureRsa {
+                hash: *hash,
+                sig: Tpm2bPublicKeyRsa::new(sig).unwrap(),
+            }),
             Self::Ecdsa { hash, r, s } => TpmtSignature::Ecdsa(TpmsSignatureEcc {
                 hash: *hash,
-                signature_r: tpm2::Tpm2bEccParameter::new(r).unwrap(),
-                signature_s: tpm2::Tpm2bEccParameter::new(s).unwrap(),
+                signature_r: Tpm2bEccParameter::new(r).unwrap(),
+                signature_s: Tpm2bEccParameter::new(s).unwrap(),
             }),
+            Self::Sm2 { hash, r, s } => TpmtSignature::Sm2(TpmsSignatureEcc {
+                hash: *hash,
+                signature_r: Tpm2bEccParameter::new(r).unwrap(),
+                signature_s: Tpm2bEccParameter::new(s).unwrap(),
+            }),
+            Self::HashEddsa(b) => TpmtSignature::HashEddsa(Tpm2bSignatureEddsa::new(b).unwrap()),
         }
     }
 }
@@ -165,8 +225,8 @@ enum OwnedVerifiedTicket {
     },
 }
 
-fn exec_sign_digest(
-    engine: &mut Engine<'_, CryptoPlatform>,
+fn exec_sign_digest<P: Platform>(
+    engine: &mut Engine<'_, P>,
     handle: Handle,
     auth: &[u8],
     context: &[u8],
@@ -191,8 +251,8 @@ fn exec_sign_digest(
 
 /// Executes `TPM2_VerifyDigestSignature` directly over the engine wire interface
 /// (supports full ML-DSA-87 signatures exceeding `tpm2-client`'s 4 KiB command buffer).
-fn exec_verify_digest(
-    engine: &mut Engine<'_, CryptoPlatform>,
+fn exec_verify_digest<P: Platform>(
+    engine: &mut Engine<'_, P>,
     handle: Handle,
     context: &[u8],
     digest: &[u8],
@@ -1548,4 +1608,1008 @@ fn mldsa_unsupported_external_mu_returns_ext_mu_p2() {
     let mut cursor: &[u8] = raw;
     let hdr = ResponseHeader::unmarshal(&mut cursor).unwrap();
     assert_eq!(hdr.rc, Err(TpmRc::EXT_MU.with(Position::parameter(2))));
+}
+
+#[test]
+fn disabled_hierarchy_hashcheck_tickets_are_rejected() {
+    let mut platform = CryptoPlatform;
+    let mut state = State::default();
+    state.nv.persistent.sh_proof = [0xA1; PROOF_SIZE];
+    state.nv.persistent.eh_proof = [0xB2; PROOF_SIZE];
+    state.nv.persistent.ph_proof = [0xC3; PROOF_SIZE];
+
+    let mut engine = Engine::init(&mut platform, &mut state);
+    startup(&mut engine, TpmSu::Clear);
+
+    let digest384 = [0x55u8; 48];
+
+    // Place keys in RH_NULL so they remain accessible while Owner, Endorsement,
+    // and Platform hierarchies are individually disabled.
+    let h_restricted = Handle(0x8000_0000);
+    let (res_obj, _, _) = make_ecdsa_p384(
+        h_restricted,
+        Handle::RH_NULL,
+        TpmaObject::RESTRICTED | TpmaObject::SIGN_ENCRYPT | TpmaObject::USER_WITH_AUTH,
+        TpmiAlgHash::Sha256,
+        b"",
+        Some(TpmtEccScheme::Ecdsa(TpmiAlgHash::Sha384)),
+        true,
+    );
+    engine.state_mut().objects.insert(res_obj).unwrap();
+
+    let h_unrestricted = Handle(0x8000_0001);
+    let (unres_obj, _, _) = make_ecdsa_p384(
+        h_unrestricted,
+        Handle::RH_NULL,
+        TpmaObject::SIGN_ENCRYPT | TpmaObject::USER_WITH_AUTH,
+        TpmiAlgHash::Sha256,
+        b"",
+        Some(TpmtEccScheme::Ecdsa(TpmiAlgHash::Sha384)),
+        true,
+    );
+    engine.state_mut().objects.insert(unres_obj).unwrap();
+
+    let owner_mac = compute_hashcheck_hmac(&[0xA1; PROOF_SIZE], TpmiAlgHash::Sha384, &digest384);
+    let endorse_mac = compute_hashcheck_hmac(&[0xB2; PROOF_SIZE], TpmiAlgHash::Sha384, &digest384);
+    let plat_mac = compute_hashcheck_hmac(&[0xC3; PROOF_SIZE], TpmiAlgHash::Sha384, &digest384);
+
+    let owner_tk =
+        TpmtTkHashcheck::Hashcheck(Handle::RH_OWNER, Tpm2bDigest::new(&owner_mac).unwrap());
+    let endorse_tk =
+        TpmtTkHashcheck::Hashcheck(Handle::RH_ENDORSEMENT, Tpm2bDigest::new(&endorse_mac).unwrap());
+    let plat_tk =
+        TpmtTkHashcheck::Hashcheck(Handle::RH_PLATFORM, Tpm2bDigest::new(&plat_mac).unwrap());
+
+    // All three tickets succeed while their hierarchies are enabled.
+    for tk in [owner_tk, endorse_tk, plat_tk] {
+        exec_sign_digest(&mut engine, h_restricted, b"", b"", &digest384, tk).unwrap();
+    }
+
+    // Disabling sh_enable rejects RH_OWNER tickets on both restricted and unrestricted keys,
+    // while Endorsement and Platform tickets continue to succeed (Part 1 §11.5).
+    engine.state_mut().nv.clear.sh_enable = false;
+    for h in [h_restricted, h_unrestricted] {
+        assert_eq!(
+            exec_sign_digest(&mut engine, h, b"", b"", &digest384, owner_tk),
+            Err(ClientError::Tpm(TpmRc::TICKET.with(Position::parameter(3))))
+        );
+    }
+    exec_sign_digest(&mut engine, h_restricted, b"", b"", &digest384, endorse_tk).unwrap();
+    exec_sign_digest(&mut engine, h_restricted, b"", b"", &digest384, plat_tk).unwrap();
+
+    // Disabling eh_enable rejects RH_ENDORSEMENT tickets.
+    engine.state_mut().nv.clear.eh_enable = false;
+    for h in [h_restricted, h_unrestricted] {
+        assert_eq!(
+            exec_sign_digest(&mut engine, h, b"", b"", &digest384, endorse_tk),
+            Err(ClientError::Tpm(TpmRc::TICKET.with(Position::parameter(3))))
+        );
+    }
+    exec_sign_digest(&mut engine, h_restricted, b"", b"", &digest384, plat_tk).unwrap();
+
+    // Disabling ph_enable rejects RH_PLATFORM tickets.
+    engine.state_mut().ph_enable = false;
+    for h in [h_restricted, h_unrestricted] {
+        assert_eq!(
+            exec_sign_digest(&mut engine, h, b"", b"", &digest384, plat_tk),
+            Err(ClientError::Tpm(TpmRc::TICKET.with(Position::parameter(3))))
+        );
+    }
+}
+
+fn make_hash_mldsa(
+    handle: Handle,
+    hierarchy: Handle,
+    attrs: TpmaObject,
+    parms: TpmsHashMldsaParms,
+) -> (LoadedObject<RustCrypto>, MldsaPublicKey<RustCrypto>, NameBuf) {
+    let mut rng = <RustCrypto as Random>::Rng::default();
+    let priv_key =
+        MldsaPrivateKey::<RustCrypto>::generate(&mut rng, parms.parameter_set).unwrap();
+    let mut pk_buf: MldsaPubKeyBuffer = [0u8; TpmiMldsaParms::MAX_PUB_KEY_BYTES];
+    let pk_2b = priv_key.public(&mut pk_buf).unwrap();
+    let pub_key = MldsaPublicKey::<RustCrypto>::load(parms.parameter_set, pk_2b)
+        .unwrap()
+        .unwrap();
+    let pub_key_copy = MldsaPublicKey::<RustCrypto>::load(parms.parameter_set, pk_2b)
+        .unwrap()
+        .unwrap();
+    let name = NameBuf::Digest(TpmtHaBuf::Sha256([0x61; 32]));
+    let obj = LoadedObject {
+        handle,
+        hierarchy,
+        object_attributes: attrs,
+        name_alg: TpmiAlgHash::Sha256,
+        name: name.clone(),
+        qualified_name: NameBuf::Empty,
+        auth_value: AuthBuf::default(),
+        sequence: None,
+        key: ObjectKey::HashMldsa {
+            parms,
+            public: pub_key,
+            private: Some(priv_key),
+        },
+    };
+    (obj, pub_key_copy, name)
+}
+
+#[test]
+fn hash_mldsa_sign_verify_context_and_tickets() {
+    let mut platform = CryptoPlatform;
+    let mut state = State::default();
+    state.nv.persistent.sh_proof = [0x22; PROOF_SIZE];
+    let mut engine = Engine::init(&mut platform, &mut state);
+    startup(&mut engine, TpmSu::Clear);
+
+    let digest256 = [0x3Au8; 32];
+    let digest512 = [0x4Bu8; 64];
+    let max_ctx = [0x99u8; TpmtSignature::MAX_CTX_BYTES];
+
+    // 1. Unrestricted HashML-DSA-44/SHA-256 with empty, short, and 255-byte context.
+    let h_unres = Handle(0x8000_0000);
+    let (obj, pub_key, name) = make_hash_mldsa(
+        h_unres,
+        Handle::RH_OWNER,
+        TpmaObject::SIGN_ENCRYPT | TpmaObject::USER_WITH_AUTH | TpmaObject::NO_DA,
+        TpmsHashMldsaParms {
+            parameter_set: TpmiMldsaParms::Mldsa44,
+            hash_alg: TpmiAlgHash::Sha256,
+        },
+    );
+    engine.state_mut().objects.insert(obj).unwrap();
+
+    for ctx in [&[][..], b"app-ctx", &max_ctx[..]] {
+        let sig = exec_sign_digest(&mut engine, h_unres, b"", ctx, &digest256, null_hashcheck())
+            .unwrap();
+        let OwnedSignature::HashMldsa {
+            hash: sig_hash,
+            signature: ref sig_bytes,
+        } = sig
+        else {
+            panic!("expected HashMldsa signature");
+        };
+        assert_eq!(sig_hash, TpmiAlgHash::Sha256);
+        assert_eq!(sig_bytes.len(), TpmiMldsaParms::Mldsa44.sig_bytes());
+        assert!(pub_key.verify(ctx, &digest256, sig.as_tpmt()).unwrap());
+
+        let ticket = exec_verify_digest(&mut engine, h_unres, ctx, &digest256, sig.as_tpmt())
+            .unwrap();
+        assert_eq!(
+            ticket,
+            OwnedVerifiedTicket::DigestVerified {
+                hierarchy: Handle::RH_OWNER,
+                hash_alg: TpmiAlgHash::Sha256,
+                digest: compute_verified_hmac(
+                    &[0x22; PROOF_SIZE],
+                    TpmiAlgHash::Sha256,
+                    &digest256,
+                    &name,
+                ),
+            }
+        );
+
+        // Wrong context on VerifyDigestSignature fails verification (SIGNATURE + P3).
+        let wrong_ctx = if ctx.is_empty() {
+            &b"other"[..]
+        } else {
+            &[][..]
+        };
+        assert_eq!(
+            exec_verify_digest(&mut engine, h_unres, wrong_ctx, &digest256, sig.as_tpmt()),
+            Err(TpmRc::SIGNATURE.with(Position::parameter(3)))
+        );
+    }
+
+    // Wrong digest size -> SIZE + P2; wrong signature hash / scheme -> SCHEME + P3.
+    assert_eq!(
+        exec_sign_digest(&mut engine, h_unres, b"", b"ctx", &digest512, null_hashcheck()),
+        Err(ClientError::Tpm(TpmRc::SIZE.with(Position::parameter(2))))
+    );
+    let sig =
+        exec_sign_digest(&mut engine, h_unres, b"", b"ctx", &digest256, null_hashcheck()).unwrap();
+    let OwnedSignature::HashMldsa {
+        signature: ref sig_bytes,
+        ..
+    } = sig
+    else {
+        panic!("expected HashMldsa signature");
+    };
+    let wrong_hash_sig = OwnedSignature::HashMldsa {
+        hash: TpmiAlgHash::Sha384,
+        signature: sig_bytes.clone(),
+    };
+    assert_eq!(
+        exec_verify_digest(&mut engine, h_unres, b"ctx", &digest256, wrong_hash_sig.as_tpmt()),
+        Err(TpmRc::SCHEME.with(Position::parameter(3)))
+    );
+    let pure_sig = OwnedSignature::Mldsa(sig_bytes.clone());
+    assert_eq!(
+        exec_verify_digest(&mut engine, h_unres, b"ctx", &digest256, pure_sig.as_tpmt()),
+        Err(TpmRc::SCHEME.with(Position::parameter(3)))
+    );
+
+    // 2. Restricted HashML-DSA-87/SHA-512 requires a valid TPMT_TK_HASHCHECK ticket.
+    let h_res = Handle(0x8000_0001);
+    let (res_obj, res_pub, _) = make_hash_mldsa(
+        h_res,
+        Handle::RH_NULL,
+        TpmaObject::RESTRICTED | TpmaObject::SIGN_ENCRYPT | TpmaObject::USER_WITH_AUTH,
+        TpmsHashMldsaParms {
+            parameter_set: TpmiMldsaParms::Mldsa87,
+            hash_alg: TpmiAlgHash::Sha512,
+        },
+    );
+    engine.state_mut().objects.insert(res_obj).unwrap();
+
+    assert_eq!(
+        exec_sign_digest(&mut engine, h_res, b"", b"r-ctx", &digest512, null_hashcheck()),
+        Err(ClientError::Tpm(TpmRc::TICKET.with(Position::parameter(3))))
+    );
+    let mac = compute_hashcheck_hmac(&[0x22; PROOF_SIZE], TpmiAlgHash::Sha512, &digest512);
+    let ticket = TpmtTkHashcheck::Hashcheck(Handle::RH_OWNER, Tpm2bDigest::new(&mac).unwrap());
+    let res_sig =
+        exec_sign_digest(&mut engine, h_res, b"", b"r-ctx", &digest512, ticket).unwrap();
+    assert!(res_pub.verify(b"r-ctx", &digest512, res_sig.as_tpmt()).unwrap());
+    assert_eq!(
+        exec_verify_digest(&mut engine, h_res, b"r-ctx", &digest512, res_sig.as_tpmt()).unwrap(),
+        OwnedVerifiedTicket::Verified {
+            hierarchy: Handle::RH_NULL,
+            digest: Vec::new(),
+        }
+    );
+}
+
+fn make_ed25519(
+    handle: Handle,
+    hierarchy: Handle,
+    attrs: TpmaObject,
+    scheme: TpmtEccScheme,
+) -> (LoadedObject<RustCrypto>, EccPublicKey<RustCrypto>, NameBuf) {
+    let mut rng = <RustCrypto as Random>::Rng::default();
+    let priv_key =
+        EccPrivateKey::<RustCrypto>::generate(&mut rng, TpmEccCurve::Curve25519, Some(scheme))
+            .unwrap();
+    let mut x_buf: EccCoordBuffer = [0u8; TpmEccCurve::MAX_ECC_KEY_BYTES];
+    let mut y_buf: EccCoordBuffer = [0u8; TpmEccCurve::MAX_ECC_KEY_BYTES];
+    let pt = priv_key.point(&mut x_buf, &mut y_buf).unwrap();
+    let pub_key = EccPublicKey::<RustCrypto>::load(TpmEccCurve::Curve25519, Some(scheme), pt)
+        .unwrap()
+        .unwrap();
+    let pub_key_copy = EccPublicKey::<RustCrypto>::load(TpmEccCurve::Curve25519, Some(scheme), pt)
+        .unwrap()
+        .unwrap();
+    let name = NameBuf::Digest(TpmtHaBuf::Sha256([0x51; 32]));
+    let obj = LoadedObject {
+        handle,
+        hierarchy,
+        object_attributes: attrs,
+        name_alg: TpmiAlgHash::Sha256,
+        name: name.clone(),
+        qualified_name: NameBuf::Empty,
+        auth_value: AuthBuf::default(),
+        sequence: None,
+        key: ObjectKey::Ecc {
+            parms: TpmsEccParms {
+                symmetric: None,
+                scheme: Some(scheme),
+                curve_id: TpmEccCurve::Curve25519,
+                kdf: None,
+            },
+            public: pub_key,
+            private: Some(priv_key),
+        },
+    };
+    (obj, pub_key_copy, name)
+}
+
+#[test]
+fn hash_eddsa_curve25519_sign_verify_and_tickets() {
+    let mut platform = CryptoPlatform;
+    let mut state = State::default();
+    state.nv.persistent.sh_proof = [0x33; PROOF_SIZE];
+    let mut engine = Engine::init(&mut platform, &mut state);
+    startup(&mut engine, TpmSu::Clear);
+
+    let prehash512 = [0x6Cu8; 64];
+
+    // 1. Unrestricted HashEdDSA on Curve25519.
+    let h_ph = Handle(0x8000_0000);
+    let (obj, pub_key, name) = make_ed25519(
+        h_ph,
+        Handle::RH_OWNER,
+        TpmaObject::SIGN_ENCRYPT | TpmaObject::USER_WITH_AUTH | TpmaObject::NO_DA,
+        TpmtEccScheme::HashEddsa,
+    );
+    engine.state_mut().objects.insert(obj).unwrap();
+
+    let sig = exec_sign_digest(&mut engine, h_ph, b"", b"", &prehash512, null_hashcheck()).unwrap();
+    let OwnedSignature::HashEddsa(ref sig_bytes) = sig else {
+        panic!("expected HashEddsa signature");
+    };
+    assert_eq!(sig_bytes.len(), 64);
+    assert!(pub_key.verify(&prehash512, sig.as_tpmt()).unwrap());
+
+    assert_eq!(
+        exec_verify_digest(&mut engine, h_ph, b"", &prehash512, sig.as_tpmt()).unwrap(),
+        OwnedVerifiedTicket::DigestVerified {
+            hierarchy: Handle::RH_OWNER,
+            hash_alg: TpmiAlgHash::Sha512,
+            digest: compute_verified_hmac(
+                &[0x33; PROOF_SIZE],
+                TpmiAlgHash::Sha512,
+                &prehash512,
+                &name,
+            ),
+        }
+    );
+
+    // Non-empty context -> VALUE + P1; wrong prehash length -> SIZE + P2;
+    // tampered signature -> SIGNATURE + P3.
+    assert_eq!(
+        exec_sign_digest(&mut engine, h_ph, b"", b"ctx", &prehash512, null_hashcheck()),
+        Err(ClientError::Tpm(TpmRc::VALUE.with(Position::parameter(1))))
+    );
+    assert_eq!(
+        exec_verify_digest(&mut engine, h_ph, b"ctx", &prehash512, sig.as_tpmt()),
+        Err(TpmRc::VALUE.with(Position::parameter(1)))
+    );
+    assert_eq!(
+        exec_sign_digest(&mut engine, h_ph, b"", b"", &[0u8; 32], null_hashcheck()),
+        Err(ClientError::Tpm(TpmRc::SIZE.with(Position::parameter(2))))
+    );
+    let mut bad_bytes = sig_bytes.clone();
+    bad_bytes[0] ^= 0x01;
+    assert_eq!(
+        exec_verify_digest(
+            &mut engine,
+            h_ph,
+            b"",
+            &prehash512,
+            OwnedSignature::HashEddsa(bad_bytes).as_tpmt(),
+        ),
+        Err(TpmRc::SIGNATURE.with(Position::parameter(3)))
+    );
+
+    // 2. Restricted HashEdDSA requires a valid SHA-512 TPMT_TK_HASHCHECK ticket.
+    let h_res = Handle(0x8000_0001);
+    let (res_obj, res_pub, _) = make_ed25519(
+        h_res,
+        Handle::RH_OWNER,
+        TpmaObject::RESTRICTED | TpmaObject::SIGN_ENCRYPT | TpmaObject::USER_WITH_AUTH,
+        TpmtEccScheme::HashEddsa,
+    );
+    engine.state_mut().objects.insert(res_obj).unwrap();
+
+    assert_eq!(
+        exec_sign_digest(&mut engine, h_res, b"", b"", &prehash512, null_hashcheck()),
+        Err(ClientError::Tpm(TpmRc::TICKET.with(Position::parameter(3))))
+    );
+    let mac = compute_hashcheck_hmac(&[0x33; PROOF_SIZE], TpmiAlgHash::Sha512, &prehash512);
+    let tk = TpmtTkHashcheck::Hashcheck(Handle::RH_OWNER, Tpm2bDigest::new(&mac).unwrap());
+    let res_sig = exec_sign_digest(&mut engine, h_res, b"", b"", &prehash512, tk).unwrap();
+    assert!(res_pub.verify(&prehash512, res_sig.as_tpmt()).unwrap());
+
+    // 3. Pure EdDSA is not a digest-signing scheme -> SCHEME + H1 on both commands.
+    let h_pure = Handle(0x8000_0002);
+    let (pure_obj, _, _) = make_ed25519(
+        h_pure,
+        Handle::RH_OWNER,
+        TpmaObject::SIGN_ENCRYPT | TpmaObject::USER_WITH_AUTH,
+        TpmtEccScheme::Eddsa,
+    );
+    engine.state_mut().objects.insert(pure_obj).unwrap();
+    assert_eq!(
+        exec_sign_digest(&mut engine, h_pure, b"", b"", &prehash512, null_hashcheck()),
+        Err(ClientError::Tpm(TpmRc::SCHEME.with(Position::handle(1))))
+    );
+    assert_eq!(
+        exec_verify_digest(&mut engine, h_pure, b"", &prehash512, sig.as_tpmt()),
+        Err(TpmRc::SCHEME.with(Position::handle(1)))
+    );
+}
+
+#[test]
+fn rsa_and_sm2_sign_and_verify_digest() {
+    struct RsaSm2Crypto;
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    struct MockRsaPub([u8; 256]);
+    struct MockRsaPriv {
+        public: MockRsaPub,
+        prime: [u8; 128],
+    }
+
+    impl PrivateKey<256, 128, RsaSm2Crypto, u32> for MockRsaPriv {
+        type PublicKey = MockRsaPub;
+
+        fn generate(rng: &mut common::TestRng, _: u32) -> Result<Self, CryptoError> {
+            let mut modulus = [0u8; 256];
+            let mut prime = [0u8; 128];
+            rng.fill_bytes(&mut modulus)?;
+            rng.fill_bytes(&mut prime)?;
+            modulus[0] |= 0x80;
+            modulus[255] |= 1;
+            Ok(Self {
+                public: MockRsaPub(modulus),
+                prime,
+            })
+        }
+        fn generate_deterministic(drbg: &mut common::TestRng, e: u32) -> Result<Self, CryptoError> {
+            Self::generate(drbg, e)
+        }
+        fn load(public: MockRsaPub, prime: &[u8; 128]) -> Result<Option<Self>, CryptoError> {
+            Ok(Some(Self {
+                public,
+                prime: *prime,
+            }))
+        }
+        fn store(&self, out: &mut [u8; 128]) -> Result<(), CryptoError> {
+            *out = self.prime;
+            Ok(())
+        }
+        fn as_public(&self) -> &MockRsaPub {
+            &self.public
+        }
+        fn load_public(_: u32, modulus: &[u8; 256]) -> Result<Option<MockRsaPub>, CryptoError> {
+            Ok(Some(MockRsaPub(*modulus)))
+        }
+        fn store_public(public: &MockRsaPub, out: &mut [u8; 256]) -> Result<(), CryptoError> {
+            *out = public.0;
+            Ok(())
+        }
+    }
+
+    fn mock_rsa_sig(domain: &[u8], modulus: &[u8; 256], digest: TpmtHa<'_>, out: &mut [u8; 256]) {
+        let alg = Alg::from(digest.hash_alg()).id().to_be_bytes();
+        out.fill(0);
+        let _ = hash::<RustCrypto>(
+            TpmiAlgHash::Sha256,
+            &[domain, modulus, &alg, digest.digest()],
+            &mut out[..32],
+        )
+        .unwrap();
+    }
+
+    impl RsaKey<256, 128, RsaSm2Crypto> for MockRsaPriv {
+        fn exponent(_: &MockRsaPub) -> u32 {
+            65537
+        }
+        fn raw_encrypt(
+            _: &MockRsaPub,
+            _: &[u8; 256],
+            _: &mut [u8; 256],
+        ) -> Result<Option<()>, CryptoError> {
+            Err(CryptoError::Unsupported)
+        }
+        fn raw_decrypt(
+            &self,
+            _: &mut common::TestRng,
+            _: &[u8; 256],
+            _: &mut [u8; 256],
+        ) -> Result<Option<()>, CryptoError> {
+            Err(CryptoError::Unsupported)
+        }
+        fn oaep_encrypt(
+            _: &MockRsaPub,
+            _: &mut common::TestRng,
+            _: TpmiAlgHash,
+            _: &[u8],
+            _: &[u8],
+            _: &mut [u8; 256],
+        ) -> Result<Option<()>, CryptoError> {
+            Err(CryptoError::Unsupported)
+        }
+        fn oaep_decrypt(
+            &self,
+            _: &mut common::TestRng,
+            _: TpmiAlgHash,
+            _: &[u8],
+            _: &[u8; 256],
+            _: &mut [u8; 256],
+        ) -> Result<Option<usize>, CryptoError> {
+            Err(CryptoError::Unsupported)
+        }
+        fn rsaes_encrypt(
+            _: &MockRsaPub,
+            _: &mut common::TestRng,
+            _: &[u8],
+            _: &mut [u8; 256],
+        ) -> Result<Option<()>, CryptoError> {
+            Err(CryptoError::Unsupported)
+        }
+        fn rsaes_decrypt(
+            &self,
+            _: &mut common::TestRng,
+            _: &[u8; 256],
+            _: &mut [u8; 256],
+        ) -> Result<Option<usize>, CryptoError> {
+            Err(CryptoError::Unsupported)
+        }
+        fn rsassa_sign(
+            &self,
+            _: &mut common::TestRng,
+            digest: TpmtHa<'_>,
+            out: &mut [u8; 256],
+        ) -> Result<(), CryptoError> {
+            mock_rsa_sig(b"RSASSA", &self.public.0, digest, out);
+            Ok(())
+        }
+        fn rsassa_verify(
+            public: &MockRsaPub,
+            digest: TpmtHa<'_>,
+            sig: &[u8; 256],
+        ) -> Result<bool, CryptoError> {
+            let mut expected = [0u8; 256];
+            mock_rsa_sig(b"RSASSA", &public.0, digest, &mut expected);
+            Ok(sig == &expected)
+        }
+        fn rsapss_sign(
+            &self,
+            _: &mut common::TestRng,
+            digest: TpmtHa<'_>,
+            out: &mut [u8; 256],
+        ) -> Result<(), CryptoError> {
+            mock_rsa_sig(b"RSAPSS", &self.public.0, digest, out);
+            Ok(())
+        }
+        fn rsapss_verify(
+            public: &MockRsaPub,
+            digest: TpmtHa<'_>,
+            sig: &[u8; 256],
+        ) -> Result<bool, CryptoError> {
+            let mut expected = [0u8; 256];
+            mock_rsa_sig(b"RSAPSS", &public.0, digest, &mut expected);
+            Ok(sig == &expected)
+        }
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    struct MockSm2Pub([u8; 64]);
+    struct MockSm2Priv {
+        public: MockSm2Pub,
+        scalar: [u8; 32],
+    }
+
+    impl PrivateKey<64, 32, RsaSm2Crypto> for MockSm2Priv {
+        type PublicKey = MockSm2Pub;
+
+        fn generate(rng: &mut common::TestRng, _: ()) -> Result<Self, CryptoError> {
+            let mut point = [0u8; 64];
+            let mut scalar = [0u8; 32];
+            rng.fill_bytes(&mut point)?;
+            rng.fill_bytes(&mut scalar)?;
+            Ok(Self {
+                public: MockSm2Pub(point),
+                scalar,
+            })
+        }
+        fn generate_deterministic(drbg: &mut common::TestRng, _: ()) -> Result<Self, CryptoError> {
+            Self::generate(drbg, ())
+        }
+        fn load(public: MockSm2Pub, scalar: &[u8; 32]) -> Result<Option<Self>, CryptoError> {
+            Ok(Some(Self {
+                public,
+                scalar: *scalar,
+            }))
+        }
+        fn store(&self, out: &mut [u8; 32]) -> Result<(), CryptoError> {
+            *out = self.scalar;
+            Ok(())
+        }
+        fn as_public(&self) -> &MockSm2Pub {
+            &self.public
+        }
+        fn load_public(_: (), point: &[u8; 64]) -> Result<Option<MockSm2Pub>, CryptoError> {
+            Ok(Some(MockSm2Pub(*point)))
+        }
+        fn store_public(public: &MockSm2Pub, out: &mut [u8; 64]) -> Result<(), CryptoError> {
+            *out = public.0;
+            Ok(())
+        }
+    }
+
+    impl EccCurve<32, 64, RsaSm2Crypto> for MockSm2Priv {
+        fn ecdh(
+            &self,
+            _: &MockSm2Pub,
+            _: &mut [u8; 32],
+            _: &mut [u8; 32],
+        ) -> Result<Option<()>, CryptoError> {
+            Err(CryptoError::Unsupported)
+        }
+        fn sign(
+            &self,
+            _: &mut common::TestRng,
+            _: &[u8],
+            _: &mut [u8; 32],
+            _: &mut [u8; 32],
+        ) -> Result<(), CryptoError> {
+            Err(CryptoError::Unsupported)
+        }
+        fn verify(
+            _: &MockSm2Pub,
+            _: &[u8],
+            _: &[u8; 32],
+            _: &[u8; 32],
+        ) -> Result<bool, CryptoError> {
+            Err(CryptoError::Unsupported)
+        }
+        fn sm2_sign(
+            &self,
+            _: &mut common::TestRng,
+            e: &[u8],
+            out_r: &mut [u8; 32],
+            out_s: &mut [u8; 32],
+        ) -> Result<(), CryptoError> {
+            let _ = hash::<RustCrypto>(TpmiAlgHash::Sha256, &[b"SM2-R", &self.public.0, e], out_r)?;
+            let _ = hash::<RustCrypto>(TpmiAlgHash::Sha256, &[b"SM2-S", &self.public.0, e], out_s)?;
+            Ok(())
+        }
+        fn sm2_verify(
+            public: &MockSm2Pub,
+            e: &[u8],
+            sig_r: &[u8; 32],
+            sig_s: &[u8; 32],
+        ) -> Result<bool, CryptoError> {
+            let mut r = [0u8; 32];
+            let mut s = [0u8; 32];
+            let _ = hash::<RustCrypto>(TpmiAlgHash::Sha256, &[b"SM2-R", &public.0, e], &mut r)?;
+            let _ = hash::<RustCrypto>(TpmiAlgHash::Sha256, &[b"SM2-S", &public.0, e], &mut s)?;
+            Ok(sig_r == &r && sig_s == &s)
+        }
+    }
+
+    impl Random for RsaSm2Crypto {
+        type Rng = common::TestRng;
+        type Drbg = common::TestRng;
+    }
+    impl Hash for RsaSm2Crypto {
+        type Sha1 = !;
+        type Sha256 = <RustCrypto as Hash>::Sha256;
+        type Sha384 = <RustCrypto as Hash>::Sha384;
+        type Sha512 = <RustCrypto as Hash>::Sha512;
+        type Sm3_256 = !;
+        type Sha3_256 = !;
+        type Sha3_384 = !;
+        type Sha3_512 = !;
+    }
+    impl Hmac for RsaSm2Crypto {
+        type Sha1 = !;
+        type Sha256 = <RustCrypto as Hmac>::Sha256;
+        type Sha384 = <RustCrypto as Hmac>::Sha384;
+        type Sha512 = <RustCrypto as Hmac>::Sha512;
+        type Sm3_256 = !;
+        type Sha3_256 = !;
+        type Sha3_384 = !;
+        type Sha3_512 = !;
+    }
+    impl Cmac for RsaSm2Crypto {
+        type Aes128 = !;
+        type Aes192 = !;
+        type Aes256 = !;
+        type Sm4_128 = !;
+        type Camellia128 = !;
+        type Camellia192 = !;
+        type Camellia256 = !;
+    }
+    impl Symmetric for RsaSm2Crypto {
+        type Aes128 = !;
+        type Aes192 = !;
+        type Aes256 = !;
+        type Sm4_128 = !;
+        type Camellia128 = !;
+        type Camellia192 = !;
+        type Camellia256 = !;
+    }
+    impl Rsa for RsaSm2Crypto {
+        type Rsa1024 = !;
+        type Rsa2048 = MockRsaPriv;
+        type Rsa3072 = !;
+        type Rsa4096 = !;
+    }
+    impl Ecc for RsaSm2Crypto {
+        type NistP192 = !;
+        type NistP224 = !;
+        type NistP256 = MockSm2Priv;
+        type NistP384 = !;
+        type NistP521 = !;
+        type BNP256 = !;
+        type BNP638 = !;
+        type SM2P256 = !;
+        type BpP256R1 = !;
+        type BpP384R1 = !;
+        type BpP512R1 = !;
+        type Ed25519 = !;
+        type Ed448 = !;
+        type X25519 = !;
+        type X448 = !;
+    }
+    impl Mldsa for RsaSm2Crypto {
+        type Mldsa44 = !;
+        type Mldsa65 = !;
+        type Mldsa87 = !;
+    }
+    impl Mlkem for RsaSm2Crypto {
+        type Mlkem512 = !;
+        type Mlkem768 = !;
+        type Mlkem1024 = !;
+    }
+    impl Crypto for RsaSm2Crypto {
+        fn ct_eq(a: &[u8], b: &[u8]) -> bool {
+            a == b
+        }
+    }
+
+    #[derive(Default)]
+    struct RsaSm2Platform;
+    impl Platform for RsaSm2Platform {
+        type Crypto = RsaSm2Crypto;
+        type IndexData = RamStorageMock<{ NV_MEMORY_SIZE as usize }>;
+        type EvictData = DummyNv;
+        type ObjectSlots = FixedSlots<LoadedObject<Self::Crypto>, 8>;
+        type SessionSlots = FixedSlots<Session, 0>;
+        type PcrState = ();
+
+        fn reseed(&mut self, _rng: &mut common::TestRng) -> Result<(), CryptoError> {
+            Ok(())
+        }
+        fn time_ms(&self) -> u64 {
+            0
+        }
+    }
+
+    let mut platform = RsaSm2Platform;
+    let mut state = State::<RsaSm2Platform>::default();
+    state.nv.persistent.sh_proof = [0x44; PROOF_SIZE];
+    let mut engine = Engine::init(&mut platform, &mut state);
+    let mut rsp = [0u8; MAX_RESPONSE_SIZE];
+    run_command(
+        &Startup {
+            startup_type: TpmSu::Clear,
+        },
+        &mut engine,
+        &mut rsp,
+    )
+    .unwrap();
+
+    let mut rng = common::TestRng::default();
+    let make_rsa = |rng: &mut common::TestRng,
+                    handle: Handle,
+                    attrs: TpmaObject,
+                    scheme: Option<TpmtRsaScheme>,
+                    name_byte: u8| {
+        let priv_key =
+            RsaPrivateKey::<RsaSm2Crypto>::generate(rng, TpmiRsaKeyBits::Rsa2048, 0).unwrap();
+        let mut mod_buf: RsaModulusBuffer = [0u8; TpmiRsaKeyBits::MAX_PUB_KEY_BYTES];
+        let modulus = priv_key.modulus(&mut mod_buf).unwrap();
+        let pub_key = RsaPublicKey::<RsaSm2Crypto>::load(TpmiRsaKeyBits::Rsa2048, 0, modulus)
+            .unwrap()
+            .unwrap();
+        let name = NameBuf::Digest(TpmtHaBuf::Sha256([name_byte; 32]));
+        let obj = LoadedObject {
+            handle,
+            hierarchy: Handle::RH_OWNER,
+            object_attributes: attrs,
+            name_alg: TpmiAlgHash::Sha256,
+            name: name.clone(),
+            qualified_name: NameBuf::Empty,
+            auth_value: AuthBuf::default(),
+            sequence: None,
+            key: ObjectKey::Rsa {
+                parms: TpmsRsaParms {
+                    symmetric: None,
+                    scheme,
+                    key_bits: TpmiRsaKeyBits::Rsa2048,
+                    exponent: 0,
+                },
+                public: pub_key,
+                private: Some(priv_key),
+            },
+        };
+        (obj, name)
+    };
+
+    let digest256 = [0x11u8; 32];
+    let digest384 = [0x22u8; 48];
+
+    // 1. RSA RSASSA-SHA256 sign + verify + DigestVerified ticket.
+    let h_rsassa = Handle(0x8000_0000);
+    let (rsassa_obj, rsassa_name) = make_rsa(
+        &mut rng,
+        h_rsassa,
+        TpmaObject::SIGN_ENCRYPT | TpmaObject::USER_WITH_AUTH,
+        Some(TpmtRsaScheme::Rsassa(TpmiAlgHash::Sha256)),
+        0xA1,
+    );
+    engine.state_mut().objects.insert(rsassa_obj).unwrap();
+
+    let rsassa_sig =
+        exec_sign_digest(&mut engine, h_rsassa, b"", b"", &digest256, null_hashcheck()).unwrap();
+    let OwnedSignature::Rsassa {
+        hash: sig_hash,
+        sig: ref sig_bytes,
+    } = rsassa_sig
+    else {
+        panic!("expected RSASSA signature");
+    };
+    assert_eq!(sig_hash, TpmiAlgHash::Sha256);
+    assert_eq!(sig_bytes.len(), 256);
+    assert_eq!(
+        exec_verify_digest(&mut engine, h_rsassa, b"", &digest256, rsassa_sig.as_tpmt()).unwrap(),
+        OwnedVerifiedTicket::DigestVerified {
+            hierarchy: Handle::RH_OWNER,
+            hash_alg: TpmiAlgHash::Sha256,
+            digest: compute_verified_hmac(
+                &[0x44; PROOF_SIZE],
+                TpmiAlgHash::Sha256,
+                &digest256,
+                &rsassa_name,
+            ),
+        }
+    );
+
+    // Non-empty context -> VALUE + P1; wrong digest size -> SIZE + P2; tampered -> SIGNATURE + P3.
+    assert_eq!(
+        exec_sign_digest(&mut engine, h_rsassa, b"", b"ctx", &digest256, null_hashcheck()),
+        Err(ClientError::Tpm(TpmRc::VALUE.with(Position::parameter(1))))
+    );
+    assert_eq!(
+        exec_sign_digest(&mut engine, h_rsassa, b"", b"", &digest384, null_hashcheck()),
+        Err(ClientError::Tpm(TpmRc::SIZE.with(Position::parameter(2))))
+    );
+    let mut bad_rsa = sig_bytes.clone();
+    bad_rsa[0] ^= 0xFF;
+    assert_eq!(
+        exec_verify_digest(
+            &mut engine,
+            h_rsassa,
+            b"",
+            &digest256,
+            OwnedSignature::Rsassa {
+                hash: TpmiAlgHash::Sha256,
+                sig: bad_rsa,
+            }
+            .as_tpmt(),
+        ),
+        Err(TpmRc::SIGNATURE.with(Position::parameter(3)))
+    );
+
+    // 2. Restricted RSA RSAPSS-SHA384 requires TPMT_TK_HASHCHECK and rejects
+    // RSASSA signatures with SCHEME + P3.
+    let h_rsapss = Handle(0x8000_0001);
+    let (rsapss_obj, rsapss_name) = make_rsa(
+        &mut rng,
+        h_rsapss,
+        TpmaObject::RESTRICTED | TpmaObject::SIGN_ENCRYPT | TpmaObject::USER_WITH_AUTH,
+        Some(TpmtRsaScheme::Rsapss(TpmiAlgHash::Sha384)),
+        0xA2,
+    );
+    engine.state_mut().objects.insert(rsapss_obj).unwrap();
+
+    assert_eq!(
+        exec_sign_digest(&mut engine, h_rsapss, b"", b"", &digest384, null_hashcheck()),
+        Err(ClientError::Tpm(TpmRc::TICKET.with(Position::parameter(3))))
+    );
+    let pss_mac = compute_hashcheck_hmac(&[0x44; PROOF_SIZE], TpmiAlgHash::Sha384, &digest384);
+    let pss_tk = TpmtTkHashcheck::Hashcheck(Handle::RH_OWNER, Tpm2bDigest::new(&pss_mac).unwrap());
+    let rsapss_sig = exec_sign_digest(&mut engine, h_rsapss, b"", b"", &digest384, pss_tk).unwrap();
+    assert_eq!(
+        exec_verify_digest(&mut engine, h_rsapss, b"", &digest384, rsapss_sig.as_tpmt()).unwrap(),
+        OwnedVerifiedTicket::DigestVerified {
+            hierarchy: Handle::RH_OWNER,
+            hash_alg: TpmiAlgHash::Sha384,
+            digest: compute_verified_hmac(
+                &[0x44; PROOF_SIZE],
+                TpmiAlgHash::Sha384,
+                &digest384,
+                &rsapss_name,
+            ),
+        }
+    );
+    assert_eq!(
+        exec_verify_digest(&mut engine, h_rsapss, b"", &digest384, rsassa_sig.as_tpmt()),
+        Err(TpmRc::SCHEME.with(Position::parameter(3)))
+    );
+
+    // Non-signing RSA scheme (OAEP) -> SCHEME + H1 on both commands.
+    let h_oaep = Handle(0x8000_0002);
+    let (oaep_obj, _) = make_rsa(
+        &mut rng,
+        h_oaep,
+        TpmaObject::SIGN_ENCRYPT | TpmaObject::USER_WITH_AUTH,
+        Some(TpmtRsaScheme::Oaep(TpmiAlgHash::Sha256)),
+        0xA3,
+    );
+    engine.state_mut().objects.insert(oaep_obj).unwrap();
+    assert_eq!(
+        exec_sign_digest(&mut engine, h_oaep, b"", b"", &digest256, null_hashcheck()),
+        Err(ClientError::Tpm(TpmRc::SCHEME.with(Position::handle(1))))
+    );
+    assert_eq!(
+        exec_verify_digest(&mut engine, h_oaep, b"", &digest256, rsassa_sig.as_tpmt()),
+        Err(TpmRc::SCHEME.with(Position::handle(1)))
+    );
+
+    // 3. ECC SM2-SHA256 sign + verify + DigestVerified ticket
+    // (context must be empty, Part 3 §20.1).
+    let h_sm2 = Handle(0x8000_0003);
+    let sm2_scheme = Some(TpmtEccScheme::Sm2(TpmiAlgHash::Sha256));
+    let sm2_priv =
+        EccPrivateKey::<RsaSm2Crypto>::generate(&mut rng, TpmEccCurve::NistP256, sm2_scheme)
+            .unwrap();
+    let mut x_buf: EccCoordBuffer = [0u8; TpmEccCurve::MAX_ECC_KEY_BYTES];
+    let mut y_buf: EccCoordBuffer = [0u8; TpmEccCurve::MAX_ECC_KEY_BYTES];
+    let sm2_pt = sm2_priv.point(&mut x_buf, &mut y_buf).unwrap();
+    let sm2_pub = EccPublicKey::<RsaSm2Crypto>::load(TpmEccCurve::NistP256, sm2_scheme, sm2_pt)
+        .unwrap()
+        .unwrap();
+    let sm2_name = NameBuf::Digest(TpmtHaBuf::Sha256([0xA4; 32]));
+    engine
+        .state_mut()
+        .objects
+        .insert(LoadedObject {
+            handle: h_sm2,
+            hierarchy: Handle::RH_OWNER,
+            object_attributes: TpmaObject::SIGN_ENCRYPT | TpmaObject::USER_WITH_AUTH,
+            name_alg: TpmiAlgHash::Sha256,
+            name: sm2_name.clone(),
+            qualified_name: NameBuf::Empty,
+            auth_value: AuthBuf::default(),
+            sequence: None,
+            key: ObjectKey::Ecc {
+                parms: TpmsEccParms {
+                    symmetric: None,
+                    scheme: sm2_scheme,
+                    curve_id: TpmEccCurve::NistP256,
+                    kdf: None,
+                },
+                public: sm2_pub,
+                private: Some(sm2_priv),
+            },
+        })
+        .unwrap();
+
+    let sm2_sig =
+        exec_sign_digest(&mut engine, h_sm2, b"", b"", &digest256, null_hashcheck()).unwrap();
+    let OwnedSignature::Sm2 {
+        hash: sm2_hash,
+        ref r,
+        ref s,
+    } = sm2_sig
+    else {
+        panic!("expected SM2 signature");
+    };
+    assert_eq!(sm2_hash, TpmiAlgHash::Sha256);
+    assert_eq!(
+        exec_verify_digest(&mut engine, h_sm2, b"", &digest256, sm2_sig.as_tpmt()).unwrap(),
+        OwnedVerifiedTicket::DigestVerified {
+            hierarchy: Handle::RH_OWNER,
+            hash_alg: TpmiAlgHash::Sha256,
+            digest: compute_verified_hmac(
+                &[0x44; PROOF_SIZE],
+                TpmiAlgHash::Sha256,
+                &digest256,
+                &sm2_name,
+            ),
+        }
+    );
+    // SM2 forbids non-empty context on SignDigest/VerifyDigestSignature (Part 3 §20.1).
+    assert_eq!(
+        exec_sign_digest(&mut engine, h_sm2, b"", b"id", &digest256, null_hashcheck()),
+        Err(ClientError::Tpm(TpmRc::VALUE.with(Position::parameter(1))))
+    );
+    assert_eq!(
+        exec_verify_digest(&mut engine, h_sm2, b"id", &digest256, sm2_sig.as_tpmt()),
+        Err(TpmRc::VALUE.with(Position::parameter(1)))
+    );
+    // ECDSA signature rejected on SM2 key with SCHEME + P3.
+    let ecdsa_wrong = OwnedSignature::Ecdsa {
+        hash: TpmiAlgHash::Sha256,
+        r: r.clone(),
+        s: s.clone(),
+    };
+    assert_eq!(
+        exec_verify_digest(&mut engine, h_sm2, b"", &digest256, ecdsa_wrong.as_tpmt()),
+        Err(TpmRc::SCHEME.with(Position::parameter(3)))
+    );
 }
