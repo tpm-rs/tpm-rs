@@ -6,8 +6,8 @@ use tpm2::commands::PolicyNV;
 use tpm2::crypto::hash;
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{
-    Handle, Locality, Name, Tpm2bOperand, TpmCc, TpmEo, TpmHt, TpmiAlgHash, TpmiStCommandTag,
-    UnmarshalCommand,
+    Handle, Locality, Name, Tpm2bOperand, TpmCc, TpmEo, TpmHt, TpmNt, TpmaNv, TpmiAlgHash,
+    TpmiStCommandTag, UnmarshalCommand,
 };
 use zeroize::Zeroizing;
 
@@ -15,7 +15,7 @@ use crate::Engine;
 use crate::dispatch::MAX_RESPONSE_BODY;
 use crate::handler::{to_entity_handles, unmarshal_command};
 use crate::nv::IndexState;
-use crate::nv::index::nv_read_access_checks;
+use crate::nv::index::nv_read_auth_check;
 use crate::platform::Platform;
 use crate::policy::extend_policy_digest;
 use crate::session::{marshal_empty_response_with_sessions, parse_sessions};
@@ -97,6 +97,20 @@ pub(crate) fn policy_nv<P: Platform>(
 
     // Session parsing and USER-role authorization on `authHandle`.
     let sessions = parse_sessions(tag, &mut body, 1)?;
+    // Part 3 §31.1: on non-trial self-authorized reads, check `TPMA_NV_WRITTEN`
+    // before verifying the NV Index `authValue` so unwritten indices return
+    // `TPM_RC_NV_UNINITIALIZED` without triggering DA.
+    if !is_trial
+        && auth_handle == nv_index
+        && header.attributes.contains(TpmaNv::AUTHREAD)
+        && !matches!(
+            header.attributes.get_index_type(),
+            Some(TpmNt::PinFail | TpmNt::PinPass)
+        )
+        && !header.attributes.contains(TpmaNv::WRITTEN)
+    {
+        return Err(TpmRc::NV_UNINITIALIZED);
+    }
     engine.authorize_nv_handle(
         &sessions,
         0,
@@ -110,8 +124,16 @@ pub(crate) fn policy_nv<P: Platform>(
     let cmd: PolicyNV<'_> = unmarshal_command(&handles, body)?;
 
     let operand_b = cmd.operand_b.as_slice();
+    // Part 3 §23.9.1 & §31.1: read-authorization eligibility (`OWNERREAD`,
+    // `PPREAD`, `authHandle == nvIndex`) applies to trial sessions as well.
+    nv_read_auth_check(auth_handle, nv_index, header.attributes)?;
     if !is_trial {
-        nv_read_access_checks(auth_handle, nv_index, header.attributes)?;
+        if header.attributes.contains(TpmaNv::READLOCKED) {
+            return Err(TpmRc::NV_LOCKED);
+        }
+        if !header.attributes.contains(TpmaNv::WRITTEN) {
+            return Err(TpmRc::NV_UNINITIALIZED);
+        }
         if cmd.offset > header.data_size {
             return Err(TpmRc::VALUE.with(Position::parameter(2)));
         }

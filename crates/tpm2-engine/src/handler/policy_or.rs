@@ -26,9 +26,6 @@ pub(crate) fn policy_or<P: Platform>(
     let cmd: PolicyOR<'_> = unmarshal_command(&handles, body)?;
 
     let digests = cmd.p_hash_list.as_slice();
-    if digests.len() < 2 {
-        return Err(TpmRc::SIZE.with(Position::parameter(1)));
-    }
 
     let session = engine.resolve_policy_session_mut(raw_handles[0], Position::handle(1))?;
     let is_trial = session.is_trial();

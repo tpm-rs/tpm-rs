@@ -135,8 +135,9 @@ pub(crate) fn nv_write_access_checks(
     Ok(())
 }
 
-/// Common read access checks (`NvReadAccessChecks`).
-pub(crate) fn nv_read_access_checks(
+/// Validates that `auth_handle` is permitted to read `nv_index` (`OWNERREAD`,
+/// `PPREAD`, or self-authorization `auth_handle == nv_index`, Part 3 §31.1).
+pub(crate) fn nv_read_auth_check(
     auth_handle: Handle,
     nv_index: Handle,
     attributes: TpmaNv,
@@ -151,6 +152,16 @@ pub(crate) fn nv_read_access_checks(
     if !allowed {
         return Err(TpmRc::NV_AUTHORIZATION);
     }
+    Ok(())
+}
+
+/// Common read access checks (`NvReadAccessChecks`).
+pub(crate) fn nv_read_access_checks(
+    auth_handle: Handle,
+    nv_index: Handle,
+    attributes: TpmaNv,
+) -> Result<(), TpmRc> {
+    nv_read_auth_check(auth_handle, nv_index, attributes)?;
     if attributes.contains(TpmaNv::READLOCKED) {
         return Err(TpmRc::NV_LOCKED);
     }

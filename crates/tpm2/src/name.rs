@@ -77,6 +77,9 @@ impl PartialEq<NameBuf> for Name<'_> {
 impl<'a> Unmarshal<'a> for Name<'a> {
     fn unmarshal(src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         let len: usize = u16::unmarshal(src)?.into();
+        if len > Self::MAX_BYTES {
+            return Err(UnmarshalError::Size);
+        }
         let mut buf: &'a [u8];
         (buf, *src) = src
             .split_at_checked(len)
