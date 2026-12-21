@@ -1,3 +1,5 @@
+mod common;
+
 use core::cell::Cell;
 
 use tpm2::commands::{
@@ -28,7 +30,7 @@ use tpm2_engine::nv::ram_storage_mock::RamStorageMock;
 use tpm2_engine::object::{AuthBuf, KeyedHashSecret, LoadedObject, ObjectKey};
 use tpm2_engine::pcr::PcClientSha256Pcrs;
 use tpm2_engine::platform::{EvictData, FixedSlots, Platform};
-use tpm2_engine::state::{PersistentData, Session, State};
+use tpm2_engine::state::{PersistentData, PolicyState, Session, SessionKind, State};
 use tpm2_engine::{Engine, MAX_RESPONSE_SIZE, ResponseBufferTooSmall};
 use tpm2_rustcrypto::RustCrypto;
 
@@ -1427,12 +1429,17 @@ fn policy_basic_commands_or_and_restart() {
         expected_or
     );
 
-    // 4. Policy session handle error checks: unloaded -> REFERENCE_H0,
-    //    HMAC session in same 24-bit slot -> HANDLE + H1.
-    let unloaded_policy = Handle(0x0300_0009);
+    // 4. Policy session handle error checks: in-range unloaded -> REFERENCE_H0,
+    //    out-of-range -> VALUE + H1, HMAC session in same 24-bit slot -> HANDLE + H1.
+    let unloaded_policy = Handle(0x0300_0003);
     assert_eq!(
         get_policy_digest(&mut engine, unloaded_policy),
         Err(ClientError::Tpm(TpmRc::REFERENCE_H0))
+    );
+    let out_of_range_policy = Handle(0x0300_0009);
+    assert_eq!(
+        get_policy_digest(&mut engine, out_of_range_policy),
+        Err(ClientError::Tpm(TpmRc::VALUE.with(Position::handle(1))))
     );
     let hmac_slot_as_policy = Handle(0x0300_0000 | (h_hmac.0 & 0x00FF_FFFF));
     assert_eq!(
@@ -1677,11 +1684,28 @@ fn policy_nv_all_operations_auth_and_trial() {
     )
     .unwrap();
 
-    // Unwritten NV index: Policy fails with NV_UNINITIALIZED; Trial succeeds.
+    // Unwritten NV index: Policy fails with NV_UNINITIALIZED (even with a wrong
+    // self-authorization password, Part 3 §31.1); Trial succeeds when authorized.
     let nv_h = NvHandle {
         handle: idx,
         digest: TpmtHa::DEFAULT,
     };
+    assert_eq!(
+        run_command_with_sessions(
+            &PolicyNV {
+                auth_handle: EntityHandle::Handle(idx),
+                nv_index: nv_h,
+                policy_session: h_policy,
+                operand_b: Tpm2bOperand::new(&[0x80, 0x00]).unwrap(),
+                offset: 0,
+                operation: TpmEo::Eq,
+            },
+            PasswordSession::new(b"wrong-pw").unwrap(),
+            &mut engine,
+            &mut rsp,
+        ),
+        Err(ClientError::Tpm(TpmRc::NV_UNINITIALIZED))
+    );
     assert_eq!(
         run_command_with_sessions(
             &PolicyNV {
@@ -1712,6 +1736,64 @@ fn policy_nv_all_operations_auth_and_trial() {
         &mut rsp,
     )
     .unwrap();
+
+    // Trial session still enforces NV read-authorization eligibility (Part 3 §23.9.1 & §31.1):
+    // 1) RH_OWNER rejected with NV_AUTHORIZATION when OWNERREAD is CLEAR.
+    // 2) Cross-index authHandle (nvIndexA != nvIndexB) rejected with NV_AUTHORIZATION.
+    let idx_no_owner_read = Handle(0x0100_0011);
+    run_command_with_sessions(
+        &NVDefineSpace {
+            auth_handle: Handle::RH_OWNER,
+            auth: Tpm2bAuth::new(b"otherpw").unwrap(),
+            public_info: Tpm2b(TpmsNvPublic {
+                nv_index: idx_no_owner_read,
+                name_alg: TpmiAlgHash::Sha256,
+                attributes: TpmaNv::OWNERWRITE | TpmaNv::AUTHREAD,
+                auth_policy: Tpm2bDigest::default(),
+                data_size: 4,
+            }),
+        },
+        PasswordSession::default(),
+        &mut engine,
+        &mut rsp,
+    )
+    .unwrap();
+    let nv_no_owner_h = NvHandle {
+        handle: idx_no_owner_read,
+        digest: TpmtHa::DEFAULT,
+    };
+    assert_eq!(
+        run_command_with_sessions(
+            &PolicyNV {
+                auth_handle: EntityHandle::Handle(Handle::RH_OWNER),
+                nv_index: nv_no_owner_h,
+                policy_session: h_trial,
+                operand_b: Tpm2bOperand::new(&[0x00, 0x00]).unwrap(),
+                offset: 0,
+                operation: TpmEo::Eq,
+            },
+            PasswordSession::default(),
+            &mut engine,
+            &mut rsp,
+        ),
+        Err(ClientError::Tpm(TpmRc::NV_AUTHORIZATION))
+    );
+    assert_eq!(
+        run_command_with_sessions(
+            &PolicyNV {
+                auth_handle: EntityHandle::Handle(idx),
+                nv_index: nv_no_owner_h,
+                policy_session: h_trial,
+                operand_b: Tpm2bOperand::new(&[0x00, 0x00]).unwrap(),
+                offset: 0,
+                operation: TpmEo::Eq,
+            },
+            PasswordSession::new(b"nvpw").unwrap(),
+            &mut engine,
+            &mut rsp,
+        ),
+        Err(ClientError::Tpm(TpmRc::NV_AUTHORIZATION))
+    );
 
     // Write `[0x80, 0x0F, 0x00, 0x01]` into NV index.
     run_command_with_sessions(
@@ -1991,7 +2073,33 @@ fn policy_authorize_end_to_end_with_verify_digest_signature() {
         Err(ClientError::Tpm(TpmRc::HASH.with(Position::parameter(3))))
     );
 
-    // FW-limited ticket hierarchy -> FW_LIMITED + P4.
+    // Unsupported limited-hierarchy tickets (non-empty, empty, and NULL) -> POLICY (Part 3 §23.16.1).
+    for (hierarchy, digest) in [
+        (Handle::RH_FW_OWNER, &[0x11u8; 32][..]),
+        (Handle::RH_FW_OWNER, &[][..]),
+        (Handle::RH_FW_NULL, &[0x11u8; 32][..]),
+    ] {
+        assert_eq!(
+            run_command(
+                &PolicyAuthorize {
+                    policy_session: h_policy,
+                    approved_policy: Tpm2bDigest::new(&approved_policy).unwrap(),
+                    policy_ref: Tpm2bNonce::new(policy_ref).unwrap(),
+                    key_sign: auth_key_name.as_name(),
+                    check_ticket: TpmtTkVerified::Verified(
+                        hierarchy,
+                        Tpm2bDigest::new(digest).unwrap(),
+                    ),
+                },
+                &mut engine,
+                &mut rsp,
+            ),
+            Err(ClientError::Tpm(TpmRc::POLICY))
+        );
+    }
+
+    // Valid ticket whose hierarchy has since been disabled -> POLICY (Part 1 §11.5, Part 3 §23.16.1).
+    engine.state_mut().nv.clear.sh_enable = false;
     assert_eq!(
         run_command(
             &PolicyAuthorize {
@@ -1999,17 +2107,123 @@ fn policy_authorize_end_to_end_with_verify_digest_signature() {
                 approved_policy: Tpm2bDigest::new(&approved_policy).unwrap(),
                 policy_ref: Tpm2bNonce::new(policy_ref).unwrap(),
                 key_sign: auth_key_name.as_name(),
-                check_ticket: TpmtTkVerified::Verified(
-                    Handle::RH_FW_OWNER,
-                    Tpm2bDigest::new(&[0x11u8; 32]).unwrap(),
+                check_ticket: TpmtTkVerified::DigestVerified(
+                    ticket_hierarchy,
+                    TpmiAlgHash::Sha384,
+                    Tpm2bDigest::new(&ticket_digest).unwrap(),
                 ),
             },
             &mut engine,
             &mut rsp,
         ),
-        Err(ClientError::Tpm(
-            TpmRc::FW_LIMITED.with(Position::parameter(4))
-        ))
+        Err(ClientError::Tpm(TpmRc::POLICY))
+    );
+    engine.state_mut().nv.clear.sh_enable = true;
+
+    // Also verify `eh_enable` and `ph_enable` disabled hierarchies return POLICY
+    // for otherwise valid tickets.
+    let mut ks_buf_disabled = [0u8; Name::MAX_BYTES];
+    let ks_bytes_disabled = auth_key_name.as_name().to_bytes(&mut ks_buf_disabled);
+    let mut mac_buf_disabled = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
+    for (hierarchy, proof) in [
+        (
+            Handle::RH_ENDORSEMENT,
+            engine.state().nv.persistent.eh_proof,
+        ),
+        (Handle::RH_PLATFORM, engine.state().nv.persistent.ph_proof),
+    ] {
+        let mac = hmac::<RustCrypto>(
+            PolicyPlatform::CONTEXT_INTEGRITY_HASH_ALG,
+            &proof,
+            &[
+                &TpmSt::MESSAGE_VERIFIED.id().to_be_bytes(),
+                &approved_policy,
+                policy_ref,
+                ks_bytes_disabled,
+            ],
+            &mut mac_buf_disabled,
+        )
+        .unwrap()
+        .digest()
+        .to_vec();
+        if hierarchy == Handle::RH_ENDORSEMENT {
+            engine.state_mut().nv.clear.eh_enable = false;
+        } else {
+            engine.state_mut().ph_enable = false;
+        }
+        assert_eq!(
+            run_command(
+                &PolicyAuthorize {
+                    policy_session: h_policy,
+                    approved_policy: Tpm2bDigest::new(&approved_policy).unwrap(),
+                    policy_ref: Tpm2bNonce::new(policy_ref).unwrap(),
+                    key_sign: auth_key_name.as_name(),
+                    check_ticket: TpmtTkVerified::MessageVerified(
+                        hierarchy,
+                        Tpm2bDigest::new(&mac).unwrap(),
+                    ),
+                },
+                &mut engine,
+                &mut rsp,
+            ),
+            Err(ClientError::Tpm(TpmRc::POLICY))
+        );
+        if hierarchy == Handle::RH_ENDORSEMENT {
+            engine.state_mut().nv.clear.eh_enable = true;
+        } else {
+            engine.state_mut().ph_enable = true;
+        }
+    }
+
+    // Raw wire parameter-ordering checks (Part 2 §10.4.3, Part 3 §5.8.2 & §23.16.1):
+    // 1) Malformed `keySign` (unknown hash, 3 bytes) does not mask malformed `checkTicket` (P4).
+    let exec_raw_policy_authorize =
+        |engine: &mut Engine<'_, PolicyPlatform>, key_sign: &[u8], ticket_bytes: &[u8]| -> TpmRc {
+            let mut params = Vec::new();
+            params.extend_from_slice(&(approved_policy.len() as u16).to_be_bytes());
+            params.extend_from_slice(&approved_policy);
+            params.extend_from_slice(&(policy_ref.len() as u16).to_be_bytes());
+            params.extend_from_slice(policy_ref);
+            params.extend_from_slice(key_sign);
+            params.extend_from_slice(ticket_bytes);
+            let total = CommandHeader::MAX_SIZE + Handle::MAX_SIZE + params.len();
+            let mut wire = Vec::with_capacity(total);
+            let mut hdr = [0u8; CommandHeader::MAX_SIZE];
+            CommandHeader {
+                tag: TpmiStCommandTag::NoSessions,
+                size: total as u32,
+                code: TpmCc::PolicyAuthorize,
+            }
+            .marshal(&mut hdr);
+            wire.extend_from_slice(&hdr);
+            wire.extend_from_slice(&h_policy.0.to_be_bytes());
+            wire.extend_from_slice(&params);
+            let mut rsp_buf = [0u8; MAX_RESPONSE_SIZE];
+            let out = engine.execute_command(Locality::ZERO, &wire, &mut rsp_buf);
+            let mut cursor: &[u8] = out;
+            ResponseHeader::unmarshal(&mut cursor)
+                .unwrap()
+                .rc
+                .unwrap_err()
+        };
+    // Invalid ticket tag `0x0000` must report `TPM_RC_TAG + P4` even when `keySign` has invalid hash.
+    assert_eq!(
+        exec_raw_policy_authorize(
+            &mut engine,
+            &[0, 3, 0xFF, 0xFF, 0x00],
+            &[0x00, 0x00, 0x40, 0x00, 0x00, 0x01, 0x00, 0x00],
+        ),
+        TpmRc::TAG.with(Position::parameter(4))
+    );
+    // Oversized `keySign` (`len > Name::MAX_BYTES`) reports `TPM_RC_SIZE + P3`.
+    let oversized_len = ((Name::MAX_BYTES as u16) + 1).to_be_bytes();
+    assert_eq!(
+        exec_raw_policy_authorize(
+            &mut engine,
+            &[oversized_len[0], oversized_len[1], 0xFF, 0xFF],
+            &[],
+        ),
+        TpmRc::SIZE.with(Position::parameter(3))
     );
 
     // Valid `TPM_ST_DIGEST_VERIFIED` ticket succeeds!
@@ -2130,4 +2344,66 @@ fn policy_authorize_end_to_end_with_verify_digest_signature() {
         &mut rsp,
     )
     .unwrap();
+}
+
+#[test]
+fn policy_authorize_rejects_backend_unsupported_key_sign_hash_before_size() {
+    let mut platform = common::TestPlatform::default();
+    let mut state = State::<common::TestPlatform>::default();
+    let mut engine = Engine::init(&mut platform, &mut state);
+    let mut rsp = [0u8; MAX_RESPONSE_SIZE];
+    run_command(
+        &Startup {
+            startup_type: TpmSu::Clear,
+        },
+        &mut engine,
+        &mut rsp,
+    )
+    .unwrap();
+
+    let h_trial = Handle(0x0300_0000);
+    engine
+        .state_mut()
+        .sessions
+        .insert(Session::new(
+            h_trial,
+            SessionKind::Trial(PolicyState::new(TpmiAlgHash::Sha256, 0, 0)),
+        ))
+        .unwrap();
+
+    // `TestCrypto` omits `Sm3_256` (`type Sm3_256 = !`). A `keySign` starting with
+    // `TPM_ALG_SM3_256` (`0x0012`) must fail with `TPM_RC_HASH + P3` regardless
+    // of whether its length matches SM3-256's digest size (Part 3 §23.16.1).
+    let sm3_id = tpm2::Alg::SM3_256.id().to_be_bytes();
+    for total_len in [2usize, 3, 4, 33, 34, 35] {
+        let mut params = Vec::new();
+        params.extend_from_slice(&0u16.to_be_bytes()); // approvedPolicy
+        params.extend_from_slice(&0u16.to_be_bytes()); // policyRef
+        params.extend_from_slice(&(total_len as u16).to_be_bytes());
+        params.extend_from_slice(&sm3_id);
+        params.resize(params.len() + (total_len - 2), 0xAB);
+        // Valid NULL `TPM_ST_VERIFIED` checkTicket.
+        params.extend_from_slice(&TpmSt::VERIFIED.id().to_be_bytes());
+        params.extend_from_slice(&Handle::RH_NULL.0.to_be_bytes());
+        params.extend_from_slice(&0u16.to_be_bytes());
+
+        let total = CommandHeader::MAX_SIZE + Handle::MAX_SIZE + params.len();
+        let mut wire = Vec::with_capacity(total);
+        let mut hdr = [0u8; CommandHeader::MAX_SIZE];
+        CommandHeader {
+            tag: TpmiStCommandTag::NoSessions,
+            size: total as u32,
+            code: TpmCc::PolicyAuthorize,
+        }
+        .marshal(&mut hdr);
+        wire.extend_from_slice(&hdr);
+        wire.extend_from_slice(&h_trial.0.to_be_bytes());
+        wire.extend_from_slice(&params);
+
+        assert_eq!(
+            common::exec_rc(&mut engine, &wire),
+            TpmRc::HASH.with(Position::parameter(3)),
+            "total_len={total_len}"
+        );
+    }
 }

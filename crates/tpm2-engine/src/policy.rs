@@ -33,18 +33,6 @@ pub(crate) fn compute_bound_entity(
     Ok(bind)
 }
 
-/// Attaches `pos` to unpositioned `TPM_RC_FW_LIMITED` / `TPM_RC_SVN_LIMITED`
-/// errors returned by [`Engine::resolve_hierarchy_proof`].
-pub(crate) fn position_limited_hierarchy(rc: TpmRc, pos: Position) -> TpmRc {
-    if rc == TpmRc::FW_LIMITED.to_rc() {
-        TpmRc::FW_LIMITED.with(pos)
-    } else if rc == TpmRc::SVN_LIMITED.to_rc() {
-        TpmRc::SVN_LIMITED.with(pos)
-    } else {
-        rc
-    }
-}
-
 /// Extends `old` with `cc` and `extra` slices:
 /// `H_authHash(old || cc || extra[0] || ...)`.
 pub(crate) fn extend_policy_digest<C: Crypto>(
@@ -104,17 +92,20 @@ pub(crate) enum ResolvedEntity {
 }
 
 impl<P: Platform> Engine<'_, P> {
-    /// Resolves a `TPMI_SH_POLICY` handle in `state.sessions` (Part 3 §5.4).
+    /// Resolves a `TPMI_SH_POLICY` handle in `state.sessions` (Part 2 §7.5 & §9.10,
+    /// Part 3 §5.4).
     ///
-    /// - Non-policy MSO -> `TPM_RC_VALUE + pos`.
-    /// - Unloaded slot -> `TPM_RC_REFERENCE_H0..H6`.
+    /// - Non-policy MSO or index `>= MAX_ACTIVE_SESSIONS` -> `TPM_RC_VALUE + pos`.
+    /// - Unloaded in-range slot -> `TPM_RC_REFERENCE_H0..H6`.
     /// - Slot occupied by an HMAC/audit session -> `TPM_RC_HANDLE + pos`.
     pub(crate) fn resolve_policy_session(
         &self,
         handle: Handle,
         pos: Position,
     ) -> Result<&Session, TpmRc> {
-        if handle.handle_type() != Some(TpmHt::PolicySession) {
+        if handle.handle_type() != Some(TpmHt::PolicySession)
+            || (handle.0 & 0x00FF_FFFF) as usize >= self.state.sessions.capacity()
+        {
             return Err(TpmRc::VALUE.with(pos));
         }
         let session = self
@@ -134,7 +125,9 @@ impl<P: Platform> Engine<'_, P> {
         handle: Handle,
         pos: Position,
     ) -> Result<&mut Session, TpmRc> {
-        if handle.handle_type() != Some(TpmHt::PolicySession) {
+        if handle.handle_type() != Some(TpmHt::PolicySession)
+            || (handle.0 & 0x00FF_FFFF) as usize >= self.state.sessions.capacity()
+        {
             return Err(TpmRc::VALUE.with(pos));
         }
         let session = self

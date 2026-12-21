@@ -101,6 +101,16 @@ fn policy_or_requires_at_least_two_digests() {
         PolicyOR::unmarshal(&[session], &mut &buf[..n]),
         Err(TpmRc::SIZE.with(Position::parameter(1)))
     );
+    // `count < 2` is rejected with `TPM_RC_SIZE + P1` before unmarshaling
+    // array elements, even when element bytes are missing/truncated.
+    assert_eq!(
+        PolicyOR::unmarshal(&[session], &mut &[0, 0, 0, 1][..]),
+        Err(TpmRc::SIZE.with(Position::parameter(1)))
+    );
+    assert_eq!(
+        PolicyOR::unmarshal(&[session], &mut &[0, 0, 0, 1, 0, 32][..]),
+        Err(TpmRc::SIZE.with(Position::parameter(1)))
+    );
     // Handle error takes precedence over parameter validation.
     assert_eq!(
         PolicyOR::unmarshal(&[EntityHandle::from(NV)], &mut &buf[..n]),

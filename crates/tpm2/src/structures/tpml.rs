@@ -96,21 +96,15 @@ macro_rules! impl_marshal {
     };
 }
 
-impl<T: TpmlElement, const CAP: usize> Tpml<T, CAP> {
-    /// Validates that the list contains at least `MIN` elements.
-    pub(crate) fn validate_min_count<const MIN: usize>(&self) -> Result<(), UnmarshalError> {
-        const { assert!(MIN <= CAP) };
-        (self.as_slice().len() >= MIN)
-            .then_some(())
-            .ok_or(UnmarshalError::Size)
-    }
-}
-
-impl<'a, T: TpmlElement + Unmarshal<'a>, const CAP: usize> Unmarshal<'a> for Tpml<T, CAP> {
-    fn unmarshal(src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+impl<'a, T: TpmlElement + Unmarshal<'a>, const CAP: usize> Tpml<T, CAP> {
+    /// Unmarshals a list requiring `MIN <= count <= CAP`, validating `count`
+    /// before unmarshaling the array elements.
+    pub(crate) fn unmarshal_with_min_count<const MIN: usize>(
+        src: &mut &'a [u8],
+    ) -> Result<Self, UnmarshalError> {
+        const { assert!(MIN <= CAP && CAP <= 0xFFFF_FFFF) };
         let count = u32::unmarshal(src)?;
-        const { assert!(CAP <= 0xFFFF_FFFF) };
-        if count > (CAP as u32) {
+        if count < (MIN as u32) || count > (CAP as u32) {
             return Err(UnmarshalError::Size);
         }
 
@@ -119,6 +113,12 @@ impl<'a, T: TpmlElement + Unmarshal<'a>, const CAP: usize> Unmarshal<'a> for Tpm
             *elem = T::unmarshal(src)?;
         }
         Ok(Self { count, array })
+    }
+}
+
+impl<'a, T: TpmlElement + Unmarshal<'a>, const CAP: usize> Unmarshal<'a> for Tpml<T, CAP> {
+    fn unmarshal(src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+        Self::unmarshal_with_min_count::<0>(src)
     }
 }
 
