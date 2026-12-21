@@ -28,7 +28,7 @@ pub(crate) fn policy_pcr<P: Platform>(
     let is_trial = session.is_trial();
     let session_pcr_counter = session.policy().ok_or(TpmRc::FAILURE)?.pcr_counter;
 
-    let sessions = parse_sessions(tag, &mut body, 0)?;
+    let sessions = parse_sessions(tag, &mut body, 0, &engine.state.sessions)?;
     let handles = to_entity_handles(raw_handles);
     let cmd: PolicyPCR<'_> = unmarshal_command(&handles, body)?;
 

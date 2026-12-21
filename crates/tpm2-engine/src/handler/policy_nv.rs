@@ -96,7 +96,7 @@ pub(crate) fn policy_nv<P: Platform>(
     let is_trial = session.is_trial();
 
     // Session parsing and USER-role authorization on `authHandle`.
-    let sessions = parse_sessions(tag, &mut body, 1)?;
+    let sessions = parse_sessions(tag, &mut body, 1, &engine.state.sessions)?;
     // Part 3 §31.1: on non-trial self-authorized reads, check `TPMA_NV_WRITTEN`
     // before verifying the NV Index `authValue` so unwritten indices return
     // `TPM_RC_NV_UNINITIALIZED` without triggering DA.
