@@ -44,7 +44,7 @@ pub(crate) fn policy_authorize<P: Platform>(
     let auth_hash = session.auth_hash();
     let is_trial = session.is_trial();
 
-    let sessions = parse_sessions(tag, &mut body, 0)?;
+    let sessions = parse_sessions(tag, &mut body, 0, &engine.state.sessions)?;
 
     // Unmarshal parameters in wire order (Part 3 §5.8.2 & Table 170):
     // P1 `approvedPolicy`, P2 `policyRef`, P3 `keySign` (raw TPM2B_NAME),

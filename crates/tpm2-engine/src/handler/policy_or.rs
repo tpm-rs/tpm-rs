@@ -21,7 +21,7 @@ pub(crate) fn policy_or<P: Platform>(
 ) -> Result<usize, TpmRc> {
     let raw_handles = PolicyOR::unmarshal_handles(&mut body)?;
     let _ = engine.resolve_policy_session(raw_handles[0], Position::handle(1))?;
-    let sessions = parse_sessions(tag, &mut body, 0)?;
+    let sessions = parse_sessions(tag, &mut body, 0, &engine.state.sessions)?;
     let handles = to_entity_handles(raw_handles);
     let cmd: PolicyOR<'_> = unmarshal_command(&handles, body)?;
 
