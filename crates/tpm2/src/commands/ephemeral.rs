@@ -3,7 +3,8 @@
 //! This module implements the "Ephemeral EC Keys" commands defined in
 //! **Section 19** of the TPM 2.0 Specification.
 use super::{
-    Command, Response, UnmarshalCommand, UnmarshalResponse, unmarshal_handle, unmarshal_parameter,
+    Command, Response, UnmarshalCommand, UnmarshalResponse, try_from_entity_handle,
+    unmarshal_handle, unmarshal_parameter,
 };
 use crate::{
     errors::{TpmRc, UnmarshalError},
@@ -51,12 +52,15 @@ impl Marshal for Commit<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for Commit<'a> {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Handle::validate_object)?])
+    }
     fn unmarshal(
         &[sign_handle]: &[EntityHandle<'a>; 1],
         src: &mut &'a [u8],
     ) -> Result<Self, TpmRc> {
         Ok(Self {
-            sign_handle: unmarshal_handle::<1, _>(sign_handle)?,
+            sign_handle: try_from_entity_handle::<1, _>(sign_handle)?,
             p1: unmarshal_parameter::<1, _>(src, None)?,
             s2: unmarshal_parameter::<2, _>(src, None)?,
             y2: unmarshal_parameter::<3, _>(src, None)?,
@@ -122,6 +126,9 @@ impl Marshal for ECEphemeral {
     }
 }
 impl<'a> UnmarshalCommand<'a> for ECEphemeral {
+    fn unmarshal_handles(_: &mut &[u8]) -> Result<[Handle; 0], TpmRc> {
+        Ok([])
+    }
     fn unmarshal(&[]: &[EntityHandle<'a>; 0], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
             curve_id: unmarshal_parameter::<1, _>(src, None)?,

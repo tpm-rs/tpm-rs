@@ -214,7 +214,10 @@ pub(crate) fn certify_creation<P: Platform>(
         &certified_obj.name,
         &cmd.creation_hash,
     )?;
-    if cmd.creation_ticket.digest().get_buffer() != expected_digest.get_buffer() {
+    if !crate::util::constant_time_eq(
+        cmd.creation_ticket.digest().get_buffer(),
+        expected_digest.get_buffer(),
+    ) {
         return Err(TpmRc::TICKET.with(Position::parameter(4)));
     }
 

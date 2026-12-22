@@ -85,7 +85,7 @@ pub(crate) fn decapsulate<P: Platform>(
     }
     // "This command uses the private key of *keyHandle*": a public-only object has none.
     if key.public_only {
-        return Err(TpmRc::HANDLE.with(Position::handle(1)));
+        return Err(TpmRc::AUTH_UNAVAILABLE);
     }
     let mut shared_secret = [0u8; tpm2::TpmiMlkemParms::SHARED_SECRET_BYTES];
     engine.mlkem_decapsulate(&key, cmd.ciphertext.get_buffer(), &mut shared_secret)?;

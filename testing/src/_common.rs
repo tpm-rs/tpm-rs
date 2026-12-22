@@ -4858,6 +4858,9 @@ impl Command for LocalHmacCmd {
 }
 
 impl<'a> UnmarshalCommand<'a> for LocalHmacCmd {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([Handle::unmarshal(src).map_err(|e| e.with(tpm2::errors::Position::handle(1)))?])
+    }
     fn unmarshal(&[handle]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         let handle = handle.handle();
         let orig_len = src.len();
@@ -4919,6 +4922,9 @@ impl Command for LocalHmacCmdExplicitNullAlg {
 }
 
 impl<'a> UnmarshalCommand<'a> for LocalHmacCmdExplicitNullAlg {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([Handle::unmarshal(src).map_err(|e| e.with(tpm2::errors::Position::handle(1)))?])
+    }
     fn unmarshal(&[handle]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         let handle = handle.handle();
         let orig_len = src.len();
@@ -5022,6 +5028,9 @@ impl Command for LocalMacStartCmd {
 }
 
 impl<'a> UnmarshalCommand<'a> for LocalMacStartCmd {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([Handle::unmarshal(src).map_err(|e| e.with(tpm2::errors::Position::handle(1)))?])
+    }
     fn unmarshal(&[handle]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         let handle = handle.handle();
         let orig_len = src.len();
@@ -5122,6 +5131,9 @@ impl tpm2::commands::Command for LocalRSADecryptCmd {
 }
 
 impl<'a> UnmarshalCommand<'a> for LocalRSADecryptCmd {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([Handle::unmarshal(src).map_err(|e| e.with(tpm2::errors::Position::handle(1)))?])
+    }
     fn unmarshal(&[key_handle]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         let key_handle = key_handle.handle();
         let orig_len = src.len();
@@ -5266,6 +5278,9 @@ impl tpm2::commands::Command for TestPolicyDuplicationSelectOversizedCmd {
 }
 
 impl<'a> UnmarshalCommand<'a> for TestPolicyDuplicationSelectOversizedCmd {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([Handle::unmarshal(src).map_err(|e| e.with(tpm2::errors::Position::handle(1)))?])
+    }
     fn unmarshal(
         &[policy_session]: &[EntityHandle<'a>; 1],
         src: &mut &'a [u8],

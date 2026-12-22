@@ -516,10 +516,60 @@ pub struct TpmsAttest<'a> {
     pub attested: TpmuAttest<'a>,
 }
 
-impl TpmsAttest<'_> {
+impl<'a> TpmsAttest<'a> {
+    /// Creates a [`TpmsAttest`] carrying `attested` with default header fields
+    /// (`magic = TpmGenerated`, empty signer and extra data, zeroed clock info
+    /// and firmware version).
+    pub const fn new(attested: TpmuAttest<'a>) -> Self {
+        Self {
+            magic: TpmGenerated,
+            qualified_signer: Name::Empty,
+            extra_data: Tpm2bData::new(&[]).unwrap(),
+            clock_info: TpmsClockInfo {
+                clock: 0,
+                reset_count: 0,
+                restart_count: 0,
+                safe: false,
+            },
+            firmware_version: 0,
+            attested,
+        }
+    }
+
     #[doc(alias = "TPMI_ST_ATTEST")]
     pub fn attested_type(&self) -> TpmSt {
         self.attested.attested_type()
+    }
+
+    /// Obfuscates `firmware_version`, `clock_info.reset_count`, and
+    /// `clock_info.restart_count` in place per TPM 2.0 Part 1 §33.7 and Part 3
+    /// §18.1 (`FillInAttestInfo`) via
+    /// `KDFa(hash_alg, sh_proof, "OBFUSCATE", signer_qn, NULL, 128)`.
+    pub fn obfuscate<H: crate::crypto::backend::Hmac>(
+        &mut self,
+        hash_alg: TpmiAlgHash,
+        sh_proof: &[u8],
+        signer_qn: Name<'_>,
+    ) -> Result<(), crate::crypto::CryptoError> {
+        let mut signer_name_buf = [0u8; Name::MAX_BYTES];
+        let signer_name = signer_qn.to_bytes(&mut signer_name_buf);
+        let mut obfuscation = [0u8; 16];
+        crate::crypto::kdfa::<H>(
+            hash_alg,
+            sh_proof,
+            c"OBFUSCATE",
+            (signer_name, &[]),
+            &mut obfuscation,
+        )?;
+        let obf0 = u64::from_le_bytes(obfuscation[..8].try_into().unwrap());
+        let obf1 = u64::from_le_bytes(obfuscation[8..].try_into().unwrap());
+        self.firmware_version = self.firmware_version.wrapping_add(obf0);
+        self.clock_info.reset_count = self
+            .clock_info
+            .reset_count
+            .wrapping_add((obf1 >> 32) as u32);
+        self.clock_info.restart_count = self.clock_info.restart_count.wrapping_add(obf1 as u32);
+        Ok(())
     }
 }
 
@@ -1701,9 +1751,18 @@ impl Marshal for TpmsNvPublic<'_> {
     }
 }
 
-impl<'a> Unmarshal<'a> for TpmsNvPublic<'a> {
-    fn unmarshal(src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
-        let nv_index = TpmiRhNvLegacyIndex::unmarshal(src)?.0;
+impl<'a> TpmsNvPublic<'a> {
+    /// Unmarshals `TPMS_NV_PUBLIC`, validating `nvIndex` has handle type
+    /// `expected_ht` before unmarshaling `nameAlg` and `attributes`
+    /// (`TPMI_RH_NV_LEGACY_INDEX`, Part 2 §9.27 / §13.6).
+    pub(crate) fn unmarshal_with_handle_type(
+        src: &mut &'a [u8],
+        expected_ht: TpmHt,
+    ) -> Result<Self, UnmarshalError> {
+        let nv_index = Handle::unmarshal(src)?;
+        if nv_index.handle_type() != Some(expected_ht) {
+            return Err(UnmarshalError::Value);
+        }
         let name_alg = Unmarshal::unmarshal(src)?;
         let attributes = Unmarshal::unmarshal(src)?;
         let auth_policy = Unmarshal::unmarshal(src)?;
@@ -1721,6 +1780,12 @@ impl<'a> Unmarshal<'a> for TpmsNvPublic<'a> {
     }
 }
 
+impl<'a> Unmarshal<'a> for TpmsNvPublic<'a> {
+    fn unmarshal(src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+        Self::unmarshal_with_handle_type(src, TpmHt::NVIndex)
+    }
+}
+
 impl Default for TpmsNvPublic<'_> {
     fn default() -> Self {
         Self {
@@ -1733,7 +1798,7 @@ impl Default for TpmsNvPublic<'_> {
     }
 }
 
-/// `TPMS_NV_PUBLIC_EXP_ATTR` structure defined in TPM 2.0 Part 2: Structures, Section 13.5 (Table 229).
+/// `TPMS_NV_PUBLIC_EXP_ATTR` structure defined in TPM 2.0 Part 2: Structures
 ///
 /// Defines the public area parameters for an NV Index using 64-bit expanded attributes ([`TpmaNvExp`]).
 #[doc(alias = "TPMS_NV_PUBLIC_EXP_ATTR")]

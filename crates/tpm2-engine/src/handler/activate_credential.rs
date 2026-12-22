@@ -186,7 +186,7 @@ pub(crate) fn activate_credential<P: Platform>(
         .map_err(|_| TpmRc::FAILURE)?;
     let expected_hmac = Tpm2bDigest::from_bytes(hmac_digest.digest()).unwrap();
 
-    if integrity_hmac != expected_hmac {
+    if !crate::util::constant_time_eq(integrity_hmac.get_buffer(), expected_hmac.get_buffer()) {
         return Err(TpmRc::INTEGRITY.with(Position::parameter(1)));
     }
 

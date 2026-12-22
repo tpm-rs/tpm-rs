@@ -36,6 +36,9 @@ impl Marshal for Startup {
     }
 }
 impl<'a> UnmarshalCommand<'a> for Startup {
+    fn unmarshal_handles(_: &mut &[u8]) -> Result<[Handle; 0], TpmRc> {
+        Ok([])
+    }
     fn unmarshal(&[]: &[EntityHandle<'a>; 0], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
             startup_type: unmarshal_parameter::<1, _>(src, None)?,
@@ -68,6 +71,9 @@ impl Marshal for Shutdown {
     }
 }
 impl<'a> UnmarshalCommand<'a> for Shutdown {
+    fn unmarshal_handles(_: &mut &[u8]) -> Result<[Handle; 0], TpmRc> {
+        Ok([])
+    }
     fn unmarshal(&[]: &[EntityHandle<'a>; 0], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
             shutdown_type: unmarshal_parameter::<1, _>(src, None)?,

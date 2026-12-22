@@ -432,7 +432,11 @@ fn test_tpm2b_nv_public_2_spec_structures_and_bounds() {
     assert_eq!(unmarshaled_exp.0, tpmt_exp);
 
     // 4. TPM_HT_PERMANENT_NV variant round-trip
-    let tpmt_perm = TpmtNvPublic2::new(TpmuNvPublic2::PermanentNv(nv_pub_legacy));
+    let nv_pub_perm = TpmsNvPublic {
+        nv_index: Handle::PERMANENT_NV_FIRST,
+        ..nv_pub_legacy
+    };
+    let tpmt_perm = TpmtNvPublic2::new(TpmuNvPublic2::PermanentNv(nv_pub_perm));
     assert_eq!(tpmt_perm.handle_type(), TpmHt::PermanentNv);
     let wrapped_perm = Tpm2bNvPublic2::from_struct(&tpmt_perm).unwrap();
     let mut mbuf_perm = [0u8; Tpm2bNvPublic2::MAX_SIZE];

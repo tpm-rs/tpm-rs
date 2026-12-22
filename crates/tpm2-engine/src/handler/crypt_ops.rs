@@ -524,15 +524,20 @@ pub(crate) fn mac<P: Platform>(
         return Err(TpmRc::KEY.with(Position::handle(1)));
     }
 
+    let hash_pos = if cmd.hash_alg.is_some() {
+        Position::parameter(2)
+    } else {
+        Position::handle(1)
+    };
     if key_hash_alg != Alg::SHA1
         && key_hash_alg != Alg::SHA256
         && key_hash_alg != Alg::SHA384
         && key_hash_alg != Alg::SHA512
     {
-        return Err(TpmRc::HASH.with(Position::parameter(2)));
+        return Err(TpmRc::HASH.with(hash_pos));
     }
-    let key_hash_alg = TpmiAlgHash::try_from(key_hash_alg)
-        .map_err(|_| TpmRc::HASH.with(Position::parameter(2)))?;
+    let key_hash_alg =
+        TpmiAlgHash::try_from(key_hash_alg).map_err(|_| TpmRc::HASH.with(hash_pos))?;
 
     let key = &obj.private[..obj.private_len];
     let mut digest_buf = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];

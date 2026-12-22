@@ -1941,7 +1941,9 @@ impl<P: Platform> Engine<'_, P> {
     /// is written. The NV data is then synced to external storage ([`Platform::store_nv`]).
     fn try_execute_command(&mut self, cmd_buf: &[u8], resp_buf: &mut [u8]) -> Result<usize, TpmRc> {
         let result = self.dispatch_command(cmd_buf, resp_buf);
-        self.platform.store_nv(&self.state.nv);
+        if result != Err(TpmRc::FAILURE) {
+            self.platform.store_nv(&self.state.nv);
+        }
         result
     }
 
@@ -5249,9 +5251,10 @@ impl<P: Platform> Engine<'_, P> {
     /// Returns `TPM_RC_HANDLE` at `pos` if the index is not accessible.
     fn check_nv_index_accessible(&mut self, handle: u32, pos: Position) -> Result<(), TpmRc> {
         let storage = &mut self.state.nv.index;
-        let metadata = storage
-            .get_metadata(handle)
-            .map_err(|_| TpmRc::HANDLE.with(pos))?;
+        let metadata = storage.get_metadata(handle).map_err(|err| match err {
+            crate::storage::StorageError::AccessDenied => TpmRc::HANDLE.with(pos),
+            _ => TpmRc::FAILURE,
+        })?;
         let enabled = if tpm2::TpmaNv(metadata.attributes).contains(tpm2::TpmaNv::PLATFORMCREATE) {
             self.state.nv.clear.ph_enable_nv
         } else {

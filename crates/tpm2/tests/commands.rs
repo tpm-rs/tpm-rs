@@ -387,3 +387,329 @@ fn nullable_public_name_alg_unmarshalling() {
         Ok(sha256_pub)
     );
 }
+
+#[test]
+fn unmarshal_handles_validates_ranges() {
+    use tpm2::commands::{
+        ActivateCredential, Certify, CreatePrimary, GetRandom, GetSessionAuditDigest,
+        HierarchyChangeAuth, HierarchyControl, NVDefineSpace, NVReadPublic2, NVUndefineSpace,
+        NVUndefineSpaceSpecial, PCRExtend, PolicyRestart, PolicySecret, SetPrimaryPolicy,
+        StartAuthSession,
+    };
+
+    // Zero-handle command consumes nothing.
+    let mut empty: &[u8] = &[0xAA];
+    assert_eq!(GetRandom::unmarshal_handles(&mut empty), Ok([]));
+    assert_eq!(empty, &[0xAA]);
+
+    // Object handles accept transient/persistent, reject others with position.
+    let mut raw = [0u8; 8];
+    raw[..4].copy_from_slice(&0x8000_0001u32.to_be_bytes());
+    raw[4..].copy_from_slice(&0x8100_0002u32.to_be_bytes());
+    let mut cursor = &raw[..];
+    assert_eq!(
+        ActivateCredential::unmarshal_handles(&mut cursor),
+        Ok([Handle(0x8000_0001), Handle(0x8100_0002)])
+    );
+    assert!(cursor.is_empty());
+
+    raw[4..].copy_from_slice(&Handle::RH_NULL.0.to_be_bytes());
+    assert_eq!(
+        ActivateCredential::unmarshal_handles(&mut &raw[..]),
+        Err(TpmRc::VALUE.with(Position::handle(2)))
+    );
+
+    // Certify allows TPM_RH_NULL on handle 2 (TPMI_DH_OBJECT+), rejects on handle 1.
+    assert_eq!(
+        Certify::unmarshal_handles(&mut &raw[..]),
+        Ok([Handle(0x8000_0001), Handle::RH_NULL])
+    );
+
+    // GetSessionAuditDigest checks endorsement, object+, and HMAC session.
+    let mut gsad = [0u8; 12];
+    gsad[..4].copy_from_slice(&Handle::RH_ENDORSEMENT.0.to_be_bytes());
+    gsad[4..8].copy_from_slice(&Handle::RH_NULL.0.to_be_bytes());
+    gsad[8..].copy_from_slice(&0x0200_0001u32.to_be_bytes());
+    assert_eq!(
+        GetSessionAuditDigest::unmarshal_handles(&mut &gsad[..]),
+        Ok([Handle::RH_ENDORSEMENT, Handle::RH_NULL, Handle(0x0200_0001)])
+    );
+    gsad[8..].copy_from_slice(&0x0300_0001u32.to_be_bytes());
+    assert_eq!(
+        GetSessionAuditDigest::unmarshal_handles(&mut &gsad[..]),
+        Err(TpmRc::VALUE.with(Position::handle(3)))
+    );
+
+    // Truncated handle area reports INSUFFICIENT with handle position.
+    assert_eq!(
+        GetSessionAuditDigest::unmarshal_handles(&mut &gsad[..6]),
+        Err(TpmRc::INSUFFICIENT.with(Position::handle(2)))
+    );
+
+    // Spot-check other handle interface types.
+    assert_eq!(
+        PCRExtend::unmarshal_handles(&mut &Handle::RH_NULL.0.to_be_bytes()[..]),
+        Ok([Handle::RH_NULL])
+    );
+    assert_eq!(
+        PCRExtend::unmarshal_handles(&mut &32u32.to_be_bytes()[..]),
+        Err(TpmRc::VALUE.with(Position::handle(1)))
+    );
+
+    // TPMI_RH_BASE_HIERARCHY (HierarchyControl) accepts only OWNER, PLATFORM, ENDORSEMENT.
+    for h in [
+        Handle::RH_OWNER,
+        Handle::RH_PLATFORM,
+        Handle::RH_ENDORSEMENT,
+    ] {
+        assert_eq!(
+            HierarchyControl::unmarshal_handles(&mut &h.0.to_be_bytes()[..]),
+            Ok([h])
+        );
+    }
+    for bad in [
+        Handle::RH_NULL,
+        Handle::RH_FW_OWNER,
+        Handle::RH_SVN_OWNER_BASE,
+    ] {
+        assert_eq!(
+            HierarchyControl::unmarshal_handles(&mut &bad.0.to_be_bytes()[..]),
+            Err(TpmRc::VALUE.with(Position::handle(1)))
+        );
+        // TPMI_RH_HIERARCHY (CreatePrimary) accepts NULL, FW, and SVN hierarchies.
+        assert_eq!(
+            CreatePrimary::unmarshal_handles(&mut &bad.0.to_be_bytes()[..]),
+            Ok([bad])
+        );
+    }
+
+    // TPMI_RH_HIERARCHY_POLICY (SetPrimaryPolicy) allows ACT handles;
+    // TPMI_RH_HIERARCHY_AUTH (HierarchyChangeAuth) does not.
+    for h in [
+        Handle::RH_OWNER,
+        Handle::RH_LOCKOUT,
+        Handle::RH_ACT_0,
+        Handle::RH_ACT_F,
+    ] {
+        assert_eq!(
+            SetPrimaryPolicy::unmarshal_handles(&mut &h.0.to_be_bytes()[..]),
+            Ok([h])
+        );
+    }
+    assert_eq!(
+        SetPrimaryPolicy::unmarshal_handles(&mut &Handle::RH_NULL.0.to_be_bytes()[..]),
+        Err(TpmRc::VALUE.with(Position::handle(1)))
+    );
+    assert_eq!(
+        HierarchyChangeAuth::unmarshal_handles(&mut &Handle::RH_LOCKOUT.0.to_be_bytes()[..]),
+        Ok([Handle::RH_LOCKOUT])
+    );
+    assert_eq!(
+        HierarchyChangeAuth::unmarshal_handles(&mut &Handle::RH_ACT_0.0.to_be_bytes()[..]),
+        Err(TpmRc::VALUE.with(Position::handle(1)))
+    );
+
+    assert_eq!(
+        NVDefineSpace::unmarshal_handles(&mut &Handle::RH_OWNER.0.to_be_bytes()[..]),
+        Ok([Handle::RH_OWNER])
+    );
+    assert_eq!(
+        NVDefineSpace::unmarshal_handles(&mut &Handle::RH_ENDORSEMENT.0.to_be_bytes()[..]),
+        Err(TpmRc::VALUE.with(Position::handle(1)))
+    );
+
+    // TPMI_RH_NV_INDEX accepts NVIndex, ExternalNV, and PermanentNV.
+    let nv_legacy = Handle(0x0100_0001);
+    let nv_external = Handle(0x1100_0001);
+    let nv_permanent = Handle(0x1200_0001);
+    for h in [nv_legacy, nv_external, nv_permanent] {
+        assert_eq!(
+            NVReadPublic2::unmarshal_handles(&mut &h.0.to_be_bytes()[..]),
+            Ok([h])
+        );
+    }
+    assert_eq!(
+        NVReadPublic2::unmarshal_handles(&mut &Handle::RH_OWNER.0.to_be_bytes()[..]),
+        Err(TpmRc::VALUE.with(Position::handle(1)))
+    );
+
+    // TPMI_RH_NV_DEFINED_INDEX accepts NVIndex and ExternalNV, rejects PermanentNV.
+    for h in [nv_legacy, nv_external] {
+        let undef = [Handle::RH_OWNER.0, h.0].map(u32::to_be_bytes).concat();
+        assert_eq!(
+            NVUndefineSpace::unmarshal_handles(&mut &undef[..]),
+            Ok([Handle::RH_OWNER, h])
+        );
+        let undef_sp = [h.0, Handle::RH_PLATFORM.0].map(u32::to_be_bytes).concat();
+        assert_eq!(
+            NVUndefineSpaceSpecial::unmarshal_handles(&mut &undef_sp[..]),
+            Ok([h, Handle::RH_PLATFORM])
+        );
+    }
+    let undef_perm = [Handle::RH_OWNER.0, nv_permanent.0]
+        .map(u32::to_be_bytes)
+        .concat();
+    assert_eq!(
+        NVUndefineSpace::unmarshal_handles(&mut &undef_perm[..]),
+        Err(TpmRc::VALUE.with(Position::handle(2)))
+    );
+    let undef_sp_perm = [nv_permanent.0, Handle::RH_PLATFORM.0]
+        .map(u32::to_be_bytes)
+        .concat();
+    assert_eq!(
+        NVUndefineSpaceSpecial::unmarshal_handles(&mut &undef_sp_perm[..]),
+        Err(TpmRc::VALUE.with(Position::handle(1)))
+    );
+
+    // TPMI_SH_POLICY (PolicyRestart) accepts PolicySession, rejects HMACSession.
+    assert_eq!(
+        PolicyRestart::unmarshal_handles(&mut &0x0300_0000u32.to_be_bytes()[..]),
+        Ok([Handle(0x0300_0000)])
+    );
+    assert_eq!(
+        PolicyRestart::unmarshal_handles(&mut &0x0200_0000u32.to_be_bytes()[..]),
+        Err(TpmRc::VALUE.with(Position::handle(1)))
+    );
+
+    // TPMI_DH_ENTITY / TPMI_DH_ENTITY+ accept RH_AUTH_00..=RH_AUTH_FF and reject FW/ExternalNV.
+    for auth in [Handle::RH_AUTH_00, Handle::RH_AUTH_FF] {
+        let ps_auth = [auth.0, 0x0300_0000u32].map(u32::to_be_bytes).concat();
+        assert_eq!(
+            PolicySecret::unmarshal_handles(&mut &ps_auth[..]),
+            Ok([auth, Handle(0x0300_0000)])
+        );
+        let sas_auth = [Handle::RH_NULL.0, auth.0].map(u32::to_be_bytes).concat();
+        assert_eq!(
+            StartAuthSession::unmarshal_handles(&mut &sas_auth[..]),
+            Ok([Handle::RH_NULL, auth])
+        );
+    }
+    for bad in [
+        Handle::RH_FW_OWNER,
+        Handle::RH_FW_NULL,
+        Handle::RH_ACT_0,
+        nv_external,
+    ] {
+        let sas_bad = [Handle::RH_NULL.0, bad.0].map(u32::to_be_bytes).concat();
+        assert_eq!(
+            StartAuthSession::unmarshal_handles(&mut &sas_bad[..]),
+            Err(TpmRc::VALUE.with(Position::handle(2)))
+        );
+    }
+    let sas_null = [Handle::RH_NULL.0, Handle::RH_NULL.0]
+        .map(u32::to_be_bytes)
+        .concat();
+    assert_eq!(
+        StartAuthSession::unmarshal_handles(&mut &sas_null[..]),
+        Ok([Handle::RH_NULL, Handle::RH_NULL])
+    );
+
+    let mut ps = [0u8; 8];
+    ps[..4].copy_from_slice(&Handle::RH_NULL.0.to_be_bytes());
+    ps[4..].copy_from_slice(&0x0300_0000u32.to_be_bytes());
+    assert_eq!(
+        PolicySecret::unmarshal_handles(&mut &ps[..]),
+        Err(TpmRc::VALUE.with(Position::handle(1)))
+    );
+}
+
+#[test]
+fn nv_auth_handle_rejects_external_nv_and_other_invalid_handles() {
+    use tpm2::commands::{
+        NVCertify, NVExtend, NVIncrement, NVRead, NVReadLock, NVSetBits, NVWrite, NVWriteLock,
+        PolicyAuthorizeNV, PolicyNV,
+    };
+
+    let nv_idx = 0x0100_0001u32;
+    let session = 0x0300_0000u32;
+    let invalid_auth_handles = [
+        0x1100_0000u32, // TpmHt::ExternalNV
+        0x1200_0000u32, // TpmHt::PermanentNV
+        Handle::RH_ENDORSEMENT.0,
+        Handle::RH_NULL.0,
+        Handle::RH_LOCKOUT.0,
+        0x8000_0001u32,
+    ];
+    let valid_auth_handles = [Handle::RH_OWNER.0, Handle::RH_PLATFORM.0, nv_idx];
+
+    for bad in invalid_auth_handles {
+        let two = [bad, nv_idx].map(u32::to_be_bytes).concat();
+        for (name, res) in [
+            (
+                "NVWrite",
+                NVWrite::unmarshal_handles(&mut &two[..]).map(|_| ()),
+            ),
+            (
+                "NVIncrement",
+                NVIncrement::unmarshal_handles(&mut &two[..]).map(|_| ()),
+            ),
+            (
+                "NVExtend",
+                NVExtend::unmarshal_handles(&mut &two[..]).map(|_| ()),
+            ),
+            (
+                "NVSetBits",
+                NVSetBits::unmarshal_handles(&mut &two[..]).map(|_| ()),
+            ),
+            (
+                "NVWriteLock",
+                NVWriteLock::unmarshal_handles(&mut &two[..]).map(|_| ()),
+            ),
+            (
+                "NVRead",
+                NVRead::unmarshal_handles(&mut &two[..]).map(|_| ()),
+            ),
+            (
+                "NVReadLock",
+                NVReadLock::unmarshal_handles(&mut &two[..]).map(|_| ()),
+            ),
+        ] {
+            assert_eq!(
+                res,
+                Err(TpmRc::VALUE.with(Position::handle(1))),
+                "{name} should reject auth handle 0x{bad:08x}"
+            );
+        }
+
+        let three_policy = [bad, nv_idx, session].map(u32::to_be_bytes).concat();
+        assert_eq!(
+            PolicyNV::unmarshal_handles(&mut &three_policy[..]),
+            Err(TpmRc::VALUE.with(Position::handle(1))),
+            "PolicyNV should reject auth handle 0x{bad:08x}"
+        );
+        assert_eq!(
+            PolicyAuthorizeNV::unmarshal_handles(&mut &three_policy[..]),
+            Err(TpmRc::VALUE.with(Position::handle(1))),
+            "PolicyAuthorizeNV should reject auth handle 0x{bad:08x}"
+        );
+
+        let three_certify = [Handle::RH_NULL.0, bad, nv_idx]
+            .map(u32::to_be_bytes)
+            .concat();
+        assert_eq!(
+            NVCertify::unmarshal_handles(&mut &three_certify[..]),
+            Err(TpmRc::VALUE.with(Position::handle(2))),
+            "NVCertify should reject auth handle 0x{bad:08x}"
+        );
+    }
+
+    for good in valid_auth_handles {
+        let two = [good, nv_idx].map(u32::to_be_bytes).concat();
+        assert_eq!(
+            NVWrite::unmarshal_handles(&mut &two[..]),
+            Ok([Handle(good), Handle(nv_idx)])
+        );
+        let three_policy = [good, nv_idx, session].map(u32::to_be_bytes).concat();
+        assert_eq!(
+            PolicyNV::unmarshal_handles(&mut &three_policy[..]),
+            Ok([Handle(good), Handle(nv_idx), Handle(session)])
+        );
+        let three_certify = [Handle::RH_NULL.0, good, nv_idx]
+            .map(u32::to_be_bytes)
+            .concat();
+        assert_eq!(
+            NVCertify::unmarshal_handles(&mut &three_certify[..]),
+            Ok([Handle::RH_NULL, Handle(good), Handle(nv_idx)])
+        );
+    }
+}

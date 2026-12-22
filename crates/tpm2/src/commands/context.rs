@@ -3,7 +3,8 @@
 //! This module implements the "Context Management" commands defined in
 //! **Section 28** of the TPM 2.0 Specification.
 use super::{
-    Command, Response, UnmarshalCommand, UnmarshalResponse, unmarshal_handle, unmarshal_parameter,
+    Command, Response, UnmarshalCommand, UnmarshalResponse, try_from_entity_handle,
+    unmarshal_handle, unmarshal_parameter,
 };
 use crate::{
     errors::{TpmRc, UnmarshalError},
@@ -47,6 +48,9 @@ impl Marshal for ContextSave {
     }
 }
 impl<'a> UnmarshalCommand<'a> for ContextSave {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Handle::validate_context)?])
+    }
     fn unmarshal(&[save_handle]: &[EntityHandle<'a>; 1], _: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
             save_handle: save_handle.handle(),
@@ -104,6 +108,9 @@ impl Marshal for ContextLoad<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for ContextLoad<'a> {
+    fn unmarshal_handles(_: &mut &[u8]) -> Result<[Handle; 0], TpmRc> {
+        Ok([])
+    }
     fn unmarshal(&[]: &[EntityHandle<'a>; 0], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
             context: unmarshal_parameter::<1, _>(src, None)?,
@@ -155,6 +162,9 @@ impl Marshal for FlushContext {
     }
 }
 impl<'a> UnmarshalCommand<'a> for FlushContext {
+    fn unmarshal_handles(_: &mut &[u8]) -> Result<[Handle; 0], TpmRc> {
+        Ok([])
+    }
     fn unmarshal(&[]: &[EntityHandle<'a>; 0], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
             // `flushHandle` is a `TPMI_DH_CONTEXT` command parameter (not a
@@ -191,13 +201,19 @@ impl Marshal for EvictControl<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for EvictControl<'a> {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 2], TpmRc> {
+        Ok([
+            unmarshal_handle::<1>(src, Handle::validate_provision)?,
+            unmarshal_handle::<2>(src, Handle::validate_object)?,
+        ])
+    }
     fn unmarshal(
         &[auth, object_handle]: &[EntityHandle<'a>; 2],
         src: &mut &'a [u8],
     ) -> Result<Self, TpmRc> {
         Ok(Self {
-            auth: unmarshal_handle::<1, _>(auth)?,
-            object_handle: unmarshal_handle::<2, _>(object_handle)?,
+            auth: try_from_entity_handle::<1, _>(auth)?,
+            object_handle: try_from_entity_handle::<2, _>(object_handle)?,
             // `persistentHandle` is a `TPMI_DH_PERSISTENT` command parameter (not
             // a handle), so its range is validated here.
             persistent_handle: unmarshal_parameter::<1, _>(src, Some(Handle::validate_persistent))?,

@@ -1449,6 +1449,18 @@ follows version 185.
 
 **Spec:** TPM 2.0 (version 185), Part 3, Section 5.6, item 7.1.
 
+### nv-public2-permanent-nv
+
+**Categories:** `input-validation`, `nv`, `rc-only`, `spec`.
+
+**Severity:** low
+
+**Description:**
+
+`TPMU_NV_PUBLIC_2_Unmarshal()` (`Marshal.c`) dispatches `TPM_HT_PERMANENT_NV` to `TPMS_NV_PUBLIC_Unmarshal()`, which validates `nvIndex` against `TPMI_RH_NV_LEGACY_INDEX` (`0x01000000..=0x01FFFFFF`) instead of `TPM_HT_PERMANENT_NV` (`0x12000000..=0x12FFFFFF`). As a result it accepts ordinary NV handles and rejects permanent NV handles with `TPM_RC_VALUE`.
+
+**Spec:** TPM 2.0 (version 185), Part 2, Section 13.7, Table "Definition of TPMT_NV_PUBLIC_2 Structure".
+
 ---
 
 ## Locality problems (not patched)

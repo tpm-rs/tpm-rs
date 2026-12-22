@@ -171,7 +171,10 @@ impl<P: Platform> Engine<'_, P> {
         if !public_area
             .object_attributes
             .contains(TpmaObject::SIGN_ENCRYPT)
-            || matches!(public_area.parms_and_id, OwnedPublicParmsAndId::Sym(..))
+            || matches!(
+                public_area.parms_and_id,
+                OwnedPublicParmsAndId::Sym(..) | OwnedPublicParmsAndId::Mlkem(..)
+            )
         {
             return Err(TpmRc::KEY.with(sign_pos));
         }

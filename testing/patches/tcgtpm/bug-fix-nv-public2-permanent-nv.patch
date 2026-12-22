@@ -1,0 +1,55 @@
+nv-public2-permanent-nv: validate TPM_HT_PERMANENT_NV handle type in TPMU_NV_PUBLIC_2
+
+Classification: spec-deviation bug fix.
+
+Specification (TPM 2.0 Part 2, Section 13.7, Table "Definition of
+TPMT_NV_PUBLIC_2 Structure"): "The handleType member is the same as the first
+byte of the public member, the nvIndex field."
+
+`TPMU_NV_PUBLIC_2_Unmarshal` dispatches `TPM_HT_PERMANENT_NV` to
+`TPMS_NV_PUBLIC_Unmarshal`, which checks `TPMI_RH_NV_LEGACY_INDEX`
+(`0x01000000..=0x01FFFFFF`), accepting ordinary NV handles and rejecting
+permanent NV handles (`0x12000000..=0x12FFFFFF`) with `TPM_RC_VALUE`.
+Validate the `TPM_HT_PERMANENT_NV` handle type directly before unmarshaling
+`nameAlg` and the remaining `TPMS_NV_PUBLIC` fields.
+
+diff --git a/TPMCmd/tpm/src/support/Marshal.c b/TPMCmd/tpm/src/support/Marshal.c
+--- a/TPMCmd/tpm/src/support/Marshal.c
++++ b/TPMCmd/tpm/src/support/Marshal.c
+@@ -5731,9 +5731,34 @@ TPMU_NV_PUBLIC_2_Unmarshal(
+         case TPM_HT_EXTERNAL_NV:
+             return TPMS_NV_PUBLIC_EXP_ATTR_Unmarshal(
+                 (TPMS_NV_PUBLIC_EXP_ATTR*)&(target->externalNV), buffer, size);
+         case TPM_HT_PERMANENT_NV:
+-            return TPMS_NV_PUBLIC_Unmarshal(
+-                (TPMS_NV_PUBLIC*)&(target->permanentNV), buffer, size);
++        {
++            // tpm-rs differential testing -- spec deviation fix (NOT
++            // determinism): TPMT_NV_PUBLIC_2 requires handleType to match the
++            // high byte of nvIndex (TPM_HT_PERMANENT_NV), not
++            // TPMI_RH_NV_LEGACY_INDEX.
++            TPM_RC result = UINT32_Unmarshal(
++                (UINT32*)&(target->permanentNV.nvIndex), buffer, size);
++            if(result == TPM_RC_SUCCESS
++               && (target->permanentNV.nvIndex >> HR_SHIFT) != TPM_HT_PERMANENT_NV)
++                result = TPM_RC_VALUE;
++            if(result == TPM_RC_SUCCESS)
++                result = TPMI_ALG_HASH_Unmarshal(
++                    (TPMI_ALG_HASH*)&(target->permanentNV.nameAlg), buffer, size, 0);
++            if(result == TPM_RC_SUCCESS)
++                result = TPMA_NV_Unmarshal(
++                    (TPMA_NV*)&(target->permanentNV.attributes), buffer, size);
++            if(result == TPM_RC_SUCCESS)
++                result = TPM2B_DIGEST_Unmarshal(
++                    (TPM2B_DIGEST*)&(target->permanentNV.authPolicy), buffer, size);
++            if(result == TPM_RC_SUCCESS)
++                result = UINT16_Unmarshal(
++                    (UINT16*)&(target->permanentNV.dataSize), buffer, size);
++            if((result == TPM_RC_SUCCESS)
++               && (target->permanentNV.dataSize > MAX_NV_INDEX_SIZE))
++                result = TPM_RC_SIZE;
++            return result;
++        }
+     }
+     return TPM_RC_SELECTOR;
+ }

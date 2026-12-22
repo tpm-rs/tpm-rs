@@ -463,9 +463,10 @@ pub(crate) fn nv_read_public<P: Platform>(
     engine.nv_accessible_index_header(nv_index, Position::handle(1))?;
 
     let storage = &mut engine.state.nv.index;
-    let metadata = storage
-        .get_metadata(nv_index)
-        .map_err(|_| TpmRc::HANDLE.with(Position::handle(1)))?;
+    let metadata = storage.get_metadata(nv_index).map_err(|err| match err {
+        crate::storage::StorageError::AccessDenied => TpmRc::HANDLE.with(Position::handle(1)),
+        _ => TpmRc::FAILURE,
+    })?;
     let read_len = core::cmp::min(metadata.data_size as usize, 1536);
     let mut read_buf = [0u8; 1536];
     storage
@@ -526,9 +527,10 @@ pub(crate) fn nv_read_public2<P: Platform>(
     engine.nv_accessible_index_header(nv_index, Position::handle(1))?;
 
     let storage = &mut engine.state.nv.index;
-    let metadata = storage
-        .get_metadata(nv_index)
-        .map_err(|_| TpmRc::HANDLE.with(Position::handle(1)))?;
+    let metadata = storage.get_metadata(nv_index).map_err(|err| match err {
+        crate::storage::StorageError::AccessDenied => TpmRc::HANDLE.with(Position::handle(1)),
+        _ => TpmRc::FAILURE,
+    })?;
     let read_len = core::cmp::min(metadata.data_size as usize, 1536);
     let mut read_buf = [0u8; 1536];
     storage
@@ -1089,8 +1091,8 @@ pub(crate) fn nv_write_lock<P: Platform>(
                 engine.state.update_nv |= crate::engine::UT_NV;
             }
         }
-        Err(rc) if rc == TpmRc::NV_AUTHORIZATION => return Err(rc),
-        Err(_) => {}
+        Err(rc) if rc == TpmRc::NV_LOCKED => {}
+        Err(rc) => return Err(rc),
     }
 
     let response = request.into_response();
@@ -1387,7 +1389,10 @@ impl<P: Platform> Engine<'_, P> {
         missing: TpmRc,
     ) -> Result<NvIndexHeader, TpmRc> {
         let storage = &mut self.state.nv.index;
-        let metadata = storage.get_metadata(nv_index).map_err(|_| missing)?;
+        let metadata = storage.get_metadata(nv_index).map_err(|err| match err {
+            crate::storage::StorageError::AccessDenied => missing,
+            _ => TpmRc::FAILURE,
+        })?;
         let read_len = core::cmp::min(metadata.data_size as usize, NV_HEADER_BUF_SIZE);
         let mut read_buf = [0u8; NV_HEADER_BUF_SIZE];
         storage
@@ -1524,59 +1529,82 @@ impl<P: Platform> Engine<'_, P> {
         data: &[u8],
     ) -> Result<(), TpmRc> {
         let attributes = header.public.attributes;
+        let data_size = usize::from(header.public.data_size);
+        let max_size = data_size.min(MAX_NV_INDEX_SIZE as usize);
+        if usize::from(offset)
+            .checked_add(data.len())
+            .is_none_or(|end| end > max_size)
+        {
+            return Err(TpmRc::FAILURE);
+        }
+        let write_offset = header
+            .metadata_size
+            .checked_add(offset)
+            .ok_or(TpmRc::FAILURE)?;
         // C `NvConditionallyWrite`: NV memory is only written (and so only needed) if the data
         // changes. Rewriting the same bytes into a written, non-orderly index succeeds even while
         // NV is unavailable. TPM 2.0 Part 3, "Response Codes": a `TPM_RC_NV_UNAVAILABLE` warning
         // reports that the TPM could not complete an NV write; none is needed here.
         if attributes.contains(TpmaNv::WRITTEN) && !attributes.contains(TpmaNv::ORDERLY) {
-            let mut current = [0u8; MAX_NV_INDEX_SIZE as usize];
-            let current = &mut current[..data.len()];
-            if self
-                .state
-                .nv
-                .index
-                .read_item(nv_index, header.metadata_size + offset, current)
-                .is_ok()
-                && current == data
-            {
+            let mut chunk = [0u8; 64];
+            let mut unchanged = true;
+            let mut pos = 0usize;
+            while pos < data.len() {
+                let n = core::cmp::min(chunk.len(), data.len() - pos);
+                if self
+                    .state
+                    .nv
+                    .index
+                    .read_item(nv_index, write_offset + pos as u16, &mut chunk[..n])
+                    .is_err()
+                    || chunk[..n] != data[pos..pos + n]
+                {
+                    unchanged = false;
+                    break;
+                }
+                pos += n;
+            }
+            if unchanged {
                 return Ok(());
             }
         }
         self.nv_prepare_index_update(attributes)?;
+        if !attributes.contains(TpmaNv::WRITTEN)
+            && attributes.get_index_type() == Ok(TpmNt::Ordinary)
+            && data_size > data.len()
+        {
+            let erased = if attributes.contains(TpmaNv::ORDERLY) {
+                0x00
+            } else {
+                0xFF
+            };
+            let cleared = [erased; 64];
+            let mut pos = 0usize;
+            while pos < data_size {
+                let n = core::cmp::min(cleared.len(), data_size - pos);
+                self.state
+                    .nv
+                    .index
+                    .write_item(nv_index, header.metadata_size + pos as u16, &cleared[..n])
+                    .map_err(|_| TpmRc::FAILURE)?;
+                pos += n;
+            }
+        }
+        self.state
+            .nv
+            .index
+            .write_item(nv_index, write_offset, data)
+            .map_err(|_| TpmRc::FAILURE)?;
         if !attributes.contains(TpmaNv::WRITTEN) {
             let mut written = attributes;
             written.insert(TpmaNv::WRITTEN);
             self.nv_write_index_attributes(nv_index, header, written)?;
-            if attributes.get_index_type() == Ok(TpmNt::Ordinary)
-                && (header.public.data_size as usize) > data.len()
-            {
-                let erased = if attributes.contains(TpmaNv::ORDERLY) {
-                    0x00
-                } else {
-                    0xFF
-                };
-                let cleared = [erased; MAX_NV_INDEX_SIZE as usize];
-                self.state
-                    .nv
-                    .index
-                    .write_item(
-                        nv_index,
-                        header.metadata_size,
-                        &cleared[..header.public.data_size as usize],
-                    )
-                    .map_err(|_| TpmRc::FAILURE)?;
-            }
             if attributes.contains(TpmaNv::ORDERLY)
                 && attributes.get_index_type() == Ok(TpmNt::Counter)
             {
                 self.state.update_nv |= crate::engine::UT_ORDERLY;
             }
         }
-        self.state
-            .nv
-            .index
-            .write_item(nv_index, header.metadata_size + offset, data)
-            .map_err(|_| TpmRc::FAILURE)?;
         if !attributes.contains(TpmaNv::ORDERLY) {
             self.state.update_nv |= crate::engine::UT_NV;
         }
@@ -1651,8 +1679,10 @@ impl<P: Platform> Engine<'_, P> {
         // so tpm-rs accounts NV like the reference (`storage::nv_capacity`).
         {
             let storage = &mut self.state.nv.index;
-            if storage.get_metadata(nv_public_struct.nv_index.0).is_ok() {
-                return Err(TpmRc::NV_DEFINED);
+            match storage.get_metadata(nv_public_struct.nv_index.0) {
+                Ok(_) => return Err(TpmRc::NV_DEFINED),
+                Err(crate::storage::StorageError::AccessDenied) => {}
+                Err(_) => return Err(TpmRc::FAILURE),
             }
             let usage = nv_capacity::scan(storage).map_err(|_| TpmRc::FAILURE)?;
             if !usage.can_define_index(nv_public_struct.attributes.0, nv_public_struct.data_size) {
@@ -1838,8 +1868,10 @@ impl<P: Platform> Engine<'_, P> {
         attributes: u32,
         storage: &mut (impl IndexState + ?Sized),
     ) -> Result<(), TpmRc> {
-        if storage.get_metadata(nv_index).is_ok() {
-            return Err(TpmRc::NV_DEFINED);
+        match storage.get_metadata(nv_index) {
+            Ok(_) => return Err(TpmRc::NV_DEFINED),
+            Err(crate::storage::StorageError::AccessDenied) => {}
+            Err(_) => return Err(TpmRc::FAILURE),
         }
 
         let mut buf = [0u8; 4096];

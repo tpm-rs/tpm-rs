@@ -98,6 +98,17 @@ pub enum CryptoError {
     Internal,
 }
 
+impl CryptoError {
+    /// Maps [`CryptoError::Unsupported`] to `unsupported` and
+    /// [`CryptoError::Internal`] to [`TpmRc::FAILURE`](crate::errors::TpmRc::FAILURE).
+    pub const fn map_unsupported(self, unsupported: crate::errors::TpmRc) -> crate::errors::TpmRc {
+        match self {
+            Self::Unsupported => unsupported,
+            Self::Internal => crate::errors::TpmRc::FAILURE,
+        }
+    }
+}
+
 impl core::fmt::Display for CryptoError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {

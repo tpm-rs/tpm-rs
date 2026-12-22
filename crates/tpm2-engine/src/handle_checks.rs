@@ -378,6 +378,8 @@ pub(crate) fn command_handle_types(cc: TpmCc) -> &'static [Tpmi] {
         TpmCc::SetCapability => &[Tpmi::RhHierarchyAuth],
         TpmCc::ReadOnlyControl => &[Tpmi::RhPlatform],
         TpmCc::PolicyTransportSPDM => &[Tpmi::ShPolicy],
+        TpmCc::Encapsulate => &[Tpmi::DhObject],
+        TpmCc::Decapsulate => &[Tpmi::DhObject],
         _ => &[],
     }
 }

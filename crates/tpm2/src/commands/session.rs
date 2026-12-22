@@ -3,7 +3,8 @@
 //! This module implements the "Session Commands" commands defined in
 //! **Section 11** of the TPM 2.0 Specification.
 use super::{
-    Command, Response, UnmarshalCommand, UnmarshalResponse, unmarshal_handle, unmarshal_parameter,
+    Command, Response, UnmarshalCommand, UnmarshalResponse, try_from_entity_handle,
+    unmarshal_handle, unmarshal_parameter,
 };
 use crate::{
     errors::{TpmRc, UnmarshalError},
@@ -57,12 +58,18 @@ impl Marshal for StartAuthSession<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for StartAuthSession<'a> {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 2], TpmRc> {
+        Ok([
+            unmarshal_handle::<1>(src, Handle::validate_object_or_null)?,
+            unmarshal_handle::<2>(src, Handle::validate_entity_or_null)?,
+        ])
+    }
     fn unmarshal(
         &[tpm_key, bind]: &[EntityHandle<'a>; 2],
         src: &mut &'a [u8],
     ) -> Result<Self, TpmRc> {
         Ok(Self {
-            tpm_key: unmarshal_handle::<1, _>(tpm_key)?,
+            tpm_key: try_from_entity_handle::<1, _>(tpm_key)?,
             bind,
             nonce_caller: unmarshal_parameter::<1, _>(src, None)?,
             encrypted_salt: unmarshal_parameter::<2, _>(src, None)?,
@@ -120,12 +127,15 @@ impl Marshal for PolicyRestart {
     }
 }
 impl<'a> UnmarshalCommand<'a> for PolicyRestart {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Handle::validate_policy_session)?])
+    }
     fn unmarshal(
         &[session_handle]: &[EntityHandle<'a>; 1],
         _: &mut &'a [u8],
     ) -> Result<Self, TpmRc> {
         Ok(Self {
-            session_handle: unmarshal_handle::<1, _>(session_handle)?,
+            session_handle: try_from_entity_handle::<1, _>(session_handle)?,
         })
     }
 }

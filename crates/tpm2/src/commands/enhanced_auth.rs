@@ -3,7 +3,8 @@
 //! This module implements the "Enhanced Authorization (EA) Commands" commands defined in
 //! **Section 23** of the TPM 2.0 Specification.
 use super::{
-    Command, Response, UnmarshalCommand, UnmarshalResponse, unmarshal_handle, unmarshal_parameter,
+    Command, Response, UnmarshalCommand, UnmarshalResponse, try_from_entity_handle,
+    unmarshal_handle, unmarshal_parameter,
 };
 use crate::{
     errors::{TpmRc, UnmarshalError},
@@ -60,13 +61,19 @@ impl Marshal for PolicySigned<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for PolicySigned<'a> {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 2], TpmRc> {
+        Ok([
+            unmarshal_handle::<1>(src, Handle::validate_object)?,
+            unmarshal_handle::<2>(src, Handle::validate_policy_session)?,
+        ])
+    }
     fn unmarshal(
         &[auth_object, policy_session]: &[EntityHandle<'a>; 2],
         src: &mut &'a [u8],
     ) -> Result<Self, TpmRc> {
         Ok(Self {
-            auth_object: unmarshal_handle::<1, _>(auth_object)?,
-            policy_session: unmarshal_handle::<2, _>(policy_session)?,
+            auth_object: try_from_entity_handle::<1, _>(auth_object)?,
+            policy_session: try_from_entity_handle::<2, _>(policy_session)?,
             nonce_tpm: unmarshal_parameter::<1, _>(src, None)?,
             cp_hash_a: unmarshal_parameter::<2, _>(src, None)?,
             policy_ref: unmarshal_parameter::<3, _>(src, None)?,
@@ -138,13 +145,19 @@ impl Marshal for PolicySecret<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for PolicySecret<'a> {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 2], TpmRc> {
+        Ok([
+            unmarshal_handle::<1>(src, Handle::validate_entity)?,
+            unmarshal_handle::<2>(src, Handle::validate_policy_session)?,
+        ])
+    }
     fn unmarshal(
         &[auth_handle, policy_session]: &[EntityHandle<'a>; 2],
         src: &mut &'a [u8],
     ) -> Result<Self, TpmRc> {
         Ok(Self {
             auth_handle,
-            policy_session: unmarshal_handle::<2, _>(policy_session)?,
+            policy_session: try_from_entity_handle::<2, _>(policy_session)?,
             nonce_tpm: unmarshal_parameter::<1, _>(src, None)?,
             cp_hash_a: unmarshal_parameter::<2, _>(src, None)?,
             policy_ref: unmarshal_parameter::<3, _>(src, None)?,
@@ -212,12 +225,15 @@ impl Marshal for PolicyTicket<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for PolicyTicket<'a> {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Handle::validate_policy_session)?])
+    }
     fn unmarshal(
         &[policy_session]: &[EntityHandle<'a>; 1],
         src: &mut &'a [u8],
     ) -> Result<Self, TpmRc> {
         Ok(Self {
-            policy_session: unmarshal_handle::<1, _>(policy_session)?,
+            policy_session: try_from_entity_handle::<1, _>(policy_session)?,
             timeout: unmarshal_parameter::<1, _>(src, None)?,
             cp_hash_a: unmarshal_parameter::<2, _>(src, None)?,
             policy_ref: unmarshal_parameter::<3, _>(src, None)?,
@@ -253,12 +269,15 @@ impl Marshal for PolicyOR<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for PolicyOR<'a> {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Handle::validate_policy_session)?])
+    }
     fn unmarshal(
         &[policy_session]: &[EntityHandle<'a>; 1],
         src: &mut &'a [u8],
     ) -> Result<Self, TpmRc> {
         Ok(Self {
-            policy_session: unmarshal_handle::<1, _>(policy_session)?,
+            policy_session: try_from_entity_handle::<1, _>(policy_session)?,
             p_hash_list: TpmlDigest::unmarshal_with_min_count(src, 2)
                 .map_err(|e| e.with(crate::errors::Position::parameter(1)))?,
         })
@@ -293,12 +312,15 @@ impl Marshal for PolicyPCR<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for PolicyPCR<'a> {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Handle::validate_policy_session)?])
+    }
     fn unmarshal(
         &[policy_session]: &[EntityHandle<'a>; 1],
         src: &mut &'a [u8],
     ) -> Result<Self, TpmRc> {
         Ok(Self {
-            policy_session: unmarshal_handle::<1, _>(policy_session)?,
+            policy_session: try_from_entity_handle::<1, _>(policy_session)?,
             pcr_digest: unmarshal_parameter::<1, _>(src, None)?,
             pcrs: unmarshal_parameter::<2, _>(src, None)?,
         })
@@ -331,12 +353,15 @@ impl Marshal for PolicyLocality {
     }
 }
 impl<'a> UnmarshalCommand<'a> for PolicyLocality {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Handle::validate_policy_session)?])
+    }
     fn unmarshal(
         &[policy_session]: &[EntityHandle<'a>; 1],
         src: &mut &'a [u8],
     ) -> Result<Self, TpmRc> {
         Ok(Self {
-            policy_session: unmarshal_handle::<1, _>(policy_session)?,
+            policy_session: try_from_entity_handle::<1, _>(policy_session)?,
             locality: unmarshal_parameter::<1, _>(src, None)?,
         })
     }
@@ -378,14 +403,21 @@ impl Marshal for PolicyNV<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for PolicyNV<'a> {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 3], TpmRc> {
+        Ok([
+            unmarshal_handle::<1>(src, Handle::validate_nv_auth)?,
+            unmarshal_handle::<2>(src, Handle::validate_nv_index)?,
+            unmarshal_handle::<3>(src, Handle::validate_policy_session)?,
+        ])
+    }
     fn unmarshal(
         &[auth_handle, nv_index, policy_session]: &[EntityHandle<'a>; 3],
         src: &mut &'a [u8],
     ) -> Result<Self, TpmRc> {
         Ok(Self {
             auth_handle,
-            nv_index: unmarshal_handle::<2, _>(nv_index)?,
-            policy_session: unmarshal_handle::<3, _>(policy_session)?,
+            nv_index: try_from_entity_handle::<2, _>(nv_index)?,
+            policy_session: try_from_entity_handle::<3, _>(policy_session)?,
             operand_b: unmarshal_parameter::<1, _>(src, None)?,
             offset: unmarshal_parameter::<2, _>(src, None)?,
             operation: unmarshal_parameter::<3, _>(src, None)?,
@@ -423,12 +455,15 @@ impl Marshal for PolicyCounterTimer<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for PolicyCounterTimer<'a> {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Handle::validate_policy_session)?])
+    }
     fn unmarshal(
         &[policy_session]: &[EntityHandle<'a>; 1],
         src: &mut &'a [u8],
     ) -> Result<Self, TpmRc> {
         Ok(Self {
-            policy_session: unmarshal_handle::<1, _>(policy_session)?,
+            policy_session: try_from_entity_handle::<1, _>(policy_session)?,
             operand_b: unmarshal_parameter::<1, _>(src, None)?,
             offset: unmarshal_parameter::<2, _>(src, None)?,
             operation: unmarshal_parameter::<3, _>(src, None)?,
@@ -462,12 +497,15 @@ impl Marshal for PolicyCommandCode {
     }
 }
 impl<'a> UnmarshalCommand<'a> for PolicyCommandCode {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Handle::validate_policy_session)?])
+    }
     fn unmarshal(
         &[policy_session]: &[EntityHandle<'a>; 1],
         src: &mut &'a [u8],
     ) -> Result<Self, TpmRc> {
         Ok(Self {
-            policy_session: unmarshal_handle::<1, _>(policy_session)?,
+            policy_session: try_from_entity_handle::<1, _>(policy_session)?,
             code: unmarshal_parameter::<1, _>(src, None)?,
         })
     }
@@ -498,12 +536,15 @@ impl Marshal for PolicyPhysicalPresence {
     }
 }
 impl<'a> UnmarshalCommand<'a> for PolicyPhysicalPresence {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Handle::validate_policy_session)?])
+    }
     fn unmarshal(
         &[policy_session]: &[EntityHandle<'a>; 1],
         _: &mut &'a [u8],
     ) -> Result<Self, TpmRc> {
         Ok(Self {
-            policy_session: unmarshal_handle::<1, _>(policy_session)?,
+            policy_session: try_from_entity_handle::<1, _>(policy_session)?,
         })
     }
 }
@@ -534,12 +575,15 @@ impl Marshal for PolicyCpHash<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for PolicyCpHash<'a> {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Handle::validate_policy_session)?])
+    }
     fn unmarshal(
         &[policy_session]: &[EntityHandle<'a>; 1],
         src: &mut &'a [u8],
     ) -> Result<Self, TpmRc> {
         Ok(Self {
-            policy_session: unmarshal_handle::<1, _>(policy_session)?,
+            policy_session: try_from_entity_handle::<1, _>(policy_session)?,
             cp_hash_a: unmarshal_parameter::<1, _>(src, None)?,
         })
     }
@@ -571,12 +615,15 @@ impl Marshal for PolicyNameHash<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for PolicyNameHash<'a> {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Handle::validate_policy_session)?])
+    }
     fn unmarshal(
         &[policy_session]: &[EntityHandle<'a>; 1],
         src: &mut &'a [u8],
     ) -> Result<Self, TpmRc> {
         Ok(Self {
-            policy_session: unmarshal_handle::<1, _>(policy_session)?,
+            policy_session: try_from_entity_handle::<1, _>(policy_session)?,
             name_hash: unmarshal_parameter::<1, _>(src, None)?,
         })
     }
@@ -612,12 +659,15 @@ impl Marshal for PolicyDuplicationSelect<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for PolicyDuplicationSelect<'a> {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Handle::validate_policy_session)?])
+    }
     fn unmarshal(
         &[policy_session]: &[EntityHandle<'a>; 1],
         src: &mut &'a [u8],
     ) -> Result<Self, TpmRc> {
         Ok(Self {
-            policy_session: unmarshal_handle::<1, _>(policy_session)?,
+            policy_session: try_from_entity_handle::<1, _>(policy_session)?,
             object_name: unmarshal_parameter::<1, _>(src, None)?,
             new_parent_name: unmarshal_parameter::<2, _>(src, None)?,
             include_object: unmarshal_parameter::<3, _>(src, None)?,
@@ -658,12 +708,15 @@ impl Marshal for PolicyAuthorize<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for PolicyAuthorize<'a> {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Handle::validate_policy_session)?])
+    }
     fn unmarshal(
         &[policy_session]: &[EntityHandle<'a>; 1],
         src: &mut &'a [u8],
     ) -> Result<Self, TpmRc> {
         Ok(Self {
-            policy_session: unmarshal_handle::<1, _>(policy_session)?,
+            policy_session: try_from_entity_handle::<1, _>(policy_session)?,
             approved_policy: unmarshal_parameter::<1, _>(src, None)?,
             policy_ref: unmarshal_parameter::<2, _>(src, None)?,
             key_sign: unmarshal_parameter::<3, _>(src, None)?,
@@ -697,12 +750,15 @@ impl Marshal for PolicyAuthValue {
     }
 }
 impl<'a> UnmarshalCommand<'a> for PolicyAuthValue {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Handle::validate_policy_session)?])
+    }
     fn unmarshal(
         &[policy_session]: &[EntityHandle<'a>; 1],
         _: &mut &'a [u8],
     ) -> Result<Self, TpmRc> {
         Ok(Self {
-            policy_session: unmarshal_handle::<1, _>(policy_session)?,
+            policy_session: try_from_entity_handle::<1, _>(policy_session)?,
         })
     }
 }
@@ -732,12 +788,15 @@ impl Marshal for PolicyPassword {
     }
 }
 impl<'a> UnmarshalCommand<'a> for PolicyPassword {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Handle::validate_policy_session)?])
+    }
     fn unmarshal(
         &[policy_session]: &[EntityHandle<'a>; 1],
         _: &mut &'a [u8],
     ) -> Result<Self, TpmRc> {
         Ok(Self {
-            policy_session: unmarshal_handle::<1, _>(policy_session)?,
+            policy_session: try_from_entity_handle::<1, _>(policy_session)?,
         })
     }
 }
@@ -773,12 +832,15 @@ impl Marshal for PolicyGetDigest {
     }
 }
 impl<'a> UnmarshalCommand<'a> for PolicyGetDigest {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Handle::validate_policy_session)?])
+    }
     fn unmarshal(
         &[policy_session]: &[EntityHandle<'a>; 1],
         _: &mut &'a [u8],
     ) -> Result<Self, TpmRc> {
         Ok(Self {
-            policy_session: unmarshal_handle::<1, _>(policy_session)?,
+            policy_session: try_from_entity_handle::<1, _>(policy_session)?,
         })
     }
 }
@@ -828,12 +890,15 @@ impl Marshal for PolicyNvWritten {
     }
 }
 impl<'a> UnmarshalCommand<'a> for PolicyNvWritten {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Handle::validate_policy_session)?])
+    }
     fn unmarshal(
         &[policy_session]: &[EntityHandle<'a>; 1],
         src: &mut &'a [u8],
     ) -> Result<Self, TpmRc> {
         Ok(Self {
-            policy_session: unmarshal_handle::<1, _>(policy_session)?,
+            policy_session: try_from_entity_handle::<1, _>(policy_session)?,
             written_set: unmarshal_parameter::<1, _>(src, None)?,
         })
     }
@@ -865,12 +930,15 @@ impl Marshal for PolicyTemplate<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for PolicyTemplate<'a> {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Handle::validate_policy_session)?])
+    }
     fn unmarshal(
         &[policy_session]: &[EntityHandle<'a>; 1],
         src: &mut &'a [u8],
     ) -> Result<Self, TpmRc> {
         Ok(Self {
-            policy_session: unmarshal_handle::<1, _>(policy_session)?,
+            policy_session: try_from_entity_handle::<1, _>(policy_session)?,
             template_hash: unmarshal_parameter::<1, _>(src, None)?,
         })
     }
@@ -907,14 +975,21 @@ impl Marshal for PolicyAuthorizeNV<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for PolicyAuthorizeNV<'a> {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 3], TpmRc> {
+        Ok([
+            unmarshal_handle::<1>(src, Handle::validate_nv_auth)?,
+            unmarshal_handle::<2>(src, Handle::validate_nv_index)?,
+            unmarshal_handle::<3>(src, Handle::validate_policy_session)?,
+        ])
+    }
     fn unmarshal(
         &[auth_handle, nv_index, policy_session]: &[EntityHandle<'a>; 3],
         _: &mut &'a [u8],
     ) -> Result<Self, TpmRc> {
         Ok(Self {
             auth_handle,
-            nv_index: unmarshal_handle::<2, _>(nv_index)?,
-            policy_session: unmarshal_handle::<3, _>(policy_session)?,
+            nv_index: try_from_entity_handle::<2, _>(nv_index)?,
+            policy_session: try_from_entity_handle::<3, _>(policy_session)?,
         })
     }
 }
@@ -954,12 +1029,15 @@ impl Marshal for PolicyCapability<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for PolicyCapability<'a> {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Handle::validate_policy_session)?])
+    }
     fn unmarshal(
         &[policy_session]: &[EntityHandle<'a>; 1],
         src: &mut &'a [u8],
     ) -> Result<Self, TpmRc> {
         Ok(Self {
-            policy_session: unmarshal_handle::<1, _>(policy_session)?,
+            policy_session: try_from_entity_handle::<1, _>(policy_session)?,
             operand_b: unmarshal_parameter::<1, _>(src, None)?,
             offset: unmarshal_parameter::<2, _>(src, None)?,
             operation: unmarshal_parameter::<3, _>(src, None)?,
@@ -995,12 +1073,15 @@ impl Marshal for PolicyParameters<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for PolicyParameters<'a> {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Handle::validate_policy_session)?])
+    }
     fn unmarshal(
         &[policy_session]: &[EntityHandle<'a>; 1],
         src: &mut &'a [u8],
     ) -> Result<Self, TpmRc> {
         Ok(Self {
-            policy_session: unmarshal_handle::<1, _>(policy_session)?,
+            policy_session: try_from_entity_handle::<1, _>(policy_session)?,
             p_hash: unmarshal_parameter::<1, _>(src, None)?,
         })
     }
@@ -1034,12 +1115,15 @@ impl Marshal for PolicyTransportSPDM<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for PolicyTransportSPDM<'a> {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Handle::validate_policy_session)?])
+    }
     fn unmarshal(
         &[policy_session]: &[EntityHandle<'a>; 1],
         src: &mut &'a [u8],
     ) -> Result<Self, TpmRc> {
         Ok(Self {
-            policy_session: unmarshal_handle::<1, _>(policy_session)?,
+            policy_session: try_from_entity_handle::<1, _>(policy_session)?,
             req_key_name: unmarshal_parameter::<1, _>(src, None)?,
             tpm_key_name: unmarshal_parameter::<2, _>(src, None)?,
         })

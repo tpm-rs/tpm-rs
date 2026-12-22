@@ -3,7 +3,8 @@
 //! This module implements the "Non-volatile Storage" commands defined in
 //! **Section 31** of the TPM 2.0 Specification.
 use super::{
-    Command, Response, UnmarshalCommand, UnmarshalResponse, unmarshal_handle, unmarshal_parameter,
+    Command, Response, UnmarshalCommand, UnmarshalResponse, try_from_entity_handle,
+    unmarshal_handle, unmarshal_parameter,
 };
 use crate::{
     errors::{TpmRc, UnmarshalError},
@@ -39,12 +40,15 @@ impl Marshal for NVDefineSpace<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for NVDefineSpace<'a> {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Handle::validate_provision)?])
+    }
     fn unmarshal(
         &[auth_handle]: &[EntityHandle<'a>; 1],
         src: &mut &'a [u8],
     ) -> Result<Self, TpmRc> {
         Ok(Self {
-            auth_handle: unmarshal_handle::<1, _>(auth_handle)?,
+            auth_handle: try_from_entity_handle::<1, _>(auth_handle)?,
             auth: unmarshal_parameter::<1, _>(src, None)?,
             public_info: unmarshal_parameter::<2, _>(src, None)?,
         })
@@ -77,13 +81,19 @@ impl Marshal for NVUndefineSpace<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for NVUndefineSpace<'a> {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 2], TpmRc> {
+        Ok([
+            unmarshal_handle::<1>(src, Handle::validate_provision)?,
+            unmarshal_handle::<2>(src, Handle::validate_defined_nv_index)?,
+        ])
+    }
     fn unmarshal(
         &[auth_handle, nv_index]: &[EntityHandle<'a>; 2],
         _: &mut &'a [u8],
     ) -> Result<Self, TpmRc> {
         Ok(Self {
-            auth_handle: unmarshal_handle::<1, _>(auth_handle)?,
-            nv_index: unmarshal_handle::<2, _>(nv_index)?,
+            auth_handle: try_from_entity_handle::<1, _>(auth_handle)?,
+            nv_index: try_from_entity_handle::<2, _>(nv_index)?,
         })
     }
 }
@@ -114,13 +124,19 @@ impl Marshal for NVUndefineSpaceSpecial<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for NVUndefineSpaceSpecial<'a> {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 2], TpmRc> {
+        Ok([
+            unmarshal_handle::<1>(src, Handle::validate_defined_nv_index)?,
+            unmarshal_handle::<2>(src, Handle::validate_platform)?,
+        ])
+    }
     fn unmarshal(
         &[nv_index, platform]: &[EntityHandle<'a>; 2],
         _: &mut &'a [u8],
     ) -> Result<Self, TpmRc> {
         Ok(Self {
-            nv_index: unmarshal_handle::<1, _>(nv_index)?,
-            platform: unmarshal_handle::<2, _>(platform)?,
+            nv_index: try_from_entity_handle::<1, _>(nv_index)?,
+            platform: try_from_entity_handle::<2, _>(platform)?,
         })
     }
 }
@@ -159,9 +175,12 @@ impl Marshal for NVReadPublic<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for NVReadPublic<'a> {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Handle::validate_nv_index)?])
+    }
     fn unmarshal(&[nv_index]: &[EntityHandle<'a>; 1], _: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            nv_index: unmarshal_handle::<1, _>(nv_index)?,
+            nv_index: try_from_entity_handle::<1, _>(nv_index)?,
         })
     }
 }
@@ -216,13 +235,19 @@ impl Marshal for NVWrite<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for NVWrite<'a> {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 2], TpmRc> {
+        Ok([
+            unmarshal_handle::<1>(src, Handle::validate_nv_auth)?,
+            unmarshal_handle::<2>(src, Handle::validate_nv_index)?,
+        ])
+    }
     fn unmarshal(
         &[auth_handle, nv_index]: &[EntityHandle<'a>; 2],
         src: &mut &'a [u8],
     ) -> Result<Self, TpmRc> {
         Ok(Self {
             auth_handle,
-            nv_index: unmarshal_handle::<2, _>(nv_index)?,
+            nv_index: try_from_entity_handle::<2, _>(nv_index)?,
             data: unmarshal_parameter::<1, _>(src, None)?,
             offset: unmarshal_parameter::<2, _>(src, None)?,
         })
@@ -255,13 +280,19 @@ impl Marshal for NVIncrement<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for NVIncrement<'a> {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 2], TpmRc> {
+        Ok([
+            unmarshal_handle::<1>(src, Handle::validate_nv_auth)?,
+            unmarshal_handle::<2>(src, Handle::validate_nv_index)?,
+        ])
+    }
     fn unmarshal(
         &[auth_handle, nv_index]: &[EntityHandle<'a>; 2],
         _: &mut &'a [u8],
     ) -> Result<Self, TpmRc> {
         Ok(Self {
             auth_handle,
-            nv_index: unmarshal_handle::<2, _>(nv_index)?,
+            nv_index: try_from_entity_handle::<2, _>(nv_index)?,
         })
     }
 }
@@ -293,13 +324,19 @@ impl Marshal for NVExtend<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for NVExtend<'a> {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 2], TpmRc> {
+        Ok([
+            unmarshal_handle::<1>(src, Handle::validate_nv_auth)?,
+            unmarshal_handle::<2>(src, Handle::validate_nv_index)?,
+        ])
+    }
     fn unmarshal(
         &[auth_handle, nv_index]: &[EntityHandle<'a>; 2],
         src: &mut &'a [u8],
     ) -> Result<Self, TpmRc> {
         Ok(Self {
             auth_handle,
-            nv_index: unmarshal_handle::<2, _>(nv_index)?,
+            nv_index: try_from_entity_handle::<2, _>(nv_index)?,
             data: unmarshal_parameter::<1, _>(src, None)?,
         })
     }
@@ -332,13 +369,19 @@ impl Marshal for NVSetBits<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for NVSetBits<'a> {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 2], TpmRc> {
+        Ok([
+            unmarshal_handle::<1>(src, Handle::validate_nv_auth)?,
+            unmarshal_handle::<2>(src, Handle::validate_nv_index)?,
+        ])
+    }
     fn unmarshal(
         &[auth_handle, nv_index]: &[EntityHandle<'a>; 2],
         src: &mut &'a [u8],
     ) -> Result<Self, TpmRc> {
         Ok(Self {
             auth_handle,
-            nv_index: unmarshal_handle::<2, _>(nv_index)?,
+            nv_index: try_from_entity_handle::<2, _>(nv_index)?,
             bits: unmarshal_parameter::<1, _>(src, None)?,
         })
     }
@@ -370,13 +413,19 @@ impl Marshal for NVWriteLock<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for NVWriteLock<'a> {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 2], TpmRc> {
+        Ok([
+            unmarshal_handle::<1>(src, Handle::validate_nv_auth)?,
+            unmarshal_handle::<2>(src, Handle::validate_nv_index)?,
+        ])
+    }
     fn unmarshal(
         &[auth_handle, nv_index]: &[EntityHandle<'a>; 2],
         _: &mut &'a [u8],
     ) -> Result<Self, TpmRc> {
         Ok(Self {
             auth_handle,
-            nv_index: unmarshal_handle::<2, _>(nv_index)?,
+            nv_index: try_from_entity_handle::<2, _>(nv_index)?,
         })
     }
 }
@@ -406,9 +455,12 @@ impl Marshal for NVGlobalWriteLock {
     }
 }
 impl<'a> UnmarshalCommand<'a> for NVGlobalWriteLock {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Handle::validate_provision)?])
+    }
     fn unmarshal(&[auth_handle]: &[EntityHandle<'a>; 1], _: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            auth_handle: unmarshal_handle::<1, _>(auth_handle)?,
+            auth_handle: try_from_entity_handle::<1, _>(auth_handle)?,
         })
     }
 }
@@ -448,13 +500,19 @@ impl Marshal for NVRead<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for NVRead<'a> {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 2], TpmRc> {
+        Ok([
+            unmarshal_handle::<1>(src, Handle::validate_nv_auth)?,
+            unmarshal_handle::<2>(src, Handle::validate_nv_index)?,
+        ])
+    }
     fn unmarshal(
         &[auth_handle, nv_index]: &[EntityHandle<'a>; 2],
         src: &mut &'a [u8],
     ) -> Result<Self, TpmRc> {
         Ok(Self {
             auth_handle,
-            nv_index: unmarshal_handle::<2, _>(nv_index)?,
+            nv_index: try_from_entity_handle::<2, _>(nv_index)?,
             size: unmarshal_parameter::<1, _>(src, None)?,
             offset: unmarshal_parameter::<2, _>(src, None)?,
         })
@@ -506,13 +564,19 @@ impl Marshal for NVReadLock<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for NVReadLock<'a> {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 2], TpmRc> {
+        Ok([
+            unmarshal_handle::<1>(src, Handle::validate_nv_auth)?,
+            unmarshal_handle::<2>(src, Handle::validate_nv_index)?,
+        ])
+    }
     fn unmarshal(
         &[auth_handle, nv_index]: &[EntityHandle<'a>; 2],
         _: &mut &'a [u8],
     ) -> Result<Self, TpmRc> {
         Ok(Self {
             auth_handle,
-            nv_index: unmarshal_handle::<2, _>(nv_index)?,
+            nv_index: try_from_entity_handle::<2, _>(nv_index)?,
         })
     }
 }
@@ -543,9 +607,12 @@ impl Marshal for NVChangeAuth<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for NVChangeAuth<'a> {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Handle::validate_nv_index)?])
+    }
     fn unmarshal(&[nv_index]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            nv_index: unmarshal_handle::<1, _>(nv_index)?,
+            nv_index: try_from_entity_handle::<1, _>(nv_index)?,
             new_auth: unmarshal_parameter::<1, _>(src, None)?,
         })
     }
@@ -597,14 +664,21 @@ impl Marshal for NVCertify<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for NVCertify<'a> {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 3], TpmRc> {
+        Ok([
+            unmarshal_handle::<1>(src, Handle::validate_object_or_null)?,
+            unmarshal_handle::<2>(src, Handle::validate_nv_auth)?,
+            unmarshal_handle::<3>(src, Handle::validate_nv_index)?,
+        ])
+    }
     fn unmarshal(
         &[sign_handle, auth_handle, nv_index]: &[EntityHandle<'a>; 3],
         src: &mut &'a [u8],
     ) -> Result<Self, TpmRc> {
         Ok(Self {
-            sign_handle: unmarshal_handle::<1, _>(sign_handle)?,
+            sign_handle: try_from_entity_handle::<1, _>(sign_handle)?,
             auth_handle,
-            nv_index: unmarshal_handle::<3, _>(nv_index)?,
+            nv_index: try_from_entity_handle::<3, _>(nv_index)?,
             qualifying_data: unmarshal_parameter::<1, _>(src, None)?,
             in_scheme: unmarshal_parameter::<2, _>(src, None)?,
             size: unmarshal_parameter::<3, _>(src, None)?,
@@ -662,12 +736,15 @@ impl Marshal for NVDefineSpace2<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for NVDefineSpace2<'a> {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Handle::validate_provision)?])
+    }
     fn unmarshal(
         &[auth_handle]: &[EntityHandle<'a>; 1],
         src: &mut &'a [u8],
     ) -> Result<Self, TpmRc> {
         Ok(Self {
-            auth_handle: unmarshal_handle::<1, _>(auth_handle)?,
+            auth_handle: try_from_entity_handle::<1, _>(auth_handle)?,
             auth: unmarshal_parameter::<1, _>(src, None)?,
             public_info: unmarshal_parameter::<2, _>(src, None)?,
         })
@@ -708,9 +785,12 @@ impl Marshal for NVReadPublic2<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for NVReadPublic2<'a> {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Handle::validate_nv_index)?])
+    }
     fn unmarshal(&[nv_index]: &[EntityHandle<'a>; 1], _: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            nv_index: unmarshal_handle::<1, _>(nv_index)?,
+            nv_index: try_from_entity_handle::<1, _>(nv_index)?,
         })
     }
 }

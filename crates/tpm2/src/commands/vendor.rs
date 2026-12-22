@@ -45,6 +45,9 @@ impl Marshal for VendorTcgTest<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for VendorTcgTest<'a> {
+    fn unmarshal_handles(_: &mut &[u8]) -> Result<[Handle; 0], TpmRc> {
+        Ok([])
+    }
     fn unmarshal(&[]: &[EntityHandle<'a>; 0], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
             input_data: unmarshal_parameter::<1, _>(src, None)?,
@@ -202,6 +205,9 @@ impl Marshal for Ntc2PreConfig {
     }
 }
 impl<'a> UnmarshalCommand<'a> for Ntc2PreConfig {
+    fn unmarshal_handles(_: &mut &[u8]) -> Result<[Handle; 0], TpmRc> {
+        Ok([])
+    }
     fn unmarshal(&[]: &[EntityHandle<'a>; 0], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
             pre_config: unmarshal_parameter::<1, _>(src, None)?,
@@ -230,6 +236,9 @@ impl Marshal for Ntc2LockPreConfig {
     }
 }
 impl<'a> UnmarshalCommand<'a> for Ntc2LockPreConfig {
+    fn unmarshal_handles(_: &mut &[u8]) -> Result<[Handle; 0], TpmRc> {
+        Ok([])
+    }
     fn unmarshal(&[]: &[EntityHandle<'a>; 0], _: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self)
     }
@@ -262,6 +271,9 @@ impl Marshal for Ntc2GetConfig {
     }
 }
 impl<'a> UnmarshalCommand<'a> for Ntc2GetConfig {
+    fn unmarshal_handles(_: &mut &[u8]) -> Result<[Handle; 0], TpmRc> {
+        Ok([])
+    }
     fn unmarshal(&[]: &[EntityHandle<'a>; 0], _: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self)
     }

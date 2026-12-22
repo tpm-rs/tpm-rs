@@ -76,6 +76,15 @@ impl<H: Hash> HashContext<H> {
     }
 }
 
+/// Checks whether `alg` is supported by `H`, returning `Ok(())` if supported,
+/// [`CryptoError::Unsupported`] if not implemented, or [`CryptoError::Internal`]
+/// on an internal cryptographic error.
+pub fn check_hash_supported<H: Hash>(alg: TpmiAlgHash) -> Result<(), CryptoError> {
+    match_hash_alg!(match alg {
+        TpmiAlgHash::$Alg => { H::$Alg::init().map(|_| ()) },
+    })
+}
+
 /// Writes the digest of the concatenation of `data` into the start of a
 /// caller-provided buffer.
 ///

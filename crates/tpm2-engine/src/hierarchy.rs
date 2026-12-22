@@ -95,7 +95,7 @@ pub(crate) fn decompose(handle: u32) -> (u32, Modifier) {
 /// The base hierarchy of a hierarchy handle; any other handle unchanged (the reference's
 /// `HierarchyNormalizeHandle`).
 pub(crate) fn normalize(handle: u32) -> u32 {
-    decompose(handle).0
+    Handle(handle).normalize_hierarchy().0
 }
 
 /// Whether `handle` is a firmware-limited hierarchy (`TPM_RH_FW_*`).

@@ -243,15 +243,15 @@ fn permanent_nv_index_is_not_defined() {
     let rc = define_space2_raw(
         &mut sim,
         HT_PERMANENT_NV,
-        &nv_public_body(0x0100_0003, OWNER_RW, 8),
+        &nv_public_body(0x1200_0003, OWNER_RW, 8),
     );
     assert_eq!(rc, rc_p2(TpmRc::HANDLE));
 }
 
-/// The union member's `nvIndex` must be in the range of its interface type
-/// (`TPMI_RH_NV_LEGACY_INDEX` for a `TPMS_NV_PUBLIC`, `TPMI_RH_NV_EXP_INDEX` for a
-/// `TPMS_NV_PUBLIC_EXP_ATTR`), else `TPM_RC_VALUE` + `publicInfo`; reserved expanded attribute
-/// bits are `TPM_RC_RESERVED_BITS`; an unknown `handleType` is `TPM_RC_SELECTOR`.
+/// The union member's `nvIndex` must match the selector's handle type
+/// (`TPM_HT_NV_INDEX`, `TPM_HT_EXTERNAL_NV`, or `TPM_HT_PERMANENT_NV`), else
+/// `TPM_RC_VALUE` + `publicInfo`; reserved expanded attribute bits are
+/// `TPM_RC_RESERVED_BITS`; an unknown `handleType` is `TPM_RC_SELECTOR`.
 #[cfg(feature = "cc-nv-define-space2")]
 #[test]
 fn union_members_are_unmarshaled_by_handle_type() {
@@ -276,9 +276,9 @@ fn union_members_are_unmarshaled_by_handle_type() {
             rc_p2(TpmRc::VALUE),
         ),
         (
-            "PERMANENT_NV with a permanent NV handle",
+            "PERMANENT_NV with an ordinary NV handle",
             HT_PERMANENT_NV,
-            nv_public_body(0x1200_0000, OWNER_RW, 8),
+            nv_public_body(0x0100_0000, OWNER_RW, 8),
             rc_p2(TpmRc::VALUE),
         ),
         (

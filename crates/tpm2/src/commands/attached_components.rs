@@ -17,7 +17,8 @@
 //! this module are therefore annotated with Rust's `#[deprecated]` attribute.
 #![allow(deprecated)] // So we can define the now-deprecated Commands / impls.
 use super::{
-    Command, Response, UnmarshalCommand, UnmarshalResponse, unmarshal_handle, unmarshal_parameter,
+    Command, Response, UnmarshalCommand, UnmarshalResponse, try_from_entity_handle,
+    unmarshal_handle, unmarshal_parameter,
 };
 use crate::{
     errors::{TpmRc, UnmarshalError},
@@ -67,9 +68,12 @@ impl Marshal for ACGetCapability {
     }
 }
 impl<'a> UnmarshalCommand<'a> for ACGetCapability {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Handle::validate_ac)?])
+    }
     fn unmarshal(&[ac]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            ac: unmarshal_handle::<1, _>(ac)?,
+            ac: try_from_entity_handle::<1, _>(ac)?,
             capability: unmarshal_parameter::<1, _>(src, None)?,
             count: unmarshal_parameter::<2, _>(src, None)?,
         })
@@ -143,14 +147,21 @@ impl Marshal for ACSend<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for ACSend<'a> {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 3], TpmRc> {
+        Ok([
+            unmarshal_handle::<1>(src, Handle::validate_object)?,
+            unmarshal_handle::<2>(src, Handle::validate_nv_auth)?,
+            unmarshal_handle::<3>(src, Handle::validate_ac)?,
+        ])
+    }
     fn unmarshal(
         &[send_object, auth_handle, ac]: &[EntityHandle<'a>; 3],
         src: &mut &'a [u8],
     ) -> Result<Self, TpmRc> {
         Ok(Self {
-            send_object: unmarshal_handle::<1, _>(send_object)?,
+            send_object: try_from_entity_handle::<1, _>(send_object)?,
             auth_handle,
-            ac: unmarshal_handle::<3, _>(ac)?,
+            ac: try_from_entity_handle::<3, _>(ac)?,
             ac_in: unmarshal_parameter::<1, _>(src, None)?,
         })
     }
@@ -214,12 +225,15 @@ impl Marshal for PolicyACSendSelect<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for PolicyACSendSelect<'a> {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Handle::validate_policy_session)?])
+    }
     fn unmarshal(
         &[policy_session]: &[EntityHandle<'a>; 1],
         src: &mut &'a [u8],
     ) -> Result<Self, TpmRc> {
         Ok(Self {
-            policy_session: unmarshal_handle::<1, _>(policy_session)?,
+            policy_session: try_from_entity_handle::<1, _>(policy_session)?,
             object_name: unmarshal_parameter::<1, _>(src, None)?,
             auth_object_name: unmarshal_parameter::<2, _>(src, None)?,
             ac_name: unmarshal_parameter::<3, _>(src, None)?,

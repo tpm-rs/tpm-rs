@@ -1,0 +1,51 @@
+nv-public2-permanent-nv: validate TPM_HT_PERMANENT_NV handle type in TPMU_NV_PUBLIC_2
+
+Classification: spec-deviation bug fix.
+
+Specification (TPM 2.0 Part 2, Section 13.7, Table "Definition of
+TPMT_NV_PUBLIC_2 Structure"): "The handleType member is the same as the first
+byte of the public member, the nvIndex field."
+
+`TPMU_NV_PUBLIC_2_Unmarshal` dispatches `TPM_HT_PERMANENT_NV` to
+`TPMS_NV_PUBLIC_Unmarshal`, which checks `TPMI_RH_NV_LEGACY_INDEX`
+(`0x01000000..=0x01FFFFFF`), accepting ordinary NV handles and rejecting
+permanent NV handles (`0x12000000..=0x12FFFFFF`) with `TPM_RC_VALUE`.
+Validate the `TPM_HT_PERMANENT_NV` handle type directly before unmarshaling
+`nameAlg` and the remaining `TPMS_NV_PUBLIC` fields.
+
+diff --git a/src/Unmarshal.c b/src/Unmarshal.c
+--- a/src/Unmarshal.c
++++ b/src/Unmarshal.c
+@@ -4525,8 +4525,31 @@ TPMU_NV_PUBLIC_2_Unmarshal( TPMU_NV_PUBLIC_2 *target, BYTE **buffer, INT32 *size
+       case TPM_HT_EXTERNAL_NV:
+ 	rc = TPMS_NV_PUBLIC_EXP_ATTR_Unmarshal(&target->externalNV, buffer, size);
+ 	break;
+       case TPM_HT_PERMANENT_NV:
+-	rc = TPMS_NV_PUBLIC_Unmarshal(&target->permanentNV, buffer, size);
++	// tpm-rs differential testing -- spec deviation fix (NOT
++	// determinism): TPMT_NV_PUBLIC_2 requires handleType to match the
++	// high byte of nvIndex (TPM_HT_PERMANENT_NV), not
++	// TPMI_RH_NV_LEGACY_INDEX.
++	rc = UINT32_Unmarshal(&target->permanentNV.nvIndex, buffer, size);
++	if (rc == TPM_RC_SUCCESS
++	    && (target->permanentNV.nvIndex >> HR_SHIFT) != TPM_HT_PERMANENT_NV) {
++	    rc = TPM_RC_VALUE;
++	}
++	if (rc == TPM_RC_SUCCESS) {
++	    rc = TPMI_ALG_HASH_Unmarshal(&target->permanentNV.nameAlg, buffer, size, NO);
++	}
++	if (rc == TPM_RC_SUCCESS) {
++	    rc = TPMA_NV_Unmarshal(&target->permanentNV.attributes, buffer, size);
++	}
++	if (rc == TPM_RC_SUCCESS) {
++	    rc = TPM2B_DIGEST_Unmarshal(&target->permanentNV.authPolicy, buffer, size);
++	}
++	if (rc == TPM_RC_SUCCESS) {
++	    rc = UINT16_Unmarshal(&target->permanentNV.dataSize, buffer, size);
++	}
++	if (rc == TPM_RC_SUCCESS && target->permanentNV.dataSize > MAX_NV_INDEX_SIZE) {
++	    rc = TPM_RC_SIZE;
++	}
+ 	break;
+       default:
+ 	rc = TPM_RC_SELECTOR;

@@ -27,10 +27,10 @@
 //! hashed (parameter-area handles are hashed directly as 4-byte values), so
 //! they are plain [`Handle`]s (or [`SequenceHandle`](crate::SequenceHandle)s).
 //!
-//! We do not yet validate handle numeric ranges per spec interface type
-//! (`TPMI_DH_OBJECT`, `TPMI_DH_PCR`, `TPMI_RH_NV_INDEX`, etc.). In the future,
-//! [`UnmarshalCommand::unmarshal`] and [`UnmarshalResponse::unmarshal`] will
-//! check that handles are in the correct range.
+//! [`UnmarshalCommand::unmarshal_handles`] validates command handle numeric ranges
+//! per spec interface type (`TPMI_DH_OBJECT`, `TPMI_DH_PCR`,
+//! `TPMI_RH_NV_INDEX`, etc.). [`UnmarshalResponse::unmarshal`] does not yet
+//! validate response handles.
 //!
 //! ### `TPM2B_NAME` ([`Name`](crate::Name))
 //!
@@ -145,6 +145,9 @@ pub trait Command: Marshal {
 
 /// Trait for unmarshaling a [`Command`] from its handles and parameter bytes.
 pub trait UnmarshalCommand<'a>: Command + 'a {
+    /// Unmarshals and range-validates the `NUM_HANDLES` handles for this command.
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<Self::HandleArray<Handle>, TpmRc>;
+
     /// Unmarshals the parameters from `src` and combines them with `handles`.
     ///
     /// On success, `*src` contains any remaining unused bytes. On error,
@@ -156,7 +159,21 @@ pub trait UnmarshalCommand<'a>: Command + 'a {
     ) -> Result<Self, TpmRc>;
 }
 
-pub(crate) fn unmarshal_handle<
+pub(crate) type HandleValidator = ParameterValidator<Handle>;
+
+/// Unmarshals a 4-byte wire handle at 1-based position `N` and runs `valid`.
+pub(crate) fn unmarshal_handle<const N: u8>(
+    src: &mut &[u8],
+    valid: HandleValidator,
+) -> Result<Handle, TpmRc> {
+    let pos = const { Position::handle(N) };
+    let val = Handle::unmarshal(src).map_err(|e| e.with(pos))?;
+    valid(&val).map_err(|e| e.with(pos))?;
+    Ok(val)
+}
+
+/// Narrows an already-resolved `EntityHandle` to the command slot's handle type.
+pub(crate) fn try_from_entity_handle<
     'a,
     const N: u8,
     T: TryFrom<EntityHandle<'a>, Error = UnmarshalError>,

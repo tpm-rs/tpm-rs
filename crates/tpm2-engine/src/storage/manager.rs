@@ -38,17 +38,24 @@ impl<S: NvStorage + ?Sized> IndexState for S {
     }
 
     fn read_reserved(&self, offset: usize, buf: &mut [u8]) -> Result<(), StorageError> {
-        if offset + buf.len() > RESERVED_SIZE {
+        if offset
+            .checked_add(buf.len())
+            .is_none_or(|end| end > RESERVED_SIZE)
+        {
             return Err(StorageError::OutOfBounds);
         }
-        self.read_nv(offset, buf).map(|_| ())
+        read_exact(self, offset, buf)
     }
 
     fn write_reserved(&mut self, offset: usize, data: &[u8]) -> Result<(), StorageError> {
-        if offset + data.len() > RESERVED_SIZE {
+        if offset
+            .checked_add(data.len())
+            .is_none_or(|end| end > RESERVED_SIZE)
+        {
             return Err(StorageError::OutOfBounds);
         }
-        self.write_nv(offset, data).map(|_| ())
+        write_all(self, offset, data)?;
+        self.flush()
     }
 
     fn items(&self) -> Result<[ItemMetadata; MAX_ITEMS], StorageError> {
@@ -78,9 +85,14 @@ impl<S: NvStorage + ?Sized> IndexState for S {
         let free_idx = free_idx.ok_or(StorageError::OutOfBounds)?; // No room in TOC
 
         let current_usage = total_used_bytes(&toc);
-        if current_usage + (size as usize) > self.capacity() {
+        if current_usage
+            .checked_add(size as usize)
+            .is_none_or(|end| end > self.capacity())
+        {
             return Err(StorageError::OutOfBounds); // No room in physical storage
         }
+
+        zero_range(self, current_usage, size as usize)?;
 
         toc[free_idx] = ItemMetadata {
             handle,
@@ -109,11 +121,12 @@ impl<S: NvStorage + ?Sized> IndexState for S {
 
         while shift_src < end_of_data {
             let bytes_to_copy = core::cmp::min(64, end_of_data - shift_src);
-            self.read_nv(shift_src, &mut chunk[..bytes_to_copy])?;
-            self.write_nv(shift_dst, &chunk[..bytes_to_copy])?;
+            read_exact(self, shift_src, &mut chunk[..bytes_to_copy])?;
+            write_all(self, shift_dst, &chunk[..bytes_to_copy])?;
             shift_src += bytes_to_copy;
             shift_dst += bytes_to_copy;
         }
+        zero_range(self, shift_dst, size)?;
 
         // Shift TOC down
         for i in idx..(MAX_ITEMS - 1) {
@@ -139,7 +152,10 @@ impl<S: NvStorage + ?Sized> IndexState for S {
 
         if new_size_usize > old_size {
             let diff = new_size_usize - old_size;
-            if end_of_data + diff > self.capacity() {
+            if end_of_data
+                .checked_add(diff)
+                .is_none_or(|end| end > self.capacity())
+            {
                 return Err(StorageError::OutOfBounds);
             }
             let mut shift_src = end_of_data;
@@ -147,20 +163,22 @@ impl<S: NvStorage + ?Sized> IndexState for S {
             while shift_src > offset + old_size {
                 let bytes_to_copy = core::cmp::min(64, shift_src - (offset + old_size));
                 shift_src -= bytes_to_copy;
-                self.read_nv(shift_src, &mut chunk[..bytes_to_copy])?;
-                self.write_nv(shift_src + diff, &chunk[..bytes_to_copy])?;
+                read_exact(self, shift_src, &mut chunk[..bytes_to_copy])?;
+                write_all(self, shift_src + diff, &chunk[..bytes_to_copy])?;
             }
+            zero_range(self, offset + old_size, diff)?;
         } else {
             let mut shift_src = offset + old_size;
             let mut shift_dst = offset + new_size_usize;
             let mut chunk = [0u8; 64];
             while shift_src < end_of_data {
                 let bytes_to_copy = core::cmp::min(64, end_of_data - shift_src);
-                self.read_nv(shift_src, &mut chunk[..bytes_to_copy])?;
-                self.write_nv(shift_dst, &chunk[..bytes_to_copy])?;
+                read_exact(self, shift_src, &mut chunk[..bytes_to_copy])?;
+                write_all(self, shift_dst, &chunk[..bytes_to_copy])?;
                 shift_src += bytes_to_copy;
                 shift_dst += bytes_to_copy;
             }
+            zero_range(self, shift_dst, old_size - new_size_usize)?;
         }
 
         toc[idx].data_size = new_size;
@@ -176,11 +194,14 @@ impl<S: NvStorage + ?Sized> IndexState for S {
         let toc = read_toc(self)?;
         let (_, base_offset, item) = find_item(handle, &toc).ok_or(StorageError::AccessDenied)?;
 
-        if item_offset as usize + data.len() > item.data_size as usize {
+        if (item_offset as usize)
+            .checked_add(data.len())
+            .is_none_or(|end| end > item.data_size as usize)
+        {
             return Err(StorageError::OutOfBounds);
         }
 
-        self.write_nv(base_offset + item_offset as usize, data)?;
+        write_all(self, base_offset + item_offset as usize, data)?;
         self.flush()
     }
 
@@ -193,12 +214,14 @@ impl<S: NvStorage + ?Sized> IndexState for S {
         let toc = read_toc(self)?;
         let (_, base_offset, item) = find_item(handle, &toc).ok_or(StorageError::AccessDenied)?;
 
-        if item_offset as usize + buf.len() > item.data_size as usize {
+        if (item_offset as usize)
+            .checked_add(buf.len())
+            .is_none_or(|end| end > item.data_size as usize)
+        {
             return Err(StorageError::OutOfBounds);
         }
 
-        self.read_nv(base_offset + item_offset as usize, buf)?;
-        Ok(())
+        read_exact(self, base_offset + item_offset as usize, buf)
     }
 
     fn get_metadata(&self, handle: Handle) -> Result<ItemMetadata, StorageError> {
@@ -208,12 +231,51 @@ impl<S: NvStorage + ?Sized> IndexState for S {
     }
 }
 
+fn read_exact<S: NvStorage + ?Sized>(
+    storage: &S,
+    offset: usize,
+    buf: &mut [u8],
+) -> Result<(), StorageError> {
+    let n = storage.read_nv(offset, buf)?;
+    if n != buf.len() {
+        return Err(StorageError::HardwareError);
+    }
+    Ok(())
+}
+
+fn write_all<S: NvStorage + ?Sized>(
+    storage: &mut S,
+    offset: usize,
+    data: &[u8],
+) -> Result<(), StorageError> {
+    let n = storage.write_nv(offset, data)?;
+    if n != data.len() {
+        return Err(StorageError::HardwareError);
+    }
+    Ok(())
+}
+
+fn zero_range<S: NvStorage + ?Sized>(
+    storage: &mut S,
+    mut offset: usize,
+    mut remaining: usize,
+) -> Result<(), StorageError> {
+    const ZEROS: [u8; 64] = [0u8; 64];
+    while remaining > 0 {
+        let n = core::cmp::min(ZEROS.len(), remaining);
+        write_all(storage, offset, &ZEROS[..n])?;
+        offset += n;
+        remaining -= n;
+    }
+    Ok(())
+}
+
 /// Reads the entire TOC into a fixed-size array.
 fn read_toc<S: NvStorage + ?Sized>(storage: &S) -> Result<[ItemMetadata; MAX_ITEMS], StorageError> {
     let mut toc = [ItemMetadata::empty(); MAX_ITEMS];
     let mut buf = [0u8; ItemMetadata::SIZE];
     for (i, item) in toc.iter_mut().enumerate() {
-        storage.read_nv(RESERVED_SIZE + i * ItemMetadata::SIZE, &mut buf)?;
+        read_exact(storage, RESERVED_SIZE + i * ItemMetadata::SIZE, &mut buf)?;
         *item = ItemMetadata::from_bytes(&buf);
     }
     Ok(toc)
@@ -256,7 +318,11 @@ fn write_toc<S: NvStorage + ?Sized>(
     toc: &[ItemMetadata; MAX_ITEMS],
 ) -> Result<(), StorageError> {
     for (i, item) in toc.iter().enumerate() {
-        storage.write_nv(RESERVED_SIZE + i * ItemMetadata::SIZE, &item.to_bytes())?;
+        write_all(
+            storage,
+            RESERVED_SIZE + i * ItemMetadata::SIZE,
+            &item.to_bytes(),
+        )?;
     }
     // Force flush
     storage.flush()

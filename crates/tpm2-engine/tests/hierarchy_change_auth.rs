@@ -149,15 +149,12 @@ fn test_no_nv_writes_stress() {
     req_buf[len_offset..len_offset + 4].copy_from_slice(&total_len.to_be_bytes());
     req_buf[auth_len_offset..auth_len_offset + 4].copy_from_slice(&auth_len.to_be_bytes());
 
+    let writes_before = tpm.state().nv.index.writes;
     let mut response = [0u8; MAX_RESPONSE_SIZE];
     let _ = tpm.execute_command(tpm2::Locality::ZERO, &req_buf[..offset], &mut response);
     let rc = u32::from_be_bytes(response[6..10].try_into().unwrap());
     assert_eq!(rc, 0);
-    // Since the storage was created (manufacture included): two writes of the table of contents
-    // (one write per entry; the hierarchy record and the NV copy of the orderly-Index RAM are
-    // defined) and three item writes.
-    assert_eq!(
-        storage.writes,
-        2 * tpm2_engine::storage::manager::MAX_ITEMS + 3
-    );
+    // `TPM2_HierarchyChangeAuth` only updates the existing hierarchy record (1 write; no TOC
+    // rewrite or new allocation).
+    assert_eq!(storage.writes - writes_before, 1);
 }

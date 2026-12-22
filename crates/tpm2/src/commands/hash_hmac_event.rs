@@ -3,7 +3,8 @@
 //! This module implements the "Hash/HMAC/Event Sequences" commands defined in
 //! **Section 17** of the TPM 2.0 Specification.
 use super::{
-    Command, Response, UnmarshalCommand, UnmarshalResponse, unmarshal_handle, unmarshal_parameter,
+    Command, Response, UnmarshalCommand, UnmarshalResponse, try_from_entity_handle,
+    unmarshal_handle, unmarshal_parameter,
 };
 use crate::{
     errors::{TpmRc, UnmarshalError},
@@ -48,9 +49,12 @@ impl Marshal for HMACStart<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for HMACStart<'a> {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Handle::validate_object)?])
+    }
     fn unmarshal(&[handle]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            handle: unmarshal_handle::<1, _>(handle)?,
+            handle: try_from_entity_handle::<1, _>(handle)?,
             auth: unmarshal_parameter::<1, _>(src, None)?,
             hash_alg: unmarshal_parameter::<2, _>(src, None)?,
         })
@@ -111,9 +115,12 @@ impl Marshal for MACStart<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for MACStart<'a> {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Handle::validate_object)?])
+    }
     fn unmarshal(&[handle]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            handle: unmarshal_handle::<1, _>(handle)?,
+            handle: try_from_entity_handle::<1, _>(handle)?,
             auth: unmarshal_parameter::<1, _>(src, None)?,
             in_scheme: unmarshal_parameter::<2, _>(src, None)?,
         })
@@ -153,6 +160,9 @@ impl Marshal for HashSequenceStart<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for HashSequenceStart<'a> {
+    fn unmarshal_handles(_: &mut &[u8]) -> Result<[Handle; 0], TpmRc> {
+        Ok([])
+    }
     fn unmarshal(&[]: &[EntityHandle<'a>; 0], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
             auth: unmarshal_parameter::<1, _>(src, None)?,
@@ -216,9 +226,12 @@ impl Marshal for SignSequenceStart<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for SignSequenceStart<'a> {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Handle::validate_object)?])
+    }
     fn unmarshal(&[key_handle]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            key_handle: unmarshal_handle::<1, _>(key_handle)?,
+            key_handle: try_from_entity_handle::<1, _>(key_handle)?,
             auth: unmarshal_parameter::<1, _>(src, None)?,
             context: unmarshal_parameter::<2, _>(src, None)?,
         })
@@ -283,9 +296,12 @@ impl Marshal for VerifySequenceStart<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for VerifySequenceStart<'a> {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Handle::validate_object)?])
+    }
     fn unmarshal(&[key_handle]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            key_handle: unmarshal_handle::<1, _>(key_handle)?,
+            key_handle: try_from_entity_handle::<1, _>(key_handle)?,
             auth: unmarshal_parameter::<1, _>(src, None)?,
             hint: unmarshal_parameter::<2, _>(src, None)?,
             context: unmarshal_parameter::<3, _>(src, None)?,
@@ -340,12 +356,15 @@ impl Marshal for SequenceUpdate<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for SequenceUpdate<'a> {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Handle::validate_object)?])
+    }
     fn unmarshal(
         &[sequence_handle]: &[EntityHandle<'a>; 1],
         src: &mut &'a [u8],
     ) -> Result<Self, TpmRc> {
         Ok(Self {
-            sequence_handle: unmarshal_handle::<1, _>(sequence_handle)?,
+            sequence_handle: try_from_entity_handle::<1, _>(sequence_handle)?,
             buffer: unmarshal_parameter::<1, _>(src, None)?,
         })
     }
@@ -386,12 +405,15 @@ impl Marshal for SequenceComplete<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for SequenceComplete<'a> {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Handle::validate_object)?])
+    }
     fn unmarshal(
         &[sequence_handle]: &[EntityHandle<'a>; 1],
         src: &mut &'a [u8],
     ) -> Result<Self, TpmRc> {
         Ok(Self {
-            sequence_handle: unmarshal_handle::<1, _>(sequence_handle)?,
+            sequence_handle: try_from_entity_handle::<1, _>(sequence_handle)?,
             buffer: unmarshal_parameter::<1, _>(src, None)?,
             // `hierarchy` is a `TPMI_RH_HIERARCHY+` parameter.
             hierarchy: unmarshal_parameter::<2, _>(src, Some(Handle::validate_hierarchy))?,
@@ -456,13 +478,19 @@ impl Marshal for EventSequenceComplete<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for EventSequenceComplete<'a> {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 2], TpmRc> {
+        Ok([
+            unmarshal_handle::<1>(src, Handle::validate_pcr_or_null)?,
+            unmarshal_handle::<2>(src, Handle::validate_object)?,
+        ])
+    }
     fn unmarshal(
         &[pcr_handle, sequence_handle]: &[EntityHandle<'a>; 2],
         src: &mut &'a [u8],
     ) -> Result<Self, TpmRc> {
         Ok(Self {
-            pcr_handle: unmarshal_handle::<1, _>(pcr_handle)?,
-            sequence_handle: unmarshal_handle::<2, _>(sequence_handle)?,
+            pcr_handle: try_from_entity_handle::<1, _>(pcr_handle)?,
+            sequence_handle: try_from_entity_handle::<2, _>(sequence_handle)?,
             buffer: unmarshal_parameter::<1, _>(src, None)?,
         })
     }

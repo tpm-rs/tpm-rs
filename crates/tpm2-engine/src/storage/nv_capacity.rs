@@ -267,12 +267,17 @@ pub fn parse_index_record(record: &[u8]) -> Option<(u32, u16)> {
     };
     let auth_size = usize::from(be16(0)?);
     // TPM2B_NV_PUBLIC: size, nvIndex (4), nameAlg (2), attributes (4), authPolicy, dataSize.
-    let public = 2 + auth_size + 2;
+    let public_at = 2usize.checked_add(auth_size)?;
+    let public_size = usize::from(be16(public_at)?);
+    let public = public_at.checked_add(2)?;
     let attributes = record
-        .get(public + 6..public + 10)
+        .get(public.checked_add(6)?..public.checked_add(10)?)
         .map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]))?;
-    let policy_size = usize::from(be16(public + 10)?);
-    let data_size = be16(public + 12 + policy_size)?;
+    let policy_size = usize::from(be16(public.checked_add(10)?)?);
+    if public_size != 14usize.checked_add(policy_size)? {
+        return None;
+    }
+    let data_size = be16(public.checked_add(12)?.checked_add(policy_size)?)?;
     Some((attributes, data_size))
 }
 
@@ -287,6 +292,9 @@ const MAX_INDEX_RECORD_PREFIX: usize = 66 + 80;
 /// # Errors
 /// A storage error, or [`StorageError::HardwareError`] for an Index record that does not parse.
 pub fn scan(storage: &(impl IndexState + ?Sized)) -> Result<NvUsage, StorageError> {
+    if storage.nv_capacity() < NV_MEMORY_SIZE as usize {
+        return Err(StorageError::HardwareError);
+    }
     let mut usage = NvUsage::default();
     for item in storage.items()?.iter().take_while(|item| item.in_use != 0) {
         match item.handle >> 24 {
@@ -429,10 +437,10 @@ mod tests {
     /// Index records parse to their attributes and data size; truncated ones don't.
     #[test]
     fn index_records_parse() {
-        // TPM2B_AUTH (2 bytes) || TPM2B_NV_PUBLIC (16 bytes: nvIndex, nameAlg, attributes,
+        // TPM2B_AUTH (2 bytes) || TPM2B_NV_PUBLIC (14 bytes: nvIndex, nameAlg, attributes,
         // empty authPolicy, dataSize 32).
         let record: [u8; 22] = [
-            0, 2, 0xAA, 0xBB, 0, 16, 0x01, 0x50, 0, 0, 0x00, 0x0B, 0x04, 0x06, 0x00, 0x04, 0, 0, 0,
+            0, 2, 0xAA, 0xBB, 0, 14, 0x01, 0x50, 0, 0, 0x00, 0x0B, 0x04, 0x06, 0x00, 0x04, 0, 0, 0,
             32, 0xEE, 0xEE,
         ];
         assert_eq!(parse_index_record(&record), Some((0x0406_0004, 32)));

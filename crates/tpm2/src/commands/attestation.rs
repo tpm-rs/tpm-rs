@@ -3,7 +3,8 @@
 //! This module implements the "Attestation Commands" commands defined in
 //! **Section 18** of the TPM 2.0 Specification.
 use super::{
-    Command, Response, UnmarshalCommand, UnmarshalResponse, unmarshal_handle, unmarshal_parameter,
+    Command, Response, UnmarshalCommand, UnmarshalResponse, try_from_entity_handle,
+    unmarshal_handle, unmarshal_parameter,
 };
 use crate::{
     errors::{TpmRc, UnmarshalError},
@@ -47,13 +48,19 @@ impl Marshal for Certify<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for Certify<'a> {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 2], TpmRc> {
+        Ok([
+            unmarshal_handle::<1>(src, Handle::validate_object)?,
+            unmarshal_handle::<2>(src, Handle::validate_object_or_null)?,
+        ])
+    }
     fn unmarshal(
         &[object_handle, sign_handle]: &[EntityHandle<'a>; 2],
         src: &mut &'a [u8],
     ) -> Result<Self, TpmRc> {
         Ok(Self {
-            object_handle: unmarshal_handle::<1, _>(object_handle)?,
-            sign_handle: unmarshal_handle::<2, _>(sign_handle)?,
+            object_handle: try_from_entity_handle::<1, _>(object_handle)?,
+            sign_handle: try_from_entity_handle::<2, _>(sign_handle)?,
             qualifying_data: unmarshal_parameter::<1, _>(src, None)?,
             in_scheme: unmarshal_parameter::<2, _>(src, None)?,
         })
@@ -124,13 +131,19 @@ impl Marshal for CertifyCreation<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for CertifyCreation<'a> {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 2], TpmRc> {
+        Ok([
+            unmarshal_handle::<1>(src, Handle::validate_object_or_null)?,
+            unmarshal_handle::<2>(src, Handle::validate_object)?,
+        ])
+    }
     fn unmarshal(
         &[sign_handle, object_handle]: &[EntityHandle<'a>; 2],
         src: &mut &'a [u8],
     ) -> Result<Self, TpmRc> {
         Ok(Self {
-            sign_handle: unmarshal_handle::<1, _>(sign_handle)?,
-            object_handle: unmarshal_handle::<2, _>(object_handle)?,
+            sign_handle: try_from_entity_handle::<1, _>(sign_handle)?,
+            object_handle: try_from_entity_handle::<2, _>(object_handle)?,
             qualifying_data: unmarshal_parameter::<1, _>(src, None)?,
             creation_hash: unmarshal_parameter::<2, _>(src, None)?,
             in_scheme: unmarshal_parameter::<3, _>(src, None)?,
@@ -198,12 +211,15 @@ impl Marshal for Quote<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for Quote<'a> {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Handle::validate_object_or_null)?])
+    }
     fn unmarshal(
         &[sign_handle]: &[EntityHandle<'a>; 1],
         src: &mut &'a [u8],
     ) -> Result<Self, TpmRc> {
         Ok(Self {
-            sign_handle: unmarshal_handle::<1, _>(sign_handle)?,
+            sign_handle: try_from_entity_handle::<1, _>(sign_handle)?,
             qualifying_data: unmarshal_parameter::<1, _>(src, None)?,
             in_scheme: unmarshal_parameter::<2, _>(src, None)?,
             pcr_select: unmarshal_parameter::<3, _>(src, None)?,
@@ -273,14 +289,21 @@ impl Marshal for GetSessionAuditDigest<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for GetSessionAuditDigest<'a> {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 3], TpmRc> {
+        Ok([
+            unmarshal_handle::<1>(src, Handle::validate_endorsement)?,
+            unmarshal_handle::<2>(src, Handle::validate_object_or_null)?,
+            unmarshal_handle::<3>(src, Handle::validate_hmac_session)?,
+        ])
+    }
     fn unmarshal(
         &[privacy_admin_handle, sign_handle, session_handle]: &[EntityHandle<'a>; 3],
         src: &mut &'a [u8],
     ) -> Result<Self, TpmRc> {
         Ok(Self {
-            privacy_admin_handle: unmarshal_handle::<1, _>(privacy_admin_handle)?,
-            sign_handle: unmarshal_handle::<2, _>(sign_handle)?,
-            session_handle: unmarshal_handle::<3, _>(session_handle)?,
+            privacy_admin_handle: try_from_entity_handle::<1, _>(privacy_admin_handle)?,
+            sign_handle: try_from_entity_handle::<2, _>(sign_handle)?,
+            session_handle: try_from_entity_handle::<3, _>(session_handle)?,
             qualifying_data: unmarshal_parameter::<1, _>(src, None)?,
             in_scheme: unmarshal_parameter::<2, _>(src, None)?,
         })
@@ -347,13 +370,19 @@ impl Marshal for GetCommandAuditDigest<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for GetCommandAuditDigest<'a> {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 2], TpmRc> {
+        Ok([
+            unmarshal_handle::<1>(src, Handle::validate_endorsement)?,
+            unmarshal_handle::<2>(src, Handle::validate_object_or_null)?,
+        ])
+    }
     fn unmarshal(
         &[privacy_handle, sign_handle]: &[EntityHandle<'a>; 2],
         src: &mut &'a [u8],
     ) -> Result<Self, TpmRc> {
         Ok(Self {
-            privacy_handle: unmarshal_handle::<1, _>(privacy_handle)?,
-            sign_handle: unmarshal_handle::<2, _>(sign_handle)?,
+            privacy_handle: try_from_entity_handle::<1, _>(privacy_handle)?,
+            sign_handle: try_from_entity_handle::<2, _>(sign_handle)?,
             qualifying_data: unmarshal_parameter::<1, _>(src, None)?,
             in_scheme: unmarshal_parameter::<2, _>(src, None)?,
         })
@@ -420,13 +449,19 @@ impl Marshal for GetTime<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for GetTime<'a> {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 2], TpmRc> {
+        Ok([
+            unmarshal_handle::<1>(src, Handle::validate_endorsement)?,
+            unmarshal_handle::<2>(src, Handle::validate_object_or_null)?,
+        ])
+    }
     fn unmarshal(
         &[privacy_admin_handle, sign_handle]: &[EntityHandle<'a>; 2],
         src: &mut &'a [u8],
     ) -> Result<Self, TpmRc> {
         Ok(Self {
-            privacy_admin_handle: unmarshal_handle::<1, _>(privacy_admin_handle)?,
-            sign_handle: unmarshal_handle::<2, _>(sign_handle)?,
+            privacy_admin_handle: try_from_entity_handle::<1, _>(privacy_admin_handle)?,
+            sign_handle: try_from_entity_handle::<2, _>(sign_handle)?,
             qualifying_data: unmarshal_parameter::<1, _>(src, None)?,
             in_scheme: unmarshal_parameter::<2, _>(src, None)?,
         })
@@ -496,13 +531,19 @@ impl Marshal for CertifyX509<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for CertifyX509<'a> {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 2], TpmRc> {
+        Ok([
+            unmarshal_handle::<1>(src, Handle::validate_object)?,
+            unmarshal_handle::<2>(src, Handle::validate_object_or_null)?,
+        ])
+    }
     fn unmarshal(
         &[object_handle, sign_handle]: &[EntityHandle<'a>; 2],
         src: &mut &'a [u8],
     ) -> Result<Self, TpmRc> {
         Ok(Self {
-            object_handle: unmarshal_handle::<1, _>(object_handle)?,
-            sign_handle: unmarshal_handle::<2, _>(sign_handle)?,
+            object_handle: try_from_entity_handle::<1, _>(object_handle)?,
+            sign_handle: try_from_entity_handle::<2, _>(sign_handle)?,
             reserved: unmarshal_parameter::<1, _>(src, None)?,
             in_scheme: unmarshal_parameter::<2, _>(src, None)?,
             partial_certificate: unmarshal_parameter::<3, _>(src, None)?,

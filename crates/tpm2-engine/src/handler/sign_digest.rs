@@ -59,7 +59,10 @@ pub(crate) fn is_signing_object(obj: &TransientObject) -> bool {
     obj.public
         .object_attributes
         .contains(TpmaObject::SIGN_ENCRYPT)
-        && !matches!(obj.public.parms_and_id, OwnedPublicParmsAndId::Sym(..))
+        && !matches!(
+            obj.public.parms_and_id,
+            OwnedPublicParmsAndId::Sym(..) | OwnedPublicParmsAndId::Mlkem(..)
+        )
 }
 
 /// The signing scheme of the key itself (`CryptSelectSignScheme()` with a `TPM_ALG_NULL`
@@ -242,7 +245,10 @@ pub(crate) fn sign_digest<P: Platform>(
             hash_alg,
             cmd.digest.get_buffer(),
         )?;
-        if cmd.validation.digest().get_buffer() != ticket_hmac.get_buffer() {
+        if !crate::util::constant_time_eq(
+            cmd.validation.digest().get_buffer(),
+            ticket_hmac.get_buffer(),
+        ) {
             return Err(TpmRc::TICKET.with(Position::parameter(3)));
         }
     } else if cmd.digest.get_size() as usize != hash_alg.digest_size() {
@@ -469,7 +475,10 @@ impl<P: Platform> Engine<'_, P> {
                         hash_alg,
                         digest,
                     )?;
-                    if cmd.validation.digest().get_buffer() != ticket_hmac.get_buffer() {
+                    if !crate::util::constant_time_eq(
+                        cmd.validation.digest().get_buffer(),
+                        ticket_hmac.get_buffer(),
+                    ) {
                         return Err(TpmRc::TICKET.with(Position::parameter(3)));
                     }
                 } else if digest.len() != hash_alg.digest_size() {

@@ -3,7 +3,8 @@
 //! This module implements the "Asymmetric Primitives" commands defined in
 //! **Section 14** of the TPM 2.0 Specification.
 use super::{
-    Command, Response, UnmarshalCommand, UnmarshalResponse, unmarshal_handle, unmarshal_parameter,
+    Command, Response, UnmarshalCommand, UnmarshalResponse, try_from_entity_handle,
+    unmarshal_handle, unmarshal_parameter,
 };
 use crate::{
     errors::{TpmRc, UnmarshalError},
@@ -48,9 +49,12 @@ impl Marshal for RSAEncrypt<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for RSAEncrypt<'a> {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Handle::validate_object)?])
+    }
     fn unmarshal(&[key_handle]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            key_handle: unmarshal_handle::<1, _>(key_handle)?,
+            key_handle: try_from_entity_handle::<1, _>(key_handle)?,
             message: unmarshal_parameter::<1, _>(src, None)?,
             in_scheme: unmarshal_parameter::<2, _>(src, None)?,
             label: unmarshal_parameter::<3, _>(src, None)?,
@@ -114,9 +118,12 @@ impl Marshal for RSADecrypt<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for RSADecrypt<'a> {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Handle::validate_object)?])
+    }
     fn unmarshal(&[key_handle]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            key_handle: unmarshal_handle::<1, _>(key_handle)?,
+            key_handle: try_from_entity_handle::<1, _>(key_handle)?,
             cipher_text: unmarshal_parameter::<1, _>(src, None)?,
             in_scheme: unmarshal_parameter::<2, _>(src, None)?,
             label: unmarshal_parameter::<3, _>(src, None)?,
@@ -175,9 +182,12 @@ impl Marshal for ECDHKeyGen<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for ECDHKeyGen<'a> {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Handle::validate_object)?])
+    }
     fn unmarshal(&[key_handle]: &[EntityHandle<'a>; 1], _: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            key_handle: unmarshal_handle::<1, _>(key_handle)?,
+            key_handle: try_from_entity_handle::<1, _>(key_handle)?,
         })
     }
 }
@@ -235,9 +245,12 @@ impl Marshal for ECDHZGen<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for ECDHZGen<'a> {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Handle::validate_object)?])
+    }
     fn unmarshal(&[key_handle]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            key_handle: unmarshal_handle::<1, _>(key_handle)?,
+            key_handle: try_from_entity_handle::<1, _>(key_handle)?,
             in_point: unmarshal_parameter::<1, _>(src, None)?,
         })
     }
@@ -293,6 +306,9 @@ impl Marshal for ECCParameters {
     }
 }
 impl<'a> UnmarshalCommand<'a> for ECCParameters {
+    fn unmarshal_handles(_: &mut &[u8]) -> Result<[Handle; 0], TpmRc> {
+        Ok([])
+    }
     fn unmarshal(&[]: &[EntityHandle<'a>; 0], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
             curve_id: unmarshal_parameter::<1, _>(src, None)?,
@@ -361,9 +377,12 @@ impl Marshal for ZGen2Phase<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for ZGen2Phase<'a> {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Handle::validate_object)?])
+    }
     fn unmarshal(&[key_a]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            key_a: unmarshal_handle::<1, _>(key_a)?,
+            key_a: try_from_entity_handle::<1, _>(key_a)?,
             in_qs_b: unmarshal_parameter::<1, _>(src, None)?,
             in_qe_b: unmarshal_parameter::<2, _>(src, None)?,
             in_scheme: unmarshal_parameter::<3, _>(src, None)?,
@@ -429,9 +448,12 @@ impl Marshal for ECCEncrypt<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for ECCEncrypt<'a> {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Handle::validate_object)?])
+    }
     fn unmarshal(&[key_handle]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            key_handle: unmarshal_handle::<1, _>(key_handle)?,
+            key_handle: try_from_entity_handle::<1, _>(key_handle)?,
             plain_text: unmarshal_parameter::<1, _>(src, None)?,
             in_scheme: unmarshal_parameter::<2, _>(src, None)?,
         })
@@ -503,9 +525,12 @@ impl Marshal for ECCDecrypt<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for ECCDecrypt<'a> {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Handle::validate_object)?])
+    }
     fn unmarshal(&[key_handle]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            key_handle: unmarshal_handle::<1, _>(key_handle)?,
+            key_handle: try_from_entity_handle::<1, _>(key_handle)?,
             c1: unmarshal_parameter::<1, _>(src, None)?,
             c2: unmarshal_parameter::<2, _>(src, None)?,
             c3: unmarshal_parameter::<3, _>(src, None)?,
@@ -565,9 +590,12 @@ impl Marshal for Encapsulate<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for Encapsulate<'a> {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Handle::validate_object)?])
+    }
     fn unmarshal(&[key_handle]: &[EntityHandle<'a>; 1], _: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            key_handle: unmarshal_handle::<1, _>(key_handle)?,
+            key_handle: try_from_entity_handle::<1, _>(key_handle)?,
         })
     }
 }
@@ -625,9 +653,12 @@ impl Marshal for Decapsulate<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for Decapsulate<'a> {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(src, Handle::validate_object)?])
+    }
     fn unmarshal(&[key_handle]: &[EntityHandle<'a>; 1], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
-            key_handle: unmarshal_handle::<1, _>(key_handle)?,
+            key_handle: try_from_entity_handle::<1, _>(key_handle)?,
             ciphertext: unmarshal_parameter::<1, _>(src, None)?,
         })
     }

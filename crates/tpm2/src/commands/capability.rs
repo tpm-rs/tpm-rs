@@ -3,7 +3,8 @@
 //! This module implements the "Capability Commands" commands defined in
 //! **Section 30** of the TPM 2.0 Specification.
 use super::{
-    Command, Response, UnmarshalCommand, UnmarshalResponse, unmarshal_handle, unmarshal_parameter,
+    Command, Response, UnmarshalCommand, UnmarshalResponse, try_from_entity_handle,
+    unmarshal_handle, unmarshal_parameter,
 };
 use crate::{
     errors::{TpmRc, UnmarshalError},
@@ -47,6 +48,9 @@ impl Marshal for GetCapability {
     }
 }
 impl<'a> UnmarshalCommand<'a> for GetCapability {
+    fn unmarshal_handles(_: &mut &[u8]) -> Result<[Handle; 0], TpmRc> {
+        Ok([])
+    }
     fn unmarshal(&[]: &[EntityHandle<'a>; 0], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
             capability: unmarshal_parameter::<1, _>(src, None)?,
@@ -102,6 +106,9 @@ impl Marshal for TestParms {
     }
 }
 impl<'a> UnmarshalCommand<'a> for TestParms {
+    fn unmarshal_handles(_: &mut &[u8]) -> Result<[Handle; 0], TpmRc> {
+        Ok([])
+    }
     fn unmarshal(&[]: &[EntityHandle<'a>; 0], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
             parameters: unmarshal_parameter::<1, _>(src, None)?,
@@ -135,12 +142,18 @@ impl Marshal for SetCapability<'_> {
     }
 }
 impl<'a> UnmarshalCommand<'a> for SetCapability<'a> {
+    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 1], TpmRc> {
+        Ok([unmarshal_handle::<1>(
+            src,
+            Handle::validate_hierarchy_auth_or_null,
+        )?])
+    }
     fn unmarshal(
         &[auth_handle]: &[EntityHandle<'a>; 1],
         src: &mut &'a [u8],
     ) -> Result<Self, TpmRc> {
         Ok(Self {
-            auth_handle: unmarshal_handle::<1, _>(auth_handle)?,
+            auth_handle: try_from_entity_handle::<1, _>(auth_handle)?,
             set_capability_data: unmarshal_parameter::<1, _>(src, None)?,
         })
     }

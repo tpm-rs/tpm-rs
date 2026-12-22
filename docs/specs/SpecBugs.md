@@ -42,7 +42,11 @@ entry template.
   and `TPM2_ZGen_2Phase`, `TPM2_ECC_Encrypt` and `TPM2_ECC_Decrypt` return
   `TPM_RC_KEY`, for these curves.
 - **Reference implementation:** Does not support Curve25519 or Curve448.
-- **tpm-rs:** Follows the fix.
+- **tpm-rs:** Follows the fix. In `TPM2_Quote`, `Curve25519` with
+  `TPM_ALG_HASH_EDDSA` uses its fixed `SHA-512` pre-hash rather than
+  `signHandle->nameAlg` (by analogy with Errata v1 §2.3 for `HashML-DSA`, as
+  Errata v1 §2.6 omits `HashEdDSA`); `Curve448` with `TPM_ALG_HASH_EDDSA` is
+  currently rejected until `tpm2::crypto` exposes `SHAKE256-512`.
 
 ### Spec Bug 3: Key generation for Curve25519 and Curve448
 

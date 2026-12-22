@@ -612,7 +612,11 @@ impl<P: Platform> Engine<'_, P> {
             if !attributes.contains(TpmaNv::WRITTEN) || !attributes.contains(TpmaNv::WRITEDEFINE) {
                 attributes.remove(TpmaNv::WRITELOCKED);
             }
-            if unorderly && is_counter && attributes.contains(TpmaNv::ORDERLY) {
+            if unorderly
+                && is_counter
+                && attributes.contains(TpmaNv::ORDERLY)
+                && attributes.contains(TpmaNv::WRITTEN)
+            {
                 // `counter |= MAX_ORDERLY_COUNT` on the value restored from the NV copy.
                 let mut counter = [0u8; 8];
                 storage

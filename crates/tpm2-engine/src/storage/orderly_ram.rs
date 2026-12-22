@@ -66,28 +66,41 @@ fn index_layout(
         .get(public_at..public_at + 2)
         .map(|b| usize::from(u16::from_be_bytes([b[0], b[1]])))
         .ok_or(StorageError::HardwareError)?;
+    let data_at = public_at + 2 + public_size;
+    if data_at.checked_add(usize::from(data_size)) != Some(usize::from(meta.data_size)) {
+        return Err(StorageError::HardwareError);
+    }
     Ok(IndexLayout {
         // TPMS_NV_PUBLIC: nvIndex (4), nameAlg (2), attributes (4), ...
         attributes_at: public_at + 2 + 6,
-        data_at: public_at + 2 + public_size,
+        data_at,
         attributes,
         data_size,
     })
 }
 
-/// The entries of the RAM image `image` (`NvRamNext()`): the handle, the attributes and the data
-/// of every orderly Index, up to the first entry whose `size` is 0 or that does not fit.
-pub fn entries(image: &RamImage) -> impl Iterator<Item = (u32, u32, &[u8])> {
+/// Iterates over the `(handle, attributes, data)` entries of an orderly RAM
+/// image (`NvRamNext`), yielding [`StorageError::HardwareError`] on corrupt
+/// non-zero entry sizes instead of stopping silently.
+pub fn checked_entries(
+    image: &RamImage,
+) -> impl Iterator<Item = Result<(u32, u32, &[u8]), StorageError>> {
     let le32 =
         |at: usize| u32::from_le_bytes([image[at], image[at + 1], image[at + 2], image[at + 3]]);
     let mut at = 0usize;
+    let mut done = false;
     core::iter::from_fn(move || {
-        if at + RAM_HEADER > RAM_INDEX_SPACE {
+        if done || at + RAM_HEADER > RAM_INDEX_SPACE {
             return None;
         }
         let size = le32(at) as usize;
-        if size < RAM_HEADER || at + size > RAM_INDEX_SPACE {
+        if size == 0 {
+            done = true;
             return None;
+        }
+        if size < RAM_HEADER || at.checked_add(size).is_none_or(|end| end > RAM_INDEX_SPACE) {
+            done = true;
+            return Some(Err(StorageError::HardwareError));
         }
         let entry = (
             le32(at + 4),
@@ -95,8 +108,14 @@ pub fn entries(image: &RamImage) -> impl Iterator<Item = (u32, u32, &[u8])> {
             &image[at + RAM_HEADER..at + size],
         );
         at += size;
-        Some(entry)
+        Some(Ok(entry))
     })
+}
+
+/// The entries of the RAM image `image` (`NvRamNext()`): the handle, the attributes and the data
+/// of every orderly Index, up to the first entry whose `size` is 0 or that does not fit.
+pub fn entries(image: &RamImage) -> impl Iterator<Item = (u32, u32, &[u8])> {
+    checked_entries(image).map_while(Result::ok)
 }
 
 /// The image of the orderly-Index RAM area of the NV Indices of `storage`: their current
@@ -173,21 +192,55 @@ pub fn save(storage: &mut (impl IndexState + ?Sized)) -> Result<(), StorageError
 /// and the data of every orderly Index revert to those of the last [`save`]. Without an NV copy
 /// (NV written before tpm-rs kept one), nothing changes.
 pub fn restore(storage: &mut (impl IndexState + ?Sized)) -> Result<(), StorageError> {
+    const MUTABLE_BITS: u32 = TpmaNv::WRITTEN.0 | TpmaNv::WRITELOCKED.0 | TpmaNv::READLOCKED.0;
+
     let Some(image) = saved_image(storage)? else {
         return Ok(());
     };
-    for (handle, attributes, data) in entries(&image) {
+
+    let mut defined_orderly_count = 0usize;
+    for item in storage.items()?.iter().take_while(|item| item.in_use != 0) {
+        if item.handle >> 24 != tpm2::TpmHt::NVIndex as u32 {
+            continue;
+        }
+        let layout = index_layout(storage, item.handle)?;
+        if layout.attributes & TpmaNv::ORDERLY.0 != 0 {
+            defined_orderly_count += 1;
+        }
+    }
+
+    let mut seen = [0u32; RAM_INDEX_SPACE / RAM_HEADER];
+    let mut layouts = [(0usize, 0usize); RAM_INDEX_SPACE / RAM_HEADER];
+    let mut seen_count = 0usize;
+
+    for entry in checked_entries(&image) {
+        let (handle, attributes, data) = entry?;
+        if handle >> 24 != tpm2::TpmHt::NVIndex as u32 {
+            return Err(StorageError::HardwareError);
+        }
+        if seen[..seen_count].contains(&handle) || seen_count >= seen.len() {
+            return Err(StorageError::HardwareError);
+        }
         let layout = index_layout(storage, handle)?;
-        if layout.attributes & TpmaNv::ORDERLY.0 == 0 || usize::from(layout.data_size) != data.len()
+        if layout.attributes & TpmaNv::ORDERLY.0 == 0
+            || (attributes ^ layout.attributes) & !MUTABLE_BITS != 0
+            || usize::from(layout.data_size) != data.len()
         {
             return Err(StorageError::HardwareError);
         }
-        storage.write_item(
-            handle,
-            layout.attributes_at as u16,
-            &attributes.to_be_bytes(),
-        )?;
-        storage.write_item(handle, layout.data_at as u16, data)?;
+        seen[seen_count] = handle;
+        layouts[seen_count] = (layout.attributes_at, layout.data_at);
+        seen_count += 1;
+    }
+
+    if seen_count != defined_orderly_count {
+        return Err(StorageError::HardwareError);
+    }
+
+    for (entry, &(attributes_at, data_at)) in checked_entries(&image).zip(&layouts[..seen_count]) {
+        let (handle, attributes, data) = entry?;
+        storage.write_item(handle, attributes_at as u16, &attributes.to_be_bytes())?;
+        storage.write_item(handle, data_at as u16, data)?;
     }
     Ok(())
 }
@@ -311,5 +364,45 @@ mod tests {
         storage.define_space(ORDERLY_RAM_HANDLE, 4, 0).unwrap();
         assert_eq!(saved_image(&storage), Err(StorageError::HardwareError));
         assert_eq!(restore(&mut storage), Err(StorageError::HardwareError));
+
+        // Non-NVIndex handle in snapshot must fail restore without overwriting that item.
+        let orderly = TpmaNv::ORDERLY.0;
+        let mut storage = RamStorageMock::new();
+        define(&mut storage, 0x0100_0001, orderly, &[1; 8]);
+        define(&mut storage, 0x8100_0001, orderly, &[9; 8]);
+        save(&mut storage).unwrap();
+        let mut img = saved_image(&storage).unwrap().unwrap();
+        img[4..8].copy_from_slice(&0x8100_0001u32.to_le_bytes());
+        write_saved_image(&mut storage, &img).unwrap();
+        assert_eq!(restore(&mut storage), Err(StorageError::HardwareError));
+        assert_eq!(data_of(&storage, 0x8100_0001), ([9; 8], orderly));
+
+        // Failed restore on a later entry must not mutate earlier orderly indices.
+        let mut storage = RamStorageMock::new();
+        define(&mut storage, 0x0100_0001, orderly, &[1; 8]);
+        define(&mut storage, 0x0100_0002, orderly, &[2; 8]);
+        save(&mut storage).unwrap();
+        for handle in [0x0100_0001, 0x0100_0002] {
+            let layout = index_layout(&storage, handle).unwrap();
+            storage
+                .write_item(
+                    handle,
+                    layout.attributes_at as u16,
+                    &(orderly | TpmaNv::WRITTEN.0).to_be_bytes(),
+                )
+                .unwrap();
+            storage
+                .write_item(handle, layout.data_at as u16, &[9; 8])
+                .unwrap();
+        }
+        let mut img = saved_image(&storage).unwrap().unwrap();
+        let entry_size = RAM_HEADER + 8;
+        img.copy_within(0..entry_size, entry_size);
+        write_saved_image(&mut storage, &img).unwrap();
+        assert_eq!(restore(&mut storage), Err(StorageError::HardwareError));
+        assert_eq!(
+            data_of(&storage, 0x0100_0001),
+            ([9; 8], orderly | TpmaNv::WRITTEN.0)
+        );
     }
 }
