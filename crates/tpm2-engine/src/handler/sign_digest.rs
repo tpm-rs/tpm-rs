@@ -46,6 +46,21 @@ fn position_limited_hierarchy(rc: TpmRc, pos: Position) -> TpmRc {
     }
 }
 
+/// Returns the embedded `TPMI_ALG_HASH` carried by `sig`, if any
+/// (Part 2 §11.3.5–§11.3.6).
+fn signature_hash_alg(sig: TpmtSignature<'_>) -> Option<TpmiAlgHash> {
+    match sig {
+        TpmtSignature::Hmac(ha) => Some(ha.hash_alg()),
+        TpmtSignature::Rsassa(s) | TpmtSignature::Rsapss(s) => Some(s.hash),
+        TpmtSignature::Ecdsa(s)
+        | TpmtSignature::Ecdaa(s)
+        | TpmtSignature::Sm2(s)
+        | TpmtSignature::Ecschnorr(s) => Some(s.hash),
+        TpmtSignature::HashMldsa(s) => Some(s.hash),
+        TpmtSignature::Eddsa(_) | TpmtSignature::HashEddsa(_) | TpmtSignature::Mldsa(_) => None,
+    }
+}
+
 /// Validates a `TPMT_TK_HASHCHECK` ticket over `(hash_alg, digest)` in constant
 /// time (`TicketComputeHashCheck`).
 ///
@@ -63,14 +78,16 @@ fn verify_hashcheck_ticket<P: Platform>(
     if validation.digest().as_slice().is_empty() {
         return Err(TpmRc::TICKET.with(Position::parameter(3)));
     }
-    // Part 1 §11.5 ("Hierarchy Proofs"): a ticket cannot be used when its
-    // associated hierarchy is disabled.
-    if !engine.state.is_hierarchy_enabled(validation.hierarchy()) {
-        return Err(TpmRc::TICKET.with(Position::parameter(3)));
-    }
     let proof = engine
         .resolve_hierarchy_proof(validation.hierarchy())
         .map_err(|rc| position_limited_hierarchy(rc, Position::parameter(3)))?;
+    // Part 1 §11.5 ("Hierarchy Proofs"): a ticket cannot be used when its
+    // associated hierarchy is disabled. Checked after `resolve_hierarchy_proof`
+    // so unsupported FW/SVN-limited hierarchies fail consistently with
+    // `FW_LIMITED`/`SVN_LIMITED` even when the base hierarchy is disabled.
+    if !engine.state.is_hierarchy_enabled(validation.hierarchy()) {
+        return Err(TpmRc::TICKET.with(Position::parameter(3)));
+    }
     let tag_bytes = TpmSt::HASHCHECK.id().to_be_bytes();
     let alg_bytes = Alg::from(hash_alg).id().to_be_bytes();
     let mut hmac_buf = Zeroizing::new([0u8; TpmiAlgHash::MAX_DIGEST_BYTES]);
@@ -114,7 +131,13 @@ fn compute_digest_verified_ticket<'a, P: Platform>(
 }
 
 /// Builds a `TPM_ST_DIGEST_VERIFIED` ticket for `hierarchy`, or a NULL
-/// `TPM_ST_VERIFIED` ticket when `hierarchy` normalizes to `TPM_RH_NULL`.
+/// `TPM_ST_VERIFIED` ticket when `hierarchy == Handle::RH_NULL`.
+///
+/// Firmware- and SVN-limited NULL hierarchies (`TPM_RH_FW_NULL`,
+/// `TPM_RH_SVN_NULL_BASE + svn`) are distinct hierarchies with derived proofs
+/// (Part 1 §41.6, Table 43) and must not normalize to `TPM_RH_NULL`; they
+/// route through [`compute_digest_verified_ticket`] and fail closed with
+/// `TPM_RC_FW_LIMITED + H1` / `TPM_RC_SVN_LIMITED + H1`.
 fn build_verified_ticket<'a, P: Platform>(
     engine: &Engine<'_, P>,
     hierarchy: Handle,
@@ -123,7 +146,7 @@ fn build_verified_ticket<'a, P: Platform>(
     digest: &[u8],
     ticket_buf: &'a mut [u8; TpmiAlgHash::MAX_DIGEST_BYTES],
 ) -> Result<TpmtTkVerified<'a>, TpmRc> {
-    if hierarchy.normalize_hierarchy() == Handle::RH_NULL {
+    if hierarchy == Handle::RH_NULL {
         Ok(TpmtTkVerified::Verified(
             Handle::RH_NULL,
             Tpm2bDigest::default(),
@@ -315,9 +338,10 @@ pub(crate) fn sign_digest<P: Platform>(
 ///
 /// Implements v185 digest signature verification for pure ML-DSA
 /// (`allowExternalMu`, returning a NULL `TPM_ST_VERIFIED` ticket per v185
-/// errata), HashML-DSA (with optional `context`), RSA (`RSASSA` / `RSAPSS`),
-/// and ECC (`ECDSA`, `SM2`, and Curve25519 `Hash-EdDSA`), returning an
-/// HMAC-signed `TPM_ST_DIGEST_VERIFIED` ticket unless in a NULL hierarchy
+/// errata), HashML-DSA (with optional `context`, returning a NULL
+/// `TPM_ST_VERIFIED` ticket when `context` is non-empty), RSA (`RSASSA` /
+/// `RSAPSS`), and ECC (`ECDSA`, `SM2`, and Curve25519 `Hash-EdDSA`), returning
+/// an HMAC-signed `TPM_ST_DIGEST_VERIFIED` ticket unless in `TPM_RH_NULL`
 /// (which returns a NULL `TPM_ST_VERIFIED` ticket).
 pub(crate) fn verify_digest_signature<P: Platform>(
     engine: &mut Engine<'_, P>,
@@ -331,6 +355,13 @@ pub(crate) fn verify_digest_signature<P: Platform>(
     let sessions = parse_sessions(tag, &mut body, 0)?;
     let handles = to_entity_handles(raw_handles);
     let cmd: VerifyDigestSignature<'_> = unmarshal_command(&handles, body)?;
+    // Part 2 §9.31, §11.3.6 / Part 3 §5.8.2: validate that any `TPMI_ALG_HASH`
+    // embedded in `cmd.signature` (Parameter 3) is supported by `P::Crypto::Hash`
+    // during parameter unmarshaling, before command actions.
+    if let Some(sig_hash) = signature_hash_alg(cmd.signature) {
+        check_hash_supported::<P::Crypto>(sig_hash)
+            .map_err(|e| e.map_unsupported(TpmRc::HASH.with(Position::parameter(3))))?;
+    }
 
     if obj.sequence.is_some() || !obj.object_attributes.contains(TpmaObject::SIGN_ENCRYPT) {
         return Err(TpmRc::ATTRIBUTES.with(Position::handle(1)));
@@ -394,14 +425,24 @@ pub(crate) fn verify_digest_signature<P: Platform>(
             if !valid {
                 return Err(TpmRc::SIGNATURE.with(Position::parameter(3)));
             }
-            build_verified_ticket(
-                engine,
-                obj.hierarchy,
-                &obj.name,
-                hash_alg,
-                digest,
-                &mut ticket_buf,
-            )?
+            if cmd.context.as_slice().is_empty() {
+                build_verified_ticket(
+                    engine,
+                    obj.hierarchy,
+                    &obj.name,
+                    hash_alg,
+                    digest,
+                    &mut ticket_buf,
+                )?
+            } else {
+                // Part 2 §10.6.4–§10.6.5 omits `context` from
+                // `TPM_ST_DIGEST_VERIFIED`, and Part 3 §23.16.1 requires
+                // zero-length `context` for `TPM2_PolicyAuthorize()`. Following
+                // Errata v1 §2.5, return a NULL `TPM_ST_VERIFIED` ticket so
+                // non-empty-context signatures cannot bypass FIPS 204 §5.4
+                // context domain separation.
+                TpmtTkVerified::Verified(Handle::RH_NULL, Tpm2bDigest::default())
+            }
         }
         ObjectKey::Rsa { parms, public, .. } => {
             let hash_alg = match parms.scheme {

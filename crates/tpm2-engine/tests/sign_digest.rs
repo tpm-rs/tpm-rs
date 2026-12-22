@@ -778,19 +778,30 @@ fn ecdsa_p384_sign_verify_and_tickets() {
         }
     );
 
-    // 3. Limited hierarchies: RH_FW_NULL returns a NULL TPM_ST_VERIFIED ticket,
-    // while non-null FW/SVN-limited hierarchies fail closed with FW_LIMITED / SVN_LIMITED.
+    // 3. Limited hierarchies (including FW/SVN-limited NULL hierarchies):
+    // Part 1 §41.6 (Table 43) defines distinct derived proofs for limited
+    // hierarchies, so all four fail closed with FW_LIMITED / SVN_LIMITED
+    // instead of normalizing to RH_NULL.
     for (idx, hierarchy, expected) in [
-        (0u32, Handle::RH_FW_NULL, None),
+        (
+            0u32,
+            Handle::RH_FW_NULL,
+            TpmRc::FW_LIMITED.with(Position::handle(1)),
+        ),
         (
             1,
-            Handle::RH_FW_OWNER,
-            Some(TpmRc::FW_LIMITED.with(Position::handle(1))),
+            Handle(Handle::RH_SVN_NULL_BASE.0 + 1),
+            TpmRc::SVN_LIMITED.with(Position::handle(1)),
         ),
         (
             2,
+            Handle::RH_FW_OWNER,
+            TpmRc::FW_LIMITED.with(Position::handle(1)),
+        ),
+        (
+            3,
             Handle(Handle::RH_SVN_OWNER_BASE.0 + 1),
-            Some(TpmRc::SVN_LIMITED.with(Position::handle(1))),
+            TpmRc::SVN_LIMITED.with(Position::handle(1)),
         ),
     ] {
         let h_lim = Handle(0x8000_0010 + idx);
@@ -806,17 +817,10 @@ fn ecdsa_p384_sign_verify_and_tickets() {
         engine.state_mut().objects.insert(lim_obj).unwrap();
         let lim_sig =
             exec_sign_digest(&mut engine, h_lim, b"", b"", &digest384, null_hashcheck()).unwrap();
-        let res = exec_verify_digest(&mut engine, h_lim, b"", &digest384, lim_sig.as_tpmt());
-        match expected {
-            None => assert_eq!(
-                res.unwrap(),
-                OwnedVerifiedTicket::Verified {
-                    hierarchy: Handle::RH_NULL,
-                    digest: Vec::new(),
-                }
-            ),
-            Some(rc) => assert_eq!(res, Err(rc)),
-        }
+        assert_eq!(
+            exec_verify_digest(&mut engine, h_lim, b"", &digest384, lim_sig.as_tpmt()),
+            Err(expected)
+        );
     }
 
     // 4. Restricted ECDSA key requires a valid TPMT_TK_HASHCHECK ticket.
@@ -1697,6 +1701,45 @@ fn disabled_hierarchy_hashcheck_tickets_are_rejected() {
             Err(ClientError::Tpm(TpmRc::TICKET.with(Position::parameter(3))))
         );
     }
+
+    // Even with all base hierarchies disabled, unsupported FW/SVN-limited
+    // hierarchy tickets must still fail consistently with FW_LIMITED /
+    // SVN_LIMITED (not TICKET + P3).
+    for (hierarchy, expected_rc) in [
+        (
+            Handle::RH_FW_OWNER,
+            TpmRc::FW_LIMITED.with(Position::parameter(3)),
+        ),
+        (
+            Handle::RH_FW_ENDORSEMENT,
+            TpmRc::FW_LIMITED.with(Position::parameter(3)),
+        ),
+        (
+            Handle::RH_FW_PLATFORM,
+            TpmRc::FW_LIMITED.with(Position::parameter(3)),
+        ),
+        (
+            Handle(Handle::RH_SVN_OWNER_BASE.0 + 1),
+            TpmRc::SVN_LIMITED.with(Position::parameter(3)),
+        ),
+        (
+            Handle(Handle::RH_SVN_ENDORSEMENT_BASE.0 + 1),
+            TpmRc::SVN_LIMITED.with(Position::parameter(3)),
+        ),
+        (
+            Handle(Handle::RH_SVN_PLATFORM_BASE.0 + 1),
+            TpmRc::SVN_LIMITED.with(Position::parameter(3)),
+        ),
+    ] {
+        let lim_tk =
+            TpmtTkHashcheck::Hashcheck(hierarchy, Tpm2bDigest::new(&[0xAA; PROOF_SIZE]).unwrap());
+        for h in [h_restricted, h_unrestricted] {
+            assert_eq!(
+                exec_sign_digest(&mut engine, h, b"", b"", &digest384, lim_tk),
+                Err(ClientError::Tpm(expected_rc))
+            );
+        }
+    }
 }
 
 fn make_hash_mldsa(
@@ -1779,19 +1822,33 @@ fn hash_mldsa_sign_verify_context_and_tickets() {
 
         let ticket =
             exec_verify_digest(&mut engine, h_unres, ctx, &digest256, sig.as_tpmt()).unwrap();
-        assert_eq!(
-            ticket,
-            OwnedVerifiedTicket::DigestVerified {
-                hierarchy: Handle::RH_OWNER,
-                hash_alg: TpmiAlgHash::Sha256,
-                digest: compute_verified_hmac(
-                    &[0x22; PROOF_SIZE],
-                    TpmiAlgHash::Sha256,
-                    &digest256,
-                    &name,
-                ),
-            }
-        );
+        if ctx.is_empty() {
+            assert_eq!(
+                ticket,
+                OwnedVerifiedTicket::DigestVerified {
+                    hierarchy: Handle::RH_OWNER,
+                    hash_alg: TpmiAlgHash::Sha256,
+                    digest: compute_verified_hmac(
+                        &[0x22; PROOF_SIZE],
+                        TpmiAlgHash::Sha256,
+                        &digest256,
+                        &name,
+                    ),
+                }
+            );
+        } else {
+            // Non-empty context cannot be bound into `TPM_ST_DIGEST_VERIFIED`,
+            // so `TPM2_VerifyDigestSignature` returns a NULL `TPM_ST_VERIFIED`
+            // ticket to preserve FIPS 204 §5.4 domain separation for
+            // `TPM2_PolicyAuthorize()` (Part 3 §23.16.1, Errata v1 §2.5).
+            assert_eq!(
+                ticket,
+                OwnedVerifiedTicket::Verified {
+                    hierarchy: Handle::RH_NULL,
+                    digest: Vec::new(),
+                }
+            );
+        }
 
         // Wrong context on VerifyDigestSignature fails verification (SIGNATURE + P3).
         let wrong_ctx = if ctx.is_empty() {
@@ -2682,4 +2739,185 @@ fn rsa_and_sm2_sign_and_verify_digest() {
         exec_verify_digest(&mut engine, h_sm2, b"", &digest256, ecdsa_wrong.as_tpmt()),
         Err(TpmRc::SCHEME.with(Position::parameter(3)))
     );
+
+    // Unsupported embedded hash in `cmd.signature` returns HASH + P3 during
+    // parameter unmarshaling (before context/digest/scheme checks), whereas a
+    // supported mismatched hash returns SCHEME + P3.
+    let sha1_rsa = OwnedSignature::Rsassa {
+        hash: TpmiAlgHash::Sha1,
+        sig: sig_bytes.clone(),
+    };
+    assert_eq!(
+        exec_verify_digest(
+            &mut engine,
+            h_rsassa,
+            b"bad-ctx",
+            &[0u8; 1],
+            sha1_rsa.as_tpmt()
+        ),
+        Err(TpmRc::HASH.with(Position::parameter(3)))
+    );
+    let sha384_rsa = OwnedSignature::Rsassa {
+        hash: TpmiAlgHash::Sha384,
+        sig: sig_bytes.clone(),
+    };
+    assert_eq!(
+        exec_verify_digest(&mut engine, h_rsassa, b"", &digest256, sha384_rsa.as_tpmt()),
+        Err(TpmRc::SCHEME.with(Position::parameter(3)))
+    );
+    let sm3_sm2 = OwnedSignature::Sm2 {
+        hash: TpmiAlgHash::Sm3_256,
+        r: r.clone(),
+        s: s.clone(),
+    };
+    assert_eq!(
+        exec_verify_digest(&mut engine, h_sm2, b"bad-ctx", &[0u8; 1], sm3_sm2.as_tpmt()),
+        Err(TpmRc::HASH.with(Position::parameter(3)))
+    );
+}
+
+#[test]
+fn verify_digest_signature_validates_signature_hash_alg_before_command_actions() {
+    // `common::TestPlatform` binds all `Hash` types to `!`, so any signature
+    // carrying a `TPMI_ALG_HASH` must fail with `TPM_RC_HASH + P3` immediately
+    // after parameter unmarshaling—before object attribute, key type, or scheme
+    // checks—while hashless signatures proceed to object checks.
+    let mut platform = common::TestPlatform::default();
+    let mut state = State::<common::TestPlatform>::default();
+    let mut engine = Engine::init(&mut platform, &mut state);
+    common::startup(&mut engine, TpmSu::Clear).unwrap();
+
+    // 1. Non-signing key (would fail with ATTRIBUTES + H1).
+    let h_no_sign = Handle(0x8000_0000);
+    engine
+        .state_mut()
+        .objects
+        .insert(LoadedObject {
+            handle: h_no_sign,
+            hierarchy: Handle::RH_OWNER,
+            object_attributes: TpmaObject::USER_WITH_AUTH,
+            name_alg: TpmiAlgHash::Sha256,
+            name: NameBuf::default(),
+            qualified_name: NameBuf::Empty,
+            auth_value: AuthBuf::default(),
+            sequence: None,
+            key: ObjectKey::KeyedHash {
+                scheme: None,
+                secret: Some(KeyedHashSecret::new(b"secret").unwrap()),
+            },
+        })
+        .unwrap();
+
+    // 2. SYMCIPHER key with SIGN_ENCRYPT (would fail with KEY + H1).
+    let h_sym = Handle(0x8000_0001);
+    engine
+        .state_mut()
+        .objects
+        .insert(LoadedObject {
+            handle: h_sym,
+            hierarchy: Handle::RH_OWNER,
+            object_attributes: TpmaObject::SIGN_ENCRYPT | TpmaObject::USER_WITH_AUTH,
+            name_alg: TpmiAlgHash::Sha256,
+            name: NameBuf::default(),
+            qualified_name: NameBuf::Empty,
+            auth_value: AuthBuf::default(),
+            sequence: None,
+            key: ObjectKey::Sym { has_private: true },
+        })
+        .unwrap();
+
+    // 3. KeyedHash signing key (would fail with SCHEME + H1).
+    let h_kh = Handle(0x8000_0002);
+    engine
+        .state_mut()
+        .objects
+        .insert(LoadedObject {
+            handle: h_kh,
+            hierarchy: Handle::RH_OWNER,
+            object_attributes: TpmaObject::SIGN_ENCRYPT | TpmaObject::USER_WITH_AUTH,
+            name_alg: TpmiAlgHash::Sha256,
+            name: NameBuf::default(),
+            qualified_name: NameBuf::Empty,
+            auth_value: AuthBuf::default(),
+            sequence: None,
+            key: ObjectKey::KeyedHash {
+                scheme: None,
+                secret: Some(KeyedHashSecret::new(b"secret").unwrap()),
+            },
+        })
+        .unwrap();
+
+    let hmac_bytes = [0x11u8; 32];
+    let rsa_bytes = [0x22u8; 16];
+    let ecc_coord = [0x33u8; 32];
+    let mldsa_bytes = [0x44u8; 16];
+    let eddsa_bytes = [0x55u8; 64];
+
+    let hashed_sigs = [
+        TpmtSignature::Hmac(TpmtHa::Sha256(&hmac_bytes)),
+        TpmtSignature::Rsassa(TpmsSignatureRsa {
+            hash: TpmiAlgHash::Sha1,
+            sig: Tpm2bPublicKeyRsa::new(&rsa_bytes).unwrap(),
+        }),
+        TpmtSignature::Rsapss(TpmsSignatureRsa {
+            hash: TpmiAlgHash::Sha256,
+            sig: Tpm2bPublicKeyRsa::new(&rsa_bytes).unwrap(),
+        }),
+        TpmtSignature::Ecdsa(TpmsSignatureEcc {
+            hash: TpmiAlgHash::Sha384,
+            signature_r: Tpm2bEccParameter::new(&ecc_coord).unwrap(),
+            signature_s: Tpm2bEccParameter::new(&ecc_coord).unwrap(),
+        }),
+        TpmtSignature::Ecdaa(TpmsSignatureEcc {
+            hash: TpmiAlgHash::Sha512,
+            signature_r: Tpm2bEccParameter::new(&ecc_coord).unwrap(),
+            signature_s: Tpm2bEccParameter::new(&ecc_coord).unwrap(),
+        }),
+        TpmtSignature::Sm2(TpmsSignatureEcc {
+            hash: TpmiAlgHash::Sm3_256,
+            signature_r: Tpm2bEccParameter::new(&ecc_coord).unwrap(),
+            signature_s: Tpm2bEccParameter::new(&ecc_coord).unwrap(),
+        }),
+        TpmtSignature::Ecschnorr(TpmsSignatureEcc {
+            hash: TpmiAlgHash::Sha3_256,
+            signature_r: Tpm2bEccParameter::new(&ecc_coord).unwrap(),
+            signature_s: Tpm2bEccParameter::new(&ecc_coord).unwrap(),
+        }),
+        TpmtSignature::HashMldsa(TpmsSignatureHashMldsa {
+            hash: TpmiAlgHash::Sha3_512,
+            signature: Tpm2bSignatureMldsa::new(&mldsa_bytes).unwrap(),
+        }),
+    ];
+
+    for handle in [h_no_sign, h_sym, h_kh] {
+        for sig in hashed_sigs {
+            assert_eq!(
+                exec_verify_digest(&mut engine, handle, b"ctx", &[0u8; 1], sig),
+                Err(TpmRc::HASH.with(Position::parameter(3))),
+                "expected HASH + P3 for {sig:?} on {handle:?}"
+            );
+        }
+    }
+
+    // Hashless signature variants bypass the `TPMI_ALG_HASH` check and reach
+    // the object checks normally.
+    let hashless_sigs = [
+        TpmtSignature::Mldsa(Tpm2bSignatureMldsa::new(&mldsa_bytes).unwrap()),
+        TpmtSignature::Eddsa(Tpm2bSignatureEddsa::new(&eddsa_bytes).unwrap()),
+        TpmtSignature::HashEddsa(Tpm2bSignatureEddsa::new(&eddsa_bytes).unwrap()),
+    ];
+    for sig in hashless_sigs {
+        assert_eq!(
+            exec_verify_digest(&mut engine, h_no_sign, b"", &[0u8; 32], sig),
+            Err(TpmRc::ATTRIBUTES.with(Position::handle(1)))
+        );
+        assert_eq!(
+            exec_verify_digest(&mut engine, h_sym, b"", &[0u8; 32], sig),
+            Err(TpmRc::KEY.with(Position::handle(1)))
+        );
+        assert_eq!(
+            exec_verify_digest(&mut engine, h_kh, b"", &[0u8; 32], sig),
+            Err(TpmRc::SCHEME.with(Position::handle(1)))
+        );
+    }
 }
