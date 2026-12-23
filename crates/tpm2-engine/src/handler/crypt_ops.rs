@@ -194,7 +194,10 @@ pub(crate) fn sign<P: Platform>(
             scheme_hash_alg,
             cmd.digest.get_buffer(),
         )?;
-        if cmd.validation.digest().get_buffer() != ticket_hmac.get_buffer() {
+        if !crate::util::constant_time_eq(
+            cmd.validation.digest().get_buffer(),
+            ticket_hmac.get_buffer(),
+        ) {
             return Err(TpmRc::TICKET.with(Position::parameter(3)));
         }
     } else if cmd.digest.get_size() as usize != scheme_hash_alg.digest_size() {

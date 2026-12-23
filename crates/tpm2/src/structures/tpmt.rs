@@ -104,6 +104,23 @@ pub enum AlgSym {
 compile_error!("at least one symmetric algorithm feature must be enabled");
 
 impl AlgSym {
+    /// All feature-enabled symmetric block cipher and key-size variants.
+    pub const ALL: &[Self] = &[
+        #[cfg(feature = "aes128")]
+        Self::Aes128,
+        #[cfg(feature = "aes192")]
+        Self::Aes192,
+        #[cfg(feature = "aes256")]
+        Self::Aes256,
+        #[cfg(feature = "sm4_128")]
+        Self::Sm4_128,
+        #[cfg(feature = "camellia128")]
+        Self::Camellia128,
+        #[cfg(feature = "camellia192")]
+        Self::Camellia192,
+        #[cfg(feature = "camellia256")]
+        Self::Camellia256,
+    ];
     pub const MAX_KEY_BITS: usize = max!(
         0,
         #[cfg(any(feature = "aes128", feature = "sm4_128", feature = "camellia128"))]

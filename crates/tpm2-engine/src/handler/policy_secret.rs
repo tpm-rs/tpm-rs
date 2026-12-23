@@ -169,8 +169,8 @@ pub(crate) fn policy_secret<P: Platform>(
             hmac_input[offset..offset + 8].copy_from_slice(&auth_timeout_masked.to_be_bytes());
             offset += 8;
 
-            // 6. If auth_timeout != 0
-            if auth_timeout != 0 {
+            // 6. If auth_timeout_masked != 0
+            if auth_timeout_masked != 0 {
                 // epoch: `CLOCK_NONCE` (a 32-bit counter, `CLOCK_STOPS = NO`), big endian, as the
                 // reference `TicketComputeAuth()` hashes it (`sizeof(CLOCK_NONCE)` bytes).
                 let epoch_val = engine.state.nv.persistent.time_epoch;

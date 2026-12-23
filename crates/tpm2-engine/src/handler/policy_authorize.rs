@@ -163,7 +163,10 @@ pub(crate) fn policy_authorize<P: Platform>(
             }
         };
 
-        if check_ticket.digest().get_buffer() != expected_hmac.as_slice() {
+        if !crate::util::constant_time_eq(
+            check_ticket.digest().get_buffer(),
+            expected_hmac.as_slice(),
+        ) {
             return Err(TpmRc::VALUE.with(Position::parameter(4)));
         }
     }

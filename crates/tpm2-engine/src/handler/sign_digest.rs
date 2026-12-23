@@ -340,29 +340,37 @@ pub(crate) fn verify_digest_signature<P: Platform>(
     if super::pqc::mldsa_key(&obj).is_some() {
         let ticket_hmac;
         let validation = match engine.verify_digest_mldsa(&obj, &cmd)? {
-            // HashML-DSA: an ordinary `TPM_ST_DIGEST_VERIFIED` ticket of the pre-hash.
-            Some(hash_alg) => match verified_ticket_hierarchy(&obj) {
-                Some(hierarchy) => {
-                    ticket_hmac = engine.compute_verified_ticket_with_meta(
-                        hierarchy,
-                        tpm2::TpmSt::DIGEST_VERIFIED.id(),
-                        cmd.digest.get_buffer(),
-                        obj.name.get_buffer(),
-                        &tpm2::Alg::from(hash_alg).id().to_be_bytes(),
-                    )?;
-                    TpmtTkVerified::DigestVerified(
-                        Handle(hierarchy),
+            // HashML-DSA: an ordinary `TPM_ST_DIGEST_VERIFIED` ticket of the pre-hash,
+            // except when `context` is non-empty (`TPM_ST_DIGEST_VERIFIED` omits `context`,
+            // so emitting a signed ticket would violate FIPS 204 §5.4 domain separation in
+            // `TPM2_PolicyAuthorize`).
+            Some(hash_alg) if cmd.context.get_buffer().is_empty() => {
+                match verified_ticket_hierarchy(&obj) {
+                    Some(hierarchy) => {
+                        ticket_hmac = engine.compute_verified_ticket_with_meta(
+                            hierarchy,
+                            tpm2::TpmSt::DIGEST_VERIFIED.id(),
+                            cmd.digest.get_buffer(),
+                            obj.name.get_buffer(),
+                            &tpm2::Alg::from(hash_alg).id().to_be_bytes(),
+                        )?;
+                        TpmtTkVerified::DigestVerified(
+                            Handle(hierarchy),
+                            hash_alg,
+                            Tpm2bDigest::from_bytes(ticket_hmac.get_buffer())
+                                .map_err(|_| TpmRc::FAILURE)?,
+                        )
+                    }
+                    None => TpmtTkVerified::DigestVerified(
+                        Handle::RH_NULL,
                         hash_alg,
-                        Tpm2bDigest::from_bytes(ticket_hmac.get_buffer())
-                            .map_err(|_| TpmRc::FAILURE)?,
-                    )
+                        Tpm2bDigest::default(),
+                    ),
                 }
-                None => TpmtTkVerified::DigestVerified(
-                    Handle::RH_NULL,
-                    hash_alg,
-                    Tpm2bDigest::default(),
-                ),
-            },
+            }
+            Some(hash_alg) => {
+                TpmtTkVerified::DigestVerified(Handle::RH_NULL, hash_alg, Tpm2bDigest::default())
+            }
             // External mu: a NULL Ticket (errata for version 185, "Ticket produced by
             // `TPM2_VerifyDigestSignature()` for ML-DSA": a mu ticket "is not useful to
             // [...] `TPM2_PolicyAuthorize()`", so "it is preferable for the TPM to return a

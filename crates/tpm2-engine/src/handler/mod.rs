@@ -600,7 +600,7 @@ pub(crate) fn encode_auth_timeout(
     auth_timeout: u64,
     expires_on_reset: bool,
 ) -> [u8; AUTH_TIMEOUT_SIZE] {
-    let mut timeout_val = auth_timeout;
+    let mut timeout_val = auth_timeout & !AUTH_TIMEOUT_EXPIRATION_BIT;
     if expires_on_reset {
         timeout_val |= AUTH_TIMEOUT_EXPIRATION_BIT;
     }
@@ -1094,9 +1094,13 @@ impl<P: Platform> Engine<'_, P> {
             let expiration_abs = expiration.unsigned_abs() as u64;
             let clock = self.state.tpm_time_ms;
             if nonce_tpm.get_buffer().is_empty() {
-                expiration_abs * 1000 + (clock % 1000)
+                expiration_abs
+                    .saturating_mul(1000)
+                    .saturating_add(clock % 1000)
             } else {
-                session.start_time + expiration_abs * 1000
+                session
+                    .start_time
+                    .saturating_add(expiration_abs.saturating_mul(1000))
             }
         }
     }
@@ -1112,7 +1116,10 @@ impl<P: Platform> Engine<'_, P> {
         let (blame_nonce, blame_cp_hash, blame_expiration) = blame;
 
         if !nonce_tpm.get_buffer().is_empty()
-            && nonce_tpm.get_buffer() != session.nonce_tpm.get_buffer()
+            && !crate::util::constant_time_eq(
+                nonce_tpm.get_buffer(),
+                session.nonce_tpm.get_buffer(),
+            )
         {
             return Err(TpmRc::NONCE.with(blame_nonce));
         }

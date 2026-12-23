@@ -278,8 +278,8 @@ impl<'a> UnmarshalCommand<'a> for PolicyOR<'a> {
     ) -> Result<Self, TpmRc> {
         Ok(Self {
             policy_session: try_from_entity_handle::<1, _>(policy_session)?,
-            p_hash_list: TpmlDigest::unmarshal_with_min_count(src, 2)
-                .map_err(|e| e.with(crate::errors::Position::parameter(1)))?,
+            p_hash_list: TpmlDigest::unmarshal_with_min_count::<2>(src)
+                .map_err(|e| e.with(const { crate::errors::Position::parameter(1) }))?,
         })
     }
 }

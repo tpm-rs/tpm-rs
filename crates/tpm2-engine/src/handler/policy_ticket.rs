@@ -152,7 +152,7 @@ pub(crate) fn policy_ticket<P: Platform>(
         )
         .map_err(|_| TpmRc::FAILURE)?;
 
-    if cmd.ticket.digest().get_buffer() != hmac_digest.digest() {
+    if !crate::util::constant_time_eq(cmd.ticket.digest().get_buffer(), hmac_digest.digest()) {
         return Err(TpmRc::TICKET.with(Position::parameter(5)));
     }
 

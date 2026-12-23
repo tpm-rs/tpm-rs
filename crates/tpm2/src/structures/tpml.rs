@@ -154,14 +154,14 @@ macro_rules! impl_marshal {
 }
 
 impl<'a, T: TpmlElement + Unmarshal<'a>, const CAP: usize> Tpml<T, CAP> {
-    /// Unmarshals a [`Tpml`] ensuring the element count is at least `min_count` and at most `CAP`.
-    pub fn unmarshal_with_min_count(
+    /// Unmarshals a list requiring `MIN <= count <= CAP`, validating `count`
+    /// before unmarshaling the array elements.
+    pub fn unmarshal_with_min_count<const MIN: usize>(
         src: &mut &'a [u8],
-        min_count: u32,
     ) -> Result<Self, UnmarshalError> {
+        const { assert!(MIN <= CAP && CAP <= 0xFFFF_FFFF) };
         let count = u32::unmarshal(src)?;
-        const { assert!(CAP <= 0xFFFF_FFFF) };
-        if count < min_count {
+        if count < (MIN as u32) {
             return Err(UnmarshalError::Size);
         }
         if count > (CAP as u32) {
@@ -175,27 +175,26 @@ impl<'a, T: TpmlElement + Unmarshal<'a>, const CAP: usize> Tpml<T, CAP> {
         Ok(Self { count, array })
     }
 
-    /// Unmarshals a [`Tpml`] in-place ensuring the element count is at least `min_count` and at most `CAP`.
+    /// Unmarshals a [`Tpml`] in-place ensuring `MIN <= count <= CAP`.
     ///
     /// On success, returns the remaining, unused bytes from `src`. On failure,
     /// `*self` remains unmodified.
-    pub fn unmarshal_ref_with_min_count(
+    pub fn unmarshal_ref_with_min_count<const MIN: usize>(
         &mut self,
         mut src: &'a [u8],
-        min_count: u32,
     ) -> Result<&'a [u8], UnmarshalError> {
-        *self = Self::unmarshal_with_min_count(&mut src, min_count)?;
+        *self = Self::unmarshal_with_min_count::<MIN>(&mut src)?;
         Ok(src)
     }
 }
 
 impl<'a, T: TpmlElement + Unmarshal<'a>, const CAP: usize> Unmarshal<'a> for Tpml<T, CAP> {
     fn unmarshal(src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
-        Self::unmarshal_with_min_count(src, 0)
+        Self::unmarshal_with_min_count::<0>(src)
     }
 
     fn unmarshal_ref(&mut self, src: &'a [u8]) -> Result<&'a [u8], UnmarshalError> {
-        self.unmarshal_ref_with_min_count(src, 0)
+        self.unmarshal_ref_with_min_count::<0>(src)
     }
 }
 

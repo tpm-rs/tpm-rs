@@ -290,10 +290,22 @@ fn hash_mldsa_signs_pre_hashed_message() {
         &hash_mu(b"ctx", &digest),
         &hashed_signature(&signature)
     ));
+    // Non-empty context cannot be bound into `TPM_ST_DIGEST_VERIFIED`, so a NULL ticket is returned.
     let ticket =
         verify_digest_signature(&mut sim, key, b"ctx", leak_bytes(&digest), signature).unwrap();
     assert!(matches!(
         ticket,
+        TpmtTkVerified::DigestVerified(Handle::RH_NULL, TpmiAlgHash::Sha256, ref hmac)
+            if hmac.get_buffer().is_empty()
+    ));
+
+    // Empty context produces a signed `TPM_ST_DIGEST_VERIFIED` ticket.
+    let empty_ctx_sig =
+        sign_digest(&mut sim, key, &[], leak_bytes(&digest), null_hashcheck()).unwrap();
+    let empty_ctx_ticket =
+        verify_digest_signature(&mut sim, key, &[], leak_bytes(&digest), empty_ctx_sig).unwrap();
+    assert!(matches!(
+        empty_ctx_ticket,
         TpmtTkVerified::DigestVerified(Handle::RH_OWNER, TpmiAlgHash::Sha256, ref hmac)
             if !hmac.get_buffer().is_empty()
     ));

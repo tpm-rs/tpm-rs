@@ -638,7 +638,7 @@ impl<P: Platform> Engine<'_, P> {
                 return Ok(handle_prefix | offset);
             }
         }
-        Err(TpmRc::SESSION_MEMORY)
+        Err(TpmRc::SESSION_HANDLES)
     }
 
     /// Derives the cryptographic session key from bind auth and decrypted salt using KDFa,

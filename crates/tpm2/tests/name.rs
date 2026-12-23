@@ -49,7 +49,12 @@ fn name_rejects_malformed() {
         UnmarshalError::Hash
     };
 
-    let bad: [(&[u8], UnmarshalError); 10] = [
+    let mut oversized = [0u8; Name::MAX_BYTES + 3];
+    oversized[..2].copy_from_slice(&((Name::MAX_BYTES as u16) + 1).to_be_bytes());
+    oversized[2..4].copy_from_slice(&[0xff, 0xff]);
+    let oversized_truncated = ((Name::MAX_BYTES as u16) + 1).to_be_bytes();
+
+    let bad: [(&[u8], UnmarshalError); 12] = [
         (&[], UnmarshalError::Insufficient),
         (&[0, 1], UnmarshalError::Insufficient),
         (&[0, 1, 0xAA], UnmarshalError::Size),
@@ -60,6 +65,8 @@ fn name_rejects_malformed() {
         (&unknown_alg, UnmarshalError::Hash),
         (&wrong_len, wrong_len_err),
         (&trailing_byte, UnmarshalError::Size),
+        (&oversized, UnmarshalError::Size),
+        (&oversized_truncated, UnmarshalError::Size),
     ];
     for (mut src, expected) in bad {
         assert_eq!(Name::unmarshal(&mut src), Err(expected), "{src:?}");

@@ -1833,7 +1833,7 @@ fn test_tpml_and_unmarshal_ref_on_failure() {
     // 2. count < min_count
     let zero_count_buf = 0u32.to_be_bytes();
     assert_eq!(
-        target_tpml.unmarshal_ref_with_min_count(&zero_count_buf, 1),
+        target_tpml.unmarshal_ref_with_min_count::<1>(&zero_count_buf),
         Err(UnmarshalError::Size)
     );
     assert_eq!(target_tpml.count(), 1);

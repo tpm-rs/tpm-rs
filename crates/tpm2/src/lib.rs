@@ -155,6 +155,7 @@ mod locality;
 mod marshal;
 mod name;
 pub mod platform;
+mod policy;
 mod structures;
 
 pub use commands::{Command, Response, ResponseHandle, UnmarshalCommand, UnmarshalResponse};
@@ -165,6 +166,7 @@ pub use kdf::*;
 pub use locality::*;
 pub use marshal::{Marshal, Unmarshal};
 pub use name::*;
+pub use policy::*;
 pub use structures::*;
 
 /// Common trait for communicating with a TPM.
