@@ -577,7 +577,7 @@ bitflags! {
         const SH_ENABLE = 1 << 1;
         /// The endorsement hierarchy is enabled (`ehEnable`).
         const EH_ENABLE = 1 << 2;
-        /// NV indices that have `TPMA_PLATFORM_CREATE` SET may be read or written (`phEnableNV`).
+        /// NV indices that have `TPMA_NV_PLATFORMCREATE` SET may be read or written (`phEnableNV`).
         const PH_ENABLE_NV = 1 << 3;
         /// All enabled hierarchies, including the NULL hierarchy, are read-only (`readOnly`).
         const READ_ONLY = 1 << 4;
@@ -614,7 +614,7 @@ bitflags! {
         const SHARED_RAM = 1 << 0;
         /// NV memory used for persistent objects is shared with the NV memory used for NV Index values.
         const SHARED_NV = 1 << 1;
-        /// Indicates that the TPM supports the context management Load method for objects.
+        /// Indicates that the TPM copies persistent objects to a transient-object slot in RAM when the persistent object is referenced in a command.
         const OBJECT_COPIED_TO_RAM = 1 << 2;
     }
 }
@@ -643,8 +643,40 @@ impl<'a> Unmarshal<'a> for TpmaMemory {
 pub struct TpmaModes(pub u32);
 bitflags! {
     impl TpmaModes : u32 {
-        /// Indicates that the TPM is designed for FIPS 140-2/140-3 compliance.
+        /// Indicates that the TPM is designed to comply with all of the FIPS 140-2 requirements at Level 1 or higher.
         const FIPS_140_2 = 1 << 0;
+        /// Indicates that the TPM is designed to comply with all of the FIPS 140-3 requirements at Level 1 or higher.
+        const FIPS_140_3 = 1 << 1;
+        // Mark the 2-bit `FIPS_140_3_INDICATOR` field (bits 3:2) as known to bitflags without including reserved bits.
+        const _ = Self::FIPS_140_3_INDICATOR_MASK;
+    }
+}
+
+impl TpmaModes {
+    /// Mask for `FIPS_140_3_INDICATOR` (bits 3:2).
+    const FIPS_140_3_INDICATOR_MASK: u32 = 0b11 << 2;
+    /// Shift for `FIPS_140_3_INDICATOR`.
+    const FIPS_140_3_INDICATOR_SHIFT: u32 = 2;
+
+    /// Returns the 2-bit `FIPS_140_3_INDICATOR` value (bits 3:2), indicating the
+    /// FIPS 140-3 service category of the last command successfully executed
+    /// before `TPM2_GetCapability`.
+    pub const fn get_fips_140_3_indicator(self) -> u8 {
+        get_attribute_field(
+            self.0,
+            Self::FIPS_140_3_INDICATOR_MASK,
+            Self::FIPS_140_3_INDICATOR_SHIFT,
+        ) as u8
+    }
+
+    /// Sets the 2-bit `FIPS_140_3_INDICATOR` value (bits 3:2).
+    pub fn set_fips_140_3_indicator(&mut self, indicator: u8) {
+        self.0 = set_attribute_field(
+            self.0,
+            u32::from(indicator),
+            Self::FIPS_140_3_INDICATOR_MASK,
+            Self::FIPS_140_3_INDICATOR_SHIFT,
+        );
     }
 }
 

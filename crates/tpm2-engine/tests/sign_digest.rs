@@ -2333,6 +2333,8 @@ fn rsa_and_sm2_sign_and_verify_digest() {
         ) -> Result<bool, CryptoError> {
             Err(CryptoError::Unsupported)
         }
+        const SM2_SUPPORTED: bool = true;
+
         fn sm2_sign(
             &self,
             _: &mut common::TestRng,

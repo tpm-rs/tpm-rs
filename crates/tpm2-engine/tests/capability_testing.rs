@@ -811,12 +811,6 @@ fn test_parms_partial_backend_and_364_rules() {
             curve_id: TpmEccCurve::Curve25519,
             kdf: None,
         }),
-        TpmtPublicParms::Ecc(TpmsEccParms {
-            symmetric: None,
-            scheme: Some(TpmtEccScheme::HashEddsa),
-            curve_id: TpmEccCurve::Curve25519,
-            kdf: None,
-        }),
         TpmtPublicParms::Mldsa(TpmsMldsaParms {
             parameter_set: TpmiMldsaParms::Mldsa65,
             allow_external_mu: true,
@@ -843,7 +837,7 @@ fn test_parms_partial_backend_and_364_rules() {
         // #364: Derivation Parent (KEYEDHASH + XOR)
         (
             TpmtPublicParms::KeyedHash(Some(TpmtKeyedHashScheme::Xor(TpmiAlgHash::Sha256))),
-            TpmRc::SCHEME.with(p1),
+            TpmRc::VALUE.with(p1),
         ),
         // Unsupported HMAC hash
         (
@@ -924,6 +918,26 @@ fn test_parms_partial_backend_and_364_rules() {
             }),
             TpmRc::SCHEME.with(p1),
         ),
+        // Curve25519 HashEdDSA rejected because Sha512 = !
+        (
+            TpmtPublicParms::Ecc(TpmsEccParms {
+                symmetric: None,
+                scheme: Some(TpmtEccScheme::HashEddsa),
+                curve_id: TpmEccCurve::Curve25519,
+                kdf: None,
+            }),
+            TpmRc::SCHEME.with(p1),
+        ),
+        // Curve25519 Storage Key (TPM_ALG_NULL) rejected because X25519 = !
+        (
+            TpmtPublicParms::Ecc(TpmsEccParms {
+                symmetric: None,
+                scheme: None,
+                curve_id: TpmEccCurve::Curve25519,
+                kdf: None,
+            }),
+            TpmRc::SCHEME.with(p1),
+        ),
         // Curve25519 ECDH rejected because X25519 = !
         (
             TpmtPublicParms::Ecc(TpmsEccParms {
@@ -950,7 +964,7 @@ fn test_parms_partial_backend_and_364_rules() {
                 parameter_set: TpmiMldsaParms::Mldsa44,
                 allow_external_mu: false,
             }),
-            TpmRc::VALUE.with(p1),
+            TpmRc::PARMS.with(p1),
         ),
         // Unsupported HashML-DSA hash
         (
@@ -966,7 +980,7 @@ fn test_parms_partial_backend_and_364_rules() {
                 symmetric: None,
                 parameter_set: TpmiMlkemParms::Mlkem512,
             }),
-            TpmRc::VALUE.with(p1),
+            TpmRc::PARMS.with(p1),
         ),
     ];
 
@@ -1042,6 +1056,7 @@ fn get_capability_algs_curves_and_commands() {
         panic!("expected Algorithms");
     };
     let ids: Vec<Alg> = algs.as_slice().iter().map(|a| a.alg).collect();
+    assert!(ids.windows(2).all(|w| u16::from(w[0]) < u16::from(w[1])));
     assert!(ids.contains(&Alg::RSA));
     assert!(ids.contains(&Alg::SHA256));
     assert!(ids.contains(&Alg::HMAC));
@@ -1232,7 +1247,7 @@ fn get_capability_tpm_properties_pcrs_handles_and_auth_policies() {
         Err(TpmRc::HANDLE.with(Position::parameter(2)))
     );
 
-    // Permanent handles include FW/SVN handles because firmware_svn().1 > 0.
+    // Permanent handles omit unimplemented FW/SVN handles even when firmware_svn().1 > 0.
     let (more, data) =
         exec_get_cap(&mut engine, TpmCap::Handles, 0x4000_0000, 32, &mut rsp_buf).unwrap();
     assert!(!more);
@@ -1240,7 +1255,8 @@ fn get_capability_tpm_properties_pcrs_handles_and_auth_policies() {
         panic!("expected Handles");
     };
     assert!(perm.as_slice().contains(&Handle::RH_OWNER));
-    assert!(perm.as_slice().contains(&Handle::RH_SVN_OWNER_BASE));
+    assert!(!perm.as_slice().contains(&Handle::RH_SVN_OWNER_BASE));
+    assert!(!perm.as_slice().contains(&Handle::RH_FW_OWNER));
 
     // TpmCap::PCRs: property != 0 -> TPM_RC_VALUE + P2; property == 0 -> SHA-256 bank.
     assert_eq!(
@@ -1273,7 +1289,7 @@ fn get_capability_tpm_properties_pcrs_handles_and_auth_policies() {
     let TpmsCapabilityData::PcrProperties(pcr_props) = data else {
         panic!("expected PcrProperties");
     };
-    assert_eq!(pcr_props.as_slice().len(), 15);
+    assert_eq!(pcr_props.as_slice().len(), 13);
     assert_eq!(pcr_props.as_slice()[0].tag, TpmPtPcr::Save);
     // PCR 0..=15 have save_state = true.
     assert_eq!(

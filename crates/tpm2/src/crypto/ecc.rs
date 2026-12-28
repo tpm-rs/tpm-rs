@@ -17,18 +17,18 @@ pub const fn ecc_curve_supported<E: Ecc>(curve: TpmEccCurve) -> bool {
     match_ecc_curve!(match curve {
         TpmEccCurve::$Alg => { E::$Alg::IS_SUPPORTED },
         #[cfg(feature = "curve25519")]
-        TpmEccCurve::Curve25519 => E::Ed25519::IS_SUPPORTED || E::X25519::IS_SUPPORTED,
+        TpmEccCurve::Curve25519 => eddsa_supported::<E>(curve) || montgomery_supported::<E>(curve),
         #[cfg(feature = "curve448")]
-        TpmEccCurve::Curve448 => E::Ed448::IS_SUPPORTED || E::X448::IS_SUPPORTED,
+        TpmEccCurve::Curve448 => eddsa_supported::<E>(curve) || montgomery_supported::<E>(curve),
     })
 }
 
 /// Returns whether EdDSA is supported for `curve` by `E`.
 pub const fn eddsa_supported<E: Ecc>(curve: TpmEccCurve) -> bool {
     match curve {
-        #[cfg(feature = "curve25519")]
+        #[cfg(all(feature = "curve25519", feature = "eddsa"))]
         TpmEccCurve::Curve25519 => E::Ed25519::IS_SUPPORTED,
-        #[cfg(feature = "curve448")]
+        #[cfg(all(feature = "curve448", feature = "eddsa"))]
         TpmEccCurve::Curve448 => E::Ed448::IS_SUPPORTED,
         _ => false,
     }
@@ -43,6 +43,30 @@ pub const fn montgomery_supported<E: Ecc>(curve: TpmEccCurve) -> bool {
         TpmEccCurve::Curve448 => E::X448::IS_SUPPORTED,
         _ => false,
     }
+}
+
+/// Returns whether SM2 signing/verification is supported for `curve` by `E`.
+pub const fn sm2_supported<E: Ecc>(curve: TpmEccCurve) -> bool {
+    cfg!(feature = "sm2")
+        && match_ecc_curve!(match curve {
+            TpmEccCurve::$Alg => { E::$Alg::IS_SUPPORTED && E::$Alg::SM2_SUPPORTED },
+            #[cfg(feature = "curve25519")]
+            TpmEccCurve::Curve25519 => false,
+            #[cfg(feature = "curve448")]
+            TpmEccCurve::Curve448 => false,
+        })
+}
+
+/// Returns whether SM2 signing/verification is supported on any curve by `E`.
+pub const fn any_sm2_supported<E: Ecc>() -> bool {
+    let mut i = 0;
+    while i < TpmEccCurve::ALL.len() {
+        if sm2_supported::<E>(TpmEccCurve::ALL[i]) {
+            return true;
+        }
+        i += 1;
+    }
+    false
 }
 
 /// Returns whether any Weierstrass ECC curve is supported by `E`.

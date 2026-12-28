@@ -24,6 +24,10 @@ pub struct PcrAttributes {
     /// (TCB group).
     #[doc(alias = "TPM_PT_PCR_NO_INCREMENT")]
     pub no_increment: bool,
+    /// Whether this PCR is reset by a D-RTM sequence (initialized to `0xFF` on
+    /// `TPM2_Startup` and reset to `0x00` on `_TPM_Hash_End`).
+    #[doc(alias = "TPM_PT_PCR_DRTM_RESET")]
+    pub drtm_reset: bool,
 }
 
 const PC_CLIENT_SAVED_PCRS: usize = 16;
@@ -42,6 +46,7 @@ pub const PC_CLIENT_PCR_ATTRIBUTES: [PcrAttributes; PC_CLIENT_PCRS] = {
         reset_locality: TpmaLocality::NONE,
         save_state: true,
         no_increment: false,
+        drtm_reset: false,
     };
     let mut table = [static_rtm; PC_CLIENT_PCRS];
 
@@ -52,6 +57,7 @@ pub const PC_CLIENT_PCR_ATTRIBUTES: [PcrAttributes; PC_CLIENT_PCRS] = {
         reset_locality: TpmaLocality(0b0_1111),
         save_state: false,
         no_increment: true,
+        drtm_reset: false,
     };
     table[16] = resettable;
 
@@ -62,6 +68,7 @@ pub const PC_CLIENT_PCR_ATTRIBUTES: [PcrAttributes; PC_CLIENT_PCRS] = {
         reset_locality: TpmaLocality::NONE,
         save_state: false,
         no_increment: false,
+        drtm_reset: true,
     };
     table[17] = drtm_17_18;
     table[18] = drtm_17_18;
@@ -73,6 +80,7 @@ pub const PC_CLIENT_PCR_ATTRIBUTES: [PcrAttributes; PC_CLIENT_PCRS] = {
         reset_locality: TpmaLocality::NONE,
         save_state: false,
         no_increment: false,
+        drtm_reset: true,
     };
 
     // PCR 20 (Locality 1): extended from localities 1–3, reset from
@@ -82,6 +90,7 @@ pub const PC_CLIENT_PCR_ATTRIBUTES: [PcrAttributes; PC_CLIENT_PCRS] = {
         reset_locality: TpmaLocality(0b0_1100),
         save_state: false,
         no_increment: false,
+        drtm_reset: true,
     };
 
     // PCR 21–22 (Dynamic OS Controlled): extended from locality 2, reset
@@ -91,6 +100,7 @@ pub const PC_CLIENT_PCR_ATTRIBUTES: [PcrAttributes; PC_CLIENT_PCRS] = {
         reset_locality: TpmaLocality(0b0_1100),
         save_state: false,
         no_increment: true,
+        drtm_reset: true,
     };
     table[21] = dynamic_os;
     table[22] = dynamic_os;

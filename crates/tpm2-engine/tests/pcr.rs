@@ -770,12 +770,14 @@ fn custom_platform_pcr_count_and_attributes() {
             reset_locality: TpmaLocality(0),
             save_state: true,
             no_increment: false,
+            drtm_reset: false,
         },
         PcrAttributes {
             extend_locality: TpmaLocality::ZERO,
             reset_locality: TpmaLocality(0),
             save_state: false,
             no_increment: true,
+            drtm_reset: false,
         },
     ];
 
