@@ -80,8 +80,9 @@ fn startup_reset_restart_and_resume_lifecycle() {
             startup(&mut engine, TpmSu::State),
             Err(ClientError::Tpm(TpmRc::INITIALIZE))
         );
-        // `Startup(Clear)` (Reset) drew `PROOF_SIZE` bytes for `null_proof`.
-        let next = (PROOF_SIZE as u8).wrapping_add(1);
+        // `Startup(Clear)` (Reset) drew `PROOF_SIZE` bytes for `null_proof` and
+        // `PRIMARY_SEED_SIZE` bytes for `null_seed`.
+        let next = ((PROOF_SIZE + PRIMARY_SEED_SIZE) as u8).wrapping_add(1);
         assert_eq!(
             get_random(&mut engine, 4).unwrap(),
             &[
@@ -194,35 +195,46 @@ fn startup_failure_modes_and_recovery() {
         );
     }
 
-    // RNG `fill_bytes` failure on TPM Reset latches FAILURE without mutating NV,
-    // while Restart and Resume do not draw a new `null_proof` and succeed.
+    // RNG `fill_bytes` failure on TPM Reset (either the `null_proof` draw or the
+    // `null_seed` draw) latches FAILURE without mutating NV, while Restart and
+    // Resume do not draw a new `null_proof` / `null_seed` and succeed.
+    let sentinel_proof = [0xA5u8; PROOF_SIZE];
+    let sentinel_seed = [0x5Au8; tpm2_engine::state::PRIMARY_SEED_SIZE];
+    for fail_fill_after in [0, 1] {
+        let mut platform = TestPlatform {
+            fail_fill: true,
+            fail_fill_after,
+            ..Default::default()
+        };
+        for prev_orderly in [None, Some(OrderlyState::Clear)] {
+            let mut state = State::default();
+            state.nv.persistent.orderly_state = prev_orderly;
+            state.nv.persistent.reset_count = 3;
+            state.nv.persistent.total_reset_count = 5;
+            state.nv.reset.restart_count = 2;
+            state.nv.reset.clear_count = 1;
+            state.nv.reset.null_proof = sentinel_proof;
+            state.nv.reset.null_seed = sentinel_seed;
+            state.nv.orderly.clock = 1_000;
+            state.nv.orderly.clock_safe = true;
+
+            let mut engine = Engine::init(&mut platform, &mut state);
+            assert_eq!(
+                startup(&mut engine, TpmSu::Clear),
+                Err(ClientError::Tpm(TpmRc::FAILURE))
+            );
+            assert!(engine.state().failure.is_some());
+            assert_eq!(counters(engine.state()), (3, 5, 2, 1, prev_orderly));
+            assert_eq!(engine.state().nv.reset.null_proof, sentinel_proof);
+            assert_eq!(engine.state().nv.reset.null_seed, sentinel_seed);
+            assert_eq!(engine.state().nv.orderly.clock, 1_000);
+            assert!(engine.state().nv.orderly.clock_safe);
+        }
+    }
     let mut platform = TestPlatform {
         fail_fill: true,
         ..Default::default()
     };
-    let sentinel_proof = [0xA5u8; PROOF_SIZE];
-    for prev_orderly in [None, Some(OrderlyState::Clear)] {
-        let mut state = State::default();
-        state.nv.persistent.orderly_state = prev_orderly;
-        state.nv.persistent.reset_count = 3;
-        state.nv.persistent.total_reset_count = 5;
-        state.nv.reset.restart_count = 2;
-        state.nv.reset.clear_count = 1;
-        state.nv.reset.null_proof = sentinel_proof;
-        state.nv.orderly.clock = 1_000;
-        state.nv.orderly.clock_safe = true;
-
-        let mut engine = Engine::init(&mut platform, &mut state);
-        assert_eq!(
-            startup(&mut engine, TpmSu::Clear),
-            Err(ClientError::Tpm(TpmRc::FAILURE))
-        );
-        assert!(engine.state().failure.is_some());
-        assert_eq!(counters(engine.state()), (3, 5, 2, 1, prev_orderly));
-        assert_eq!(engine.state().nv.reset.null_proof, sentinel_proof);
-        assert_eq!(engine.state().nv.orderly.clock, 1_000);
-        assert!(engine.state().nv.orderly.clock_safe);
-    }
     for (startup_type, expected_clear) in [(TpmSu::Clear, 2), (TpmSu::State, 1)] {
         let mut state = State::default();
         state.nv.persistent.orderly_state = Some(OrderlyState::State {
@@ -233,12 +245,14 @@ fn startup_failure_modes_and_recovery() {
         state.nv.reset.restart_count = 2;
         state.nv.reset.clear_count = 1;
         state.nv.reset.null_proof = sentinel_proof;
+        state.nv.reset.null_seed = sentinel_seed;
 
         let mut engine = Engine::init(&mut platform, &mut state);
         startup(&mut engine, startup_type).unwrap();
         assert!(engine.state().failure.is_none());
         assert_eq!(counters(engine.state()), (3, 5, 3, expected_clear, None));
         assert_eq!(engine.state().nv.reset.null_proof, sentinel_proof);
+        assert_eq!(engine.state().nv.reset.null_seed, sentinel_seed);
     }
 
     // `total_reset_count` overflow enters failure mode before reseed without wrapping.
@@ -454,12 +468,16 @@ fn startup_clears_clock_safe_on_disorderly_reset_and_flushes_volatile_stores() {
     let mut state = State::<TestPlatform>::default();
     state.nv.persistent = PersistentData::provision(&mut common::TestRng::default()).unwrap();
     assert_ne!(state.nv.persistent.sp_seed, [0u8; PRIMARY_SEED_SIZE]);
+    assert_ne!(state.nv.persistent.ep_seed, [0u8; PRIMARY_SEED_SIZE]);
+    assert_ne!(state.nv.persistent.pp_seed, [0u8; PRIMARY_SEED_SIZE]);
     assert_ne!(state.nv.persistent.sh_proof, [0u8; PROOF_SIZE]);
     assert_ne!(state.nv.persistent.eh_proof, [0u8; PROOF_SIZE]);
     assert_ne!(state.nv.persistent.ph_proof, [0u8; PROOF_SIZE]);
-    assert_ne!(state.nv.persistent.sp_seed, state.nv.persistent.sh_proof);
-    assert_ne!(state.nv.persistent.sp_seed, state.nv.persistent.eh_proof);
-    assert_ne!(state.nv.persistent.sp_seed, state.nv.persistent.ph_proof);
+    // `TestRng` produces a byte stream with period 256 (4 × 64-byte draws),
+    // so the 3 primary seeds and 3 proofs are each pairwise distinct.
+    assert_ne!(state.nv.persistent.sp_seed, state.nv.persistent.ep_seed);
+    assert_ne!(state.nv.persistent.sp_seed, state.nv.persistent.pp_seed);
+    assert_ne!(state.nv.persistent.ep_seed, state.nv.persistent.pp_seed);
     assert_ne!(state.nv.persistent.sh_proof, state.nv.persistent.eh_proof);
     assert_ne!(state.nv.persistent.sh_proof, state.nv.persistent.ph_proof);
     assert_ne!(state.nv.persistent.eh_proof, state.nv.persistent.ph_proof);
@@ -494,8 +512,20 @@ fn startup_clears_clock_safe_on_disorderly_reset_and_flushes_volatile_stores() {
                 name: NameBuf::Empty,
                 qualified_name: NameBuf::Empty,
                 auth_value: Default::default(),
+                auth_policy: Default::default(),
+                seed_value: Default::default(),
+                st_clear: false,
+                is_external: false,
+                is_evict_copy: false,
                 sequence: None,
-                key: ObjectKey::<TestCrypto>::Sym { has_private: true },
+                key: ObjectKey::<TestCrypto>::Sym {
+                    parms: tpm2::TpmtSymDefObject {
+                        alg: tpm2::AlgSym::Aes128,
+                        mode: Some(tpm2::TpmiAlgSymMode::Cipher(tpm2::TpmiAlgCipherMode::Cfb)),
+                    },
+                    unique: Default::default(),
+                    key: None,
+                },
             })
             .unwrap();
         engine

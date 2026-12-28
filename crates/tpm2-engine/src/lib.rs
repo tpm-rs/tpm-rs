@@ -11,6 +11,8 @@ mod dispatch;
 mod handler;
 pub mod nv;
 pub mod object;
+mod object_protection;
+mod object_validation;
 pub mod pcr;
 pub mod platform;
 mod policy;
@@ -153,6 +155,7 @@ impl<'a, P: Platform> Engine<'a, P> {
             self.try_execute_failure_mode(cmd, rsp_body)
         } else {
             let mut res = self.try_execute(locality, cmd, rsp_body);
+            self.state.objects.cleanup_evict_copies();
             if res == Err(TpmRc::FAILURE) {
                 self.enter_failure_mode();
             } else if self.platform.store_nv(&self.state.nv).is_err() {
@@ -228,13 +231,14 @@ impl<'a, P: Platform> Engine<'a, P> {
             return Err(TpmRc::INITIALIZE);
         }
 
-        // `TPM2_Startup` permanently forbids sessions; other commands without
-        // session parsing wired yet reject `TPM_ST_SESSIONS` with
-        // `TPM_RC_AUTH_CONTEXT`.
+        // `TPM2_Startup` and `TPM2_FlushContext` permanently forbid sessions;
+        // other commands without session parsing wired yet reject
+        // `TPM_ST_SESSIONS` with `TPM_RC_AUTH_CONTEXT`.
         if hdr.tag == TpmiStCommandTag::Sessions
             && matches!(
                 hdr.code,
                 TpmCc::Startup
+                    | TpmCc::FlushContext
                     | TpmCc::ActivateCredential
                     | TpmCc::Certify
                     | TpmCc::CertifyCreation

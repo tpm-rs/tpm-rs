@@ -74,7 +74,7 @@ pub(crate) fn hmac_cmd<P: Platform>(
     if obj.sequence.is_some() {
         return Err(TpmRc::TYPE.with(Position::handle(1)));
     }
-    let ObjectKey::KeyedHash { scheme, secret } = &obj.key else {
+    let ObjectKey::KeyedHash { scheme, secret, .. } = &obj.key else {
         return Err(TpmRc::TYPE.with(Position::handle(1)));
     };
     let Some(secret) = secret else {
@@ -146,7 +146,7 @@ pub(crate) fn unseal<P: Platform>(
     if obj.sequence.is_some() {
         return Err(TpmRc::TYPE.with(Position::handle(1)));
     }
-    let ObjectKey::KeyedHash { scheme, secret } = &obj.key else {
+    let ObjectKey::KeyedHash { scheme, secret, .. } = &obj.key else {
         return Err(TpmRc::TYPE.with(Position::handle(1)));
     };
     let Some(secret) = secret else {

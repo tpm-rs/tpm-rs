@@ -59,3 +59,16 @@ TPM 2.0 Library Specification (Version 185 with Errata v1). See
   values do not fit.
 - **tpm-rs:** Follows the fix: the `tpm2` crate uses 57 when the `curve448` and
   `eddsa` features are enabled.
+
+### Spec Conflict 4: `TPMS_CREATION_DATA.pcrDigest` when `pcrSelect` is empty
+
+- **Spec:** Part 2 §15.1 (Table 238, `TPMS_CREATION_DATA`) states that
+  "`pcrDigest.size` shall be zero if the `pcrSelect` list is empty."
+- **Fix:** Set `pcrDigest` to an empty buffer in `FillInCreationData` when no
+  PCR bits remain selected after filtering `creationPCR`.
+- **Reference implementation:** `FillInCreationData()` calls
+  `PCRComputeCurrentDigest()` unconditionally, which hashes zero input bytes
+  and writes a full-length digest (`H_nameAlg("")`) into `pcrDigest` even when
+  `creationPCR` selects no PCRs.
+- **tpm-rs:** Follows the specification: `TPMS_CREATION_DATA.pcrDigest` is
+  zero-length whenever no PCR bits are selected after filtering `creationPCR`.

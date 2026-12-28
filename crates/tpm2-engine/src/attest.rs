@@ -1231,6 +1231,11 @@ mod tests {
             name: NameBuf::default(),
             qualified_name: NameBuf::default(),
             auth_value: Default::default(),
+            auth_policy: Default::default(),
+            seed_value: Default::default(),
+            st_clear: false,
+            is_external: false,
+            is_evict_copy: false,
             sequence: None,
             key: ObjectKey::Ecc {
                 parms: TpmsEccParms {

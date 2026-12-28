@@ -10,7 +10,7 @@ use crate::handler::unmarshal_command;
 use crate::pcr::PcrState;
 use crate::platform::Platform;
 use crate::session::{marshal_empty_response_with_sessions, parse_sessions};
-use crate::state::{ClearData, OrderlyState, PROOF_SIZE, ResetData};
+use crate::state::{ClearData, OrderlyState, PRIMARY_SEED_SIZE, PROOF_SIZE, ResetData};
 
 enum StartupKind {
     Reset(u64),
@@ -73,18 +73,26 @@ pub(crate) fn startup<P: Platform>(
 
     match kind {
         StartupKind::Reset(next_total_reset_count) => {
-            // Draw a fresh `nullProof` before mutating NV state so an RNG
-            // failure enters failure mode without partial NV transitions.
+            // Draw fresh `nullProof` and `nullSeed` before mutating NV state so
+            // an RNG failure enters failure mode without partial NV transitions.
             let mut new_null_proof = Zeroizing::new([0u8; PROOF_SIZE]);
+            let mut new_null_seed = Zeroizing::new([0u8; PRIMARY_SEED_SIZE]);
             engine
                 .state
                 .rng
                 .fill_bytes(&mut *new_null_proof)
                 .map_err(|_| TpmRc::FAILURE)?;
+            engine
+                .state
+                .rng
+                .fill_bytes(&mut *new_null_seed)
+                .map_err(|_| TpmRc::FAILURE)?;
 
             engine.state.nv.reset.null_proof.zeroize();
+            engine.state.nv.reset.null_seed.zeroize();
             engine.state.nv.reset = ResetData::default();
             engine.state.nv.reset.null_proof = *new_null_proof;
+            engine.state.nv.reset.null_seed = *new_null_seed;
             engine.state.nv.clear = ClearData::default();
             engine.state.nv.persistent.reset_count =
                 engine.state.nv.persistent.reset_count.wrapping_add(1);

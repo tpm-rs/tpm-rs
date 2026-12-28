@@ -313,6 +313,11 @@ fn make_ecdsa_signer(
         name: qn.clone(),
         qualified_name: qn,
         auth_value: AuthBuf::from_slice(auth).unwrap(),
+        auth_policy: Default::default(),
+        seed_value: Default::default(),
+        st_clear: false,
+        is_external: false,
+        is_evict_copy: false,
         sequence: None,
         key: ObjectKey::Ecc {
             parms: TpmsEccParms {
@@ -351,6 +356,11 @@ fn make_ed25519_signer(
         name: qn.clone(),
         qualified_name: qn,
         auth_value: AuthBuf::default(),
+        auth_policy: Default::default(),
+        seed_value: Default::default(),
+        st_clear: false,
+        is_external: false,
+        is_evict_copy: false,
         sequence: None,
         key: ObjectKey::Ecc {
             parms: TpmsEccParms {
@@ -385,6 +395,11 @@ fn make_mldsa_signer(
         name: qn.clone(),
         qualified_name: qn,
         auth_value: AuthBuf::default(),
+        auth_policy: Default::default(),
+        seed_value: Default::default(),
+        st_clear: false,
+        is_external: false,
+        is_evict_copy: false,
         sequence: None,
         key: ObjectKey::Mldsa {
             parms: TpmsMldsaParms {
@@ -417,6 +432,11 @@ fn make_hash_mldsa_signer(
         name: qn.clone(),
         qualified_name: qn,
         auth_value: AuthBuf::default(),
+        auth_policy: Default::default(),
+        seed_value: Default::default(),
+        st_clear: false,
+        is_external: false,
+        is_evict_copy: false,
         sequence: None,
         key: ObjectKey::HashMldsa {
             parms: TpmsHashMldsaParms {
@@ -439,9 +459,15 @@ fn make_hmac_signer(handle: Handle, secret: &[u8]) -> LoadedObject<RustCrypto> {
         name: qn.clone(),
         qualified_name: qn,
         auth_value: AuthBuf::default(),
+        auth_policy: Default::default(),
+        seed_value: Default::default(),
+        st_clear: false,
+        is_external: false,
+        is_evict_copy: false,
         sequence: None,
         key: ObjectKey::KeyedHash {
             scheme: Some(TpmtKeyedHashScheme::Hmac(TpmiAlgHash::Sha256)),
+            unique: Default::default(),
             secret: Some(KeyedHashSecret::new(secret).unwrap()),
         },
     }

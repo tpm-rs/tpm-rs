@@ -358,6 +358,27 @@ impl<S: SlotStorage<Item = Session>> SessionStore<S> {
             .find(|s| (s.handle.0 & SESSION_INDEX_MASK) == target_index)
     }
 
+    /// Removes and returns the loaded session matching `handle`'s 24-bit
+    /// session index (`handle.0 & 0x00FF_FFFF`), ignoring the upper MSO byte
+    /// (`TPM_HT_HMAC_SESSION` vs `TPM_HT_POLICY_SESSION`, Part 3 §28.3).
+    pub fn remove_by_slot(&mut self, handle: Handle) -> Option<Session> {
+        if !matches!(
+            handle.handle_type(),
+            Some(TpmHt::HMACSession | TpmHt::PolicySession)
+        ) {
+            return None;
+        }
+        let target_index = handle.0 & SESSION_INDEX_MASK;
+        for slot in self.slots.as_mut_slice() {
+            if let Some(existing) = slot
+                && (existing.handle.0 & SESSION_INDEX_MASK) == target_index
+            {
+                return slot.take();
+            }
+        }
+        None
+    }
+
     /// Allocates a free session handle for `session_type`, returning
     /// [`TpmRc::SESSION_HANDLES`] if no session slot is available.
     pub fn allocate_handle(&self, session_type: TpmSe) -> Result<Handle, TpmRc> {
@@ -620,6 +641,9 @@ pub struct ResetData {
     /// Hierarchy proof for `TPM_RH_NULL` (`nullProof`), regenerated from the RNG on TPM Reset.
     #[doc(alias = "nullProof")]
     pub null_proof: [u8; PROOF_SIZE],
+    /// Primary seed for `TPM_RH_NULL` (`nullSeed`), regenerated from the RNG on TPM Reset.
+    #[doc(alias = "nullSeed")]
+    pub null_seed: [u8; PRIMARY_SEED_SIZE],
 }
 
 impl Default for ResetData {
@@ -629,6 +653,7 @@ impl Default for ResetData {
             clear_count: 0,
             pcr_update_counter: 0,
             null_proof: [0u8; PROOF_SIZE],
+            null_seed: [0u8; PRIMARY_SEED_SIZE],
         }
     }
 }
@@ -636,6 +661,7 @@ impl Default for ResetData {
 impl Drop for ResetData {
     fn drop(&mut self) {
         self.null_proof.zeroize();
+        self.null_seed.zeroize();
     }
 }
 
@@ -676,6 +702,12 @@ pub struct PersistentData {
     /// Storage Primary Seed (`SPSeed`), replaced on `TPM2_Clear`.
     #[doc(alias = "SPSeed")]
     pub sp_seed: [u8; PRIMARY_SEED_SIZE],
+    /// Endorsement Primary Seed (`EPSeed`), replaced on `TPM2_ChangeEPS`.
+    #[doc(alias = "EPSeed")]
+    pub ep_seed: [u8; PRIMARY_SEED_SIZE],
+    /// Platform Primary Seed (`PPSeed`), replaced on `TPM2_ChangePPS`.
+    #[doc(alias = "PPSeed")]
+    pub pp_seed: [u8; PRIMARY_SEED_SIZE],
     /// Storage (Owner) hierarchy proof (`shProof`).
     #[doc(alias = "shProof")]
     pub sh_proof: [u8; PROOF_SIZE],
@@ -712,15 +744,19 @@ pub struct PersistentData {
 }
 
 impl PersistentData {
-    /// Provisions persistent primary seeds (`sp_seed`) and hierarchy proofs
-    /// (`sh_proof`, `eh_proof`, `ph_proof`) from `rng` (analogous to
-    /// `HierarchyPreInstall_Init`).
+    /// Provisions persistent primary seeds (`sp_seed`, `ep_seed`, `pp_seed`)
+    /// and hierarchy proofs (`sh_proof`, `eh_proof`, `ph_proof`) from `rng`
+    /// (analogous to `HierarchyPreInstall_Init`).
     pub fn provision(rng: &mut impl Rng) -> Result<Self, CryptoError> {
         let mut sp = Zeroizing::new([0u8; PRIMARY_SEED_SIZE]);
+        let mut ep = Zeroizing::new([0u8; PRIMARY_SEED_SIZE]);
+        let mut pp = Zeroizing::new([0u8; PRIMARY_SEED_SIZE]);
         let mut sh = Zeroizing::new([0u8; PROOF_SIZE]);
         let mut eh = Zeroizing::new([0u8; PROOF_SIZE]);
         let mut ph = Zeroizing::new([0u8; PROOF_SIZE]);
         rng.fill_bytes(&mut *sp)?;
+        rng.fill_bytes(&mut *ep)?;
+        rng.fill_bytes(&mut *pp)?;
         rng.fill_bytes(&mut *sh)?;
         rng.fill_bytes(&mut *eh)?;
         rng.fill_bytes(&mut *ph)?;
@@ -732,6 +768,8 @@ impl PersistentData {
             max_counter: 0,
             disable_clear: false,
             sp_seed: *sp,
+            ep_seed: *ep,
+            pp_seed: *pp,
             sh_proof: *sh,
             eh_proof: *eh,
             ph_proof: *ph,
@@ -764,6 +802,8 @@ impl Default for PersistentData {
             max_counter: 0,
             disable_clear: false,
             sp_seed: [0u8; PRIMARY_SEED_SIZE],
+            ep_seed: [0u8; PRIMARY_SEED_SIZE],
+            pp_seed: [0u8; PRIMARY_SEED_SIZE],
             sh_proof: [0u8; PROOF_SIZE],
             eh_proof: [0u8; PROOF_SIZE],
             ph_proof: [0u8; PROOF_SIZE],
@@ -836,6 +876,8 @@ impl PersistentData {
 impl Drop for PersistentData {
     fn drop(&mut self) {
         self.sp_seed.zeroize();
+        self.ep_seed.zeroize();
+        self.pp_seed.zeroize();
         self.sh_proof.zeroize();
         self.eh_proof.zeroize();
         self.ph_proof.zeroize();

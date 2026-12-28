@@ -265,6 +265,11 @@ fn make_ecdsa_key(
         name: make_name(handle.0 as u8, TpmiAlgHash::Sha256),
         qualified_name: make_name((handle.0 as u8).wrapping_add(0x40), TpmiAlgHash::Sha256),
         auth_value: AuthBuf::from_slice(auth).unwrap(),
+        auth_policy: Default::default(),
+        seed_value: Default::default(),
+        st_clear: false,
+        is_external: false,
+        is_evict_copy: false,
         sequence: None,
         key: ObjectKey::Ecc {
             parms: TpmsEccParms {
@@ -320,6 +325,11 @@ fn make_mldsa_key(
         name: make_name(handle.0 as u8, TpmiAlgHash::Sha256),
         qualified_name: make_name((handle.0 as u8).wrapping_add(0x60), TpmiAlgHash::Sha256),
         auth_value: AuthBuf::default(),
+        auth_policy: Default::default(),
+        seed_value: Default::default(),
+        st_clear: false,
+        is_external: false,
+        is_evict_copy: false,
         sequence: None,
         key,
     };
@@ -612,6 +622,11 @@ fn start_auth_session_unbound_salted_bound_and_errors() {
             name: make_name(3, TpmiAlgHash::Sha256),
             qualified_name: make_name(0x43, TpmiAlgHash::Sha256),
             auth_value: AuthBuf::default(),
+            auth_policy: Default::default(),
+            seed_value: Default::default(),
+            st_clear: false,
+            is_external: false,
+            is_evict_copy: false,
             sequence: None,
             key: ObjectKey::Mlkem {
                 parms: TpmsMlkemParms {
@@ -805,9 +820,15 @@ fn start_auth_session_unbound_salted_bound_and_errors() {
             name: make_name(6, TpmiAlgHash::Sha256),
             qualified_name: make_name(0x46, TpmiAlgHash::Sha256),
             auth_value: AuthBuf::default(),
+            auth_policy: Default::default(),
+            seed_value: Default::default(),
+            st_clear: false,
+            is_external: false,
+            is_evict_copy: false,
             sequence: None,
             key: ObjectKey::KeyedHash {
                 scheme: None,
+                unique: Default::default(),
                 secret: KeyedHashSecret::new(b"secret"),
             },
         })
@@ -850,6 +871,11 @@ fn start_auth_session_unbound_salted_bound_and_errors() {
             name: make_name(8, TpmiAlgHash::Sha256),
             qualified_name: make_name(0x48, TpmiAlgHash::Sha256),
             auth_value: AuthBuf::default(),
+            auth_policy: Default::default(),
+            seed_value: Default::default(),
+            st_clear: false,
+            is_external: false,
+            is_evict_copy: false,
             sequence: None,
             key: ObjectKey::Mldsa {
                 parms: tpm2::TpmsMldsaParms {
@@ -1228,6 +1254,11 @@ fn start_auth_session_partial_backend_error_codes() {
             name: make_name(1, TpmiAlgHash::Sha256),
             qualified_name: make_name(0x41, TpmiAlgHash::Sha256),
             auth_value: AuthBuf::default(),
+            auth_policy: Default::default(),
+            seed_value: Default::default(),
+            st_clear: false,
+            is_external: false,
+            is_evict_copy: false,
             sequence: None,
             key: ObjectKey::Rsa {
                 parms: tpm2::TpmsRsaParms {
@@ -1287,6 +1318,11 @@ fn start_auth_session_partial_backend_error_codes() {
             name: make_name(2, TpmiAlgHash::Sha256),
             qualified_name: make_name(0x42, TpmiAlgHash::Sha256),
             auth_value: AuthBuf::default(),
+            auth_policy: Default::default(),
+            seed_value: Default::default(),
+            st_clear: false,
+            is_external: false,
+            is_evict_copy: false,
             sequence: None,
             key: ObjectKey::Rsa {
                 parms: tpm2::TpmsRsaParms {
@@ -2757,8 +2793,20 @@ fn policy_secret_entities_timeouts_tickets_and_epoch() {
             name: NameBuf::Empty,
             qualified_name: NameBuf::Empty,
             auth_value: AuthBuf::from_slice(b"seqpw").unwrap(),
+            auth_policy: Default::default(),
+            seed_value: Default::default(),
+            st_clear: false,
+            is_external: false,
+            is_evict_copy: false,
             sequence: Some(SequenceType::Hash),
-            key: ObjectKey::Sym { has_private: false },
+            key: ObjectKey::Sym {
+                parms: tpm2::TpmtSymDefObject {
+                    alg: tpm2::AlgSym::Aes128,
+                    mode: Some(tpm2::TpmiAlgSymMode::Cipher(tpm2::TpmiAlgCipherMode::Cfb)),
+                },
+                unique: Default::default(),
+                key: None,
+            },
         })
         .unwrap();
     let seq_out = run_command_with_sessions(
@@ -3237,9 +3285,15 @@ fn policy_signed_asymmetric_keys_tickets_and_364_restrictions() {
             name: kh_name.clone(),
             qualified_name: make_name(0x45, TpmiAlgHash::Sha256),
             auth_value: AuthBuf::default(),
+            auth_policy: Default::default(),
+            seed_value: Default::default(),
+            st_clear: false,
+            is_external: false,
+            is_evict_copy: false,
             sequence: None,
             key: ObjectKey::KeyedHash {
                 scheme: Some(TpmtKeyedHashScheme::Hmac(TpmiAlgHash::Sha256)),
+                unique: Default::default(),
                 secret: KeyedHashSecret::new(b"hmac-key"),
             },
         })
@@ -3829,8 +3883,20 @@ fn policy_signed_validates_signature_scheme_and_hash_at_unmarshal() {
             name: make_name(1, TpmiAlgHash::Sha256),
             qualified_name: make_name(0x41, TpmiAlgHash::Sha256),
             auth_value: AuthBuf::default(),
+            auth_policy: Default::default(),
+            seed_value: Default::default(),
+            st_clear: false,
+            is_external: false,
+            is_evict_copy: false,
             sequence: None,
-            key: ObjectKey::Sym { has_private: false },
+            key: ObjectKey::Sym {
+                parms: tpm2::TpmtSymDefObject {
+                    alg: tpm2::AlgSym::Aes128,
+                    mode: Some(tpm2::TpmiAlgSymMode::Cipher(tpm2::TpmiAlgCipherMode::Cfb)),
+                },
+                unique: Default::default(),
+                key: None,
+            },
         })
         .unwrap();
 
@@ -3953,8 +4019,20 @@ fn policy_signed_validates_signature_scheme_and_hash_at_unmarshal() {
             name: make_name(1, TpmiAlgHash::Sha256),
             qualified_name: make_name(0x41, TpmiAlgHash::Sha256),
             auth_value: AuthBuf::default(),
+            auth_policy: Default::default(),
+            seed_value: Default::default(),
+            st_clear: false,
+            is_external: false,
+            is_evict_copy: false,
             sequence: None,
-            key: ObjectKey::Sym { has_private: false },
+            key: ObjectKey::Sym {
+                parms: tpm2::TpmtSymDefObject {
+                    alg: tpm2::AlgSym::Aes128,
+                    mode: Some(tpm2::TpmiAlgSymMode::Cipher(tpm2::TpmiAlgCipherMode::Cfb)),
+                },
+                unique: Default::default(),
+                key: None,
+            },
         })
         .unwrap();
     test_engine
