@@ -9,15 +9,16 @@ use tpm2::crypto::{
 use tpm2::errors::{Position, TpmRc};
 use tpm2::limits::{MAX_CAP_BUFFER, MaxBuffer, MaxNvBuffer, Tag};
 use tpm2::{
-    Alg, AlgSym, Handle, Locality, TpmCap, TpmEccCurve, TpmPt, TpmPtPcr, TpmaAlgorithm, TpmaCc,
-    TpmaMemory, TpmaMlParameterSet, TpmaModes, TpmaPermanent, TpmaStartupClear, TpmiAlgHash,
-    TpmiMldsaParms, TpmiMlkemParms, TpmiStCommandTag, TpmlAlgProperty, TpmlCc, TpmlCca,
-    TpmlEccCurve, TpmlHandle, TpmlPcrSelection, TpmlTaggedPcrProperty, TpmlTaggedPolicy,
+    Alg, AlgSym, Handle, Locality, TpmCap, TpmEccCurve, TpmHt, TpmPt, TpmPtPcr, TpmaAlgorithm,
+    TpmaCc, TpmaMemory, TpmaMlParameterSet, TpmaModes, TpmaPermanent, TpmaStartupClear,
+    TpmiAlgHash, TpmiMldsaParms, TpmiMlkemParms, TpmiStCommandTag, TpmlAlgProperty, TpmlCc,
+    TpmlCca, TpmlEccCurve, TpmlHandle, TpmlPcrSelection, TpmlTaggedPcrProperty, TpmlTaggedPolicy,
     TpmlTaggedTpmProperty, TpmsAlgProperty, TpmsCapabilityData, TpmsPcrSelect, TpmsPcrSelection,
     TpmsTaggedPcrSelect, TpmsTaggedPolicy, TpmsTaggedProperty, TpmtHaBuf,
 };
 
 use crate::Engine;
+use crate::context::{max_object_context_size, max_session_context_size};
 use crate::dispatch::{
     IMPLEMENTED_COMMANDS, MAX_COMMAND_SIZE, MAX_RESPONSE_BODY, MAX_RESPONSE_SIZE,
 };
@@ -26,7 +27,7 @@ use crate::nv::{IndexState, StorageError, nv_capacity};
 use crate::pcr::PcrState;
 use crate::platform::Platform;
 use crate::session::{marshal_response_with_sessions, parse_sessions};
-use crate::state::{NV_CLOCK_UPDATE_INTERVAL, SESSION_INDEX_MASK};
+use crate::state::{MAX_ACTIVE_SESSIONS, NV_CLOCK_UPDATE_INTERVAL, SESSION_INDEX_MASK};
 
 const P1: Position = Position::parameter(1);
 const P2: Position = Position::parameter(2);
@@ -211,20 +212,15 @@ fn largest_supported_digest<C: Crypto>() -> u32 {
     best as u32
 }
 
-fn context_sym_info<C: Crypto>() -> (u32, u32) {
-    // Prefer AES > Camellia > SM4, and largest key size within each family.
-    for family in [Alg::AES, Alg::CAMELLIA, Alg::SM4] {
-        let mut best_bits = 0u16;
-        for &alg in AlgSym::ALL {
-            if alg.algorithm() == family && sym_supported::<C>(alg) && alg.key_bits() > best_bits {
-                best_bits = alg.key_bits();
-            }
-        }
-        if best_bits > 0 {
-            return (u16::from(family) as u32, u32::from(best_bits));
-        }
+fn context_sym_info<P: Platform>() -> (u32, u32) {
+    if sym_supported::<P::Crypto>(P::CONTEXT_ENCRYPT_ALG) {
+        (
+            u16::from(P::CONTEXT_ENCRYPT_ALG.algorithm()) as u32,
+            u32::from(P::CONTEXT_ENCRYPT_ALG.key_bits()),
+        )
+    } else {
+        (u16::from(Alg::NULL) as u32, 0)
     }
-    (u16::from(Alg::NULL) as u32, 0)
 }
 
 fn map_nv_storage_error(err: StorageError) -> TpmRc {
@@ -591,8 +587,32 @@ fn cap_handles<'a, P: Platform>(
                 }
             }
         }
-        // TPM_HT_SAVED_SESSION (0x03): ContextSave not yet implemented.
-        0x03 => {}
+        // TPM_HT_SAVED_SESSION (0x03)
+        // Part 3 §30.2: returned handles always use `TPM_HT_HMAC_SESSION` (`0x02`)
+        // because the TPM does not track the session type of saved sessions.
+        0x03 => {
+            let start_idx = (property & SESSION_INDEX_MASK) as usize;
+            let hmac_prefix = u32::from(u8::from(TpmHt::HMACSession)) << 24;
+            for (idx, &entry) in engine
+                .state
+                .nv
+                .reset
+                .context_array
+                .iter()
+                .enumerate()
+                .skip(start_idx)
+            {
+                if entry != 0 {
+                    if count < max {
+                        handles[count] = Handle(hmac_prefix | idx as u32);
+                        count += 1;
+                    } else {
+                        more_data = true;
+                        break;
+                    }
+                }
+            }
+        }
         // TPM_HT_PERMANENT (0x40)
         // Firmware- and SVN-limited handles are omitted until those hierarchies are implemented.
         0x40 => {
@@ -733,6 +753,16 @@ fn cap_tpm_properties<'a, P: Platform>(
         .saturating_add(PT_GROUP);
 
     let loaded_sessions = engine.state.sessions.len() as u32;
+    let saved_sessions = engine
+        .state
+        .nv
+        .reset
+        .context_array
+        .iter()
+        .filter(|&&entry| entry != 0)
+        .count() as u32;
+    let active_sessions = loaded_sessions.saturating_add(saved_sessions);
+    let active_sessions_max = MAX_ACTIVE_SESSIONS as u32;
     let session_cap = engine.state.sessions.capacity() as u32;
     let object_cap = engine.state.objects.capacity() as u32;
     let transient_avail = object_cap.saturating_sub(engine.state.objects.len() as u32);
@@ -795,7 +825,7 @@ fn cap_tpm_properties<'a, P: Platform>(
     let (fw_svn, fw_max_svn) = engine.platform.firmware_svn();
     let pcr_cnt = pcr_count(&engine.state.pcrs);
     let pcr_select_min = pcr_cnt.div_ceil(8).max(TpmsPcrSelect::MIN) as u32;
-    let (context_sym, context_sym_size) = context_sym_info::<P::Crypto>();
+    let (context_sym, context_sym_size) = context_sym_info::<P>();
     let ml_sets = ml_parameter_sets::<P::Crypto>();
     let cmd_count = IMPLEMENTED_COMMANDS.len() as u32;
 
@@ -823,7 +853,7 @@ fn cap_tpm_properties<'a, P: Platform>(
         (TpmPt::HRTransientMin, object_cap, true),
         (TpmPt::HRPersistentMin, nv_capacity::MIN_EVICT_OBJECTS, true),
         (TpmPt::HRLoadedMin, session_cap, true),
-        (TpmPt::ActiveSessionsMax, session_cap, true),
+        (TpmPt::ActiveSessionsMax, active_sessions_max, true),
         (TpmPt::PCRCount, pcr_cnt as u32, true),
         (TpmPt::PCRSelectMin, pcr_select_min, true),
         (TpmPt::ContextGapMax, 0xFFFF, true),
@@ -850,8 +880,16 @@ fn cap_tpm_properties<'a, P: Platform>(
             largest_supported_digest::<P::Crypto>(),
             true,
         ),
-        (TpmPt::MaxObjectContext, 0, true),
-        (TpmPt::MaxSessionContext, 0, true),
+        (
+            TpmPt::MaxObjectContext,
+            max_object_context_size::<P>(),
+            true,
+        ),
+        (
+            TpmPt::MaxSessionContext,
+            max_session_context_size::<P>(),
+            true,
+        ),
         (TpmPt::PSFamilyIndicator, 0, true),
         (TpmPt::PSLevel, 0, true),
         (TpmPt::PSRevision, 0, true),
@@ -876,10 +914,10 @@ fn cap_tpm_properties<'a, P: Platform>(
             session_cap.saturating_sub(loaded_sessions),
             true,
         ),
-        (TpmPt::HRActive, loaded_sessions, true),
+        (TpmPt::HRActive, active_sessions, true),
         (
             TpmPt::HRActiveAvail,
-            session_cap.saturating_sub(loaded_sessions),
+            active_sessions_max.saturating_sub(active_sessions),
             true,
         ),
         (TpmPt::HRTransientAvail, transient_avail, true),

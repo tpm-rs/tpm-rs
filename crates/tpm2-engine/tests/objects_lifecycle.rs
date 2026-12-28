@@ -1574,14 +1574,15 @@ fn flush_context_read_public_slots_and_session_rules() {
     }
 
     // 2. Unloaded in-range handles return `HANDLE + P1`, whereas out-of-range
-    //    transient (`>= 4`), out-of-range session (`>= 4`), and non-context
-    //    handles return `VALUE + P1` (Part 2 §9.11 & §7.5).
+    //    transient (`>= 4`), out-of-range session (`>= MAX_ACTIVE_SESSIONS`), and
+    //    non-context handles return `VALUE + P1` (Part 2 §9.11 & §7.5).
     let mut rsp = [0u8; MAX_RESPONSE_SIZE];
+    let max_sess = tpm2_engine::state::MAX_ACTIVE_SESSIONS as u32;
     for unloaded_in_range in [
         Handle(0x8000_0000),
         Handle(0x8000_0003),
-        Handle(0x0200_0003),
-        Handle(0x0300_0003),
+        Handle(0x0200_0000 | (max_sess - 1)),
+        Handle(0x0300_0000 | (max_sess - 1)),
     ] {
         assert_eq!(
             run_command(
@@ -1599,9 +1600,9 @@ fn flush_context_read_public_slots_and_session_rules() {
         Handle::RH_OWNER,
         Handle(0x8000_0004),
         Handle(0x8000_00FF),
-        Handle(0x0200_0004),
+        Handle(0x0200_0000 | max_sess),
         Handle(0x0200_00FF),
-        Handle(0x0300_0004),
+        Handle(0x0300_0000 | max_sess),
         Handle(0x0300_00FF),
     ] {
         assert_eq!(

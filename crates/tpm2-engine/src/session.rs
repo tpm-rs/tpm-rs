@@ -11,7 +11,7 @@ use zeroize::Zeroizing;
 
 use crate::dispatch::MAX_RESPONSE_BODY;
 use crate::platform::SlotStorage;
-use crate::state::{SESSION_INDEX_MASK, Session, SessionStore};
+use crate::state::{MAX_ACTIVE_SESSIONS, SESSION_INDEX_MASK, Session, SessionStore};
 
 /// Maximum number of authorization sessions per command (`MAX_SESSION_NUM`).
 pub(crate) const MAX_SESSIONS: usize = 3;
@@ -109,7 +109,7 @@ pub(crate) fn parse_sessions<'a, S: SlotStorage<Item = Session>>(
                 Some(TpmHt::HMACSession | TpmHt::PolicySession)
             );
             let index = (session_handle.0 & SESSION_INDEX_MASK) as usize;
-            if !valid_type || index >= sessions.capacity() {
+            if !valid_type || index >= MAX_ACTIVE_SESSIONS {
                 // Part 2 §7.2 & §9.8 (`TPMI_SH_AUTH_SESSION`) and `tcgtpm`
                 // (`Marshal.c`) specify `TPM_RC_VALUE` here, whereas Part 3
                 // §5.5 item 4.1 specifies `TPM_RC_HANDLE`.
@@ -498,9 +498,9 @@ mod tests {
             0x4000_0001,
             0x0100_0000,
             0xFF00_0000,
-            0x0200_0004,
+            0x0200_0040,
             0x0200_FFFF,
-            0x0300_0004,
+            0x0300_0040,
             0x0300_FFFF,
         ] {
             let mut buf = [0u8; 4 + 9];

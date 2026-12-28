@@ -142,7 +142,17 @@ pub(crate) fn startup<P: Platform>(
     engine.update_time();
 
     engine.state.objects.clear();
-    engine.state.sessions.clear();
+    if is_reset {
+        engine
+            .state
+            .sessions
+            .startup_reset(&mut engine.state.nv.reset);
+    } else {
+        engine
+            .state
+            .sessions
+            .startup_preserve_saved(&engine.state.nv.reset);
+    }
     engine.state.ph_enable = true;
     engine.state.prev_orderly_state = prev_orderly;
     engine.state.nv.persistent.orderly_state = None;

@@ -531,7 +531,7 @@ fn start_auth_session_unbound_salted_bound_and_errors() {
         assert!(!sess.is_da_bound);
     }
 
-    // 3. Session table is now full (4/4) -> SESSION_HANDLES (Part 3 §11.1).
+    // 3. Loaded session RAM slots are now full (4/4) -> SESSION_MEMORY (Part 3 §11.1 / §5.16).
     assert_eq!(
         start_session(
             &mut engine,
@@ -543,7 +543,7 @@ fn start_auth_session_unbound_salted_bound_and_errors() {
             None,
             TpmiAlgHash::Sha256,
         ),
-        Err(ClientError::Tpm(TpmRc::SESSION_HANDLES))
+        Err(ClientError::Tpm(TpmRc::SESSION_MEMORY))
     );
 
     // Clear sessions to test policy-lockout bind, ML-KEM salt, and errors.
@@ -1608,7 +1608,7 @@ fn policy_basic_commands_or_and_restart() {
         get_policy_digest(&mut engine, unloaded_policy),
         Err(ClientError::Tpm(TpmRc::REFERENCE_H0))
     );
-    let out_of_range_policy = Handle(0x0300_0009);
+    let out_of_range_policy = Handle(0x0300_0040);
     assert_eq!(
         get_policy_digest(&mut engine, out_of_range_policy),
         Err(ClientError::Tpm(TpmRc::VALUE.with(Position::handle(1))))

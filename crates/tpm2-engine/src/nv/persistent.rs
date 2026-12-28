@@ -139,6 +139,22 @@ pub(crate) fn decode_persistent_object<C: Crypto>(
     handle: Handle,
     data: &[u8],
 ) -> Result<LoadedObject<C>, TpmRc> {
+    decode_object_record(handle, true, data)
+}
+
+/// Decodes a canonical object record (written by [`encode_persistent_object`])
+/// into a [`LoadedObject`] with the given `handle` and `is_evict_copy` flag.
+///
+/// Used by both persistent object loading (`is_evict_copy = true`) and
+/// `TPM2_ContextLoad` (`is_evict_copy = false`). Any structural corruption,
+/// truncation, trailing bytes, or cryptographic reload failure returns
+/// [`TpmRc::FAILURE`].
+#[inline(never)]
+pub(crate) fn decode_object_record<C: Crypto>(
+    handle: Handle,
+    is_evict_copy: bool,
+    data: &[u8],
+) -> Result<LoadedObject<C>, TpmRc> {
     let hierarchy = read_persistent_hierarchy(data)?;
     let flags = data[6];
     let is_external = (flags & FLAG_IS_EXTERNAL) != 0;
@@ -207,7 +223,7 @@ pub(crate) fn decode_persistent_object<C: Crypto>(
         seed_value,
         st_clear,
         is_external,
-        is_evict_copy: true,
+        is_evict_copy,
         sequence: None,
         key,
     })

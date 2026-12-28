@@ -13,7 +13,7 @@ use crate::attest::{resolve_attest_scheme, validate_in_scheme};
 use crate::dispatch::MAX_RESPONSE_BODY;
 use crate::handler::{marshal_response, to_entity_handles, unmarshal_command};
 use crate::platform::Platform;
-use crate::state::SessionKind;
+use crate::state::{MAX_ACTIVE_SESSIONS, SESSION_INDEX_MASK, SessionKind};
 
 /// Handles `TPM2_GetSessionAuditDigest` (Part 3, Section 18.5).
 pub(crate) fn get_session_audit_digest<P: Platform>(
@@ -42,7 +42,9 @@ pub(crate) fn get_session_audit_digest<P: Platform>(
         None => None,
         Some(h) => Some(engine.resolve_object(h, Position::handle(2))?),
     };
-    if session_handle.handle_type() != Some(TpmHt::HMACSession) {
+    if session_handle.handle_type() != Some(TpmHt::HMACSession)
+        || (session_handle.0 & SESSION_INDEX_MASK) as usize >= MAX_ACTIVE_SESSIONS
+    {
         return Err(TpmRc::VALUE.with(Position::handle(3)));
     }
     let session = engine

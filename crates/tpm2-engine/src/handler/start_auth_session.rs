@@ -97,6 +97,9 @@ pub(crate) fn start_auth_session<P: Platform>(
                     }
                     Err(CryptoError::Internal) => return Err(TpmRc::FAILURE),
                 }
+                if matches!(sym_obj.mode, Some(TpmiAlgSymMode::Cmac)) {
+                    return Err(TpmRc::MODE.with(Position::parameter(4)));
+                }
             }
             TpmtSymDef::Xor(xor_hash) => {
                 check_hash_and_hmac_supported::<P::Crypto>(xor_hash, Position::parameter(4))?;
@@ -220,8 +223,11 @@ pub(crate) fn start_auth_session<P: Platform>(
         return Err(TpmRc::MODE.with(Position::parameter(4)));
     }
 
-    // Allocate handle before drawing `nonceTPM` so a full table consumes no RNG.
-    let session_handle = engine.state.sessions.allocate_handle(cmd.session_type)?;
+    // Allocate handle before drawing `nonceTPM` so a full table or context gap consumes no RNG.
+    let session_handle = engine
+        .state
+        .sessions
+        .allocate_active_handle(cmd.session_type, &engine.state.nv.reset)?;
 
     let mut nonce_tpm_bytes = Zeroizing::new([0u8; TpmiAlgHash::MAX_DIGEST_BYTES]);
     engine
