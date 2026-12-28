@@ -34,7 +34,7 @@ pub(crate) fn get_test_result<P: Platform>(
     marshal_response_with_sessions(&rsp, &sessions, rsp_body)
 }
 
-/// Handles `TPM2_GetTestResult` in Failure mode (Part 3 §9.3 & §10.4).
+/// Handles `TPM2_GetTestResult` in Failure mode (Part 1 §9.4 & Part 3 §10.4).
 ///
 /// Caller has already verified `tag == TPM_ST_NO_SESSIONS`.
 pub(crate) fn get_test_result_failure_mode<P: Platform>(

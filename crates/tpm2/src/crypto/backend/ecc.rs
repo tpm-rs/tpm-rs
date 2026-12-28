@@ -85,6 +85,13 @@ pub trait EccCurve<const COORD_SIZE: usize, const POINT_SIZE: usize, R: Random +
         sig_s: &[u8; COORD_SIZE],
     ) -> Result<bool, CryptoError>;
 
+    /// Whether `SM2` signing and verification ([`sm2_sign`](Self::sm2_sign) /
+    /// [`sm2_verify`](Self::sm2_verify)) are supported on this curve.
+    ///
+    /// Defaults to `false`. Backends that implement `sm2_sign` and `sm2_verify`
+    /// should override this to `true` for the supported curve(s).
+    const SM2_SUPPORTED: bool = false;
+
     /// Signs digest `e` using `SM2` (`TPM_ALG_SM2`, GB/T 32918.2), writing
     /// big-endian `(r, s)` into `out_r` and `out_s`.
     ///

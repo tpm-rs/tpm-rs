@@ -1,8 +1,9 @@
 use tpm2::commands::{GetCapability, responses};
 use tpm2::crypto::{
     Crypto, any_ecc_supported, any_mldsa_supported, any_mlkem_supported, any_rsa_supported,
-    any_weierstrass_ecc_supported, ecc_curve_supported, eddsa_supported, hash_supported,
-    hmac_supported, mldsa_supported, mlkem_supported, montgomery_supported, sym_supported,
+    any_sm2_supported, any_weierstrass_ecc_supported, ecc_curve_supported, eddsa_supported,
+    hash_supported, hmac_supported, mldsa_supported, mlkem_supported, montgomery_supported,
+    sym_supported,
 };
 use tpm2::errors::{Position, TpmRc};
 use tpm2::limits::{MAX_CAP_BUFFER, MaxBuffer, MaxNvBuffer, Tag};
@@ -37,7 +38,7 @@ const TPM_SPEC_REVISION: u32 = 185;
 const TPM_SPEC_ERRATA: u32 = 1;
 const TPM_SPEC_YEAR: u32 = 0;
 
-/// Handles `TPM2_GetCapability` (`0x0000017A`, Part 3 §30.1) in normal mode.
+/// Handles `TPM2_GetCapability` (`0x0000017A`, Part 3 §30.2) in normal mode.
 pub(crate) fn get_capability<P: Platform>(
     engine: &mut Engine<'_, P>,
     _locality: Locality,
@@ -59,7 +60,7 @@ pub(crate) fn get_capability<P: Platform>(
     )
 }
 
-/// Handles `TPM2_GetCapability` in Failure mode (Part 3 §9.3 & §30.1).
+/// Handles `TPM2_GetCapability` in Failure mode (Part 1 §9.4 & Part 3 §30.2).
 ///
 /// Caller has already verified `tag == TPM_ST_NO_SESSIONS`.
 /// Returns the mandatory vendor/firmware `TPM_CAP_TPM_PROPERTIES` subset
@@ -264,11 +265,18 @@ fn cap_algs<'a, C: Crypto>(
 ) -> Result<(bool, TpmsCapabilityData<'a>), TpmRc> {
     let any_hash = any_hash_supported::<C>();
     let any_hmac = any_hmac_supported::<C>();
+    let any_hash_and_hmac = TpmiAlgHash::ALL
+        .iter()
+        .copied()
+        .any(|alg| hash_supported::<C>(alg) && hmac_supported::<C>(alg));
     let any_sym = any_sym_supported::<C>();
     let any_rsa = any_rsa_supported::<C>();
     let any_ecc = any_ecc_supported::<C>();
     let any_weierstrass = any_weierstrass_ecc_supported::<C>();
+    let any_sm2 = any_sm2_supported::<C>();
     let any_eddsa = TpmEccCurve::ALL.iter().copied().any(eddsa_supported::<C>);
+    let hash_eddsa_ok =
+        eddsa_supported::<C>(TpmEccCurve::Curve25519) && hash_supported::<C>(TpmiAlgHash::Sha512);
     let any_montgomery = TpmEccCurve::ALL
         .iter()
         .copied()
@@ -282,8 +290,9 @@ fn cap_algs<'a, C: Crypto>(
             .unwrap_or(false)
     };
 
-    // Ordered by ascending `TPM_ALG_ID`. CMAC is omitted per #364.
-    let candidates: [(Alg, TpmaAlgorithm, bool); 41] = [
+    // Ordered by strictly ascending `TPM_ALG_ID`. CMAC is omitted per #364;
+    // unimplemented schemes (`ECDAA`, `ECSCHNORR`, `ECMQV`, `KDF2`) are omitted.
+    let candidates: [(Alg, TpmaAlgorithm, bool); 37] = [
         (
             Alg::RSA,
             TpmaAlgorithm::ASYMMETRIC | TpmaAlgorithm::OBJECT,
@@ -316,7 +325,7 @@ fn cap_algs<'a, C: Crypto>(
         (
             Alg::XOR,
             TpmaAlgorithm::SYMMETRIC | TpmaAlgorithm::HASH,
-            any_hash,
+            any_hash_and_hmac,
         ),
         (Alg::SHA256, TpmaAlgorithm::HASH, hash_ok(Alg::SHA256)),
         (Alg::SHA384, TpmaAlgorithm::HASH, hash_ok(Alg::SHA384)),
@@ -358,24 +367,9 @@ fn cap_algs<'a, C: Crypto>(
             any_weierstrass || any_montgomery,
         ),
         (
-            Alg::ECDAA,
-            TpmaAlgorithm::ASYMMETRIC | TpmaAlgorithm::SIGNING,
-            any_weierstrass,
-        ),
-        (
             Alg::SM2,
             TpmaAlgorithm::ASYMMETRIC | TpmaAlgorithm::SIGNING | TpmaAlgorithm::METHOD,
-            any_weierstrass,
-        ),
-        (
-            Alg::ECSCHNORR,
-            TpmaAlgorithm::ASYMMETRIC | TpmaAlgorithm::SIGNING,
-            any_weierstrass,
-        ),
-        (
-            Alg::ECMQV,
-            TpmaAlgorithm::ASYMMETRIC | TpmaAlgorithm::METHOD,
-            any_weierstrass,
+            any_sm2,
         ),
         (
             Alg::KDF1_SP800_56A,
@@ -383,14 +377,9 @@ fn cap_algs<'a, C: Crypto>(
             any_hash,
         ),
         (
-            Alg::KDF2,
-            TpmaAlgorithm::HASH | TpmaAlgorithm::METHOD,
-            any_hash,
-        ),
-        (
             Alg::KDF1_SP800_108,
             TpmaAlgorithm::HASH | TpmaAlgorithm::METHOD,
-            any_hash,
+            any_hmac,
         ),
         (
             Alg::ECC,
@@ -406,16 +395,6 @@ fn cap_algs<'a, C: Crypto>(
         (Alg::SHA3_256, TpmaAlgorithm::HASH, hash_ok(Alg::SHA3_256)),
         (Alg::SHA3_384, TpmaAlgorithm::HASH, hash_ok(Alg::SHA3_384)),
         (Alg::SHA3_512, TpmaAlgorithm::HASH, hash_ok(Alg::SHA3_512)),
-        (
-            Alg::EDDSA,
-            TpmaAlgorithm::ASYMMETRIC | TpmaAlgorithm::SIGNING,
-            any_eddsa,
-        ),
-        (
-            Alg::HASH_EDDSA,
-            TpmaAlgorithm::ASYMMETRIC | TpmaAlgorithm::SIGNING,
-            any_eddsa,
-        ),
         (
             Alg::CTR,
             TpmaAlgorithm::SYMMETRIC | TpmaAlgorithm::ENCRYPTING,
@@ -442,6 +421,16 @@ fn cap_algs<'a, C: Crypto>(
             any_sym,
         ),
         (
+            Alg::EDDSA,
+            TpmaAlgorithm::ASYMMETRIC | TpmaAlgorithm::SIGNING,
+            any_eddsa,
+        ),
+        (
+            Alg::HASH_EDDSA,
+            TpmaAlgorithm::ASYMMETRIC | TpmaAlgorithm::SIGNING,
+            hash_eddsa_ok,
+        ),
+        (
             Alg::MLKEM,
             TpmaAlgorithm::ASYMMETRIC | TpmaAlgorithm::OBJECT,
             any_mlkem,
@@ -458,8 +447,15 @@ fn cap_algs<'a, C: Crypto>(
         ),
     ];
 
-    // Part 3 §30.1 note [1]: `TPM_ALG_ID` is cast to `UINT32` (low 16 bits).
-    let first = property as u16;
+    debug_assert!(
+        candidates
+            .windows(2)
+            .all(|w| u16::from(w[0].0) < u16::from(w[1].0)),
+        "TPM_CAP_ALGS candidates must be strictly ascending"
+    );
+
+    // Part 3 §30.2: `TPM_ALG_ID` values are zero-extended into `UINT32` `property`;
+    // compare in `u32` so `property > 0xFFFF` returns an empty list instead of wrapping.
     let max = (property_count as usize).min(TpmlAlgProperty::CAP);
     let mut out = [TpmsAlgProperty {
         alg: Alg::NULL,
@@ -469,7 +465,7 @@ fn cap_algs<'a, C: Crypto>(
     let mut more_data = false;
 
     for &(alg, alg_properties, enabled) in &candidates {
-        if !enabled || u16::from(alg) < first {
+        if !enabled || u32::from(u16::from(alg)) < property {
             continue;
         }
         if count < max {
@@ -569,6 +565,7 @@ fn cap_handles<'a, P: Platform>(
         // TPM_HT_SAVED_SESSION (0x03): ContextSave not yet implemented.
         0x03 => {}
         // TPM_HT_PERMANENT (0x40)
+        // Firmware- and SVN-limited handles are omitted until those hierarchies are implemented.
         0x40 => {
             let permanent = [
                 Handle::RH_OWNER.0,
@@ -579,21 +576,7 @@ fn cap_handles<'a, P: Platform>(
                 Handle::RH_PLATFORM.0,
                 Handle::RH_PLATFORM_NV.0,
             ];
-            let limited: &[u32] = if engine.platform.firmware_svn().1 > 0 {
-                &[
-                    Handle::RH_FW_OWNER.0,
-                    Handle::RH_FW_ENDORSEMENT.0,
-                    Handle::RH_FW_PLATFORM.0,
-                    Handle::RH_FW_NULL.0,
-                    Handle::RH_SVN_OWNER_BASE.0,
-                    Handle::RH_SVN_ENDORSEMENT_BASE.0,
-                    Handle::RH_SVN_PLATFORM_BASE.0,
-                    Handle::RH_SVN_NULL_BASE.0,
-                ]
-            } else {
-                &[]
-            };
-            for &h in permanent.iter().chain(limited) {
+            for &h in &permanent {
                 if h >= property {
                     if count < max {
                         handles[count] = Handle(h);
@@ -705,12 +688,10 @@ fn cap_pcrs<'a, P: Platform>(
         ));
     }
 
-    let ret_count = bank_count.min(property_count as usize);
-    let more_data = ret_count < bank_count;
     Ok((
-        more_data,
+        false,
         TpmsCapabilityData::AssignedPcr(
-            TpmlPcrSelection::new(&selections[..ret_count]).ok_or(TpmRc::FAILURE)?,
+            TpmlPcrSelection::new(&selections[..bank_count]).ok_or(TpmRc::FAILURE)?,
         ),
     ))
 }
@@ -723,13 +704,7 @@ fn cap_tpm_properties<'a, P: Platform>(
     let loaded_sessions = engine.state.sessions.len() as u32;
     let session_cap = engine.state.sessions.capacity() as u32;
     let object_cap = engine.state.objects.capacity() as u32;
-    let transient_loaded = engine
-        .state
-        .objects
-        .iter()
-        .filter(|o| (o.handle.0 >> 24) == 0x80)
-        .count() as u32;
-    let transient_avail = object_cap.saturating_sub(transient_loaded);
+    let transient_avail = object_cap.saturating_sub(engine.state.objects.len() as u32);
 
     let (persistent_count, nv_index_count) = match engine.state.nv.index.items() {
         Ok(toc) => {
@@ -815,7 +790,7 @@ fn cap_tpm_properties<'a, P: Platform>(
         (TpmPt::PCRCount, pcr_cnt as u32, true),
         (TpmPt::PCRSelectMin, pcr_select_min, true),
         (TpmPt::ContextGapMax, 0xFFFF, true),
-        (TpmPt::NVCountersMax, nv_capacity::MIN_COUNTER_INDICES, true),
+        (TpmPt::NVCountersMax, 0, true),
         (
             TpmPt::NVIndexMax,
             nv_capacity::MAX_NV_INDEX_SIZE as u32,
@@ -890,7 +865,7 @@ fn cap_tpm_properties<'a, P: Platform>(
         (TpmPt::AuditCounter1, 0, true),
     ];
 
-    // Part 3 §30.1: properties are returned in groups on 256-value boundaries;
+    // Part 3 §30.2: properties are returned in groups on 256-value boundaries;
     // a property below `PT_FIXED` (0x100) starts at `PT_FIXED`.
     const PT_GROUP: u32 = 0x100;
     let start = property.max(PT_GROUP);
@@ -943,8 +918,6 @@ fn cap_pcr_properties<'a, P: Platform>(
     let mut reset_l = [[0u8; TpmsPcrSelect::MAX]; 5];
     let mut no_increment = [0u8; TpmsPcrSelect::MAX];
     let mut drtm_reset = [0u8; TpmsPcrSelect::MAX];
-    let policy = [0u8; TpmsPcrSelect::MAX];
-    let auth = [0u8; TpmsPcrSelect::MAX];
 
     let localities = [
         Locality::ZERO,
@@ -966,22 +939,22 @@ fn cap_pcr_properties<'a, P: Platform>(
         if attrs.no_increment {
             no_increment[byte] |= bit;
         }
+        if attrs.drtm_reset {
+            drtm_reset[byte] |= bit;
+        }
         for (idx, &loc) in localities.iter().enumerate() {
             if attrs.extend_locality.contains(loc) {
                 extend_l[idx][byte] |= bit;
             }
-            if idx < 4 && attrs.reset_locality.contains(loc) {
+            if attrs.reset_locality.contains(loc) {
                 reset_l[idx][byte] |= bit;
             }
         }
-        // PC Client PTP v1.07 Table 14: PCRs 17–22 are reset by D-RTM locality 4.
-        if (17..=22).contains(&pcr) {
-            reset_l[4][byte] |= bit;
-            drtm_reset[byte] |= bit;
-        }
     }
 
-    let pcr_props: [(TpmPtPcr, [u8; TpmsPcrSelect::MAX]); 15] = [
+    // `TPM_PT_PCR_POLICY` and `TPM_PT_PCR_AUTH` are omitted per Part 2 Table 24
+    // until PCR policy/auth groups are implemented.
+    let pcr_props: [(TpmPtPcr, [u8; TpmsPcrSelect::MAX]); 13] = [
         (TpmPtPcr::Save, save),
         (TpmPtPcr::ExtendL0, extend_l[0]),
         (TpmPtPcr::ResetL0, reset_l[0]),
@@ -995,8 +968,6 @@ fn cap_pcr_properties<'a, P: Platform>(
         (TpmPtPcr::ResetL4, reset_l[4]),
         (TpmPtPcr::NoIncrement, no_increment),
         (TpmPtPcr::DRTMReset, drtm_reset),
-        (TpmPtPcr::Policy, policy),
-        (TpmPtPcr::Auth, auth),
     ];
 
     let max = (property_count as usize).min(TpmlTaggedPcrProperty::CAP);
@@ -1035,14 +1006,13 @@ fn cap_ecc_curves<'a, C: Crypto>(
     property: u32,
     property_count: u32,
 ) -> Result<(bool, TpmsCapabilityData<'a>), TpmRc> {
-    let first = property as u16;
     let max = (property_count as usize).min(TpmlEccCurve::CAP);
     let mut out = [TpmEccCurve::ALL[0]; TpmlEccCurve::CAP];
     let mut count = 0;
     let mut more_data = false;
 
     for &curve in TpmEccCurve::ALL {
-        if !ecc_curve_supported::<C>(curve) || (curve as u16) < first {
+        if !ecc_curve_supported::<C>(curve) || u32::from(curve as u16) < property {
             continue;
         }
         if count < max {
@@ -1069,7 +1039,8 @@ fn cap_auth_policies<'a, P: Platform>(
         return Err(TpmRc::VALUE.with(P2));
     }
 
-    let base_entries: [(Handle, Option<&'a TpmtHaBuf>); 4] = [
+    // Firmware- and SVN-limited handles are omitted until those hierarchies are implemented.
+    let entries: [(Handle, Option<&'a TpmtHaBuf>); 4] = [
         (
             Handle::RH_OWNER,
             engine.state.nv.persistent.owner_policy.as_ref(),
@@ -1088,38 +1059,6 @@ fn cap_auth_policies<'a, P: Platform>(
         ),
     ];
 
-    let limited_entries: [(Handle, Option<&'a TpmtHaBuf>); 6] = [
-        (
-            Handle::RH_FW_OWNER,
-            engine.state.nv.persistent.owner_policy.as_ref(),
-        ),
-        (
-            Handle::RH_FW_ENDORSEMENT,
-            engine.state.nv.persistent.endorsement_policy.as_ref(),
-        ),
-        (
-            Handle::RH_FW_PLATFORM,
-            engine.state.nv.clear.platform_policy.as_ref(),
-        ),
-        (
-            Handle::RH_SVN_OWNER_BASE,
-            engine.state.nv.persistent.owner_policy.as_ref(),
-        ),
-        (
-            Handle::RH_SVN_ENDORSEMENT_BASE,
-            engine.state.nv.persistent.endorsement_policy.as_ref(),
-        ),
-        (
-            Handle::RH_SVN_PLATFORM_BASE,
-            engine.state.nv.clear.platform_policy.as_ref(),
-        ),
-    ];
-    let limited: &[(Handle, Option<&'a TpmtHaBuf>)] = if engine.platform.firmware_svn().1 > 0 {
-        &limited_entries
-    } else {
-        &[]
-    };
-
     let max = (property_count as usize).min(TpmlTaggedPolicy::CAP);
     let mut out = [TpmsTaggedPolicy {
         handle: Handle(0),
@@ -1128,7 +1067,7 @@ fn cap_auth_policies<'a, P: Platform>(
     let mut count = 0;
     let mut more_data = false;
 
-    for &(handle, policy) in base_entries.iter().chain(limited.iter()) {
+    for &(handle, policy) in &entries {
         if handle.0 < property {
             continue;
         }

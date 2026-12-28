@@ -191,14 +191,14 @@ const fn sort_commands<const N: usize>(mut cmds: [(TpmCc, TpmaCc); N]) -> [(TpmC
 /// Implemented library commands and their [`TpmaCc`] attributes, sorted in
 /// ascending `TPM_CC` order for `TPM2_GetCapability(TPM_CAP_COMMANDS)`.
 pub(crate) const IMPLEMENTED_COMMANDS: &[(TpmCc, TpmaCc)] = &sort_commands([
-    cca::<Startup>(true, true, false),
+    cca::<Startup>(true, false, false),
     cca::<Shutdown>(true, false, false),
     cca::<SelfTest>(true, false, false),
     cca::<GetTestResult>(false, false, false),
     cca::<GetCapability>(false, false, false),
     cca::<TestParms>(false, false, false),
     cca::<GetRandom>(false, false, false),
-    cca::<StirRandom<'_>>(false, false, false),
+    cca::<StirRandom<'_>>(true, false, false),
     cca::<ActivateCredential<'_>>(false, false, false),
     cca::<Certify<'_>>(false, false, false),
     cca::<CertifyCreation<'_>>(false, false, false),
@@ -220,9 +220,9 @@ pub(crate) const IMPLEMENTED_COMMANDS: &[(TpmCc, TpmaCc)] = &sort_commands([
     cca::<NVRead<'_>>(false, false, false),
     cca::<NVReadLock<'_>>(true, false, false),
     cca::<NVReadPublic<'_>>(false, false, false),
-    cca::<PCREvent<'_>>(false, false, false),
+    cca::<PCREvent<'_>>(true, false, false),
     cca::<PCRRead>(false, false, false),
-    cca::<PCRExtend<'_>>(false, false, false),
+    cca::<PCRExtend<'_>>(true, false, false),
     cca::<PolicyAuthValue>(false, false, false),
     cca::<PolicyAuthorize<'_>>(false, false, false),
     cca::<PolicyCommandCode>(false, false, false),
