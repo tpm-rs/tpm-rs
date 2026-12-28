@@ -10,6 +10,26 @@ use crate::{
     TpmtSignature,
 };
 
+/// Returns whether ML-DSA parameter set `parms` is supported by `M` at compile
+/// time (`false` when the backend binds its associated type to [`!`]).
+pub const fn mldsa_supported<M: Mldsa>(parms: TpmiMldsaParms) -> bool {
+    match_mldsa_parms!(match parms {
+        TpmiMldsaParms::$Alg => { M::$Alg::IS_SUPPORTED },
+    })
+}
+
+/// Returns whether any ML-DSA parameter set is supported by `M`.
+pub const fn any_mldsa_supported<M: Mldsa>() -> bool {
+    let mut i = 0;
+    while i < TpmiMldsaParms::ALL.len() {
+        if mldsa_supported::<M>(TpmiMldsaParms::ALL[i]) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
 /// Scratch buffer large enough to hold the encoded public key of any enabled
 /// ML-DSA parameter set ([`TpmiMldsaParms::MAX_PUB_KEY_BYTES`]).
 pub type MldsaPubKeyBuffer = [u8; TpmiMldsaParms::MAX_PUB_KEY_BYTES];

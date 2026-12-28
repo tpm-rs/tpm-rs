@@ -11,6 +11,72 @@ use crate::{
     Tpm2bEccParameter, TpmEccCurve, TpmsEccPoint, TpmtEccScheme, TpmtSigScheme, TpmtSignature,
 };
 
+/// Returns whether `curve` is supported by `E` at compile time (`false` when
+/// the backend binds its associated type(s) to [`!`]).
+pub const fn ecc_curve_supported<E: Ecc>(curve: TpmEccCurve) -> bool {
+    match_ecc_curve!(match curve {
+        TpmEccCurve::$Alg => { E::$Alg::IS_SUPPORTED },
+        #[cfg(feature = "curve25519")]
+        TpmEccCurve::Curve25519 => E::Ed25519::IS_SUPPORTED || E::X25519::IS_SUPPORTED,
+        #[cfg(feature = "curve448")]
+        TpmEccCurve::Curve448 => E::Ed448::IS_SUPPORTED || E::X448::IS_SUPPORTED,
+    })
+}
+
+/// Returns whether EdDSA is supported for `curve` by `E`.
+pub const fn eddsa_supported<E: Ecc>(curve: TpmEccCurve) -> bool {
+    match curve {
+        #[cfg(feature = "curve25519")]
+        TpmEccCurve::Curve25519 => E::Ed25519::IS_SUPPORTED,
+        #[cfg(feature = "curve448")]
+        TpmEccCurve::Curve448 => E::Ed448::IS_SUPPORTED,
+        _ => false,
+    }
+}
+
+/// Returns whether Montgomery ECDH (X25519/X448) is supported for `curve` by `E`.
+pub const fn montgomery_supported<E: Ecc>(curve: TpmEccCurve) -> bool {
+    match curve {
+        #[cfg(feature = "curve25519")]
+        TpmEccCurve::Curve25519 => E::X25519::IS_SUPPORTED,
+        #[cfg(feature = "curve448")]
+        TpmEccCurve::Curve448 => E::X448::IS_SUPPORTED,
+        _ => false,
+    }
+}
+
+/// Returns whether any Weierstrass ECC curve is supported by `E`.
+pub const fn any_weierstrass_ecc_supported<E: Ecc>() -> bool {
+    let mut i = 0;
+    while i < TpmEccCurve::ALL.len() {
+        let curve = TpmEccCurve::ALL[i];
+        let is_weierstrass = match curve {
+            #[cfg(feature = "curve25519")]
+            TpmEccCurve::Curve25519 => false,
+            #[cfg(feature = "curve448")]
+            TpmEccCurve::Curve448 => false,
+            _ => true,
+        };
+        if is_weierstrass && ecc_curve_supported::<E>(curve) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Returns whether any ECC curve is supported by `E`.
+pub const fn any_ecc_supported<E: Ecc>() -> bool {
+    let mut i = 0;
+    while i < TpmEccCurve::ALL.len() {
+        if ecc_curve_supported::<E>(TpmEccCurve::ALL[i]) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
 /// Maximum coordinate, compressed point, or scalar/secret size (in bytes)
 /// across enabled ECC curve features.
 pub const MAX_ECC_COORD_BYTES: usize = TpmEccCurve::MAX_ECC_KEY_BYTES;

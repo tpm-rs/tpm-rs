@@ -24,6 +24,9 @@ pub trait Hmac {
 /// Streaming HMAC state for a single hash algorithm, with a MAC of
 /// `DIGEST_SIZE` bytes.
 pub trait HmacState<const DIGEST_SIZE: usize>: Sized {
+    /// Whether this HMAC algorithm is supported (`false` for [`!`]).
+    const IS_SUPPORTED: bool = true;
+
     /// Initializes a new HMAC state from `key` (of any length).
     fn init(key: &[u8]) -> Result<Self, CryptoError>;
 
@@ -76,6 +79,8 @@ pub trait HmacState<const DIGEST_SIZE: usize>: Sized {
 }
 
 impl<const DIGEST_SIZE: usize> HmacState<DIGEST_SIZE> for ! {
+    const IS_SUPPORTED: bool = false;
+
     fn init(_: &[u8]) -> Result<Self, CryptoError> {
         Err(CryptoError::Unsupported)
     }

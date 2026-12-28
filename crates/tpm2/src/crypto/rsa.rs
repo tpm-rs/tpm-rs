@@ -12,6 +12,26 @@ use crate::{
     TpmtRsaScheme, TpmtSigScheme, TpmtSignature,
 };
 
+/// Returns whether RSA key size `bits` is supported by `R` at compile time
+/// (`false` when the backend binds its associated type to [`!`]).
+pub const fn rsa_supported<R: Rsa>(bits: TpmiRsaKeyBits) -> bool {
+    match_rsa_bits!(match bits {
+        TpmiRsaKeyBits::$Alg => { R::$Alg::IS_SUPPORTED },
+    })
+}
+
+/// Returns whether any RSA key size is supported by `R`.
+pub const fn any_rsa_supported<R: Rsa>() -> bool {
+    let mut i = 0;
+    while i < TpmiRsaKeyBits::ALL.len() {
+        if rsa_supported::<R>(TpmiRsaKeyBits::ALL[i]) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
 /// Encryption and decryption schemes for RSA operations (`TPM_ALG_NULL`,
 /// `TPM_ALG_RSAES`, and `TPM_ALG_OAEP`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

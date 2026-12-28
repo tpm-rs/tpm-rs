@@ -51,6 +51,8 @@ impl<'a, P: Platform> Engine<'a, P> {
     pub fn init(platform: &'a mut P, state: &'a mut State<P>) -> Self {
         state.failure = None;
         state.startup_locality = None;
+        state.prev_orderly_state = None;
+        state.self_test_done = false;
         state.ph_enable = false;
         state.rng = Default::default();
         state.objects.clear();
@@ -147,13 +149,18 @@ impl<'a, P: Platform> Engine<'a, P> {
             .unwrap();
         let rsp_body: &mut [u8; MAX_RESPONSE_BODY] = rsp_body.try_into().unwrap();
 
-        let mut result = self.try_execute(locality, cmd, rsp_body);
-        if result == Err(TpmRc::FAILURE) {
-            self.state.failure.get_or_insert_default();
-        } else if self.platform.store_nv(&self.state.nv).is_err() {
-            self.state.failure.get_or_insert_default();
-            result = Err(TpmRc::FAILURE);
-        }
+        let result = if self.state.failure.is_some() {
+            self.try_execute_failure_mode(cmd, rsp_body)
+        } else {
+            let mut res = self.try_execute(locality, cmd, rsp_body);
+            if res == Err(TpmRc::FAILURE) {
+                self.state.failure.get_or_insert_default();
+            } else if self.platform.store_nv(&self.state.nv).is_err() {
+                self.state.failure.get_or_insert_default();
+                res = Err(TpmRc::FAILURE);
+            }
+            res
+        };
 
         let (tag, body_len) = match result {
             Ok((tag, len)) => (tag, Ok(len)),
@@ -169,18 +176,37 @@ impl<'a, P: Platform> Engine<'a, P> {
         &mut rsp[..len]
     }
 
+    fn try_execute_failure_mode(
+        &mut self,
+        mut cmd: &[u8],
+        rsp_body: &mut [u8; MAX_RESPONSE_BODY],
+    ) -> Result<(TpmiStCommandTag, usize), TpmRc> {
+        let cmd_len = cmd.len();
+        let hdr = CommandHeader::unmarshal(&mut cmd).map_err(|_| TpmRc::FAILURE)?;
+        if u32::try_from(cmd_len) != Ok(hdr.size)
+            || cmd_len > MAX_COMMAND_SIZE
+            || hdr.tag != TpmiStCommandTag::NoSessions
+        {
+            return Err(TpmRc::FAILURE);
+        }
+        let body_len = match hdr.code {
+            TpmCc::GetTestResult => {
+                handler::get_test_result::get_test_result_failure_mode(self, cmd, rsp_body)?
+            }
+            TpmCc::GetCapability => {
+                handler::get_capability::get_capability_failure_mode(self, cmd, rsp_body)?
+            }
+            _ => return Err(TpmRc::FAILURE),
+        };
+        Ok((TpmiStCommandTag::NoSessions, body_len))
+    }
+
     fn try_execute(
         &mut self,
         locality: Locality,
         mut cmd: &[u8],
         rsp_body: &mut [u8; MAX_RESPONSE_BODY],
     ) -> Result<(TpmiStCommandTag, usize), TpmRc> {
-        if self.state.failure.is_some() {
-            // TODO: `TPM2_GetTestResult` and `TPM2_GetCapability` must still
-            // execute in failure mode once implemented.
-            return Err(TpmRc::FAILURE);
-        }
-
         let cmd_len = cmd.len();
         let hdr = CommandHeader::unmarshal(&mut cmd).map_err(|e| match e {
             UnmarshalError::Tag => TpmRc::BAD_TAG,
