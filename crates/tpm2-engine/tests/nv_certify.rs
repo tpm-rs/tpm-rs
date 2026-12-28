@@ -660,7 +660,7 @@ fn large_index_digest_certify_and_size_limit() {
     assert_eq!(err, ClientError::Tpm(TpmRc::NV_RANGE));
 
     // Unsigned whole-index digest (`size == 0, offset == 0`):
-    // - `inScheme == None` or schemeless hash -> `TPM_RC_SCHEME + P2` (v185).
+    // - `inScheme == None` or hashless scheme -> `TPM_RC_SCHEME + P2` (v185).
     for bad_scheme in [None, Some(TpmtSigScheme::Mldsa), Some(TpmtSigScheme::Eddsa)] {
         let err = run_command_with_sessions(
             &NVCertify {
@@ -1405,4 +1405,73 @@ fn unsupported_in_scheme_hash_returns_rc_hash_p2() {
         err,
         ClientError::Tpm(TpmRc::HASH.with(Position::parameter(2)))
     );
+}
+
+#[test]
+fn disabled_platform_hierarchy_rejects_platform_auth_handle() {
+    let mut platform = CryptoPlatform::default();
+    let mut state = State::<CryptoPlatform>::default();
+    let idx = Handle(0x0150_0009);
+
+    let mut engine = start_engine(&mut platform, &mut state);
+    define_index(
+        &mut engine,
+        Handle::RH_PLATFORM,
+        idx,
+        b"pw",
+        TpmaNv::PLATFORMCREATE | TpmaNv::PPWRITE | TpmaNv::PPREAD | TpmaNv::AUTHREAD,
+        4,
+    );
+    write_index(&mut engine, Handle::RH_PLATFORM, idx, b"", 0, b"data");
+
+    // Disable `phEnable` while keeping `phEnableNV` set: the platform NV Index
+    // remains accessible, but `authHandle = TPM_RH_PLATFORM` must fail with
+    // `TPM_RC_HIERARCHY + H2` (Part 3 §5.4 item 2.5).
+    engine.state_mut().ph_enable = false;
+    assert!(engine.state().nv.clear.ph_enable_nv);
+    let mut rsp = [0u8; MAX_RESPONSE_SIZE];
+
+    let err = run_command_with_sessions(
+        &NVCertify {
+            sign_handle: None,
+            auth_handle: entity_handle(Handle::RH_PLATFORM),
+            nv_index: nv_handle(idx),
+            qualifying_data: Tpm2bData::default(),
+            in_scheme: None,
+            size: 4,
+            offset: 0,
+        },
+        (PasswordSession::default(), PasswordSession::default()),
+        &mut engine,
+        &mut rsp,
+    )
+    .unwrap_err();
+    assert_eq!(
+        err,
+        ClientError::Tpm(TpmRc::HIERARCHY.with(Position::handle(2)))
+    );
+
+    // Self-authorization on the same index still succeeds while `phEnableNV` is set.
+    let out = run_command_with_sessions(
+        &NVCertify {
+            sign_handle: None,
+            auth_handle: entity_handle(idx),
+            nv_index: nv_handle(idx),
+            qualifying_data: Tpm2bData::default(),
+            in_scheme: None,
+            size: 4,
+            offset: 0,
+        },
+        (
+            PasswordSession::default(),
+            PasswordSession::new(b"pw").unwrap(),
+        ),
+        &mut engine,
+        &mut rsp,
+    )
+    .unwrap();
+    match out.certify_info.0.attested {
+        TpmuAttest::Nv(info) => assert_eq!(info.nv_contents.as_slice(), b"data"),
+        other => panic!("expected TpmuAttest::Nv, got {other:?}"),
+    }
 }
