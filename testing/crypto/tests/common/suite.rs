@@ -1355,6 +1355,49 @@ fn eddsa_rejects_invalid_public_keys() {
     }
 }
 
+/// Identity and small-order torsion points on Ed25519 and Ed448 must be
+/// rejected during public-key loading (TPM 2.0 Part 1 §44.5.1, Errata v1 §3.1)
+/// because they allow trivial signature forgeries (e.g. `R = O, S = 0` for
+/// `A = O` on every arbitrary message).
+#[test]
+fn eddsa_rejects_small_order_public_keys() {
+    use vectors::asym::*;
+    for pk in &ED25519_SMALL_ORDER_PKS {
+        check_rejects_public_key::<Ed25519, 32>(pk);
+        let point = TpmsEccPoint {
+            x: ecc_param(pk),
+            y: ecc_param(&[]),
+        };
+        if let Some(loaded) = supported(EccPublicKey::<C>::load(
+            TpmEccCurve::Curve25519,
+            Some(TpmtEccScheme::Eddsa),
+            point,
+        )) {
+            assert!(
+                loaded.is_none(),
+                "Ed25519 small-order public key {pk:02x?} must be rejected"
+            );
+        }
+    }
+    for pk in &ED448_SMALL_ORDER_PKS {
+        check_rejects_public_key::<Ed448, 57>(pk);
+        let point = TpmsEccPoint {
+            x: ecc_param(pk),
+            y: ecc_param(&[]),
+        };
+        if let Some(loaded) = supported(EccPublicKey::<C>::load(
+            TpmEccCurve::Curve448,
+            Some(TpmtEccScheme::Eddsa),
+            point,
+        )) {
+            assert!(
+                loaded.is_none(),
+                "Ed448 small-order public key must be rejected"
+            );
+        }
+    }
+}
+
 #[test]
 fn ed25519ph_vectors() {
     use vectors::asym::*;

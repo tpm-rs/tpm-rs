@@ -63,6 +63,40 @@ pub const ED25519_INVALID_PKS: [[u8; 32]; 2] = [ed_point(2, false), ed_point(1, 
 /// the sign bit set.
 pub const ED448_INVALID_PKS: [[u8; 57]; 2] = [ed_point(2, false), ed_point(1, true)];
 
+/// All 8 canonical small-order torsion points on Ed25519 (orders 1, 2, 4, 8),
+/// starting with the identity element `(0, 1)`.
+pub const ED25519_SMALL_ORDER_PKS: [[u8; 32]; 8] = [
+    hex!("0100000000000000000000000000000000000000000000000000000000000000"),
+    hex!("ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f"),
+    hex!("0000000000000000000000000000000000000000000000000000000000000000"),
+    hex!("0000000000000000000000000000000000000000000000000000000000000080"),
+    hex!("26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05"),
+    hex!("26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc85"),
+    hex!("c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a"),
+    hex!("c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac03fa"),
+];
+
+/// All 4 canonical small-order torsion points on Ed448 (orders 1, 2, 4),
+/// starting with the identity element `(0, 1)`.
+pub const ED448_SMALL_ORDER_PKS: [[u8; 57]; 4] = [
+    hex!(
+        "0100000000000000000000000000000000000000000000000000000000"
+        "00000000000000000000000000000000000000000000000000000000"
+    ),
+    hex!(
+        "fefffffffffffffffffffffffffffffffffffffffffffffffffffffffe"
+        "ffffffffffffffffffffffffffffffffffffffffffffffffffffff00"
+    ),
+    hex!(
+        "0000000000000000000000000000000000000000000000000000000000"
+        "00000000000000000000000000000000000000000000000000000080"
+    ),
+    hex!(
+        "0000000000000000000000000000000000000000000000000000000000"
+        "00000000000000000000000000000000000000000000000000000000"
+    ),
+];
+
 // RFC 8032 Section 7.5 (Ed448ph, message "abc", empty context and "foo" context)
 pub const ED448PH_SK: [u8; 57] = hex!(
     "833fe62409237b9d62ec77587520911e9a759cec1d19755b7da901b96dca3d42ef7822e0d5104127dc05d6dbefde69e3ab2cec7c867c6e2c49"
