@@ -18,7 +18,7 @@ use tpm2_client::{ClientError, run_command, run_command_with_sessions};
 use tpm2_engine::nv::nv_capacity::NV_MEMORY_SIZE;
 use tpm2_engine::nv::ram_storage_mock::RamStorageMock;
 use tpm2_engine::object::{AuthBuf, KeyedHashSecret, LoadedObject, ObjectKey, SequenceType};
-use tpm2_engine::platform::{EvictData, FixedSlots, Platform};
+use tpm2_engine::platform::{FixedSlots, Platform};
 use tpm2_engine::state::{Session, State};
 use tpm2_engine::{Engine, MAX_RESPONSE_SIZE, ResponseBufferTooSmall};
 use tpm2_rustcrypto::RustCrypto;
@@ -28,15 +28,9 @@ type TestClientError = ClientError<ResponseBufferTooSmall>;
 #[derive(Default)]
 struct CryptoPlatform;
 
-#[derive(Default)]
-struct DummyNv;
-
-impl EvictData for DummyNv {}
-
 impl Platform for CryptoPlatform {
     type Crypto = RustCrypto;
     type IndexData = RamStorageMock<{ NV_MEMORY_SIZE as usize }>;
-    type EvictData = DummyNv;
     type ObjectSlots = FixedSlots<LoadedObject<Self::Crypto>, 8>;
     type SessionSlots = FixedSlots<Session, 0>;
     type PcrState = ();
@@ -1418,7 +1412,6 @@ fn hmac_rejects_hash_without_hmac_backend_with_hash_p2() {
     impl Platform for HashOnlyPlatform {
         type Crypto = HashOnlyCrypto;
         type IndexData = RamStorageMock<{ NV_MEMORY_SIZE as usize }>;
-        type EvictData = DummyNv;
         type ObjectSlots = FixedSlots<LoadedObject<Self::Crypto>, 2>;
         type SessionSlots = FixedSlots<Session, 0>;
         type PcrState = ();

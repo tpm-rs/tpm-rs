@@ -8,7 +8,8 @@ use crate::object::LoadedObject;
 use crate::pcr::PcrState;
 use crate::state::{Nv, Session};
 
-/// In-memory NV Index storage backing [`Nv::index`](crate::state::Nv::index).
+/// In-memory NV storage for NV Indices and persistent objects, backing
+/// [`Nv::index`](crate::state::Nv::index).
 ///
 /// Any [`NvStorage`](crate::nv::NvStorage) medium that implements [`Default`]
 /// (such as [`RamStorageMock`](crate::nv::ram_storage_mock::RamStorageMock))
@@ -16,10 +17,6 @@ use crate::state::{Nv, Session};
 pub trait IndexData: Default + IndexState {}
 
 impl<T: Default + IndexState> IndexData for T {}
-
-/// In-memory storage for persistent objects (placeholder until
-/// `TPM2_EvictControl` is added).
-pub trait EvictData: Default {}
 
 /// Backing storage for a fixed-capacity table of optional entries in
 /// [`State`](crate::state::State) (such as loaded objects or active sessions).
@@ -67,11 +64,9 @@ pub trait Platform: Sized {
     /// Cryptography backend implementing [`Crypto`].
     type Crypto: Crypto;
 
-    /// NV Index data, stored in [`Nv::index`](crate::state::Nv::index).
+    /// NV Index and persistent object storage, stored in
+    /// [`Nv::index`](crate::state::Nv::index).
     type IndexData: IndexData;
-
-    /// Persistent object data, stored in [`Nv::evict`](crate::state::Nv::evict).
-    type EvictData: EvictData;
 
     /// Backing storage for simultaneously loaded objects in
     /// [`State::objects`](crate::state::State::objects) (e.g.

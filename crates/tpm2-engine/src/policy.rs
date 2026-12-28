@@ -204,12 +204,13 @@ impl<P: Platform> Engine<'_, P> {
     /// Resolves load status and hierarchy enablement for a non-null
     /// `TPMI_DH_ENTITY` handle (Part 3 §5.4 `EntityGetLoadStatus`).
     pub(crate) fn resolve_entity(
-        &self,
+        &mut self,
         handle: Handle,
         pos: Position,
     ) -> Result<ResolvedEntity, TpmRc> {
         match handle.handle_type() {
             Some(TpmHt::Transient | TpmHt::Persistent) => {
+                self.ensure_object_loaded(handle, pos, false)?;
                 let _ = self.resolve_object(handle, pos)?;
                 Ok(ResolvedEntity::Object(handle))
             }

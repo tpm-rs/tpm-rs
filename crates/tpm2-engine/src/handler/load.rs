@@ -36,6 +36,7 @@ pub(crate) fn load<P: Platform>(
 ) -> Result<usize, TpmRc> {
     let raw_handles = Load::unmarshal_handles(&mut body)?;
     let parent_handle = raw_handles[0];
+    engine.ensure_object_loaded(parent_handle, Position::handle(1), false)?;
     let parent = engine.resolve_object(parent_handle, Position::handle(1))?;
 
     let sessions = parse_sessions(tag, &mut body, 1, &engine.state.sessions)?;

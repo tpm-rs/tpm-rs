@@ -490,10 +490,10 @@ impl<P: Platform> Engine<'_, P> {
         Ok(())
     }
 
-    /// Deletes every NV Index with `TPMA_NV_PLATFORMCREATE` clear
-    /// (`NvFlushHierarchy(TPM_RH_OWNER)`), updating `max_counter` for deleted
-    /// written counters and saving orderly RAM.
-    pub(crate) fn nv_flush_owner_indices(&mut self) -> Result<(), TpmRc> {
+    /// Pre-validates every NV Index header before `TPM2_Clear` begins mutating
+    /// NV so `NV_UNAVAILABLE` / `NV_RATE` / corrupt-header errors leave storage
+    /// completely untouched.
+    pub(crate) fn nv_precheck_owner_indices(&self) -> Result<(), TpmRc> {
         let toc = self.state.nv.index.items().map_err(|err| match err {
             StorageError::Unavailable => TpmRc::NV_UNAVAILABLE,
             StorageError::RateLimited => TpmRc::NV_RATE,
@@ -501,8 +501,6 @@ impl<P: Platform> Engine<'_, P> {
             | StorageError::HardwareError
             | StorageError::OutOfBounds => TpmRc::FAILURE,
         })?;
-        // Pre-validate every NV Index header before mutating storage so
-        // `NV_UNAVAILABLE` / `NV_RATE` / corrupt-header errors leave NV intact.
         for item in toc.iter().filter(|item| item.in_use != 0) {
             let handle = Handle(item.handle);
             if handle.handle_type() != Some(TpmHt::NVIndex) {
@@ -510,8 +508,18 @@ impl<P: Platform> Engine<'_, P> {
             }
             let _ = self.nv_read_index_header(handle, TpmRc::FAILURE)?;
         }
-        // Delete all Owner-created indices; any failure once mutations may be
-        // in flight latches Failure Mode (`TpmRc::FAILURE`).
+        Ok(())
+    }
+
+    /// Deletes every NV Index with `TPMA_NV_PLATFORMCREATE` clear
+    /// (`NvFlushHierarchy(TPM_RH_OWNER)`), updating `max_counter` for deleted
+    /// written counters and saving orderly RAM.
+    ///
+    /// Call [`Self::nv_precheck_owner_indices`] (and
+    /// [`Self::nv_precheck_owner_persistent_objects`]) first; any failure once
+    /// deletion starts latches Failure Mode (`TpmRc::FAILURE`).
+    pub(crate) fn nv_delete_owner_indices(&mut self) -> Result<(), TpmRc> {
+        let toc = self.state.nv.index.items().map_err(|_| TpmRc::FAILURE)?;
         for item in toc.iter().filter(|item| item.in_use != 0) {
             let handle = Handle(item.handle);
             if handle.handle_type() != Some(TpmHt::NVIndex) {
@@ -521,7 +529,8 @@ impl<P: Platform> Engine<'_, P> {
                 .nv_read_index_header(handle, TpmRc::FAILURE)
                 .map_err(|_| TpmRc::FAILURE)?;
             if !header.attributes.contains(TpmaNv::PLATFORMCREATE) {
-                self.nv_delete_index(handle, &header)?;
+                self.nv_delete_index(handle, &header)
+                    .map_err(|_| TpmRc::FAILURE)?;
             }
         }
         Ok(())
@@ -690,13 +699,9 @@ mod tests {
     use crate::nv::nv_capacity::NV_MEMORY_SIZE;
     use crate::nv::ram_storage_mock::RamStorageMock;
     use crate::nv::record::{NV_INDEX_HEADER_BUF_SIZE, encode_nv_index_header};
-    use crate::platform::{EvictData, FixedSlots, Platform};
+    use crate::platform::{FixedSlots, Platform};
     use crate::state::{OrderlyState, State};
     use crate::{Engine, Locality, MAX_RESPONSE_SIZE};
-
-    #[derive(Default)]
-    struct DummyEvictData;
-    impl EvictData for DummyEvictData {}
 
     #[derive(Default)]
     struct FaultyStorage {
@@ -777,7 +782,6 @@ mod tests {
     impl Platform for TestPlatform {
         type Crypto = RustCrypto;
         type IndexData = FaultyStorage;
-        type EvictData = DummyEvictData;
         type PcrState = ();
         type ObjectSlots = FixedSlots<crate::object::LoadedObject<Self::Crypto>, 0>;
         type SessionSlots = FixedSlots<crate::state::Session, 0>;

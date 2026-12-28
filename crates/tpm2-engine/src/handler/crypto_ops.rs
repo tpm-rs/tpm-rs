@@ -57,6 +57,7 @@ pub(crate) fn hmac_cmd<P: Platform>(
     rsp_body: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {
     let raw_handles = HMAC::unmarshal_handles(&mut body)?;
+    engine.ensure_object_loaded(raw_handles[0], Position::handle(1), false)?;
     let obj = engine.resolve_object(raw_handles[0], Position::handle(1))?;
 
     let sessions = parse_sessions(tag, &mut body, 1, &engine.state.sessions)?;
@@ -135,6 +136,7 @@ pub(crate) fn unseal<P: Platform>(
     rsp_body: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {
     let raw_handles = Unseal::unmarshal_handles(&mut body)?;
+    engine.ensure_object_loaded(raw_handles[0], Position::handle(1), false)?;
     let obj = engine.resolve_object(raw_handles[0], Position::handle(1))?;
 
     let sessions = parse_sessions(tag, &mut body, 1, &engine.state.sessions)?;
@@ -182,6 +184,7 @@ pub(crate) fn encapsulate<P: Platform>(
     rsp_body: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {
     let raw_handles = Encapsulate::unmarshal_handles(&mut body)?;
+    engine.ensure_object_loaded(raw_handles[0], Position::handle(1), false)?;
     let sh_enable = engine.state.nv.clear.sh_enable;
     let eh_enable = engine.state.nv.clear.eh_enable;
     let ph_enable = engine.state.ph_enable;
@@ -240,6 +243,7 @@ pub(crate) fn decapsulate<P: Platform>(
     rsp_body: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {
     let raw_handles = Decapsulate::unmarshal_handles(&mut body)?;
+    engine.ensure_object_loaded(raw_handles[0], Position::handle(1), false)?;
     let obj = engine.resolve_object(raw_handles[0], Position::handle(1))?;
 
     let sessions = parse_sessions(tag, &mut body, 1, &engine.state.sessions)?;

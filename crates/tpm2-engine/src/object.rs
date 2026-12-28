@@ -547,7 +547,6 @@ impl<C: Crypto> LoadedObject<C> {
     /// Reconstructs the canonical [`TpmtSensitive`] for this object using
     /// zeroized `buf` as scratch storage, or returns `Ok(None)` if this object
     /// is public-only.
-    #[allow(dead_code)] // Used by persistent storage and context save in follow-up PRs.
     pub(crate) fn export_sensitive<'a>(
         &'a self,
         buf: &'a mut SensitiveKeyExportBuf,
@@ -760,6 +759,11 @@ impl<C: Crypto, S: SlotStorage<Item = LoadedObject<C>>> ObjectStore<S> {
             }
         }
         None
+    }
+
+    /// Returns `true` if at least one slot in the store is empty.
+    pub(crate) fn has_free_slot(&self) -> bool {
+        self.slots.as_slice().iter().any(Option::is_none)
     }
 
     /// Looks up a loaded object by `handle`.

@@ -205,10 +205,13 @@ pub(crate) fn clear<P: Platform>(
         .fill_bytes(&mut *new_eh_proof)
         .map_err(|_| TpmRc::FAILURE)?;
 
-    // Delete all Owner NV indices (`TPMA_NV_PLATFORMCREATE` clear) before
-    // committing in-memory NV transitions so `NV_UNAVAILABLE` / `NV_RATE` or a
-    // storage failure cannot leave partially cleared state behind (Part 3 §24.6.1).
-    engine.nv_flush_owner_indices()?;
+    // Pre-validate all NV Index and persistent object headers before deleting
+    // anything so `NV_UNAVAILABLE` / `NV_RATE` or a pre-mutation storage fault
+    // leaves NV and in-memory state completely untouched (Part 3 §24.6.1).
+    engine.nv_precheck_owner_indices()?;
+    engine.nv_precheck_owner_persistent_objects()?;
+    engine.nv_delete_owner_indices()?;
+    engine.nv_delete_owner_persistent_objects()?;
 
     // Commit TPM2_Clear state transitions (Part 3, Section 24.6). Note that
     // `clearCount` is preserved (it only resets on TPM Reset).
@@ -245,8 +248,6 @@ pub(crate) fn clear<P: Platform>(
         )
     });
 
-    // TODO: delete Owner/Endorsement persistent objects once `EvictData`
-    // operations are added.
     // TODO: reset `audit_counter` and dictionary-attack (DA) lockout parameters
     // (`failedTries`, `lockoutRecovery`, `recoveryTime`, `maxTries`).
 

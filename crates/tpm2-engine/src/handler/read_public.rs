@@ -20,6 +20,7 @@ pub(crate) fn read_public<P: Platform>(
     rsp_body: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {
     let raw_handles = ReadPublic::unmarshal_handles(&mut body)?;
+    engine.ensure_object_loaded(raw_handles[0], Position::handle(1), false)?;
     let obj = engine.resolve_object(raw_handles[0], Position::handle(1))?;
 
     let sessions = parse_sessions(tag, &mut body, 0, &engine.state.sessions)?;

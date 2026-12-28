@@ -62,6 +62,7 @@ pub(crate) fn start_auth_session<P: Platform>(
     // Handle load-status checks in wire order (Part 3 §5.4) before session
     // parsing and parameter unmarshaling.
     if tpm_key != Handle::RH_NULL {
+        engine.ensure_object_loaded(tpm_key, Position::handle(1), false)?;
         let _ = engine.resolve_object(tpm_key, Position::handle(1))?;
     }
     let resolved_bind = if bind != Handle::RH_NULL {

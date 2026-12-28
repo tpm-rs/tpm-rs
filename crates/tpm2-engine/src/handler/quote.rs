@@ -28,6 +28,9 @@ pub(crate) fn quote<P: Platform>(
 
     // Handle area load-status check (Part 3 §5.4) before authorization checks
     // and parameter unmarshaling.
+    if let Some(h) = sign_handle {
+        engine.ensure_object_loaded(h, Position::handle(1), false)?;
+    }
     let signer = match sign_handle {
         None => None,
         Some(h) => Some(engine.resolve_object(h, Position::handle(1))?),

@@ -17,7 +17,7 @@ use tpm2::crypto::CryptoError;
 use tpm2::{Connection, Locality};
 use tpm2_engine::nv::{NvStorage, StorageError};
 use tpm2_engine::object::LoadedObject;
-use tpm2_engine::platform::{EvictData, FixedSlots, Platform};
+use tpm2_engine::platform::{FixedSlots, Platform};
 use tpm2_engine::state::{Session, State};
 use tpm2_engine::{Engine, MAX_RESPONSE_SIZE};
 use tpm2_size_harness::{StubCrypto, StubRng};
@@ -66,15 +66,10 @@ impl NvStorage for StubIndexData {
     }
 }
 
-#[derive(Default)]
-struct StubEvictData;
-impl EvictData for StubEvictData {}
-
 struct StubPlatform;
 impl Platform for StubPlatform {
     type Crypto = StubCrypto;
     type IndexData = StubIndexData;
-    type EvictData = StubEvictData;
     type ObjectSlots = FixedSlots<LoadedObject<Self::Crypto>, 4>;
     type SessionSlots = FixedSlots<Session, 4>;
     type PcrState = ();

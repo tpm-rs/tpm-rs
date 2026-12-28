@@ -133,7 +133,6 @@ impl DynamicClockPlatform {
 impl Platform for &DynamicClockPlatform {
     type Crypto = common::TestCrypto;
     type IndexData = common::TestIndexData;
-    type EvictData = common::TestEvictData;
     type ObjectSlots =
         tpm2_engine::platform::FixedSlots<tpm2_engine::object::LoadedObject<Self::Crypto>, 0>;
     type SessionSlots = tpm2_engine::platform::FixedSlots<tpm2_engine::state::Session, 0>;

@@ -34,6 +34,9 @@ pub(crate) fn nv_certify<P: Platform>(
 
     // Handle area load-status and hierarchy-enable checks in wire order
     // (H1: `signHandle`, H2: `authHandle`, H3: `nvIndex`, Part 3 §5.4).
+    if let Some(h) = sign_handle {
+        engine.ensure_object_loaded(h, Position::handle(1), false)?;
+    }
     let signer = match sign_handle {
         None => None,
         Some(h) => Some(engine.resolve_object(h, Position::handle(1))?),

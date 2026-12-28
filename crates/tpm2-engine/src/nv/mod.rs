@@ -8,6 +8,7 @@ pub(crate) mod index;
 pub mod manager;
 pub mod nv_capacity;
 pub mod orderly_ram;
+pub(crate) mod persistent;
 pub mod ram_storage_mock;
 pub mod record;
 pub mod types;

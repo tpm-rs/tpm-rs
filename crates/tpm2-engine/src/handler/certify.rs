@@ -28,6 +28,11 @@ pub(crate) fn certify<P: Platform>(
 
     // Handle area load-status checks in wire order (Part 3 §5.4) before
     // authorization checks and parameter unmarshaling.
+    engine.ensure_object_loaded(object_handle, Position::handle(1), false)?;
+    let _ = engine.resolve_object(object_handle, Position::handle(1))?;
+    if let Some(h) = sign_handle {
+        engine.ensure_object_loaded(h, Position::handle(2), false)?;
+    }
     let certified = engine.resolve_object(object_handle, Position::handle(1))?;
     let signer = match sign_handle {
         None => None,

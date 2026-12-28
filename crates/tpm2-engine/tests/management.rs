@@ -3,8 +3,8 @@ mod common;
 use std::cell::Cell;
 
 use common::{
-    SESSIONS, TestCrypto, TestEvictData, TestIndexData, TestPlatform, TestRng, clear, exec_rc,
-    get_random, hierarchy_change_auth, raw_cmd, read_clock, set_primary_policy, shutdown, startup,
+    SESSIONS, TestCrypto, TestIndexData, TestPlatform, TestRng, clear, exec_rc, get_random,
+    hierarchy_change_auth, raw_cmd, read_clock, set_primary_policy, shutdown, startup,
 };
 use tpm2::commands::{
     Clear, HierarchyChangeAuth, NVDefineSpace, NVIncrement, NVRead, NVReadPublic, NVWrite,
@@ -36,7 +36,6 @@ struct CryptoTestPlatform;
 impl Platform for CryptoTestPlatform {
     type Crypto = RustCrypto;
     type IndexData = TestIndexData;
-    type EvictData = TestEvictData;
     type ObjectSlots = FixedSlots<LoadedObject<Self::Crypto>, 0>;
     type SessionSlots = FixedSlots<Session, 0>;
     type PcrState = ();
@@ -875,7 +874,6 @@ fn nv_load_and_store_hooks_and_reload() {
     impl Platform for TrackingPlatform {
         type Crypto = TestCrypto;
         type IndexData = TestIndexData;
-        type EvictData = TestEvictData;
         type ObjectSlots = FixedSlots<LoadedObject<Self::Crypto>, 0>;
         type SessionSlots = FixedSlots<Session, 0>;
         type PcrState = ();

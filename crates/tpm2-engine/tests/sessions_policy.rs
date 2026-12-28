@@ -36,16 +36,12 @@ use tpm2_engine::nv::nv_capacity::NV_MEMORY_SIZE;
 use tpm2_engine::nv::ram_storage_mock::RamStorageMock;
 use tpm2_engine::object::{AuthBuf, KeyedHashSecret, LoadedObject, ObjectKey, SequenceType};
 use tpm2_engine::pcr::PcClientSha256Pcrs;
-use tpm2_engine::platform::{EvictData, FixedSlots, Platform};
+use tpm2_engine::platform::{FixedSlots, Platform};
 use tpm2_engine::state::{PROOF_SIZE, PersistentData, PolicyState, Session, SessionKind, State};
 use tpm2_engine::{Engine, MAX_RESPONSE_SIZE, ResponseBufferTooSmall};
 use tpm2_rustcrypto::RustCrypto;
 
 type TestClientError = ClientError<ResponseBufferTooSmall>;
-
-#[derive(Default)]
-struct DummyEvict;
-impl EvictData for DummyEvict {}
 
 #[derive(Default)]
 struct PolicyPlatform {
@@ -55,7 +51,6 @@ struct PolicyPlatform {
 impl Platform for PolicyPlatform {
     type Crypto = RustCrypto;
     type IndexData = RamStorageMock<{ NV_MEMORY_SIZE as usize }>;
-    type EvictData = DummyEvict;
     type PcrState = PcClientSha256Pcrs;
     type ObjectSlots = FixedSlots<LoadedObject<Self::Crypto>, 16>;
     type SessionSlots = FixedSlots<Session, 4>;
@@ -1111,7 +1106,6 @@ struct PartialPlatform;
 impl Platform for PartialPlatform {
     type Crypto = PartialCrypto;
     type IndexData = RamStorageMock<{ NV_MEMORY_SIZE as usize }>;
-    type EvictData = DummyEvict;
     type PcrState = PcClientSha256Pcrs;
     type ObjectSlots = FixedSlots<LoadedObject<Self::Crypto>, 4>;
     type SessionSlots = FixedSlots<Session, 4>;
@@ -3812,7 +3806,6 @@ struct PartialSigPlatform;
 impl Platform for PartialSigPlatform {
     type Crypto = PartialSigCrypto;
     type IndexData = RamStorageMock<{ NV_MEMORY_SIZE as usize }>;
-    type EvictData = DummyEvict;
     type PcrState = PcClientSha256Pcrs;
     type ObjectSlots = FixedSlots<LoadedObject<Self::Crypto>, 4>;
     type SessionSlots = FixedSlots<Session, 4>;

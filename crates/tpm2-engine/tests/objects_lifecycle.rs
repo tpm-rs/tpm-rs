@@ -31,14 +31,10 @@ use tpm2_engine::nv::nv_capacity::NV_MEMORY_SIZE;
 use tpm2_engine::nv::ram_storage_mock::RamStorageMock;
 use tpm2_engine::object::{LoadedObject, SequenceType};
 use tpm2_engine::pcr::PcClientSha256Pcrs;
-use tpm2_engine::platform::{EvictData, FixedSlots, Platform};
+use tpm2_engine::platform::{FixedSlots, Platform};
 use tpm2_engine::state::{Nv, PersistentData, Session, State};
 use tpm2_engine::{Engine, MAX_COMMAND_SIZE, MAX_RESPONSE_SIZE};
 use tpm2_rustcrypto::RustCrypto;
-
-#[derive(Default)]
-struct DummyEvict;
-impl EvictData for DummyEvict {}
 
 #[derive(Default)]
 struct ObjectPlatform {
@@ -48,7 +44,6 @@ struct ObjectPlatform {
 impl Platform for ObjectPlatform {
     type Crypto = RustCrypto;
     type IndexData = RamStorageMock<{ NV_MEMORY_SIZE as usize }>;
-    type EvictData = DummyEvict;
     type ObjectSlots = FixedSlots<LoadedObject<Self::Crypto>, 4>;
     type SessionSlots = FixedSlots<Session, 4>;
     type PcrState = PcClientSha256Pcrs;
@@ -2158,7 +2153,6 @@ fn fault_injection_and_unsupported_crypto_backend_errors() {
     impl Platform for PartialPlatform {
         type Crypto = PartialCrypto;
         type IndexData = RamStorageMock<{ NV_MEMORY_SIZE as usize }>;
-        type EvictData = DummyEvict;
         type ObjectSlots = FixedSlots<LoadedObject<Self::Crypto>, 2>;
         type SessionSlots = FixedSlots<Session, 2>;
         type PcrState = PcClientSha256Pcrs;
@@ -2565,7 +2559,6 @@ fn fault_injection_and_unsupported_crypto_backend_errors() {
         impl Platform for KeyedHashOnlyPlatform {
             type Crypto = KeyedHashOnlyCrypto;
             type IndexData = RamStorageMock<{ NV_MEMORY_SIZE as usize }>;
-            type EvictData = DummyEvict;
             type ObjectSlots = FixedSlots<LoadedObject<Self::Crypto>, 2>;
             type SessionSlots = FixedSlots<Session, 2>;
             type PcrState = PcClientSha256Pcrs;

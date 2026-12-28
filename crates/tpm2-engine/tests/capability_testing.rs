@@ -26,7 +26,7 @@ use tpm2_client::{ClientError, run_command};
 use tpm2_engine::nv::StorageError;
 use tpm2_engine::object::LoadedObject;
 use tpm2_engine::pcr::{PcClientBank, PcClientPcrs, alg as pcr_alg};
-use tpm2_engine::platform::{EvictData, FixedSlots, Platform};
+use tpm2_engine::platform::{FixedSlots, Platform};
 use tpm2_engine::state::{Session, State};
 use tpm2_engine::{Engine, MAX_COMMAND_SIZE, MAX_RESPONSE_SIZE};
 
@@ -407,10 +407,6 @@ impl Crypto for PartialCrypto {
     }
 }
 
-#[derive(Default)]
-struct EmptyEvict;
-impl EvictData for EmptyEvict {}
-
 struct CapPlatform {
     manufacturer: u32,
     vendor_strings: [u32; 4],
@@ -447,7 +443,6 @@ impl Default for CapPlatform {
 impl Platform for CapPlatform {
     type Crypto = PartialCrypto;
     type IndexData = TestIndexData;
-    type EvictData = EmptyEvict;
     type ObjectSlots = FixedSlots<LoadedObject<Self::Crypto>, 4>;
     type SessionSlots = FixedSlots<Session, 4>;
     type PcrState = PcClientPcrs<PcClientBank<pcr_alg::Sha256, 32>>;
