@@ -184,8 +184,7 @@ impl<P: Platform> Engine<'_, P> {
         pos: Position,
     ) -> Result<(), TpmRc> {
         let enabled = match auth_handle {
-            Handle::RH_OWNER => self.state.nv.clear.sh_enable,
-            Handle::RH_PLATFORM => self.state.ph_enable,
+            Handle::RH_OWNER | Handle::RH_PLATFORM => self.state.is_hierarchy_enabled(auth_handle),
             _ => true,
         };
         if !enabled {

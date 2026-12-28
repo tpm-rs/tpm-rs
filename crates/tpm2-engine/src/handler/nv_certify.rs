@@ -21,7 +21,7 @@ use crate::nv::index::nv_read_access_checks;
 use crate::platform::Platform;
 use crate::session::{marshal_response_with_sessions, parse_sessions, verify_password_auth};
 
-/// Handles `TPM2_NV_Certify` (Part 3, Section 31.15).
+/// Handles `TPM2_NV_Certify` (Part 3, Section 31.16).
 pub(crate) fn nv_certify<P: Platform>(
     engine: &mut Engine<'_, P>,
     _locality: Locality,
@@ -138,7 +138,7 @@ pub(crate) fn nv_certify<P: Platform>(
             nv_contents: Tpm2bMaxNvBuffer::new(&nv_data[..len]).ok_or(TpmRc::FAILURE)?,
         })
     } else {
-        // Part 3 §31.15 (v185) + Errata v1: when `size == 0 && offset == 0`,
+        // Part 3 §31.16 (v185) + Errata v1: when `size == 0 && offset == 0`,
         // digest the entire NV index with the selected scheme's hash algorithm
         // (or for schemes with no scheme hash, the pre-hash / signing key's
         // `nameAlg`). When `signHandle` is `TPM_RH_NULL`, use `inScheme`'s hash
