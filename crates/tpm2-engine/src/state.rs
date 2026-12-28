@@ -520,10 +520,8 @@ impl<P: Platform> Default for State<P> {
 ///
 /// Platforms are free to serialize and store this state in any on-flash format.
 pub struct Nv<P: Platform> {
-    /// NV Index values.
+    /// NV Indices and persistent objects (`0x01xx_xxxx` and `0x81xx_xxxx`).
     pub index: P::IndexData,
-    /// Objects made persistent by `TPM2_EvictControl`.
-    pub evict: P::EvictData,
     /// State saved on any `TPM2_Shutdown`.
     pub orderly: OrderlyData,
     /// State saved by `TPM2_Shutdown(STATE)` and cleared on TPM Reset or TPM Restart.
@@ -538,7 +536,6 @@ impl<P: Platform> Default for Nv<P> {
     fn default() -> Self {
         Self {
             index: P::IndexData::default(),
-            evict: P::EvictData::default(),
             orderly: OrderlyData::default(),
             clear: ClearData::default(),
             reset: ResetData::default(),

@@ -27,6 +27,7 @@ pub(crate) fn make_credential<P: Platform>(
     let [handle] = raw_handles;
 
     // Handle area load-status check (Part 3 §5.4) before parameter unmarshaling.
+    engine.ensure_object_loaded(handle, Position::handle(1), false)?;
     let protector = engine.resolve_object(handle, Position::handle(1))?;
 
     let handles = to_entity_handles(raw_handles);

@@ -20,14 +20,10 @@ use tpm2_engine::nv::record::ORDERLY_RAM_HANDLE;
 use tpm2_engine::nv::types::ItemMetadata;
 use tpm2_engine::nv::{IndexState, StorageError};
 use tpm2_engine::object::LoadedObject;
-use tpm2_engine::platform::{EvictData, FixedSlots, Platform};
+use tpm2_engine::platform::{FixedSlots, Platform};
 use tpm2_engine::state::{Nv, Session, State};
 use tpm2_engine::{Engine, MAX_RESPONSE_SIZE};
 use tpm2_rustcrypto::RustCrypto;
-
-#[derive(Default)]
-struct DummyEvictData;
-impl EvictData for DummyEvictData {}
 
 #[derive(Default)]
 struct CryptoPlatform {
@@ -38,7 +34,6 @@ struct CryptoPlatform {
 impl Platform for CryptoPlatform {
     type Crypto = RustCrypto;
     type IndexData = RamStorageMock<{ NV_MEMORY_SIZE as usize }>;
-    type EvictData = DummyEvictData;
     type PcrState = ();
     type ObjectSlots = FixedSlots<LoadedObject<Self::Crypto>, 4>;
     type SessionSlots = FixedSlots<Session, 4>;
@@ -1690,7 +1685,6 @@ impl Platform for SmallStoragePlatform {
     // Passes `nv_capacity::scan` (>= NV_MEMORY_SIZE) but fails `ORDERLY_RAM_HANDLE`
     // allocation with `StorageError::OutOfBounds` inside `orderly_ram::save`.
     type IndexData = FaultingOrderlyRamStorage<true>;
-    type EvictData = DummyEvictData;
     type PcrState = ();
     type ObjectSlots = FixedSlots<LoadedObject<Self::Crypto>, 4>;
     type SessionSlots = FixedSlots<Session, 0>;
@@ -1714,7 +1708,6 @@ struct FaultingOrderlyPlatform;
 impl Platform for FaultingOrderlyPlatform {
     type Crypto = RustCrypto;
     type IndexData = FaultingOrderlyRamStorage<false>;
-    type EvictData = DummyEvictData;
     type PcrState = ();
     type ObjectSlots = FixedSlots<LoadedObject<Self::Crypto>, 4>;
     type SessionSlots = FixedSlots<Session, 0>;

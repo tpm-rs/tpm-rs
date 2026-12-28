@@ -15,7 +15,7 @@ use tpm2_engine::pcr::{
     PC_CLIENT_PCR_ATTRIBUTES, PcClientPcrs, PcClientSha256Pcrs, PcrAttributes, PcrState, Sha1Bank,
     Sha3_256Bank, Sha3_384Bank, Sha3_512Bank, Sha256Bank, Sha384Bank, Sha512Bank, Sm3_256Bank,
 };
-use tpm2_engine::platform::{EvictData, FixedSlots, Platform};
+use tpm2_engine::platform::{FixedSlots, Platform};
 use tpm2_engine::state::{Nv, OrderlyState, Session, State};
 use tpm2_engine::{Engine, MAX_RESPONSE_SIZE, ResponseBufferTooSmall};
 use tpm2_rustcrypto::RustCrypto;
@@ -23,10 +23,6 @@ use tpm2_rustcrypto::RustCrypto;
 type DummyIndexData = tpm2_engine::nv::ram_storage_mock::RamStorageMock<
     { tpm2_engine::nv::nv_capacity::NV_MEMORY_SIZE as usize },
 >;
-
-#[derive(Default)]
-struct DummyEvictData;
-impl EvictData for DummyEvictData {}
 
 /// PC Client platform with `RustCrypto` and only a SHA-256 PCR bank (even though
 /// `RustCrypto` also supports SHA-1, SHA-384, and SHA-512).
@@ -36,7 +32,6 @@ struct CryptoPlatform;
 impl Platform for CryptoPlatform {
     type Crypto = RustCrypto;
     type IndexData = DummyIndexData;
-    type EvictData = DummyEvictData;
     type ObjectSlots = FixedSlots<LoadedObject<Self::Crypto>, 0>;
     type SessionSlots = FixedSlots<Session, 0>;
     type PcrState = PcClientSha256Pcrs;
@@ -61,7 +56,6 @@ struct DualBankPlatform;
 impl Platform for DualBankPlatform {
     type Crypto = RustCrypto;
     type IndexData = DummyIndexData;
-    type EvictData = DummyEvictData;
     type ObjectSlots = FixedSlots<LoadedObject<Self::Crypto>, 0>;
     type SessionSlots = FixedSlots<Session, 0>;
     type PcrState = PcClientPcrs<(Sha1Bank, Sha256Bank)>;
@@ -86,7 +80,6 @@ struct QuadBankPlatform;
 impl Platform for QuadBankPlatform {
     type Crypto = RustCrypto;
     type IndexData = DummyIndexData;
-    type EvictData = DummyEvictData;
     type ObjectSlots = FixedSlots<LoadedObject<Self::Crypto>, 0>;
     type SessionSlots = FixedSlots<Session, 0>;
     type PcrState = PcClientPcrs<(Sha1Bank, Sha256Bank, Sha384Bank, Sha512Bank)>;
@@ -112,7 +105,6 @@ struct NoHashPlatform;
 impl Platform for NoHashPlatform {
     type Crypto = common::TestCrypto;
     type IndexData = DummyIndexData;
-    type EvictData = DummyEvictData;
     type ObjectSlots = FixedSlots<LoadedObject<Self::Crypto>, 0>;
     type SessionSlots = FixedSlots<Session, 0>;
     type PcrState = PcClientSha256Pcrs;
@@ -854,7 +846,6 @@ fn custom_platform_pcr_count_and_attributes() {
     impl Platform for CustomPlatform {
         type Crypto = RustCrypto;
         type IndexData = DummyIndexData;
-        type EvictData = DummyEvictData;
         type ObjectSlots = FixedSlots<LoadedObject<Self::Crypto>, 0>;
         type SessionSlots = FixedSlots<Session, 0>;
         type PcrState = CustomPcrs;
@@ -1165,7 +1156,6 @@ fn remaining_bank_aliases_tri_tuple_state_new_and_misbehaving_pcr_state() {
     impl Platform for BadPlatform {
         type Crypto = RustCrypto;
         type IndexData = DummyIndexData;
-        type EvictData = DummyEvictData;
         type ObjectSlots = FixedSlots<LoadedObject<Self::Crypto>, 0>;
         type SessionSlots = FixedSlots<Session, 0>;
         type PcrState = BadReadPcrs;

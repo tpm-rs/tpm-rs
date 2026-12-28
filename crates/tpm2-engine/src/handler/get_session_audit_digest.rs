@@ -35,6 +35,9 @@ pub(crate) fn get_session_audit_digest<P: Platform>(
     if !engine.state.is_hierarchy_enabled(privacy_admin_handle) {
         return Err(TpmRc::HIERARCHY.with(Position::handle(1)));
     }
+    if let Some(h) = sign_handle {
+        engine.ensure_object_loaded(h, Position::handle(2), false)?;
+    }
     let signer = match sign_handle {
         None => None,
         Some(h) => Some(engine.resolve_object(h, Position::handle(2))?),

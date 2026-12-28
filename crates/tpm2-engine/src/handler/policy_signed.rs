@@ -373,6 +373,7 @@ pub(crate) fn policy_signed<P: Platform>(
     let [auth_object, policy_session] = raw_handles;
 
     // Handle load-status checks in wire order (Part 3 §5.4).
+    engine.ensure_object_loaded(auth_object, Position::handle(1), false)?;
     let _ = engine.resolve_object(auth_object, Position::handle(1))?;
     let session = engine.resolve_policy_session(policy_session, Position::handle(2))?;
     let auth_hash = session.auth_hash();

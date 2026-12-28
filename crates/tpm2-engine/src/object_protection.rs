@@ -367,6 +367,123 @@ pub(crate) fn private_to_sensitive_bytes<C: Crypto>(
     Ok(inner_len)
 }
 
+/// Unwraps a duplication blob (`DuplicateToSensitive`, Part 1 §20.3.2 /
+/// Part 3 §13.3 / `Object_spt.c`) into `plain_buf`, returning the byte length
+/// of the decrypted marshaled `TPMT_SENSITIVE` inside `plain_buf[..len]`.
+///
+/// Supports all four combinations of optional outer wrapper (`parent_outer`)
+/// and optional inner symmetric wrapper (`inner_sym` + `inner_key`):
+/// 1. Outer wrapper (if `parent_outer` is `Some`): verifies `integrityOuter`
+///    in constant time BEFORE deriving the storage key or decrypting, then
+///    CFB-decrypts with a zero IV (`useIV = false`).
+/// 2. Inner wrapper (if `inner_sym` is `Some`): CFB-decrypts with `inner_key`
+///    and a zero IV, then verifies leading `TPM2B_DIGEST` `innerIntegrity`
+///    against `H_object_name_alg(remaining || object_name)` in constant time
+///    (returning `TPM_RC_INTEGRITY` on any framing or digest mismatch so
+///    decryption failures cannot be distinguished via error-code oracle).
+/// 3. Framing: checks leading 2-byte big-endian `TPM2B_SENSITIVE` size matches
+///    the exact remaining byte count (`INSUFFICIENT` / `SIZE`).
+///
+/// Returned errors carry no position; callers attach `Position::parameter(3)`
+/// (`duplicate`).
+#[inline(never)]
+pub(crate) fn duplicate_to_sensitive_bytes<C: Crypto>(
+    duplicate: &[u8],
+    object_name_alg: TpmiAlgHash,
+    object_name: &[u8],
+    parent_outer: Option<ParentProtection<'_>>,
+    inner_sym: Option<(TpmtSymDefObject, &[u8])>,
+    plain_buf: &mut Zeroizing<[u8; TpmtSensitive::MAX_SIZE]>,
+) -> Result<usize, TpmRc> {
+    let mut work = Zeroizing::new([0u8; Tpm2bPrivate::CAP]);
+    let work_len: usize;
+
+    // 1. Optional outer wrapper (integrity HMAC checked BEFORE decryption).
+    if let Some(parent) = parent_outer {
+        let mut cursor = duplicate;
+        let integrity = Tpm2bDigest::unmarshal(&mut cursor).map_err(|e| e.to_rc())?;
+
+        let mut expected_mac = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
+        let expected_len = compute_outer_integrity::<C>(
+            parent.name_alg,
+            parent.seed,
+            cursor,
+            object_name,
+            &mut expected_mac,
+        )?;
+        if !C::ct_eq(integrity.as_slice(), &expected_mac[..expected_len]) {
+            return Err(TpmRc::INTEGRITY.to_rc());
+        }
+
+        work_len = cursor.len();
+        if work_len > work.len() {
+            return Err(TpmRc::SIZE.to_rc());
+        }
+        work[..work_len].copy_from_slice(cursor);
+
+        let mut sym_key_bytes = Zeroizing::new([0u8; AlgSym::MAX_KEY_BYTES]);
+        let key_len = derive_outer_sym_key::<C>(
+            parent.name_alg,
+            parent.seed,
+            parent.sym.alg,
+            object_name,
+            &mut sym_key_bytes,
+        )?;
+        let sym_key =
+            SymmetricKey::new(parent.sym.alg, &sym_key_bytes[..key_len]).ok_or(TpmRc::FAILURE)?;
+        let mut iv = Block::default();
+        sym_key
+            .crypt::<C>(
+                Direction::Decrypt,
+                CipherInput::Cfb(&mut iv, &mut work[..work_len]),
+            )
+            .map_err(|e| e.map_unsupported(TpmRc::SYMMETRIC.to_rc()))?;
+    } else {
+        work_len = duplicate.len();
+        if work_len > work.len() {
+            return Err(TpmRc::SIZE.to_rc());
+        }
+        work[..work_len].copy_from_slice(duplicate);
+    }
+
+    // 2. Optional inner wrapper (CFB decrypt with zero IV, then verify
+    //    `innerIntegrity = H_object_name_alg(marshaled_2b_sensitive || object_name)`).
+    let payload: &[u8] = if let Some((sym_def, inner_key_bytes)) = inner_sym {
+        let sym_key = SymmetricKey::new(sym_def.alg, inner_key_bytes).ok_or(TpmRc::FAILURE)?;
+        let mut iv = Block::default();
+        sym_key
+            .crypt::<C>(
+                Direction::Decrypt,
+                CipherInput::Cfb(&mut iv, &mut work[..work_len]),
+            )
+            .map_err(|e| e.map_unsupported(TpmRc::SYMMETRIC.to_rc()))?;
+
+        let mut cursor = &work[..work_len];
+        let inner_integrity =
+            Tpm2bDigest::unmarshal(&mut cursor).map_err(|_| TpmRc::INTEGRITY.to_rc())?;
+        let mut expected_buf = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
+        let expected = hash::<C>(object_name_alg, &[cursor, object_name], &mut expected_buf)
+            .map_err(|e| e.map_unsupported(TpmRc::HASH.to_rc()))?;
+        if !C::ct_eq(inner_integrity.as_slice(), expected.digest()) {
+            return Err(TpmRc::INTEGRITY.to_rc());
+        }
+        cursor
+    } else {
+        &work[..work_len]
+    };
+
+    // 3. Verify `TPM2B_SENSITIVE` framing (2-byte BE length == remaining bytes).
+    if payload.len() < 2 {
+        return Err(TpmRc::INSUFFICIENT.to_rc());
+    }
+    let inner_len = usize::from(u16::from_be_bytes([payload[0], payload[1]]));
+    if 2 + inner_len != payload.len() || inner_len > TpmtSensitive::MAX_SIZE {
+        return Err(TpmRc::SIZE.to_rc());
+    }
+    plain_buf[..inner_len].copy_from_slice(&payload[2..2 + inner_len]);
+    Ok(inner_len)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -702,5 +819,174 @@ mod tests {
         )
         .unwrap();
         assert_ne!(name, qn);
+    }
+
+    /// Helper that builds a duplication blob (Part 1 §20.3.2) with optional inner
+    /// and outer wrappers using `ToyCrypto`.
+    fn build_duplicate_blob(
+        sens: &TpmtSensitive<'_>,
+        obj_name_alg: TpmiAlgHash,
+        obj_name: &[u8],
+        inner: Option<(TpmtSymDefObject, &[u8])>,
+        outer: Option<ParentProtection<'_>>,
+    ) -> ([u8; Tpm2bPrivate::CAP], usize) {
+        let mut buf = [0u8; Tpm2bPrivate::CAP];
+        let mut sens_buf = [0u8; TpmtSensitive::MAX_SIZE];
+        let sens_len = sens.marshal(&mut sens_buf);
+
+        // Start with `TPM2B_SENSITIVE` (`u16 len || TPMT_SENSITIVE`).
+        buf[..2].copy_from_slice(&(sens_len as u16).to_be_bytes());
+        buf[2..2 + sens_len].copy_from_slice(&sens_buf[..sens_len]);
+        let mut cur_len = 2 + sens_len;
+
+        // Apply optional inner wrapper: `TPM2B_DIGEST(H(2b_sens || name)) || 2b_sens`,
+        // then CFB-encrypt with zero IV.
+        if let Some((sym_def, key_bytes)) = inner {
+            let mut hbuf = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
+            let digest =
+                hash::<ToyCrypto>(obj_name_alg, &[&buf[..cur_len], obj_name], &mut hbuf).unwrap();
+            let dlen = digest.digest().len();
+            let prefix = 2 + dlen;
+            buf.copy_within(..cur_len, prefix);
+            buf[..2].copy_from_slice(&(dlen as u16).to_be_bytes());
+            buf[2..prefix].copy_from_slice(digest.digest());
+            cur_len += prefix;
+
+            let sym_key = SymmetricKey::new(sym_def.alg, key_bytes).unwrap();
+            let mut iv = Block::default();
+            sym_key
+                .crypt::<ToyCrypto>(
+                    Direction::Encrypt,
+                    CipherInput::Cfb(&mut iv, &mut buf[..cur_len]),
+                )
+                .unwrap();
+        }
+
+        // Apply optional outer wrapper: CFB-encrypt with `KDFa("STORAGE")` + zero IV,
+        // then prepend `TPM2B_DIGEST(HMAC(KDFa("INTEGRITY"), enc || name))`.
+        if let Some(parent) = outer {
+            let mut sym_key_bytes = [0u8; AlgSym::MAX_KEY_BYTES];
+            let key_len = derive_outer_sym_key::<ToyCrypto>(
+                parent.name_alg,
+                parent.seed,
+                parent.sym.alg,
+                obj_name,
+                &mut sym_key_bytes,
+            )
+            .unwrap();
+            let sym_key = SymmetricKey::new(parent.sym.alg, &sym_key_bytes[..key_len]).unwrap();
+            let mut iv = Block::default();
+            sym_key
+                .crypt::<ToyCrypto>(
+                    Direction::Encrypt,
+                    CipherInput::Cfb(&mut iv, &mut buf[..cur_len]),
+                )
+                .unwrap();
+
+            let mut mac_buf = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
+            let mac_len = compute_outer_integrity::<ToyCrypto>(
+                parent.name_alg,
+                parent.seed,
+                &buf[..cur_len],
+                obj_name,
+                &mut mac_buf,
+            )
+            .unwrap();
+            let prefix = 2 + mac_len;
+            buf.copy_within(..cur_len, prefix);
+            buf[..2].copy_from_slice(&(mac_len as u16).to_be_bytes());
+            buf[2..prefix].copy_from_slice(&mac_buf[..mac_len]);
+            cur_len += prefix;
+        }
+
+        (buf, cur_len)
+    }
+
+    #[test]
+    fn duplicate_to_sensitive_all_wrapper_combinations_and_tamper_checks() {
+        let parent = make_sym_parent();
+        let sym_def = parent.key.symmetric_params().unwrap();
+        let sens = TpmtSensitive {
+            auth_value: Tpm2bAuth::new(b"duppw").unwrap(),
+            seed_value: Tpm2bDigest::new(&[0x77; 32]).unwrap(),
+            sensitive: TpmuSensitiveComposite::KeyedHash(
+                Tpm2bSensitiveData::new(b"duplicated-secret").unwrap(),
+            ),
+        };
+        let obj_name = [0x00, 0x0B, 0xCA, 0xFE, 0xBA, 0xBE];
+        let inner_key = [0x33u8; 16];
+        let outer_seed = [0x55u8; 32];
+        let parent_prot = ParentProtection {
+            name_alg: parent.name_alg,
+            sym: sym_def,
+            seed: &outer_seed,
+        };
+
+        for (use_inner, use_outer) in [(false, false), (true, false), (false, true), (true, true)] {
+            let inner = use_inner.then_some((sym_def, inner_key.as_slice()));
+            let outer = use_outer.then_some(parent_prot);
+            let (blob, len) =
+                build_duplicate_blob(&sens, TpmiAlgHash::Sha256, &obj_name, inner, outer);
+
+            let mut plain = Zeroizing::new([0u8; TpmtSensitive::MAX_SIZE]);
+            let plen = duplicate_to_sensitive_bytes::<ToyCrypto>(
+                &blob[..len],
+                TpmiAlgHash::Sha256,
+                &obj_name,
+                outer,
+                inner,
+                &mut plain,
+            )
+            .unwrap();
+            let mut slice = &plain[..plen];
+            let decoded = TpmtSensitive::unmarshal(&mut slice).unwrap();
+            assert!(slice.is_empty());
+            assert_eq!(decoded, sens);
+
+            // Tampering any ciphertext/integrity byte fails with `INTEGRITY` whenever wrapped.
+            if use_inner || use_outer {
+                let mut bad = blob;
+                bad[len - 1] ^= 0x80;
+                assert_eq!(
+                    duplicate_to_sensitive_bytes::<ToyCrypto>(
+                        &bad[..len],
+                        TpmiAlgHash::Sha256,
+                        &obj_name,
+                        outer,
+                        inner,
+                        &mut plain,
+                    ),
+                    Err(TpmRc::INTEGRITY.to_rc())
+                );
+            }
+        }
+
+        // Plaintext truncation -> `INSUFFICIENT`; trailing byte -> `SIZE`.
+        let mut plain = Zeroizing::new([0u8; TpmtSensitive::MAX_SIZE]);
+        assert_eq!(
+            duplicate_to_sensitive_bytes::<ToyCrypto>(
+                &[0x00],
+                TpmiAlgHash::Sha256,
+                &obj_name,
+                None,
+                None,
+                &mut plain,
+            ),
+            Err(TpmRc::INSUFFICIENT.to_rc())
+        );
+        let (mut blob, len) =
+            build_duplicate_blob(&sens, TpmiAlgHash::Sha256, &obj_name, None, None);
+        blob[len] = 0xAA;
+        assert_eq!(
+            duplicate_to_sensitive_bytes::<ToyCrypto>(
+                &blob[..len + 1],
+                TpmiAlgHash::Sha256,
+                &obj_name,
+                None,
+                None,
+                &mut plain,
+            ),
+            Err(TpmRc::SIZE.to_rc())
+        );
     }
 }

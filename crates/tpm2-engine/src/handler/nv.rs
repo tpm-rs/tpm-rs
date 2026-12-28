@@ -599,13 +599,9 @@ mod tests {
 
     use crate::nv::ram_storage_mock::RamStorageMock;
     use crate::object::LoadedObject;
-    use crate::platform::{EvictData, FixedSlots, Platform};
+    use crate::platform::{FixedSlots, Platform};
     use crate::state::{Session, State};
     use crate::{Engine, MAX_RESPONSE_SIZE};
-
-    #[derive(Default)]
-    struct DummyEvictData;
-    impl EvictData for DummyEvictData {}
 
     #[derive(Default)]
     struct CryptoPlatform;
@@ -613,7 +609,6 @@ mod tests {
     impl Platform for CryptoPlatform {
         type Crypto = RustCrypto;
         type IndexData = RamStorageMock<{ crate::nv::nv_capacity::NV_MEMORY_SIZE as usize }>;
-        type EvictData = DummyEvictData;
         type PcrState = ();
         type ObjectSlots = FixedSlots<LoadedObject<Self::Crypto>, 0>;
         type SessionSlots = FixedSlots<Session, 0>;
