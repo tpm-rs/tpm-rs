@@ -136,6 +136,7 @@ pub(crate) fn startup<P: Platform>(
     engine.state.objects.clear();
     engine.state.sessions.clear();
     engine.state.ph_enable = true;
+    engine.state.prev_orderly_state = prev_orderly;
     engine.state.nv.persistent.orderly_state = None;
     engine.state.startup_locality = Some(locality);
     Ok(0)

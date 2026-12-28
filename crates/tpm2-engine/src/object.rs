@@ -255,6 +255,29 @@ impl<S: SlotStorage> Default for ObjectStore<S> {
 }
 
 impl<C: Crypto, S: SlotStorage<Item = LoadedObject<C>>> ObjectStore<S> {
+    /// Returns the maximum number of loaded object slots.
+    pub fn capacity(&self) -> usize {
+        self.slots.as_slice().len()
+    }
+
+    /// Returns the number of currently loaded objects.
+    pub fn len(&self) -> usize {
+        self.slots.as_slice().iter().flatten().count()
+    }
+
+    /// Returns `true` if no objects are currently loaded.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Iterates over all currently loaded objects.
+    pub fn iter<'a>(&'a self) -> impl Iterator<Item = &'a LoadedObject<C>>
+    where
+        C: 'a,
+    {
+        self.slots.as_slice().iter().flatten()
+    }
+
     /// Clears all loaded objects, dropping every slot in place so sensitive
     /// key material is zeroized.
     pub fn clear(&mut self) {

@@ -247,6 +247,21 @@ impl<S: SlotStorage<Item = Session>> SessionStore<S> {
         self.slots.as_slice().len()
     }
 
+    /// Returns the number of currently active sessions.
+    pub fn len(&self) -> usize {
+        self.slots.as_slice().iter().flatten().count()
+    }
+
+    /// Returns `true` if no sessions are currently active.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Iterates over all currently active sessions.
+    pub fn iter(&self) -> impl Iterator<Item = &Session> {
+        self.slots.as_slice().iter().flatten()
+    }
+
     /// Clears all active sessions, dropping every slot in place so sensitive
     /// session material is zeroized.
     pub fn clear(&mut self) {
@@ -410,6 +425,11 @@ pub struct State<P: Platform> {
     pub failure: Option<FailureData>,
     /// Startup locality of the current boot cycle, or `None` before `TPM2_Startup`.
     pub(crate) startup_locality: Option<Locality>,
+    /// Previous shutdown's orderly state captured by `TPM2_Startup`
+    /// (`g_prevOrderlyState`), used for `TPMA_STARTUP_CLEAR::ORDERLY`.
+    pub(crate) prev_orderly_state: Option<OrderlyState>,
+    /// Whether `TPM2_SelfTest` has completed without failure since `_TPM_Init`.
+    pub(crate) self_test_done: bool,
     /// Platform hierarchy enable (`phEnable`, volatile, SET on every `TPM2_Startup`).
     pub ph_enable: bool,
     /// Non-deterministic TPM RNG (not the deterministic `TPM2_CreatePrimary`
@@ -442,6 +462,8 @@ impl<P: Platform> State<P> {
             nv,
             failure: None,
             startup_locality: None,
+            prev_orderly_state: None,
+            self_test_done: false,
             ph_enable: false,
             rng: Default::default(),
             objects: ObjectStore::default(),

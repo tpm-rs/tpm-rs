@@ -20,6 +20,9 @@ pub trait Cmac {
 /// Streaming CMAC state for a single cipher algorithm, with a key of
 /// `KEY_SIZE` bytes.
 pub trait CmacState<const KEY_SIZE: usize>: Sized {
+    /// Whether this CMAC cipher is supported (`false` for [`!`]).
+    const IS_SUPPORTED: bool = true;
+
     /// Initializes a new CMAC state from `key`.
     fn init(key: &[u8; KEY_SIZE]) -> Result<Self, CryptoError>;
 
@@ -46,6 +49,8 @@ pub trait CmacState<const KEY_SIZE: usize>: Sized {
 }
 
 impl<const KEY_SIZE: usize> CmacState<KEY_SIZE> for ! {
+    const IS_SUPPORTED: bool = false;
+
     fn init(_: &[u8; KEY_SIZE]) -> Result<Self, CryptoError> {
         Err(CryptoError::Unsupported)
     }

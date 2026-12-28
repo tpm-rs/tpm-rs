@@ -248,7 +248,7 @@ pub enum TpmEccCurve {
 }
 
 impl TpmEccCurve {
-    pub(crate) const ALL: &[Self] = &[
+    pub const ALL: &[Self] = &[
         #[cfg(feature = "nist_p192")]
         Self::NistP192,
         #[cfg(feature = "nist_p224")]

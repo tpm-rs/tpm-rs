@@ -112,6 +112,36 @@ pub trait Platform: Sized {
         0
     }
 
+    /// Returns the 4-byte vendor ID reported by `TPM_PT_MANUFACTURER`.
+    fn manufacturer(&self) -> u32 {
+        0
+    }
+
+    /// Returns the four 4-byte vendor string words reported by
+    /// `TPM_PT_VENDOR_STRING_1` through `TPM_PT_VENDOR_STRING_4`.
+    fn vendor_strings(&self) -> [u32; 4] {
+        [0; 4]
+    }
+
+    /// Returns the vendor-defined TPM model reported by `TPM_PT_VENDOR_TPM_TYPE`.
+    fn vendor_tpm_type(&self) -> u32 {
+        0
+    }
+
+    /// Returns `(TPM_PT_FIRMWARE_SVN, TPM_PT_FIRMWARE_MAX_SVN)`.
+    fn firmware_svn(&self) -> (u16, u16) {
+        (0, 0)
+    }
+
+    /// Executes platform-specific cryptographic / hardware self-tests for
+    /// `TPM2_SelfTest`.
+    ///
+    /// Returning `Err(_)` puts the TPM into failure mode (`TPM_RC_FAILURE`).
+    fn self_test(&mut self, full_test: bool) -> Result<(), CryptoError> {
+        let _ = full_test;
+        Ok(())
+    }
+
     /// Reads NV data from external storage into `nv` on `_TPM_Init`.
     ///
     /// Platforms whose [`Self::IndexData`] is the NV medium itself have nothing to do.

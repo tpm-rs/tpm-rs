@@ -26,6 +26,9 @@ pub trait Symmetric {
 /// the chaining value (`ivOut`) described in [`CipherInput`] (except for the
 /// padding of a partial final CFB block, see [`cfb`](Self::cfb)).
 pub trait SymmetricState<const KEY_SIZE: usize>: Sized {
+    /// Whether this symmetric cipher is supported (`false` for [`!`]).
+    const IS_SUPPORTED: bool = true;
+
     /// Initializes a new cipher key state from `key`.
     fn init(key: &[u8; KEY_SIZE]) -> Result<Self, CryptoError>;
 
@@ -93,6 +96,8 @@ pub trait SymmetricState<const KEY_SIZE: usize>: Sized {
 }
 
 impl<const KEY_SIZE: usize> SymmetricState<KEY_SIZE> for ! {
+    const IS_SUPPORTED: bool = false;
+
     fn init(_: &[u8; KEY_SIZE]) -> Result<Self, CryptoError> {
         Err(CryptoError::Unsupported)
     }

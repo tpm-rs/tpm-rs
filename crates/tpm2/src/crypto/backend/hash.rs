@@ -22,6 +22,9 @@ pub trait Hash {
 /// Streaming hash state for a single hash algorithm, with a digest of
 /// `DIGEST_SIZE` bytes.
 pub trait HashState<const DIGEST_SIZE: usize>: Sized {
+    /// Whether this hash algorithm is supported (`false` for [`!`]).
+    const IS_SUPPORTED: bool = true;
+
     /// Initializes a new hash state.
     fn init() -> Result<Self, CryptoError>;
 
@@ -61,6 +64,8 @@ pub trait HashState<const DIGEST_SIZE: usize>: Sized {
 }
 
 impl<const DIGEST_SIZE: usize> HashState<DIGEST_SIZE> for ! {
+    const IS_SUPPORTED: bool = false;
+
     fn init() -> Result<Self, CryptoError> {
         Err(CryptoError::Unsupported)
     }

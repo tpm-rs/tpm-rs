@@ -249,7 +249,7 @@ impl_marshal!(TpmlTaggedPolicy<'_>);
 impl<'a> TpmlElement for TpmsTaggedPolicy<'a> {
     const DEFAULT: Self = Self {
         handle: Handle(0),
-        policy_hash: TpmtHa::DEFAULT,
+        policy_hash: None,
     };
 }
 
