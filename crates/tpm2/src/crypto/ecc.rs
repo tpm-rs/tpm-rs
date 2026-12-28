@@ -68,20 +68,20 @@ impl EccKeyKind {
     }
 }
 
-/// Encodes a Weierstrass `point` as `x || y`, left-padding each big-endian
-/// coordinate to `N / 2` bytes, returning `None` if either coordinate is empty
-/// or longer than `N / 2`.
+/// Encodes a Weierstrass `point` as `x || y`, requiring each big-endian
+/// coordinate to be zero-padded to exact curve width `N / 2` bytes per
+/// TPM 2.0 Part 1 §44.5.3, returning `None` otherwise.
 // Unused if no Weierstrass curve is enabled.
 #[allow(dead_code)]
 fn encode_point<const N: usize>(point: &TpmsEccPoint<'_>) -> Option<[u8; N]> {
     let (x, y) = (point.x.as_slice(), point.y.as_slice());
     let half = N / 2;
-    if x.is_empty() || y.is_empty() || x.len() > half || y.len() > half {
+    if x.len() != half || y.len() != half {
         return None;
     }
     let mut out = [0u8; N];
-    out[half - x.len()..half].copy_from_slice(x);
-    out[N - y.len()..].copy_from_slice(y);
+    out[..half].copy_from_slice(x);
+    out[half..].copy_from_slice(y);
     Some(out)
 }
 
@@ -160,10 +160,11 @@ impl<E: Ecc> EccPublicKey<E> {
     /// Validates that `point` is a valid public key for `(curve, scheme)` and
     /// loads the public key.
     ///
-    /// - For **Weierstrass** curves, short big-endian coordinates in `point.x`
-    ///   and `point.y` are left-padded with zeros to `curve.key_bytes()`.
-    ///   Returns `Ok(None)` if either coordinate is empty, exceeds
-    ///   `curve.key_bytes()`, or `(x, y)` is not on `curve`.
+    /// - For **Weierstrass** curves, `point.x` and `point.y` must each be
+    ///   big-endian coordinates zero-padded to exact length `curve.key_bytes()`
+    ///   (TPM 2.0 Part 1 §44.5.3). Returns `Ok(None)` if either coordinate has
+    ///   a different length, is not reduced modulo the field prime, or `(x, y)`
+    ///   is not on `curve`.
     /// - For **Edwards** (`Curve25519`/`Curve448` with `Eddsa`/`HashEddsa`) and
     ///   **Montgomery** (`Curve25519`/`Curve448` with `None`/`Ecdh`) keys,
     ///   `point.x` must be the exact key size (32B for Ed25519/X25519, 57B for
