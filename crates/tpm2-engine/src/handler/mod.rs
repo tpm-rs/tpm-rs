@@ -9,6 +9,7 @@ pub(crate) mod get_test_result;
 pub(crate) mod hierarchy;
 pub(crate) mod make_credential;
 pub(crate) mod nv;
+pub(crate) mod nv_certify;
 pub(crate) mod pcr;
 pub(crate) mod policy_auth_value;
 pub(crate) mod policy_authorize;
