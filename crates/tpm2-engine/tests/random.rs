@@ -4,7 +4,7 @@ use common::{TestPlatform, get_random, shutdown, startup, stir_random};
 use tpm2::errors::TpmRc;
 use tpm2::{Connection, Locality, Tpm2bDigest, Tpm2bSensitiveData, TpmSu};
 use tpm2_client::ClientError;
-use tpm2_engine::state::{PROOF_SIZE, State};
+use tpm2_engine::state::{PRIMARY_SEED_SIZE, PROOF_SIZE, State};
 use tpm2_engine::{Engine, MAX_RESPONSE_SIZE};
 
 #[test]
@@ -18,8 +18,9 @@ fn get_random_wire_format_and_bounds() {
     assert_eq!(get_random(&mut engine, 0).unwrap(), &[]);
 
     // Exact wire-format check for 12 bytes (10-byte header + 2-byte size + 12 bytes = 0x18).
-    // `Startup(Clear)` draws `PROOF_SIZE` bytes from `TestRng` for `null_proof`.
-    let start = (PROOF_SIZE as u8).wrapping_add(1);
+    // `Startup(Clear)` draws `PROOF_SIZE` bytes for `null_proof` and
+    // `PRIMARY_SEED_SIZE` bytes for `null_seed`.
+    let start = ((PROOF_SIZE + PRIMARY_SEED_SIZE) as u8).wrapping_add(1);
     let req = b"\x80\x01\x00\x00\x00\x0c\x00\x00\x01\x7b\x00\x0c";
     let mut expected = [0u8; 24];
     expected[..12].copy_from_slice(b"\x80\x01\x00\x00\x00\x18\x00\x00\x00\x00\x00\x0c");
@@ -73,11 +74,11 @@ fn stir_random_updates_rng_state() {
 
 #[test]
 fn random_failure_modes_and_recovery() {
-    // Failing `fill_bytes` after startup's `null_proof` draw enters sticky failure
-    // mode even on `GetRandom(0)`.
+    // Failing `fill_bytes` after startup's `null_proof` and `null_seed` draws
+    // enters sticky failure mode even on `GetRandom(0)`.
     let mut platform = TestPlatform {
         fail_fill: true,
-        fail_fill_after: 1,
+        fail_fill_after: 2,
         ..Default::default()
     };
     let mut state = State::default();

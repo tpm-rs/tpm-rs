@@ -767,7 +767,7 @@ fn management_disabled_hierarchies_disable_clear_and_session_errors() {
 fn clear_rng_failure_is_atomic_and_latches_failure_mode() {
     let mut platform = TestPlatform {
         fail_fill: true,
-        fail_fill_after: 1,
+        fail_fill_after: 2,
         ..Default::default()
     };
     let mut state = State::<TestPlatform>::default();
@@ -1277,7 +1277,7 @@ fn persistent_data_provision_draws_sp_seed_and_propagates_rng_error() {
             }
             for byte in out {
                 self.next = self.next.wrapping_add(1);
-                *byte = self.next;
+                *byte = self.next ^ (call as u8).wrapping_mul(0x37);
             }
             Ok(())
         }
@@ -1287,9 +1287,9 @@ fn persistent_data_provision_draws_sp_seed_and_propagates_rng_error() {
         }
     }
 
-    // Failure on any of the 4 secret draws (sp_seed, sh_proof, eh_proof, ph_proof)
-    // must propagate the RNG error.
-    for fail_on_call in 0..4 {
+    // Failure on any of the 6 secret draws (sp_seed, ep_seed, pp_seed,
+    // sh_proof, eh_proof, ph_proof) must propagate the RNG error.
+    for fail_on_call in 0..6 {
         let mut rng = FailingRng {
             fail_on_call,
             calls: 0,
@@ -1301,22 +1301,26 @@ fn persistent_data_provision_draws_sp_seed_and_propagates_rng_error() {
         ));
     }
 
-    // Succeeding draw initializes all four secrets to non-zero, pairwise distinct values.
+    // Succeeding draw initializes all six secrets to non-zero, pairwise distinct values.
     let mut rng = FailingRng {
         fail_on_call: usize::MAX,
         calls: 0,
         next: 0,
     };
     let pd = PersistentData::provision(&mut rng).unwrap();
-    assert_eq!(rng.calls, 4);
-    assert_ne!(pd.sp_seed, [0u8; PRIMARY_SEED_SIZE]);
-    assert_ne!(pd.sh_proof, [0u8; PROOF_SIZE]);
-    assert_ne!(pd.eh_proof, [0u8; PROOF_SIZE]);
-    assert_ne!(pd.ph_proof, [0u8; PROOF_SIZE]);
-    assert_ne!(pd.sp_seed, pd.sh_proof);
-    assert_ne!(pd.sp_seed, pd.eh_proof);
-    assert_ne!(pd.sp_seed, pd.ph_proof);
-    assert_ne!(pd.sh_proof, pd.eh_proof);
-    assert_ne!(pd.sh_proof, pd.ph_proof);
-    assert_ne!(pd.eh_proof, pd.ph_proof);
+    assert_eq!(rng.calls, 6);
+    let secrets: [&[u8]; 6] = [
+        &pd.sp_seed,
+        &pd.ep_seed,
+        &pd.pp_seed,
+        &pd.sh_proof,
+        &pd.eh_proof,
+        &pd.ph_proof,
+    ];
+    for (i, a) in secrets.iter().enumerate() {
+        assert_ne!(*a, &[0u8; PRIMARY_SEED_SIZE][..]);
+        for b in &secrets[i + 1..] {
+            assert_ne!(a, b);
+        }
+    }
 }

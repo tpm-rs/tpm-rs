@@ -89,9 +89,15 @@ fn make_keyed_hash(
         name: NameBuf::default(),
         qualified_name: NameBuf::default(),
         auth_value: AuthBuf::from_slice(auth).unwrap(),
+        auth_policy: Default::default(),
+        seed_value: Default::default(),
+        st_clear: false,
+        is_external: false,
+        is_evict_copy: false,
         sequence: None,
         key: ObjectKey::KeyedHash {
             scheme,
+            unique: Default::default(),
             secret: secret.map(|s| KeyedHashSecret::new(s).unwrap()),
         },
     }
@@ -143,6 +149,11 @@ fn make_mlkem(
         name: NameBuf::default(),
         qualified_name: NameBuf::default(),
         auth_value: AuthBuf::from_slice(auth).unwrap(),
+        auth_policy: Default::default(),
+        seed_value: Default::default(),
+        st_clear: false,
+        is_external: false,
+        is_evict_copy: false,
         sequence: None,
         key: ObjectKey::Mlkem {
             parms: TpmsMlkemParms {
@@ -589,8 +600,20 @@ fn hmac_rejects_invalid_objects_and_handles() {
             name: NameBuf::default(),
             qualified_name: NameBuf::default(),
             auth_value: AuthBuf::default(),
+            auth_policy: Default::default(),
+            seed_value: Default::default(),
+            st_clear: false,
+            is_external: false,
+            is_evict_copy: false,
             sequence: None,
-            key: ObjectKey::Sym { has_private: true },
+            key: ObjectKey::Sym {
+                parms: tpm2::TpmtSymDefObject {
+                    alg: tpm2::AlgSym::Aes128,
+                    mode: Some(tpm2::TpmiAlgSymMode::Cipher(tpm2::TpmiAlgCipherMode::Cfb)),
+                },
+                unique: Default::default(),
+                key: Some(tpm2_engine::object::SymKeySecret::new(&[0x11; 16]).unwrap()),
+            },
         })
         .unwrap();
     assert_eq!(
@@ -816,8 +839,20 @@ fn unseal_round_trip_and_validations() {
             name: NameBuf::default(),
             qualified_name: NameBuf::default(),
             auth_value: AuthBuf::default(),
+            auth_policy: Default::default(),
+            seed_value: Default::default(),
+            st_clear: false,
+            is_external: false,
+            is_evict_copy: false,
             sequence: None,
-            key: ObjectKey::Sym { has_private: true },
+            key: ObjectKey::Sym {
+                parms: tpm2::TpmtSymDefObject {
+                    alg: tpm2::AlgSym::Aes128,
+                    mode: Some(tpm2::TpmiAlgSymMode::Cipher(tpm2::TpmiAlgCipherMode::Cfb)),
+                },
+                unique: Default::default(),
+                key: Some(tpm2_engine::object::SymKeySecret::new(&[0x11; 16]).unwrap()),
+            },
         })
         .unwrap();
     assert_eq!(
@@ -1108,8 +1143,20 @@ fn hmac_validates_cmd_hash_alg_before_object_checks() {
             name: NameBuf::default(),
             qualified_name: NameBuf::default(),
             auth_value: AuthBuf::default(),
+            auth_policy: Default::default(),
+            seed_value: Default::default(),
+            st_clear: false,
+            is_external: false,
+            is_evict_copy: false,
             sequence: None,
-            key: ObjectKey::Sym { has_private: true },
+            key: ObjectKey::Sym {
+                parms: tpm2::TpmtSymDefObject {
+                    alg: tpm2::AlgSym::Aes128,
+                    mode: Some(tpm2::TpmiAlgSymMode::Cipher(tpm2::TpmiAlgCipherMode::Cfb)),
+                },
+                unique: Default::default(),
+                key: Some(tpm2_engine::object::SymKeySecret::new(&[0x11; 16]).unwrap()),
+            },
         })
         .unwrap();
 
@@ -1126,9 +1173,15 @@ fn hmac_validates_cmd_hash_alg_before_object_checks() {
             name: NameBuf::default(),
             qualified_name: NameBuf::default(),
             auth_value: AuthBuf::default(),
+            auth_policy: Default::default(),
+            seed_value: Default::default(),
+            st_clear: false,
+            is_external: false,
+            is_evict_copy: false,
             sequence: None,
             key: ObjectKey::KeyedHash {
                 scheme: None,
+                unique: Default::default(),
                 secret: Some(KeyedHashSecret::new(b"secret").unwrap()),
             },
         })
@@ -1148,9 +1201,15 @@ fn hmac_validates_cmd_hash_alg_before_object_checks() {
             name: NameBuf::default(),
             qualified_name: NameBuf::default(),
             auth_value: AuthBuf::default(),
+            auth_policy: Default::default(),
+            seed_value: Default::default(),
+            st_clear: false,
+            is_external: false,
+            is_evict_copy: false,
             sequence: None,
             key: ObjectKey::KeyedHash {
                 scheme: Some(TpmtKeyedHashScheme::Hmac(TpmiAlgHash::Sha384)),
+                unique: Default::default(),
                 secret: Some(KeyedHashSecret::new(b"secret").unwrap()),
             },
         })
@@ -1403,9 +1462,15 @@ fn hmac_rejects_hash_without_hmac_backend_with_hash_p2() {
             name: NameBuf::default(),
             qualified_name: NameBuf::default(),
             auth_value: AuthBuf::default(),
+            auth_policy: Default::default(),
+            seed_value: Default::default(),
+            st_clear: false,
+            is_external: false,
+            is_evict_copy: false,
             sequence: None,
             key: ObjectKey::KeyedHash {
                 scheme: Some(TpmtKeyedHashScheme::Hmac(TpmiAlgHash::Sha384)),
+                unique: Default::default(),
                 secret: Some(KeyedHashSecret::new(b"secret").unwrap()),
             },
         })
