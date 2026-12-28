@@ -2,6 +2,8 @@ pub(crate) mod activate_credential;
 pub(crate) mod certify;
 pub(crate) mod certify_creation;
 pub(crate) mod clock;
+pub(crate) mod context_load;
+pub(crate) mod context_save;
 pub(crate) mod create;
 pub(crate) mod create_primary;
 pub(crate) mod crypto_ops;

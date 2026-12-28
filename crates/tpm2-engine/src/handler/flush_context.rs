@@ -8,7 +8,7 @@ use crate::Engine;
 use crate::dispatch::MAX_RESPONSE_BODY;
 use crate::handler::unmarshal_command;
 use crate::platform::Platform;
-use crate::state::SESSION_INDEX_MASK;
+use crate::state::{FlushedSession, MAX_ACTIVE_SESSIONS, SESSION_INDEX_MASK};
 
 /// Handles `TPM2_FlushContext` (Part 3, Section 28.4).
 ///
@@ -38,18 +38,26 @@ pub(crate) fn flush_context<P: Platform>(
                 .ok_or_else(|| TpmRc::HANDLE.with(Position::parameter(1)))?;
         }
         Some(TpmHt::HMACSession | TpmHt::PolicySession) => {
-            if (cmd.flush_handle.0 & SESSION_INDEX_MASK) as usize
-                >= engine.state.sessions.capacity()
-            {
+            if (cmd.flush_handle.0 & SESSION_INDEX_MASK) as usize >= MAX_ACTIVE_SESSIONS {
                 return Err(TpmRc::VALUE.with(Position::parameter(1)));
             }
-            // Part 3 §28.4: flush matching session slot regardless of whether
-            // `0x02` (HMAC) or `0x03` (policy) MSO was passed.
-            engine
+            // Part 3 §28.4: flush matching loaded or saved session slot
+            // regardless of whether `0x02` (HMAC) or `0x03` (policy) MSO was passed.
+            // Flushing a saved session mutates `reset.context_array` and must
+            // invalidate any pending orderly shutdown state (`NV_ClearOrderly`,
+            // Part 1 §9.3) so a subsequent orderly restart cannot restore the
+            // flushed session slot.
+            match engine
                 .state
                 .sessions
-                .remove_by_slot(cmd.flush_handle)
-                .ok_or_else(|| TpmRc::HANDLE.with(Position::parameter(1)))?;
+                .flush_session(cmd.flush_handle, &mut engine.state.nv.reset)
+            {
+                Some(FlushedSession::Loaded) => {}
+                Some(FlushedSession::Saved) => {
+                    engine.state.nv.persistent.orderly_state = None;
+                }
+                None => return Err(TpmRc::HANDLE.with(Position::parameter(1))),
+            }
         }
         _ => return Err(TpmRc::VALUE.with(Position::parameter(1))),
     }

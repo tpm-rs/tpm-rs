@@ -1,7 +1,72 @@
 //! Platform abstractions for [`Engine`](crate::Engine).
 
-use tpm2::TpmiAlgHash;
-use tpm2::crypto::{Crypto, CryptoError, backend::Random};
+use tpm2::crypto::backend::{Random, Symmetric};
+use tpm2::crypto::{Crypto, CryptoError};
+use tpm2::{Alg, AlgSym, TpmiAlgHash};
+
+/// Selects the strongest symmetric block cipher supported by `C` for context
+/// encryption (TPM 2.0 Part 1 §27.3.1), preferring the largest supported AES
+/// key size (`Aes256` -> `Aes192` -> `Aes128`), then the largest supported
+/// cipher of any family, and finally falling back to the strongest
+/// feature-enabled cipher in `AlgSym::ALL` so cipherless test platforms still
+/// compile.
+const fn default_context_encrypt_alg<C: Symmetric>() -> AlgSym {
+    let mut best_supported_aes: Option<AlgSym> = None;
+    let mut best_supported_any: Option<AlgSym> = None;
+    let mut fallback_aes: Option<AlgSym> = None;
+    let mut fallback_any: Option<AlgSym> = None;
+    let mut i = 0;
+    while i < AlgSym::ALL.len() {
+        let alg = AlgSym::ALL[i];
+        let is_aes = matches!(alg.algorithm(), Alg::AES);
+        if crate::object_validation::sym_alg_supported::<C>(alg) {
+            if is_aes {
+                let replace = match best_supported_aes {
+                    None => true,
+                    Some(prev) => alg.key_bytes() > prev.key_bytes(),
+                };
+                if replace {
+                    best_supported_aes = Some(alg);
+                }
+            }
+            let replace_any = match best_supported_any {
+                None => true,
+                Some(prev) => alg.key_bytes() > prev.key_bytes(),
+            };
+            if replace_any {
+                best_supported_any = Some(alg);
+            }
+        }
+        if is_aes {
+            let replace = match fallback_aes {
+                None => true,
+                Some(prev) => alg.key_bytes() > prev.key_bytes(),
+            };
+            if replace {
+                fallback_aes = Some(alg);
+            }
+        }
+        let replace_fallback = match fallback_any {
+            None => true,
+            Some(prev) => alg.key_bytes() > prev.key_bytes(),
+        };
+        if replace_fallback {
+            fallback_any = Some(alg);
+        }
+        i += 1;
+    }
+    if let Some(alg) = best_supported_aes {
+        alg
+    } else if let Some(alg) = best_supported_any {
+        alg
+    } else if let Some(alg) = fallback_aes {
+        alg
+    } else if let Some(alg) = fallback_any {
+        alg
+    } else {
+        panic!("at least one symmetric block cipher feature must be enabled in tpm2")
+    }
+}
 
 use crate::nv::{IndexState, StorageError};
 use crate::object::LoadedObject;
@@ -85,6 +150,10 @@ pub trait Platform: Sized {
     /// Hash algorithm used for context/ticket integrity HMACs and attestation
     /// obfuscation (`CONTEXT_INTEGRITY_HASH_ALG`).
     const CONTEXT_INTEGRITY_HASH_ALG: TpmiAlgHash = TpmiAlgHash::Sha256;
+
+    /// Symmetric block cipher used to encrypt saved contexts in CFB mode
+    /// (`CONTEXT_ENCRYPT_ALG`, Part 1 §27.3.1).
+    const CONTEXT_ENCRYPT_ALG: AlgSym = default_context_encrypt_alg::<Self::Crypto>();
 
     /// Reseeds the engine's non-deterministic RNG during `TPM2_Startup`.
     ///

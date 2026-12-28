@@ -7,6 +7,7 @@
 #![forbid(unreachable_pub)]
 
 mod attest;
+mod context;
 mod dispatch;
 mod handler;
 pub mod nv;
@@ -231,13 +232,16 @@ impl<'a, P: Platform> Engine<'a, P> {
             return Err(TpmRc::INITIALIZE);
         }
 
-        // `TPM2_Startup` and `TPM2_FlushContext` permanently forbid sessions;
-        // other commands without session parsing wired yet reject
-        // `TPM_ST_SESSIONS` with `TPM_RC_AUTH_CONTEXT`.
+        // `TPM2_Startup`, `TPM2_ContextSave`, `TPM2_ContextLoad`, and
+        // `TPM2_FlushContext` permanently forbid sessions; other commands
+        // without session parsing wired yet reject `TPM_ST_SESSIONS` with
+        // `TPM_RC_AUTH_CONTEXT`.
         if hdr.tag == TpmiStCommandTag::Sessions
             && matches!(
                 hdr.code,
                 TpmCc::Startup
+                    | TpmCc::ContextSave
+                    | TpmCc::ContextLoad
                     | TpmCc::FlushContext
                     | TpmCc::ActivateCredential
                     | TpmCc::Certify

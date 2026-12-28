@@ -91,3 +91,26 @@ TPM 2.0 Library Specification (Version 185 with Errata v1). See
 - **tpm-rs:** Follows the specification: Owner eviction of a Platform-range
   persistent handle returns `TPM_RC_RANGE + H2` before item 9's handle-equality
   check.
+
+### Spec Conflict 6: `TPM2_ContextLoad` pre-cryptographic range checks on `TPMS_CONTEXT.sequence`
+
+- **Spec:** Part 2 §14.6.1 (*sequence* under *Parameters of `TPMS_CONTEXT`*)
+  states normatively: *"If an input value for `sequence` is larger than the
+  value used in any saved context, the TPM shall return an error
+  (`TPM_RC_VALUE`) and do no additional processing of the context. If the
+  context is a session context and the input value for `sequence` is less than
+  the current value of `contextID` minus the maximum range for sessions, the
+  TPM shall return an error (`TPM_RC_VALUE`) and do no additional processing of
+  the context."*
+- **Fix:** Validate `sequence` bounds for transient objects (`1..=objectContextID`)
+  and sessions (`sequence != 0`, `sequence < contextCounter`, and
+  `contextCounter - sequence <= MAX_CONTEXT_GAP`) in `TPM2_ContextLoad` before
+  evaluating the integrity HMAC or decrypting `contextBlob`.
+- **Reference implementation:** `ContextLoad.c` does not check `sequence`
+  against `gr.objectContextID` or `gr.contextCounter` before running
+  `CryptHmacStart2B`, so out-of-range `sequence` values (including pre-reset
+  contexts when `objectContextID == 0` or `contextCounter == 1`) undergo HMAC
+  verification and fail with `TPM_RC_INTEGRITY` instead of `TPM_RC_VALUE`.
+- **tpm-rs:** Follows the specification: `TPM2_ContextLoad` rejects
+  out-of-range `sequence` values with `TPM_RC_VALUE + P1` before any
+  cryptographic processing.

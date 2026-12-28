@@ -2853,7 +2853,7 @@ fn unloaded_handles_return_reference_h_or_handle_in_wire_order() {
     let unloaded_transient_2 = Handle(0x8000_0092);
     let unloaded_persistent_1 = Handle(0x8100_0091);
     let unloaded_persistent_2 = Handle(0x8100_0092);
-    let unloaded_hmac_sess = Handle(0x0200_0099);
+    let unloaded_hmac_sess = Handle(0x0200_0039);
 
     engine
         .state_mut()
@@ -3317,7 +3317,7 @@ fn handle_load_status_precedes_parameter_unmarshaling() {
 
     let unloaded_transient = Handle(0x8000_0099);
     let unloaded_persistent = Handle(0x8100_0099);
-    let unloaded_hmac_sess = Handle(0x0200_0099);
+    let unloaded_hmac_sess = Handle(0x0200_0039);
 
     let exec_raw = |engine: &mut Engine<'_, CryptoPlatform>,
                     code: TpmCc,
