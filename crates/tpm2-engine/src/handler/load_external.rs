@@ -12,7 +12,7 @@ use crate::object::{AuthBuf, DigestBuf, LoadedObject, SeedBuf};
 use crate::object_protection::compute_public_name;
 use crate::object_validation::{
     attach_position, load_object_key, validate_public_attributes, validate_public_backend_support,
-    validate_scheme_checks,
+    validate_scheme_checks, validate_sensitive_backend_support,
 };
 use crate::platform::Platform;
 use crate::session::{marshal_handle_response_with_sessions, parse_sessions, strip_trailing_zeros};
@@ -56,8 +56,12 @@ pub(crate) fn load_external<P: Platform>(
     let sessions = parse_sessions(tag, &mut body, 0, &engine.state.sessions)?;
     let cmd: LoadExternal<'_> = unmarshal_command(&[], body)?;
 
-    // Part 3 §5.8.2: validate backend support for `inPublic` (P2) before
-    // command actions (including slot allocation and hierarchy checks).
+    // Part 3 §5.8.2: validate backend support for `inPrivate.sensitiveType` (P1)
+    // and `inPublic` (P2) in wire order before command actions (including slot
+    // allocation and hierarchy checks).
+    if let Some(in_priv) = &cmd.in_private {
+        validate_sensitive_backend_support::<P::Crypto>(&in_priv.0, Position::parameter(1))?;
+    }
     validate_public_backend_support::<P::Crypto>(&cmd.in_public.0, Position::parameter(2))?;
 
     // Check for a free object slot before doing heavy validation (matching `LoadExternal.c`).

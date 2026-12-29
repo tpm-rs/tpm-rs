@@ -245,6 +245,19 @@ pub(crate) const fn public_type_supported<C: Crypto>(alg: Alg) -> bool {
     }
 }
 
+/// Validates that `sensitive`'s `sensitiveType` (`TPMI_ALG_PUBLIC`, Part 2
+/// §12.3.2.4) has at least one supported instantiation in `C` before command
+/// actions execute (Part 3 §5.8.2).
+pub(crate) fn validate_sensitive_backend_support<C: Crypto>(
+    sensitive: &TpmtSensitive<'_>,
+    pos: Position,
+) -> Result<(), TpmRc> {
+    if !public_type_supported::<C>(sensitive.sensitive.sensitive_type()) {
+        return Err(TpmRc::TYPE.with(pos));
+    }
+    Ok(())
+}
+
 /// Validates that every algorithm, key size, curve, parameter set, and scheme
 /// referenced in `public` is supported by `C` (and not excluded by `#364`),
 /// before any command actions execute (Part 3 §5.8.2).

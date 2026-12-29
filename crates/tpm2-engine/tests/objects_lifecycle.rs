@@ -15,14 +15,14 @@ use tpm2::{
     AlgSym, Command, CommandHeader, Connection, EntityHandle, Handle, Locality, Marshal, Name,
     NameBuf, ObjectHandle, PublicParmsAndId, ResponseHeader, Ticket, Tpm2b, Tpm2bAuth, Tpm2bData,
     Tpm2bDigest, Tpm2bEccParameter, Tpm2bEncryptedSecret, Tpm2bMaxBuffer, Tpm2bNonce, Tpm2bPrivate,
-    Tpm2bPublicKeyMldsa, Tpm2bPublicKeyMlkem, Tpm2bPublicKeyRsa, Tpm2bSensitiveData,
-    Tpm2bSignatureCtx, Tpm2bSymKey, TpmCc, TpmEccCurve, TpmSe, TpmSu, TpmaLocality, TpmaObject,
-    TpmiAlgCipherMode, TpmiAlgHash, TpmiAlgSymMode, TpmiMldsaParms, TpmiMlkemParms, TpmiRsaKeyBits,
-    TpmiStCommandTag, TpmlDigestValues, TpmlPcrSelection, TpmsEccParms, TpmsEccPoint,
-    TpmsHashMldsaParms, TpmsMldsaParms, TpmsMlkemParms, TpmsPcrSelect, TpmsPcrSelection,
-    TpmsRsaParms, TpmsSensitiveCreate, TpmtEccScheme, TpmtHa, TpmtKeyedHashScheme, TpmtPublic,
-    TpmtSensitive, TpmtSymDefObject, TpmtTkCreation, TpmtTkHashcheck, TpmtTkVerified,
-    TpmuSensitiveComposite, Unmarshal,
+    Tpm2bPrivateKeyRsa, Tpm2bPublicKeyMldsa, Tpm2bPublicKeyMlkem, Tpm2bPublicKeyRsa,
+    Tpm2bSensitiveData, Tpm2bSignatureCtx, Tpm2bSymKey, TpmCc, TpmEccCurve, TpmSe, TpmSu,
+    TpmaLocality, TpmaObject, TpmiAlgCipherMode, TpmiAlgHash, TpmiAlgSymMode, TpmiMldsaParms,
+    TpmiMlkemParms, TpmiRsaKeyBits, TpmiStCommandTag, TpmlDigestValues, TpmlPcrSelection,
+    TpmsEccParms, TpmsEccPoint, TpmsHashMldsaParms, TpmsMldsaParms, TpmsMlkemParms, TpmsPcrSelect,
+    TpmsPcrSelection, TpmsRsaParms, TpmsSensitiveCreate, TpmtEccScheme, TpmtHa,
+    TpmtKeyedHashScheme, TpmtPublic, TpmtSensitive, TpmtSymDefObject, TpmtTkCreation,
+    TpmtTkHashcheck, TpmtTkVerified, TpmuSensitiveComposite, Unmarshal,
 };
 use tpm2_client::protocol::unmarshal_response;
 use tpm2_client::sessions::{AuthorizationArea, PasswordSession};
@@ -2623,6 +2623,98 @@ fn fault_injection_and_unsupported_crypto_backend_errors() {
                 .unwrap_err(),
                 ClientError::Tpm(TpmRc::TYPE.with(Position::parameter(2)))
             );
+        }
+        // Also verify `TPM2_LoadExternal` validates `inPrivate.sensitiveType`
+        // (`P1`) BEFORE `inPublic` (`P2`), slot allocation (`OBJECT_MEMORY`),
+        // and hierarchy checks (`HIERARCHY + P3`) (Part 3 §5.8.2 & §12.3).
+        let supported_kh_pub = TpmtPublic {
+            name_alg: Some(TpmiAlgHash::Sha256),
+            object_attributes: TpmaObject::USER_WITH_AUTH,
+            auth_policy: Tpm2bDigest::default(),
+            parms_and_id: PublicParmsAndId::KeyedHash(None, Tpm2bDigest::new(&[0x11; 32]).unwrap()),
+        };
+        let dummy_mldsa_seed = [0u8; 32];
+        for unsupported_sens in [
+            TpmuSensitiveComposite::Rsa(Tpm2bPrivateKeyRsa::default()),
+            TpmuSensitiveComposite::Mldsa(Tpm2b(&dummy_mldsa_seed)),
+            TpmuSensitiveComposite::HashMldsa(Tpm2b(&dummy_mldsa_seed)),
+        ] {
+            let bad_priv = Tpm2b(TpmtSensitive {
+                auth_value: Tpm2bAuth::default(),
+                seed_value: Tpm2bDigest::default(),
+                sensitive: unsupported_sens,
+            });
+            // (a) Unsupported `inPrivate` + unsupported `inPublic` -> `TYPE + P1` (not P2).
+            assert_eq!(
+                run_large_command(
+                    &LoadExternal {
+                        in_private: Some(bad_priv),
+                        in_public: Tpm2b(disabled_mldsa),
+                        hierarchy: Handle::RH_NULL,
+                    },
+                    &mut kh_engine,
+                    &mut kh_rsp,
+                )
+                .unwrap_err(),
+                ClientError::Tpm(TpmRc::TYPE.with(Position::parameter(1)))
+            );
+            // (b) Unsupported `inPrivate` + supported `inPublic` + disabled hierarchy -> `TYPE + P1` (not `HIERARCHY + P3`).
+            kh_engine.state_mut().nv.clear.sh_enable = false;
+            assert_eq!(
+                run_large_command(
+                    &LoadExternal {
+                        in_private: Some(bad_priv),
+                        in_public: Tpm2b(supported_kh_pub),
+                        hierarchy: Handle::RH_OWNER,
+                    },
+                    &mut kh_engine,
+                    &mut kh_rsp,
+                )
+                .unwrap_err(),
+                ClientError::Tpm(TpmRc::TYPE.with(Position::parameter(1)))
+            );
+            kh_engine.state_mut().nv.clear.sh_enable = true;
+        }
+        // (c) Fill both object slots (2/2), then pass unsupported `inPrivate` + supported `inPublic` -> `TYPE + P1` (not `OBJECT_MEMORY`).
+        let mut loaded_slots = Vec::new();
+        for _ in 0..2 {
+            let h = run_command(
+                &LoadExternal {
+                    in_private: None,
+                    in_public: Tpm2b(supported_kh_pub),
+                    hierarchy: Handle::RH_OWNER,
+                },
+                &mut kh_engine,
+                &mut kh_rsp,
+            )
+            .unwrap()
+            .object_handle;
+            loaded_slots.push(h);
+        }
+        assert_eq!(
+            run_large_command(
+                &LoadExternal {
+                    in_private: Some(Tpm2b(TpmtSensitive {
+                        auth_value: Tpm2bAuth::default(),
+                        seed_value: Tpm2bDigest::default(),
+                        sensitive: TpmuSensitiveComposite::Rsa(Tpm2bPrivateKeyRsa::default()),
+                    })),
+                    in_public: Tpm2b(supported_kh_pub),
+                    hierarchy: Handle::RH_NULL,
+                },
+                &mut kh_engine,
+                &mut kh_rsp,
+            )
+            .unwrap_err(),
+            ClientError::Tpm(TpmRc::TYPE.with(Position::parameter(1)))
+        );
+        for h in loaded_slots {
+            run_command(
+                &FlushContext { flush_handle: h },
+                &mut kh_engine,
+                &mut kh_rsp,
+            )
+            .unwrap();
         }
     }
 
