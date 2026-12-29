@@ -232,15 +232,16 @@ impl<'a, P: Platform> Engine<'a, P> {
             return Err(TpmRc::INITIALIZE);
         }
 
-        // `TPM2_Startup`, `TPM2_ContextSave`, `TPM2_ContextLoad`, and
-        // `TPM2_FlushContext` permanently forbid sessions; other commands
-        // without session parsing wired yet reject `TPM_ST_SESSIONS` with
-        // `TPM_RC_AUTH_CONTEXT`.
+        // `TPM2_Startup`, `TPM2_ContextLoad`, and `TPM2_FlushContext` have no
+        // handle area and permanently forbid sessions (`TPM2_ContextSave` takes
+        // `saveHandle` and therefore rejects `TPM_ST_SESSIONS` inside its
+        // handler after handle area validation, Part 3 §5.4–§5.5). Other
+        // commands without session parsing wired yet reject `TPM_ST_SESSIONS`
+        // with `TPM_RC_AUTH_CONTEXT`.
         if hdr.tag == TpmiStCommandTag::Sessions
             && matches!(
                 hdr.code,
                 TpmCc::Startup
-                    | TpmCc::ContextSave
                     | TpmCc::ContextLoad
                     | TpmCc::FlushContext
                     | TpmCc::ActivateCredential

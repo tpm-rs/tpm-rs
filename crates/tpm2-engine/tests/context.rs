@@ -1436,26 +1436,51 @@ fn context_wire_errors_tampering_and_failure_mode() {
         ResponseHeader::unmarshal(&mut cur).unwrap().rc.unwrap_err()
     };
 
-    // 1. Both ContextSave and ContextLoad forbid sessions -> AUTH_CONTEXT.
-    let mut sess_body = Vec::new();
-    sess_body.extend_from_slice(&0x8000_0000u32.to_be_bytes());
-    sess_body.extend_from_slice(&9u32.to_be_bytes());
-    sess_body.extend_from_slice(&[0x40, 0x00, 0x00, 0x09, 0, 0, 0, 0, 0]);
+    // 1. ContextSave validates `saveHandle` (Part 3 §5.4) before rejecting
+    //    `TPM_ST_SESSIONS` with `AUTH_CONTEXT` (Part 3 §5.5 item 1);
+    //    ContextLoad has no handle area and immediately returns `AUTH_CONTEXT`.
+    let sess_tail: &[u8] = &[0, 0, 0, 9, 0x40, 0x00, 0x00, 0x09, 0, 0, 0, 0, 0];
+    // Truncated handle -> `INSUFFICIENT + H1` (before `AUTH_CONTEXT`).
     assert_eq!(
         send_raw(
             &mut engine,
             TpmiStCommandTag::Sessions,
             TpmCc::ContextSave,
-            &sess_body
+            &[0x80, 0x00]
         ),
-        TpmRc::AUTH_CONTEXT
+        TpmRc::INSUFFICIENT.with(Position::handle(1))
     );
+    // Invalid handle type -> `VALUE + H1` (before `AUTH_CONTEXT`).
+    let mut bad_type_sess = Handle::RH_OWNER.0.to_be_bytes().to_vec();
+    bad_type_sess.extend_from_slice(sess_tail);
+    assert_eq!(
+        send_raw(
+            &mut engine,
+            TpmiStCommandTag::Sessions,
+            TpmCc::ContextSave,
+            &bad_type_sess
+        ),
+        TpmRc::VALUE.with(Position::handle(1))
+    );
+    // Unloaded transient handle -> `REFERENCE_H0` (before `AUTH_CONTEXT`).
+    let mut unloaded_sess = 0x8000_0000u32.to_be_bytes().to_vec();
+    unloaded_sess.extend_from_slice(sess_tail);
+    assert_eq!(
+        send_raw(
+            &mut engine,
+            TpmiStCommandTag::Sessions,
+            TpmCc::ContextSave,
+            &unloaded_sess
+        ),
+        TpmRc::REFERENCE_H0
+    );
+    // ContextLoad has no handle area -> `AUTH_CONTEXT`.
     assert_eq!(
         send_raw(
             &mut engine,
             TpmiStCommandTag::Sessions,
             TpmCc::ContextLoad,
-            &sess_body[4..]
+            sess_tail
         ),
         TpmRc::AUTH_CONTEXT
     );
@@ -1463,6 +1488,19 @@ fn context_wire_errors_tampering_and_failure_mode() {
     // 2. ContextSave handle and parameter errors.
     let h_policy = start_session(&mut engine, TpmSe::Policy, None).unwrap();
     let policy_idx = h_policy.0 & 0x00FF_FFFF;
+
+    // Loaded handle with `TPM_ST_SESSIONS` -> `AUTH_CONTEXT`.
+    let mut loaded_sess = h_policy.0.to_be_bytes().to_vec();
+    loaded_sess.extend_from_slice(sess_tail);
+    assert_eq!(
+        send_raw(
+            &mut engine,
+            TpmiStCommandTag::Sessions,
+            TpmCc::ContextSave,
+            &loaded_sess
+        ),
+        TpmRc::AUTH_CONTEXT
+    );
 
     assert_eq!(
         save_context(&mut engine, Handle::RH_OWNER).err(),
