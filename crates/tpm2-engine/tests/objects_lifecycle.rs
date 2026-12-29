@@ -15,13 +15,14 @@ use tpm2::{
     AlgSym, Command, CommandHeader, Connection, EntityHandle, Handle, Locality, Marshal, Name,
     NameBuf, ObjectHandle, PublicParmsAndId, ResponseHeader, Ticket, Tpm2b, Tpm2bAuth, Tpm2bData,
     Tpm2bDigest, Tpm2bEccParameter, Tpm2bEncryptedSecret, Tpm2bMaxBuffer, Tpm2bNonce, Tpm2bPrivate,
-    Tpm2bPublicKeyMldsa, Tpm2bPublicKeyMlkem, Tpm2bSensitiveData, Tpm2bSignatureCtx, Tpm2bSymKey,
-    TpmCc, TpmEccCurve, TpmSe, TpmSu, TpmaLocality, TpmaObject, TpmiAlgCipherMode, TpmiAlgHash,
-    TpmiAlgSymMode, TpmiMldsaParms, TpmiMlkemParms, TpmiStCommandTag, TpmlDigestValues,
-    TpmlPcrSelection, TpmsEccParms, TpmsEccPoint, TpmsHashMldsaParms, TpmsMldsaParms,
-    TpmsMlkemParms, TpmsPcrSelect, TpmsPcrSelection, TpmsSensitiveCreate, TpmtEccScheme, TpmtHa,
-    TpmtKeyedHashScheme, TpmtPublic, TpmtSensitive, TpmtSymDefObject, TpmtTkCreation,
-    TpmtTkHashcheck, TpmtTkVerified, TpmuSensitiveComposite, Unmarshal,
+    Tpm2bPublicKeyMldsa, Tpm2bPublicKeyMlkem, Tpm2bPublicKeyRsa, Tpm2bSensitiveData,
+    Tpm2bSignatureCtx, Tpm2bSymKey, TpmCc, TpmEccCurve, TpmSe, TpmSu, TpmaLocality, TpmaObject,
+    TpmiAlgCipherMode, TpmiAlgHash, TpmiAlgSymMode, TpmiMldsaParms, TpmiMlkemParms, TpmiRsaKeyBits,
+    TpmiStCommandTag, TpmlDigestValues, TpmlPcrSelection, TpmsEccParms, TpmsEccPoint,
+    TpmsHashMldsaParms, TpmsMldsaParms, TpmsMlkemParms, TpmsPcrSelect, TpmsPcrSelection,
+    TpmsRsaParms, TpmsSensitiveCreate, TpmtEccScheme, TpmtHa, TpmtKeyedHashScheme, TpmtPublic,
+    TpmtSensitive, TpmtSymDefObject, TpmtTkCreation, TpmtTkHashcheck, TpmtTkVerified,
+    TpmuSensitiveComposite, Unmarshal,
 };
 use tpm2_client::protocol::unmarshal_response;
 use tpm2_client::sessions::{AuthorizationArea, PasswordSession};
@@ -1940,7 +1941,9 @@ fn flush_context_read_public_slots_and_session_rules() {
 fn fault_injection_and_unsupported_crypto_backend_errors() {
     use tpm2::crypto::{
         Crypto, Drbg, Rng,
-        backend::{Cmac, Ecc, Hash, Hmac, Mldsa, Mlkem, Rsa, Symmetric},
+        backend::{
+            Cmac, Ecc, EccCurve, Hash, Hmac, Mldsa, Mlkem, MlkemKey, PrivateKey, Rsa, Symmetric,
+        },
     };
 
     /// Minimal backend supporting only SHA-256 hash/HMAC and AES-128, with a
@@ -2035,10 +2038,77 @@ fn fault_injection_and_unsupported_crypto_backend_errors() {
         type Rsa3072 = !;
         type Rsa4096 = !;
     }
+    /// Marker key type reporting `SUPPORTED = true` for `PartialCrypto` so
+    /// tests can verify inner-parameter errors (`CURVE`, `PARMS`) within a
+    /// supported algorithm family alongside `TYPE` for completely disabled
+    /// families (`RSA`, `ML-DSA`, `HashML-DSA`).
+    struct StubSupportedKey;
+    impl<const PUB_SIZE: usize, const PRIV_SIZE: usize>
+        PrivateKey<PUB_SIZE, PRIV_SIZE, PartialCrypto> for StubSupportedKey
+    {
+        type PublicKey = ();
+        fn generate(_: &mut FaultRng, _: ()) -> Result<Self, CryptoError> {
+            Err(CryptoError::Unsupported)
+        }
+        fn generate_deterministic(_: &mut FaultDrbg, _: ()) -> Result<Self, CryptoError> {
+            Err(CryptoError::Unsupported)
+        }
+        fn load(_: (), _: &[u8; PRIV_SIZE]) -> Result<Option<Self>, CryptoError> {
+            Err(CryptoError::Unsupported)
+        }
+        fn store(&self, _: &mut [u8; PRIV_SIZE]) -> Result<(), CryptoError> {
+            Err(CryptoError::Unsupported)
+        }
+        fn as_public(&self) -> &() {
+            &()
+        }
+        fn load_public(_: (), _: &[u8; PUB_SIZE]) -> Result<Option<()>, CryptoError> {
+            Err(CryptoError::Unsupported)
+        }
+        fn store_public(_: &(), _: &mut [u8; PUB_SIZE]) -> Result<(), CryptoError> {
+            Err(CryptoError::Unsupported)
+        }
+    }
+    impl EccCurve<32, 64, PartialCrypto> for StubSupportedKey {
+        fn ecdh(
+            &self,
+            _: &(),
+            _: &mut [u8; 32],
+            _: &mut [u8; 32],
+        ) -> Result<Option<()>, CryptoError> {
+            Err(CryptoError::Unsupported)
+        }
+        fn sign(
+            &self,
+            _: &mut FaultRng,
+            _: &[u8],
+            _: &mut [u8; 32],
+            _: &mut [u8; 32],
+        ) -> Result<(), CryptoError> {
+            Err(CryptoError::Unsupported)
+        }
+        fn verify(_: &(), _: &[u8], _: &[u8; 32], _: &[u8; 32]) -> Result<bool, CryptoError> {
+            Err(CryptoError::Unsupported)
+        }
+    }
+    impl MlkemKey<1184, 1088, PartialCrypto> for StubSupportedKey {
+        fn encapsulate(
+            _: &(),
+            _: &mut FaultRng,
+            _: &mut [u8; 1088],
+            _: &mut [u8; 32],
+        ) -> Result<(), CryptoError> {
+            Err(CryptoError::Unsupported)
+        }
+        fn decapsulate(&self, _: &[u8; 1088], _: &mut [u8; 32]) -> Result<(), CryptoError> {
+            Err(CryptoError::Unsupported)
+        }
+    }
+
     impl Ecc for PartialCrypto {
         type NistP192 = !;
         type NistP224 = !;
-        type NistP256 = !;
+        type NistP256 = StubSupportedKey;
         type NistP384 = !;
         type NistP521 = !;
         type BNP256 = !;
@@ -2059,7 +2129,7 @@ fn fault_injection_and_unsupported_crypto_backend_errors() {
     }
     impl Mlkem for PartialCrypto {
         type Mlkem512 = !;
-        type Mlkem768 = !;
+        type Mlkem768 = StubSupportedKey;
         type Mlkem1024 = !;
     }
 
@@ -2320,6 +2390,242 @@ fn fault_injection_and_unsupported_crypto_backend_errors() {
         ClientError::Tpm(TpmRc::PARMS.with(Position::parameter(2)))
     );
 
+    // 5b. Completely disabled public object families (`RSA`, `MLDSA`, `HASH_MLDSA`
+    //     on `PartialCrypto`) return `TYPE + P2` BEFORE `nameAlg` (`Sha384`) or
+    //     inner parameter errors (Part 2 §12.2.2 & §12.2.4).
+    let disabled_rsa = TpmtPublic {
+        name_alg: Some(TpmiAlgHash::Sha384),
+        object_attributes: storage_attrs,
+        auth_policy: Tpm2bDigest::default(),
+        parms_and_id: PublicParmsAndId::Rsa(
+            TpmsRsaParms {
+                symmetric: Some(aes128_cfb()),
+                scheme: None,
+                key_bits: TpmiRsaKeyBits::Rsa2048,
+                exponent: 0,
+            },
+            Tpm2bPublicKeyRsa::default(),
+        ),
+    };
+    let disabled_mldsa = TpmtPublic {
+        name_alg: Some(TpmiAlgHash::Sha384),
+        object_attributes: TpmaObject::FIXED_TPM
+            | TpmaObject::FIXED_PARENT
+            | TpmaObject::SENSITIVE_DATA_ORIGIN
+            | TpmaObject::SIGN_ENCRYPT,
+        auth_policy: Tpm2bDigest::default(),
+        parms_and_id: PublicParmsAndId::Mldsa(
+            TpmsMldsaParms {
+                parameter_set: TpmiMldsaParms::Mldsa44,
+                allow_external_mu: false,
+            },
+            Tpm2bPublicKeyMldsa::default(),
+        ),
+    };
+    let disabled_hash_mldsa = TpmtPublic {
+        name_alg: Some(TpmiAlgHash::Sha384),
+        object_attributes: TpmaObject::FIXED_TPM
+            | TpmaObject::FIXED_PARENT
+            | TpmaObject::SENSITIVE_DATA_ORIGIN
+            | TpmaObject::SIGN_ENCRYPT,
+        auth_policy: Tpm2bDigest::default(),
+        parms_and_id: PublicParmsAndId::HashMldsa(
+            TpmsHashMldsaParms {
+                parameter_set: TpmiMldsaParms::Mldsa44,
+                hash_alg: TpmiAlgHash::Sha384,
+            },
+            Tpm2bPublicKeyMldsa::default(),
+        ),
+    };
+    for disabled_pub in [disabled_rsa, disabled_mldsa, disabled_hash_mldsa] {
+        let err = run_command_with_sessions(
+            &CreatePrimary {
+                primary_handle: Handle::RH_OWNER,
+                in_sensitive: Tpm2b(TpmsSensitiveCreate::default()),
+                in_public: Tpm2b(disabled_pub),
+                outside_info: Tpm2bData::default(),
+                creation_pcr: TpmlPcrSelection::default(),
+            },
+            PasswordSession::new(b"").unwrap(),
+            &mut engine,
+            &mut rsp,
+        )
+        .unwrap_err();
+        assert_eq!(
+            err,
+            ClientError::Tpm(TpmRc::TYPE.with(Position::parameter(2)))
+        );
+    }
+
+    // 5c. On a backend that disables ALL asymmetric & symmetric families
+    //     (`ECC`, `SYMCIPHER`, `MLKEM`, `RSA`, `MLDSA`, `HASH_MLDSA`), every
+    //     disabled family returns `TYPE + P2` across `CreatePrimary` and `LoadExternal`.
+    {
+        struct KeyedHashOnlyCrypto;
+        impl Random for KeyedHashOnlyCrypto {
+            type Rng = <RustCrypto as Random>::Rng;
+            type Drbg = <RustCrypto as Random>::Drbg;
+        }
+        impl Hash for KeyedHashOnlyCrypto {
+            type Sha1 = !;
+            type Sha256 = <RustCrypto as Hash>::Sha256;
+            type Sha384 = !;
+            type Sha512 = !;
+            type Sm3_256 = !;
+            type Sha3_256 = !;
+            type Sha3_384 = !;
+            type Sha3_512 = !;
+        }
+        impl Hmac for KeyedHashOnlyCrypto {
+            type Sha1 = !;
+            type Sha256 = <RustCrypto as Hmac>::Sha256;
+            type Sha384 = !;
+            type Sha512 = !;
+            type Sm3_256 = !;
+            type Sha3_256 = !;
+            type Sha3_384 = !;
+            type Sha3_512 = !;
+        }
+        impl Symmetric for KeyedHashOnlyCrypto {
+            type Aes128 = !;
+            type Aes192 = !;
+            type Aes256 = !;
+            type Sm4_128 = !;
+            type Camellia128 = !;
+            type Camellia192 = !;
+            type Camellia256 = !;
+        }
+        impl Cmac for KeyedHashOnlyCrypto {
+            type Aes128 = !;
+            type Aes192 = !;
+            type Aes256 = !;
+            type Sm4_128 = !;
+            type Camellia128 = !;
+            type Camellia192 = !;
+            type Camellia256 = !;
+        }
+        impl Rsa for KeyedHashOnlyCrypto {
+            type Rsa1024 = !;
+            type Rsa2048 = !;
+            type Rsa3072 = !;
+            type Rsa4096 = !;
+        }
+        impl Ecc for KeyedHashOnlyCrypto {
+            type NistP192 = !;
+            type NistP224 = !;
+            type NistP256 = !;
+            type NistP384 = !;
+            type NistP521 = !;
+            type BNP256 = !;
+            type BNP638 = !;
+            type SM2P256 = !;
+            type BpP256R1 = !;
+            type BpP384R1 = !;
+            type BpP512R1 = !;
+            type X25519 = !;
+            type X448 = !;
+            type Ed25519 = !;
+            type Ed448 = !;
+        }
+        impl Mldsa for KeyedHashOnlyCrypto {
+            type Mldsa44 = !;
+            type Mldsa65 = !;
+            type Mldsa87 = !;
+        }
+        impl Mlkem for KeyedHashOnlyCrypto {
+            type Mlkem512 = !;
+            type Mlkem768 = !;
+            type Mlkem1024 = !;
+        }
+        impl Crypto for KeyedHashOnlyCrypto {
+            fn ct_eq(a: &[u8], b: &[u8]) -> bool {
+                RustCrypto::ct_eq(a, b)
+            }
+        }
+        #[derive(Default)]
+        struct KeyedHashOnlyPlatform;
+        impl Platform for KeyedHashOnlyPlatform {
+            type Crypto = KeyedHashOnlyCrypto;
+            type IndexData = RamStorageMock<{ NV_MEMORY_SIZE as usize }>;
+            type EvictData = DummyEvict;
+            type ObjectSlots = FixedSlots<LoadedObject<Self::Crypto>, 2>;
+            type SessionSlots = FixedSlots<Session, 2>;
+            type PcrState = PcClientSha256Pcrs;
+            fn reseed(&mut self, _: &mut <Self::Crypto as Random>::Rng) -> Result<(), CryptoError> {
+                Ok(())
+            }
+            fn time_ms(&self) -> u64 {
+                0
+            }
+            fn self_test(&mut self, _full_test: bool) -> Result<(), CryptoError> {
+                Ok(())
+            }
+        }
+
+        let mut kh_platform = KeyedHashOnlyPlatform;
+        let mut kh_state = State::<KeyedHashOnlyPlatform>::default();
+        let mut kh_engine = Engine::init(&mut kh_platform, &mut kh_state);
+        let mut kh_rsp = [0u8; MAX_RESPONSE_SIZE];
+        run_command(
+            &Startup {
+                startup_type: TpmSu::Clear,
+            },
+            &mut kh_engine,
+            &mut kh_rsp,
+        )
+        .unwrap();
+
+        let mut ecc_bad_hash = ecc_storage_template(TpmEccCurve::NistP384, storage_attrs);
+        ecc_bad_hash.name_alg = Some(TpmiAlgHash::Sha384);
+        let mut mlkem_bad_hash = mlkem_storage_template(TpmiMlkemParms::Mlkem512, storage_attrs);
+        mlkem_bad_hash.name_alg = Some(TpmiAlgHash::Sha384);
+        let sym_bad_hash = TpmtPublic {
+            name_alg: Some(TpmiAlgHash::Sha384),
+            object_attributes: storage_attrs,
+            auth_policy: Tpm2bDigest::default(),
+            parms_and_id: PublicParmsAndId::Sym(aes128_cfb(), Tpm2bDigest::default()),
+        };
+
+        for disabled_pub in [
+            ecc_bad_hash,
+            mlkem_bad_hash,
+            sym_bad_hash,
+            disabled_rsa,
+            disabled_mldsa,
+            disabled_hash_mldsa,
+        ] {
+            assert_eq!(
+                run_command_with_sessions(
+                    &CreatePrimary {
+                        primary_handle: Handle::RH_OWNER,
+                        in_sensitive: Tpm2b(TpmsSensitiveCreate::default()),
+                        in_public: Tpm2b(disabled_pub),
+                        outside_info: Tpm2bData::default(),
+                        creation_pcr: TpmlPcrSelection::default(),
+                    },
+                    PasswordSession::new(b"").unwrap(),
+                    &mut kh_engine,
+                    &mut kh_rsp,
+                )
+                .unwrap_err(),
+                ClientError::Tpm(TpmRc::TYPE.with(Position::parameter(2)))
+            );
+            assert_eq!(
+                run_command(
+                    &LoadExternal {
+                        in_private: None,
+                        in_public: Tpm2b(disabled_pub),
+                        hierarchy: Handle::RH_OWNER,
+                    },
+                    &mut kh_engine,
+                    &mut kh_rsp,
+                )
+                .unwrap_err(),
+                ClientError::Tpm(TpmRc::TYPE.with(Position::parameter(2)))
+            );
+        }
+    }
+
     // 6. Supported AES-128 primary succeeds (uses DRBG, not live RNG), then
     // live RNG failure inside `Create` latches sticky `TPM_RC_FAILURE` without
     // leaking object slots.
@@ -2339,7 +2645,25 @@ fn fault_injection_and_unsupported_crypto_backend_errors() {
     .object_handle;
     assert!(engine.state().objects.get(h_srk).is_some());
 
-    // 6b. `TPM2_Load` validates `inPublic` backend curve support BEFORE unwrapping `inPrivate` (`CURVE + P2` before `INTEGRITY + P1`).
+    // 6b. `TPM2_Load` validates `inPublic` backend support BEFORE unwrapping
+    //     `inPrivate`: disabled family (`RSA`) -> `TYPE + P2`, unsupported curve
+    //     within supported `ECC` family (`NistP384`) -> `CURVE + P2` (both before
+    //     `INTEGRITY + P1`).
+    let err = run_large_command_with_sessions(
+        &Load {
+            parent_handle: obj_handle(h_srk),
+            in_private: Tpm2bPrivate::new(&[0xAA; 64]).unwrap(),
+            in_public: Tpm2b(disabled_rsa),
+        },
+        PasswordSession::new(b"").unwrap(),
+        &mut engine,
+        &mut rsp,
+    )
+    .unwrap_err();
+    assert_eq!(
+        err,
+        ClientError::Tpm(TpmRc::TYPE.with(Position::parameter(2)))
+    );
     let err = run_large_command_with_sessions(
         &Load {
             parent_handle: obj_handle(h_srk),
@@ -2356,7 +2680,25 @@ fn fault_injection_and_unsupported_crypto_backend_errors() {
         ClientError::Tpm(TpmRc::CURVE.with(Position::parameter(2)))
     );
 
-    // 6c. `TPM2_Create` validates `creationPCR` hash support (`HASH + P4`) before running RNG.
+    // 6c. `TPM2_Create` rejects disabled family (`RSA`) with `TYPE + P2` and
+    //     validates `creationPCR` hash support (`HASH + P4`) before running RNG.
+    let err = run_command_with_sessions(
+        &Create {
+            parent_handle: obj_handle(h_srk),
+            in_sensitive: Tpm2b(TpmsSensitiveCreate::default()),
+            in_public: Tpm2b(disabled_rsa),
+            outside_info: Tpm2bData::default(),
+            creation_pcr: TpmlPcrSelection::default(),
+        },
+        PasswordSession::new(b"").unwrap(),
+        &mut engine,
+        &mut rsp,
+    )
+    .unwrap_err();
+    assert_eq!(
+        err,
+        ClientError::Tpm(TpmRc::TYPE.with(Position::parameter(2)))
+    );
     let err = run_command_with_sessions(
         &Create {
             parent_handle: obj_handle(h_srk),
