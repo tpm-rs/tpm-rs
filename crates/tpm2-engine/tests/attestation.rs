@@ -2641,8 +2641,8 @@ fn attest_and_quote_reject_unsupported_hashes_with_position() {
         })
         .unwrap();
 
-    // Unsupported hash in `in_scheme` (P2) is rejected with HASH + P2 even when
-    // `sign_handle` is `TPM_RH_NULL`.
+    // Unsupported scheme in `in_scheme` (P2) is rejected with SCHEME + P2 even
+    // when `sign_handle` is `TPM_RH_NULL` (`TestPlatform` has no ECDSA support).
     let err = run_command(
         &Certify {
             object_handle: make_obj_handle(target_handle),
@@ -2656,7 +2656,7 @@ fn attest_and_quote_reject_unsupported_hashes_with_position() {
     .unwrap_err();
     assert_eq!(
         err,
-        ClientError::Tpm(TpmRc::HASH.with(Position::parameter(2)))
+        ClientError::Tpm(TpmRc::SCHEME.with(Position::parameter(2)))
     );
 
     // Unsupported hash in `Quote::pcr_select` (P3) is rejected with HASH + P3.

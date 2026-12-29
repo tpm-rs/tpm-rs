@@ -683,14 +683,14 @@ fn large_index_digest_certify_and_size_limit() {
         );
     }
 
-    // - `inScheme == Some(Rsassa(Sha384))` -> computes SHA-384 over all 2048 bytes.
+    // - `inScheme == Some(Ecdsa(Sha384))` -> computes SHA-384 over all 2048 bytes.
     let out = run_command_with_sessions(
         &NVCertify {
             sign_handle: None,
             auth_handle: entity_handle(Handle::RH_OWNER),
             nv_index: nv_handle(idx),
             qualifying_data: Tpm2bData::default(),
-            in_scheme: Some(TpmtSigScheme::Rsassa(TpmiAlgHash::Sha384)),
+            in_scheme: Some(TpmtSigScheme::Ecdsa(TpmiAlgHash::Sha384)),
             size: 0,
             offset: 0,
         },
@@ -1386,13 +1386,14 @@ fn unsupported_in_scheme_hash_returns_rc_hash_p2() {
     write_index(&mut engine, Handle::RH_OWNER, idx, b"", 0, &[0x11; 8]);
 
     let mut rsp = [0u8; MAX_RESPONSE_SIZE];
+    // Supported scheme family (`HMAC`) with an unsupported hash (`SHA-384`) -> `TPM_RC_HASH + P2`.
     let err = run_command_with_sessions(
         &NVCertify {
             sign_handle: None,
             auth_handle: entity_handle(Handle::RH_OWNER),
             nv_index: nv_handle(idx),
             qualifying_data: Tpm2bData::default(),
-            in_scheme: Some(TpmtSigScheme::Rsassa(TpmiAlgHash::Sha384)),
+            in_scheme: Some(TpmtSigScheme::Hmac(TpmiAlgHash::Sha384)),
             size: 0,
             offset: 0,
         },
@@ -1405,6 +1406,75 @@ fn unsupported_in_scheme_hash_returns_rc_hash_p2() {
         err,
         ClientError::Tpm(TpmRc::HASH.with(Position::parameter(2)))
     );
+
+    // Backend-disabled (`RSASSA`) and unimplemented (`ECSCHNORR`) schemes -> `TPM_RC_SCHEME + P2`
+    // even when paired with an unsupported hash or `TPM_RH_NULL`.
+    for bad_scheme in [
+        TpmtSigScheme::Rsassa(TpmiAlgHash::Sha256),
+        TpmtSigScheme::Rsassa(TpmiAlgHash::Sha384),
+        TpmtSigScheme::Ecschnorr(TpmiAlgHash::Sha256),
+    ] {
+        let err = run_command_with_sessions(
+            &NVCertify {
+                sign_handle: None,
+                auth_handle: entity_handle(Handle::RH_OWNER),
+                nv_index: nv_handle(idx),
+                qualifying_data: Tpm2bData::default(),
+                in_scheme: Some(bad_scheme),
+                size: 0,
+                offset: 0,
+            },
+            (PasswordSession::default(), PasswordSession::default()),
+            &mut engine,
+            &mut rsp,
+        )
+        .unwrap_err();
+        assert_eq!(
+            err,
+            ClientError::Tpm(TpmRc::SCHEME.with(Position::parameter(2)))
+        );
+    }
+
+    // Wire-order validation: truncated `ECDAA` (missing count + P3/P4) and
+    // unsupported `HMAC(Sha384)` with truncated P3/P4 fail at P2 before reading
+    // P3/P4 or trailing bytes.
+    let build_raw_nv_certify = |params: &[u8]| -> Vec<u8> {
+        let mut body = Vec::new();
+        body.extend_from_slice(&Handle::RH_NULL.0.to_be_bytes());
+        body.extend_from_slice(&Handle::RH_OWNER.0.to_be_bytes());
+        body.extend_from_slice(&idx.0.to_be_bytes());
+        // Two empty password sessions (9 bytes each = 18 bytes).
+        let mut sess = Vec::new();
+        for _ in 0..2 {
+            sess.extend_from_slice(&Handle::RS_PW.0.to_be_bytes());
+            sess.extend_from_slice(&0u16.to_be_bytes()); // nonce
+            sess.push(0u8); // attributes
+            sess.extend_from_slice(&0u16.to_be_bytes()); // hmac
+        }
+        body.extend_from_slice(&(sess.len() as u32).to_be_bytes());
+        body.extend_from_slice(&sess);
+        body.extend_from_slice(params);
+        let total = 10 + body.len();
+        let mut cmd = Vec::with_capacity(total);
+        cmd.extend_from_slice(&0x8002u16.to_be_bytes()); // TPM_ST_SESSIONS
+        cmd.extend_from_slice(&(total as u32).to_be_bytes());
+        cmd.extend_from_slice(&tpm2::TpmCc::NVCertify.code().to_be_bytes());
+        cmd.extend_from_slice(&body);
+        cmd
+    };
+
+    // P1 = empty qualifyingData (0x00, 0x00), P2 = ECDAA (0x00, 0x1A) + Sha256 (0x00, 0x0B), truncated before count/P3/P4.
+    let ecdaa_trunc = build_raw_nv_certify(&[0x00, 0x00, 0x00, 0x1A, 0x00, 0x0B]);
+    let mut rsp_slice: &[u8] = engine.execute_command(Locality::ZERO, &ecdaa_trunc, &mut rsp);
+    let hdr = <tpm2::ResponseHeader as tpm2::Unmarshal>::unmarshal(&mut rsp_slice).unwrap();
+    assert_eq!(hdr.rc, Err(TpmRc::SCHEME.with(Position::parameter(2))));
+
+    // P1 = empty, P2 = HMAC (0x00, 0x05) + Sha384 (0x00, 0x0C), truncated before P3/P4.
+    let hmac_bad_hash_trunc = build_raw_nv_certify(&[0x00, 0x00, 0x00, 0x05, 0x00, 0x0C]);
+    let mut rsp_slice: &[u8] =
+        engine.execute_command(Locality::ZERO, &hmac_bad_hash_trunc, &mut rsp);
+    let hdr = <tpm2::ResponseHeader as tpm2::Unmarshal>::unmarshal(&mut rsp_slice).unwrap();
+    assert_eq!(hdr.rc, Err(TpmRc::HASH.with(Position::parameter(2))));
 }
 
 #[test]

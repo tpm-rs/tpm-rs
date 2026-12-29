@@ -5,17 +5,16 @@ use tpm2::crypto::{HashContext, MAX_SIGNATURE_BYTES, SignatureBuffer};
 use tpm2::errors::{Position, TpmRc};
 use tpm2::limits::MAX_NV_BUFFER_SIZE;
 use tpm2::{
-    Handle, Locality, Marshal, Tpm2b, Tpm2bDigest, Tpm2bMaxNvBuffer, TpmHt, TpmNt, TpmaNv,
-    TpmiAlgHash, TpmiStCommandTag, TpmsAttest, TpmsNvCertifyInfo, TpmsNvDigestCertifyInfo,
+    Handle, Locality, Marshal, Tpm2b, Tpm2bData, Tpm2bDigest, Tpm2bMaxNvBuffer, TpmHt, TpmNt,
+    TpmaNv, TpmiAlgHash, TpmiStCommandTag, TpmsAttest, TpmsNvCertifyInfo, TpmsNvDigestCertifyInfo,
     TpmtSigScheme, TpmuAttest, Unmarshal, UnmarshalCommand,
 };
 use zeroize::Zeroizing;
 
 use crate::Engine;
-use crate::attest::{attest_hash_alg, check_in_scheme_hash, resolve_attest_scheme};
+use crate::attest::{attest_hash_alg, resolve_attest_scheme, unmarshal_and_validate_in_scheme};
 use crate::dispatch::MAX_RESPONSE_BODY;
 use crate::handler::crypto_ops::authorize_object_user;
-use crate::handler::{to_entity_handles, unmarshal_command};
 use crate::nv::IndexState;
 use crate::nv::index::nv_read_access_checks;
 use crate::platform::Platform;
@@ -90,14 +89,23 @@ pub(crate) fn nv_certify<P: Platform>(
         false,
     )?;
 
-    let handles = to_entity_handles(raw_handles);
-    let cmd: NVCertify<'_> = unmarshal_command(&handles, body)?;
-    check_in_scheme_hash::<P::Crypto>(cmd.in_scheme, Position::parameter(2))?;
+    // Unmarshal and validate command parameters in strict wire order
+    // (P1: `qualifyingData`, P2: `inScheme`, P3: `size`, P4: `offset`,
+    // Part 2 §9.37 & Part 3 §5.8.2).
+    let qualifying_data =
+        Tpm2bData::unmarshal(&mut body).map_err(|e| e.with(Position::parameter(1)))?;
+    let in_scheme =
+        unmarshal_and_validate_in_scheme::<P::Crypto>(&mut body, Position::parameter(2))?;
+    let size = u16::unmarshal(&mut body).map_err(|e| e.with(Position::parameter(3)))?;
+    let offset = u16::unmarshal(&mut body).map_err(|e| e.with(Position::parameter(4)))?;
+    if !body.is_empty() {
+        return Err(TpmRc::SIZE.to_rc());
+    }
 
     // 1. Validate signing key and scheme (`IsSigningObject` / `SelectAttestSignScheme`).
     let actual_scheme = resolve_attest_scheme(
         signer,
-        cmd.in_scheme,
+        in_scheme,
         Position::handle(1),
         Position::parameter(2),
     )?;
@@ -106,10 +114,10 @@ pub(crate) fn nv_certify<P: Platform>(
     nv_read_access_checks(auth_handle, nv_index, header.attributes)?;
 
     // 3. Range and buffer size checks.
-    if u32::from(cmd.size) + u32::from(cmd.offset) > u32::from(header.data_size) {
+    if u32::from(size) + u32::from(offset) > u32::from(header.data_size) {
         return Err(TpmRc::NV_RANGE);
     }
-    if usize::from(cmd.size) > MAX_NV_BUFFER_SIZE {
+    if usize::from(size) > MAX_NV_BUFFER_SIZE {
         return Err(TpmRc::VALUE.with(Position::parameter(3)));
     }
 
@@ -118,23 +126,23 @@ pub(crate) fn nv_certify<P: Platform>(
     let nv_name = header.compute_name::<P::Crypto>()?;
     let mut nv_data = Zeroizing::new([0u8; MAX_NV_BUFFER_SIZE]);
     let mut digest_buf = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
-    let attested = if cmd.size != 0 || cmd.offset != 0 {
-        let len = usize::from(cmd.size);
+    let attested = if size != 0 || offset != 0 {
+        let len = usize::from(size);
         if len > 0 {
+            let read_off = header
+                .metadata_size
+                .checked_add(offset)
+                .ok_or(TpmRc::FAILURE)?;
             engine
                 .state
                 .nv
                 .index
-                .read_item(
-                    nv_index.0,
-                    header.metadata_size + cmd.offset,
-                    &mut nv_data[..len],
-                )
+                .read_item(nv_index.0, read_off, &mut nv_data[..len])
                 .map_err(|_| TpmRc::FAILURE)?;
         }
         TpmuAttest::Nv(TpmsNvCertifyInfo {
             index_name: nv_name.as_name(),
-            offset: cmd.offset,
+            offset,
             nv_contents: Tpm2bMaxNvBuffer::new(&nv_data[..len]).ok_or(TpmRc::FAILURE)?,
         })
     } else {
@@ -145,7 +153,7 @@ pub(crate) fn nv_certify<P: Platform>(
         // algorithm and return `TPM_RC_SCHEME + P2` if none is available.
         let hash_alg = match signer {
             Some(_) => attest_hash_alg(signer, actual_scheme),
-            None => cmd.in_scheme.and_then(TpmtSigScheme::hash_alg),
+            None => in_scheme.and_then(TpmtSigScheme::hash_alg),
         }
         .ok_or_else(|| TpmRc::SCHEME.with(Position::parameter(2)))?;
 
@@ -180,7 +188,7 @@ pub(crate) fn nv_certify<P: Platform>(
     };
 
     let mut attest = TpmsAttest::new(attested);
-    engine.fill_in_attest_info(&mut attest, signer, actual_scheme, cmd.qualifying_data)?;
+    engine.fill_in_attest_info(&mut attest, signer, actual_scheme, qualifying_data)?;
 
     let mut attest_buf = [0u8; TpmsAttest::MAX_SIZE];
     let attest_len = attest.marshal(&mut attest_buf);

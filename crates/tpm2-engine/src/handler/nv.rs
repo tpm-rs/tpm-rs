@@ -537,15 +537,15 @@ pub(crate) fn nv_read<P: Platform>(
 
     let mut read_data = [0u8; MAX_NV_BUFFER_SIZE];
     let len = usize::from(cmd.size);
+    let read_off = header
+        .metadata_size
+        .checked_add(cmd.offset)
+        .ok_or(TpmRc::FAILURE)?;
     engine
         .state
         .nv
         .index
-        .read_item(
-            nv_index.0,
-            header.metadata_size + cmd.offset,
-            &mut read_data[..len],
-        )
+        .read_item(nv_index.0, read_off, &mut read_data[..len])
         .map_err(|_| TpmRc::FAILURE)?;
 
     let data = Tpm2bMaxNvBuffer::new(&read_data[..len]).ok_or(TpmRc::FAILURE)?;
