@@ -202,6 +202,49 @@ const fn mlkem_parms_supported<C: Crypto>(parms: TpmiMlkemParms) -> bool {
     }
 }
 
+/// Returns whether `C` supports at least one instantiation of the public
+/// algorithm family `alg` (`TPMI_ALG_PUBLIC`, Part 2 §12.2.2).
+pub(crate) const fn public_type_supported<C: Crypto>(alg: Alg) -> bool {
+    match alg {
+        Alg::KEYEDHASH => true,
+        Alg::SYMCIPHER => {
+            sym_family_supported::<C>(Alg::AES)
+                || sym_family_supported::<C>(Alg::SM4)
+                || sym_family_supported::<C>(Alg::CAMELLIA)
+        }
+        Alg::RSA => {
+            C::Rsa1024::IS_SUPPORTED
+                || C::Rsa2048::IS_SUPPORTED
+                || C::Rsa3072::IS_SUPPORTED
+                || C::Rsa4096::IS_SUPPORTED
+        }
+        Alg::ECC => {
+            C::NistP192::IS_SUPPORTED
+                || C::NistP224::IS_SUPPORTED
+                || C::NistP256::IS_SUPPORTED
+                || C::NistP384::IS_SUPPORTED
+                || C::NistP521::IS_SUPPORTED
+                || C::BNP256::IS_SUPPORTED
+                || C::BNP638::IS_SUPPORTED
+                || C::SM2P256::IS_SUPPORTED
+                || C::BpP256R1::IS_SUPPORTED
+                || C::BpP384R1::IS_SUPPORTED
+                || C::BpP512R1::IS_SUPPORTED
+                || C::Ed25519::IS_SUPPORTED
+                || C::Ed448::IS_SUPPORTED
+                || C::X25519::IS_SUPPORTED
+                || C::X448::IS_SUPPORTED
+        }
+        Alg::MLDSA | Alg::HASH_MLDSA => {
+            C::Mldsa44::IS_SUPPORTED || C::Mldsa65::IS_SUPPORTED || C::Mldsa87::IS_SUPPORTED
+        }
+        Alg::MLKEM => {
+            C::Mlkem512::IS_SUPPORTED || C::Mlkem768::IS_SUPPORTED || C::Mlkem1024::IS_SUPPORTED
+        }
+        _ => false,
+    }
+}
+
 /// Validates that every algorithm, key size, curve, parameter set, and scheme
 /// referenced in `public` is supported by `C` (and not excluded by `#364`),
 /// before any command actions execute (Part 3 §5.8.2).
@@ -209,6 +252,21 @@ pub(crate) fn validate_public_backend_support<C: Crypto>(
     public: &TpmtPublic<'_>,
     pos: Position,
 ) -> Result<(), TpmRc> {
+    // Part 2 §12.2.2 (`TPMI_ALG_PUBLIC`) & §12.2.4 (`TPMT_PUBLIC`): `type`
+    // precedes `nameAlg` and `parameters` in wire order (`TPM_RC_TYPE`).
+    let public_alg = match public.parms_and_id {
+        PublicParmsAndId::KeyedHash(..) => Alg::KEYEDHASH,
+        PublicParmsAndId::Sym(..) => Alg::SYMCIPHER,
+        PublicParmsAndId::Rsa(..) => Alg::RSA,
+        PublicParmsAndId::Ecc(..) => Alg::ECC,
+        PublicParmsAndId::Mldsa(..) => Alg::MLDSA,
+        PublicParmsAndId::HashMldsa(..) => Alg::HASH_MLDSA,
+        PublicParmsAndId::Mlkem(..) => Alg::MLKEM,
+    };
+    if !public_type_supported::<C>(public_alg) {
+        return Err(TpmRc::TYPE.with(pos));
+    }
+
     // Part 2 / Conflict 1 / #364: `nameAlg` must be non-null and supported.
     let name_alg = public.name_alg.ok_or_else(|| TpmRc::HASH.with(pos))?;
     check_hash_supported::<C>(name_alg).map_err(|e| e.map_unsupported(TpmRc::HASH.with(pos)))?;
