@@ -74,10 +74,11 @@ pub(crate) fn get_session_audit_digest<P: Platform>(
     )?;
 
     // 2. Session must be an audit session (`TPM_RC_TYPE + handle 3`).
-    let (digest, exclusive_session) = match &session.kind {
-        SessionKind::Audit { digest, exclusive } => (digest.as_tpmt_ha(), *exclusive),
+    let digest = match &session.kind {
+        SessionKind::Audit { digest, .. } => digest.as_tpmt_ha(),
         _ => return Err(TpmRc::TYPE.with(Position::handle(3))),
     };
+    let exclusive_session = engine.state.sessions.exclusive_audit() == Some(session_handle);
 
     // 3. Build and marshal `TPMS_ATTEST`.
     let session_digest = Tpm2bDigest::new(digest.digest()).ok_or(TpmRc::FAILURE)?;

@@ -709,9 +709,11 @@ fn decode_policy_state(cursor: &mut &[u8]) -> Result<PolicyState, TpmRc> {
 
 /// Encodes a [`Session`] into a tagged context payload.
 ///
-/// Audit exclusivity is never preserved across `TPM2_ContextSave` /
-/// `TPM2_ContextLoad` because neither command accepts an audit session, so
-/// executing them unconditionally clears exclusive audit status (Part 1 §17).
+/// Audit exclusivity is tracked as volatile TPM-level state on
+/// [`SessionStore`](crate::state::SessionStore) (`g_exclusiveAuditSession`,
+/// Part 1 §17.2) rather than serialized inside the context payload; on reload,
+/// [`SessionStore::load_saved_session`](crate::state::SessionStore::load_saved_session)
+/// derives `exclusive` from that TPM-level handle.
 #[inline(never)]
 pub(crate) fn encode_context_session(
     session: &Session,
@@ -1077,7 +1079,7 @@ mod tests {
                 handle: Handle(0x0200_0001),
                 kind: SessionKind::Audit {
                     digest: TpmtHaBuf::new(TpmiAlgHash::Sha256, &[0x33; 32]).unwrap(),
-                    exclusive: true, // Cleared to `false` on save.
+                    exclusive: true, // Derived from `SessionStore` on reload, not serialized.
                 },
                 nonce_tpm: AuthBuf::from_slice(&[0x44; 20]).unwrap(),
                 session_key: AuthBuf::default(),
@@ -1128,7 +1130,10 @@ mod tests {
                     },
                 ) => {
                     assert_eq!(d1, d2);
-                    assert!(!exclusive, "saved audit session must not remain exclusive");
+                    assert!(
+                        !exclusive,
+                        "raw context decoder initializes exclusive to false; SessionStore restores it on load"
+                    );
                 }
                 (k1, k2) => assert_eq!(k1, k2),
             }

@@ -255,6 +255,13 @@ pub struct SessionStore<S> {
     /// Index into [`ResetData::context_array`] of the oldest currently saved
     /// session, or `None` when no session contexts are saved off-chip.
     oldest_saved_session: Option<usize>,
+    /// Handle of the current exclusive audit session (`g_exclusiveAuditSession`,
+    /// Part 1 §17.2), or `None` if no session is currently exclusive.
+    ///
+    /// Tracked as volatile TPM-level state so `TPM2_ContextSave`,
+    /// `TPM2_ContextLoad`, and unrelated `TPM2_FlushContext` calls preserve
+    /// audit exclusivity across off-chip saves and reloads.
+    exclusive_audit: Option<Handle>,
 }
 
 impl<S: SlotStorage> Default for SessionStore<S> {
@@ -262,6 +269,7 @@ impl<S: SlotStorage> Default for SessionStore<S> {
         Self {
             slots: S::empty(),
             oldest_saved_session: None,
+            exclusive_audit: None,
         }
     }
 }
@@ -297,11 +305,44 @@ impl<S: SlotStorage<Item = Session>> SessionStore<S> {
     }
 
     /// Clears all loaded RAM sessions, dropping every slot in place so sensitive
-    /// session material is zeroized.
+    /// session material is zeroized, and clears the volatile exclusive audit
+    /// session handle.
     pub fn clear(&mut self) {
         for slot in self.slots.as_mut_slice() {
             *slot = None;
         }
+        self.exclusive_audit = None;
+    }
+
+    /// Returns the handle of the current exclusive audit session, if any.
+    pub const fn exclusive_audit(&self) -> Option<Handle> {
+        self.exclusive_audit
+    }
+
+    fn clear_exclusive_if_slot(&mut self, handle: Handle) {
+        if let Some(excl) = self.exclusive_audit
+            && (excl.0 & SESSION_INDEX_MASK) == (handle.0 & SESSION_INDEX_MASK)
+        {
+            self.exclusive_audit = None;
+        }
+    }
+
+    fn take_loaded_slot(&mut self, handle: Handle) -> Option<Session> {
+        if !matches!(
+            handle.handle_type(),
+            Some(TpmHt::HMACSession | TpmHt::PolicySession)
+        ) {
+            return None;
+        }
+        let target_index = handle.0 & SESSION_INDEX_MASK;
+        for slot in self.slots.as_mut_slice() {
+            if let Some(existing) = slot
+                && (existing.handle.0 & SESSION_INDEX_MASK) == target_index
+            {
+                return slot.take();
+            }
+        }
+        None
     }
 
     /// Reinitializes session tracking on TPM Reset (`Startup(CLEAR)` from non-STATE).
@@ -397,6 +438,7 @@ impl<S: SlotStorage<Item = Session>> SessionStore<S> {
         *target.ok_or(TpmRc::SESSION_MEMORY)? = Some(session);
 
         if is_exclusive {
+            self.exclusive_audit = Some(inserted_handle);
             for existing in self.slots.as_mut_slice().iter_mut().flatten() {
                 if (existing.handle.0 & SESSION_INDEX_MASK) != inserted_index
                     && let SessionKind::Audit { exclusive, .. } = &mut existing.kind
@@ -404,6 +446,8 @@ impl<S: SlotStorage<Item = Session>> SessionStore<S> {
                     *exclusive = false;
                 }
             }
+        } else {
+            self.clear_exclusive_if_slot(inserted_handle);
         }
 
         Ok(())
@@ -452,21 +496,9 @@ impl<S: SlotStorage<Item = Session>> SessionStore<S> {
     /// session index (`handle.0 & 0x00FF_FFFF`), ignoring the upper MSO byte
     /// (`TPM_HT_HMAC_SESSION` vs `TPM_HT_POLICY_SESSION`, Part 3 §28.4).
     pub fn remove_by_slot(&mut self, handle: Handle) -> Option<Session> {
-        if !matches!(
-            handle.handle_type(),
-            Some(TpmHt::HMACSession | TpmHt::PolicySession)
-        ) {
-            return None;
-        }
-        let target_index = handle.0 & SESSION_INDEX_MASK;
-        for slot in self.slots.as_mut_slice() {
-            if let Some(existing) = slot
-                && (existing.handle.0 & SESSION_INDEX_MASK) == target_index
-            {
-                return slot.take();
-            }
-        }
-        None
+        let removed = self.take_loaded_slot(handle)?;
+        self.clear_exclusive_if_slot(removed.handle);
+        Some(removed)
     }
 
     /// Allocates a free session handle for `session_type` respecting loaded RAM
@@ -541,7 +573,7 @@ impl<S: SlotStorage<Item = Session>> SessionStore<S> {
         if idx >= MAX_ACTIVE_SESSIONS {
             return Err(TpmRc::FAILURE);
         }
-        if self.remove_by_slot(handle).is_none() {
+        if self.take_loaded_slot(handle).is_none() {
             return Err(TpmRc::FAILURE);
         }
         reset.context_array[idx] = sequence as u16;
@@ -582,7 +614,7 @@ impl<S: SlotStorage<Item = Session>> SessionStore<S> {
     /// [`TpmRc::SESSION_MEMORY`] and [`TpmRc::CONTEXT_GAP`] (`SessionContextLoad`).
     pub(crate) fn load_saved_session(
         &mut self,
-        session: Session,
+        mut session: Session,
         reset: &mut ResetData,
     ) -> Result<(), TpmRc> {
         let idx = (session.handle.0 & SESSION_INDEX_MASK) as usize;
@@ -595,6 +627,9 @@ impl<S: SlotStorage<Item = Session>> SessionStore<S> {
         }
         if free == 1 && self.is_gap_maxed(reset) && self.oldest_saved_session != Some(idx) {
             return Err(TpmRc::CONTEXT_GAP);
+        }
+        if let SessionKind::Audit { exclusive, .. } = &mut session.kind {
+            *exclusive = self.exclusive_audit == Some(session.handle);
         }
         self.insert(session)?;
         reset.context_array[idx] = 0;
@@ -625,10 +660,12 @@ impl<S: SlotStorage<Item = Session>> SessionStore<S> {
         if idx >= MAX_ACTIVE_SESSIONS {
             return None;
         }
-        if self.remove_by_slot(handle).is_some() {
+        if self.take_loaded_slot(handle).is_some() {
+            self.clear_exclusive_if_slot(handle);
             return Some(FlushedSession::Loaded);
         }
         if reset.context_array[idx] != 0 {
+            self.clear_exclusive_if_slot(handle);
             reset.context_array[idx] = 0;
             if self.oldest_saved_session == Some(idx) {
                 self.recompute_oldest_saved(reset);
@@ -653,6 +690,7 @@ impl<S: SlotStorage<Item = Session>> SessionStore<S> {
             }
             Some(_) => {}
         }
+        self.exclusive_audit = Some(handle);
         for session in self.slots.as_mut_slice().iter_mut().flatten() {
             if let SessionKind::Audit { exclusive, .. } = &mut session.kind {
                 *exclusive = session.handle == handle;
@@ -661,8 +699,10 @@ impl<S: SlotStorage<Item = Session>> SessionStore<S> {
         Ok(())
     }
 
-    /// Clears the exclusive audit flag on any active audit session.
+    /// Clears the exclusive audit session handle and the exclusive flag on any
+    /// active audit session.
     pub fn clear_exclusive_audit(&mut self) {
+        self.exclusive_audit = None;
         for session in self.slots.as_mut_slice().iter_mut().flatten() {
             if let SessionKind::Audit { exclusive, .. } = &mut session.kind {
                 *exclusive = false;

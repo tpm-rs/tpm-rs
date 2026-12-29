@@ -274,7 +274,14 @@ impl<'a, P: Platform> Engine<'a, P> {
         }
 
         let body_len = handler(self, locality, hdr.tag, cmd, rsp_body)?;
-        if hdr.code != TpmCc::Startup {
+        // Part 1 §17.2 (see also `docs/specs/SpecBugs.md` Spec Bug 8): commands
+        // that forbid sessions (`NO_SESSIONS`: Startup, ContextSave,
+        // ContextLoad, FlushContext) do not clear the current exclusive audit
+        // session (`FlushContext` clears it only when flushing that session).
+        if !matches!(
+            hdr.code,
+            TpmCc::Startup | TpmCc::ContextSave | TpmCc::ContextLoad | TpmCc::FlushContext
+        ) {
             self.state.sessions.clear_exclusive_audit();
         }
         Ok((hdr.tag, body_len))
