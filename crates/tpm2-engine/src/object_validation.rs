@@ -434,7 +434,7 @@ pub(crate) fn check_hash_and_hmac_supported<C: Crypto>(alg: TpmiAlgHash) -> Resu
 }
 
 /// Computes the canonical `unique` digest for a `KeyedHash` or `Sym` object:
-/// `H_nameAlg(seed_value || sensitive_bytes)` (Part 1 §27.6).
+/// `H_nameAlg(seed_value || sensitive_bytes)` (Part 1 §24.5.3).
 pub(crate) fn compute_symmetric_unique<C: Crypto>(
     name_alg: TpmiAlgHash,
     seed_value: &[u8],
@@ -1120,7 +1120,7 @@ pub(crate) fn load_object_key<C: Crypto>(
         }
     };
 
-    // Part 1 §27.7.4 / `CryptUtil.c:1572`: Storage Key `seedValue` must be at
+    // Part 1 §24.7.4 / `CryptUtil.c:1572`: Storage Key `seedValue` must be at
     // least half the digest size and at most the full digest size of `nameAlg`.
     if let Some(sens) = sensitive
         && attrs.contains(TpmaObject::RESTRICTED | TpmaObject::DECRYPT)
@@ -1139,7 +1139,7 @@ pub(crate) fn load_object_key<C: Crypto>(
 ///
 /// For Endorsement primary keys, `endorsement_proofs` carries
 /// `Some((sh_proof, eh_proof))`, which are stirred into the DRBG *after*
-/// generating the keypair and *before* drawing `seedValue` (Part 1 §27.7.4).
+/// generating the keypair and *before* drawing `seedValue` (Part 1 §24.7.4).
 #[inline(never)]
 pub(crate) fn generate_object_key<C: Crypto>(
     template: &TpmtPublic<'_>,

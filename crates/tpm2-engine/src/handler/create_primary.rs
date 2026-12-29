@@ -128,7 +128,7 @@ pub(crate) fn create_primary<P: Platform>(
     drbg.stir_bytes(cmd.in_sensitive.0.data.as_slice())
         .map_err(|_| TpmRc::FAILURE)?;
 
-    // Part 1 §27.7.4: Endorsement primary keys stir `shProof` and `ehProof`
+    // Part 1 §24.7.4: Endorsement primary keys stir `shProof` and `ehProof`
     // into the DRBG after keypair generation and before drawing `seedValue`,
     // so `TPM2_Clear` keeps the EK keypair stable while rotating its `seedValue`.
     let endorsement_proofs = (primary_handle == Handle::RH_ENDORSEMENT).then_some((

@@ -504,7 +504,7 @@ fn create_primary_determinism_seeds_and_endorsement_clear_semantics() {
         assert_ne!(srk_pub_after, srk_pub_1);
         flush(&mut engine, h_srk_after);
 
-        // Endorsement EK public keypair MUST stay IDENTICAL (Part 1 §27.7.4),
+        // Endorsement EK public keypair MUST stay IDENTICAL (Part 1 §24.7.4),
         // while old EK child fails `TPM2_Load` with `TPM_RC_INTEGRITY + P1`!
         let (h_ek_after, ek_pub_after, ek_name_after, _, _, _, _) = create_primary_key(
             &mut engine,
