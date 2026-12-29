@@ -1622,7 +1622,7 @@ fn flush_context_read_public_slots_and_session_rules() {
         );
     }
 
-    // 3. FlushContext flushes policy session even when referenced with 0x02 MSO alias (Part 3 §28.3).
+    // 3. FlushContext flushes policy session even when referenced with 0x02 MSO alias (Part 3 §28.4).
     let sess_h = run_command(
         &StartAuthSession {
             tpm_key: None,

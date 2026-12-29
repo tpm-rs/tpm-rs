@@ -360,7 +360,7 @@ impl<S: SlotStorage<Item = Session>> SessionStore<S> {
 
     /// Removes and returns the loaded session matching `handle`'s 24-bit
     /// session index (`handle.0 & 0x00FF_FFFF`), ignoring the upper MSO byte
-    /// (`TPM_HT_HMAC_SESSION` vs `TPM_HT_POLICY_SESSION`, Part 3 §28.3).
+    /// (`TPM_HT_HMAC_SESSION` vs `TPM_HT_POLICY_SESSION`, Part 3 §28.4).
     pub fn remove_by_slot(&mut self, handle: Handle) -> Option<Session> {
         if !matches!(
             handle.handle_type(),
