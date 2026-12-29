@@ -56,6 +56,10 @@ impl Platform for CryptoPlatform {
     fn time_ms(&self) -> u64 {
         0
     }
+
+    fn self_test(&mut self, _full_test: bool) -> Result<(), CryptoError> {
+        Ok(())
+    }
 }
 
 fn startup(engine: &mut Engine<'_, CryptoPlatform>, su: TpmSu) {
@@ -1507,6 +1511,10 @@ fn mldsa_unsupported_external_mu_returns_ext_mu_p2() {
         fn time_ms(&self) -> u64 {
             0
         }
+
+        fn self_test(&mut self, _full_test: bool) -> Result<(), CryptoError> {
+            Ok(())
+        }
     }
 
     let mut platform = NoExtMuPlatform;
@@ -2456,6 +2464,10 @@ fn rsa_and_sm2_sign_and_verify_digest() {
         }
         fn time_ms(&self) -> u64 {
             0
+        }
+
+        fn self_test(&mut self, _full_test: bool) -> Result<(), CryptoError> {
+            Ok(())
         }
     }
 

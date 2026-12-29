@@ -150,6 +150,10 @@ impl Platform for &DynamicClockPlatform {
     fn time_ms(&self) -> u64 {
         self.now_ms.get()
     }
+
+    fn self_test(&mut self, _full_test: bool) -> Result<(), CryptoError> {
+        Ok(())
+    }
 }
 
 #[test]

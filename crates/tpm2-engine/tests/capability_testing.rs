@@ -418,7 +418,7 @@ struct CapPlatform {
     firmware_version: u64,
     firmware_svn: (u16, u16),
     fail_load_nv: bool,
-    fail_self_test: bool,
+    fail_self_test: Cell<bool>,
     self_test_calls: Cell<u32>,
     last_full_test: Cell<Option<bool>>,
 }
@@ -437,7 +437,7 @@ impl Default for CapPlatform {
             firmware_version: 0x0001_0002_0003_0004,
             firmware_svn: (2, 10),
             fail_load_nv: false,
-            fail_self_test: false,
+            fail_self_test: Cell::new(false),
             self_test_calls: Cell::new(0),
             last_full_test: Cell::new(None),
         }
@@ -490,7 +490,7 @@ impl Platform for CapPlatform {
     fn self_test(&mut self, full_test: bool) -> Result<(), CryptoError> {
         self.self_test_calls.set(self.self_test_calls.get() + 1);
         self.last_full_test.set(Some(full_test));
-        if self.fail_self_test {
+        if self.fail_self_test.get() {
             return Err(CryptoError::Internal);
         }
         Ok(())
@@ -738,7 +738,7 @@ fn failure_mode_get_test_result_and_get_capability() {
     // Case 2: Failure triggered by SelfTest.
     {
         let mut platform = CapPlatform {
-            fail_self_test: true,
+            fail_self_test: Cell::new(true),
             ..Default::default()
         };
         let mut state = State::default();
@@ -1361,4 +1361,160 @@ fn get_capability_tpm_properties_pcrs_handles_and_auth_policies() {
         exec_get_cap(&mut engine, TpmCap::SpdmSessionInfo, 0, 1, &mut rsp_buf),
         Err(TpmRc::VALUE.with(Position::parameter(1)))
     );
+}
+
+#[test]
+fn on_demand_self_test_and_failure_mode_zeroization() {
+    let mut rsp_buf = [0u8; MAX_RESPONSE_SIZE];
+
+    // On-demand self-test runs automatically on first cryptographic command.
+    {
+        let mut platform = CapPlatform::default();
+        let mut state = State::default();
+        let mut engine = Engine::init(&mut platform, &mut state);
+        startup(&mut engine, TpmSu::Clear).unwrap();
+
+        assert_eq!(
+            exec_get_test_result(&mut engine, &mut rsp_buf),
+            Ok(Err(TpmRc::NEEDS_TEST))
+        );
+        assert_eq!(engine.platform().self_test_calls.get(), 0);
+
+        let mut sas_buf = [0u8; MAX_RESPONSE_SIZE];
+        run_command(
+            &StartAuthSession {
+                tpm_key: None,
+                bind: EntityHandle::Handle(Handle::RH_NULL),
+                nonce_caller: Tpm2bNonce::new(&[1u8; 16]).unwrap(),
+                encrypted_salt: Default::default(),
+                session_type: TpmSe::HMAC,
+                symmetric: None,
+                auth_hash: TpmiAlgHash::Sha256,
+            },
+            &mut engine,
+            &mut sas_buf,
+        )
+        .unwrap();
+
+        assert_eq!(engine.platform().self_test_calls.get(), 1);
+        assert_eq!(engine.platform().last_full_test.get(), Some(false));
+        assert_eq!(exec_get_test_result(&mut engine, &mut rsp_buf), Ok(Ok(())));
+        assert_eq!(engine.state().sessions.len(), 1);
+
+        // Triggering Failure mode clears loaded sessions and objects, and rejects ACT.
+        engine.platform().fail_self_test.set(true);
+        assert_eq!(
+            exec_self_test(&mut engine, true),
+            Err(ClientError::Tpm(TpmRc::FAILURE))
+        );
+        assert_eq!(engine.state().sessions.len(), 0);
+        assert_eq!(
+            exec_get_cap(&mut engine, TpmCap::ACT, 0x4000_0110, 1, &mut rsp_buf),
+            Err(TpmRc::FAILURE)
+        );
+    }
+
+    // Failed on-demand self-test latches Failure mode before running command.
+    {
+        let mut platform = CapPlatform {
+            fail_self_test: Cell::new(true),
+            ..Default::default()
+        };
+        let mut state = State::default();
+        let mut engine = Engine::init(&mut platform, &mut state);
+        startup(&mut engine, TpmSu::Clear).unwrap();
+
+        let err = run_command(
+            &tpm2::commands::GetRandom { bytes_requested: 8 },
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap_err();
+        assert_eq!(err, ClientError::Tpm(TpmRc::FAILURE));
+        assert_eq!(
+            exec_get_test_result(&mut engine, &mut rsp_buf),
+            Ok(Err(TpmRc::FAILURE))
+        );
+    }
+}
+
+#[test]
+fn test_parms_rsa_exponent_and_wire_order_selectors() {
+    let p1 = Position::parameter(1);
+
+    // RSA invalid exponents (1, 2, even) rejected with TPM_RC_VALUE + P1.
+    {
+        let mut platform = CapPlatform::default();
+        let mut state = State::default();
+        let mut engine = Engine::init(&mut platform, &mut state);
+        startup(&mut engine, TpmSu::Clear).unwrap();
+
+        for bad_exp in [1u32, 2, 4, 65536] {
+            assert_eq!(
+                exec_test_parms(
+                    &mut engine,
+                    TpmtPublicParms::Rsa(TpmsRsaParms {
+                        symmetric: None,
+                        scheme: None,
+                        key_bits: TpmiRsaKeyBits::Rsa2048,
+                        exponent: bad_exp,
+                    }),
+                ),
+                Err(ClientError::Tpm(TpmRc::VALUE.with(p1))),
+                "exponent {bad_exp}"
+            );
+        }
+
+        // KEYEDHASH + XOR + SHA256 + TPM_ALG_NULL -> TPM_RC_VALUE + P1 (not KDF).
+        let xor_null_kdf = raw_cmd(
+            NO_SESSIONS,
+            18,
+            TpmCc::TestParms,
+            &[
+                0x00, 0x08, // TPM_ALG_KEYEDHASH
+                0x00, 0x0A, // TPM_ALG_XOR
+                0x00, 0x0B, // TPM_ALG_SHA256
+                0x00, 0x10, // TPM_ALG_NULL
+            ],
+        );
+        assert_eq!(
+            exec_raw_rc(&mut engine, &xor_null_kdf),
+            TpmRc::VALUE.with(p1)
+        );
+
+        // KEYEDHASH + XOR truncated -> TPM_RC_VALUE + P1 (not INSUFFICIENT).
+        let xor_trunc = raw_cmd(NO_SESSIONS, 14, TpmCc::TestParms, &[0x00, 0x08, 0x00, 0x0A]);
+        assert_eq!(exec_raw_rc(&mut engine, &xor_trunc), TpmRc::VALUE.with(p1));
+
+        // ECC + ECDAA/ECSCHNORR/ECMQV truncated -> TPM_RC_SCHEME + P1 (not INSUFFICIENT).
+        for scheme_be in [[0x00u8, 0x1A], [0x00, 0x1C], [0x00, 0x1D]] {
+            let ecc_trunc = raw_cmd(
+                NO_SESSIONS,
+                16,
+                TpmCc::TestParms,
+                &[
+                    0x00,
+                    0x23, // TPM_ALG_ECC
+                    0x00,
+                    0x10, // symmetric = TPM_ALG_NULL
+                    scheme_be[0],
+                    scheme_be[1], // unimplemented scheme selector, truncated payload
+                ],
+            );
+            assert_eq!(exec_raw_rc(&mut engine, &ecc_trunc), TpmRc::SCHEME.with(p1));
+        }
+    }
+
+    // Disabled object family with truncated inner payload -> TPM_RC_TYPE + P1.
+    {
+        let mut platform = TestPlatform::default();
+        let mut state = State::default();
+        let mut engine = Engine::init(&mut platform, &mut state);
+        startup(&mut engine, TpmSu::Clear).unwrap();
+
+        for type_be in [[0x00u8, 0x01], [0x00, 0x23], [0x00, 0xA0], [0x00, 0xA1]] {
+            let truncated = raw_cmd(NO_SESSIONS, 12, TpmCc::TestParms, &type_be);
+            assert_eq!(exec_raw_rc(&mut engine, &truncated), TpmRc::TYPE.with(p1));
+        }
+    }
 }

@@ -45,6 +45,30 @@ pub const fn montgomery_supported<E: Ecc>(curve: TpmEccCurve) -> bool {
     }
 }
 
+/// Returns whether ECDSA signing/verification is supported for `curve` by `E`.
+pub const fn ecdsa_supported<E: Ecc>(curve: TpmEccCurve) -> bool {
+    cfg!(feature = "ecdsa")
+        && match_ecc_curve!(match curve {
+            TpmEccCurve::$Alg => { E::$Alg::IS_SUPPORTED && E::$Alg::ECDSA_SUPPORTED },
+            #[cfg(feature = "curve25519")]
+            TpmEccCurve::Curve25519 => false,
+            #[cfg(feature = "curve448")]
+            TpmEccCurve::Curve448 => false,
+        })
+}
+
+/// Returns whether ECDSA signing/verification is supported on any curve by `E`.
+pub const fn any_ecdsa_supported<E: Ecc>() -> bool {
+    let mut i = 0;
+    while i < TpmEccCurve::ALL.len() {
+        if ecdsa_supported::<E>(TpmEccCurve::ALL[i]) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
 /// Returns whether SM2 signing/verification is supported for `curve` by `E`.
 pub const fn sm2_supported<E: Ecc>(curve: TpmEccCurve) -> bool {
     cfg!(feature = "sm2")

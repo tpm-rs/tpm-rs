@@ -1,20 +1,19 @@
-use tpm2::commands::TestParms;
 use tpm2::crypto::{
-    Crypto, any_ecc_supported, any_mldsa_supported, any_mlkem_supported, any_rsa_supported,
-    any_sm2_supported, any_weierstrass_ecc_supported, ecc_curve_supported, eddsa_supported,
-    hash_supported, hmac_supported, mldsa_supported, mlkem_supported, montgomery_supported,
-    rsa_supported, sm2_supported, sym_supported,
+    Crypto, any_ecc_supported, any_ecdsa_supported, any_hash_mldsa_supported, any_mldsa_supported,
+    any_mlkem_supported, any_rsa_supported, any_sm2_supported, any_weierstrass_ecc_supported,
+    ecc_curve_supported, ecdsa_supported, eddsa_supported, hash_supported, hmac_supported,
+    mldsa_ext_mu_supported, mldsa_prehash_supported, mldsa_supported, mlkem_supported,
+    montgomery_supported, rsa_supported, sm2_supported, sym_supported,
 };
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{
-    Alg, AlgSym, Locality, TpmEccCurve, TpmiAlgHash, TpmiAlgSymMode, TpmiStCommandTag,
-    TpmsEccParms, TpmtEccScheme, TpmtKeyedHashScheme, TpmtPublicParms, TpmtRsaScheme,
-    TpmtSymDefObject,
+    Alg, AlgSym, Hkdf, Locality, TpmEccCurve, TpmiAlgHash, TpmiAlgSymMode, TpmiMldsaParms,
+    TpmiMlkemParms, TpmiRsaKeyBits, TpmiStCommandTag, TpmtEccScheme, TpmtRsaScheme,
+    TpmtSymDefObject, Unmarshal,
 };
 
 use crate::Engine;
 use crate::dispatch::MAX_RESPONSE_BODY;
-use crate::handler::unmarshal_command;
 use crate::platform::Platform;
 use crate::session::{marshal_empty_response_with_sessions, parse_sessions};
 
@@ -22,9 +21,9 @@ const P1: Position = Position::parameter(1);
 
 /// Handles `TPM2_TestParms` (`0x0000018A`, Part 3 §30.3).
 ///
-/// Validates `TPMT_PUBLIC_PARMS` against both the `P::Crypto` backend's
-/// supported algorithms/key-sizes/curves and `tpm-rs#364` / `SpecBugs.md`
-/// restrictions.
+/// Unmarshals and validates `TPMT_PUBLIC_PARMS` in strict wire order against
+/// both the `P::Crypto` backend's supported algorithms/key-sizes/curves and
+/// `tpm-rs#364` / `SpecBugs.md` restrictions.
 pub(crate) fn test_parms<P: Platform>(
     engine: &mut Engine<'_, P>,
     _locality: Locality,
@@ -33,45 +32,57 @@ pub(crate) fn test_parms<P: Platform>(
     rsp_body: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {
     let sessions = parse_sessions(tag, &mut body, 0, &engine.state.sessions)?;
-    let cmd: TestParms = unmarshal_command(&[], body)?;
 
-    validate_public_parms::<P::Crypto>(cmd.parameters)?;
+    unmarshal_and_validate_public_parms::<P::Crypto>(&mut body)?;
+    if !body.is_empty() {
+        return Err(TpmRc::SIZE.to_rc());
+    }
 
     marshal_empty_response_with_sessions(&sessions, rsp_body)
 }
 
-fn validate_public_parms<C: Crypto>(parameters: TpmtPublicParms) -> Result<(), TpmRc> {
-    match parameters {
-        TpmtPublicParms::KeyedHash(scheme) => {
-            if let Some(scheme) = scheme {
-                match scheme {
-                    TpmtKeyedHashScheme::Hmac(hash_alg) => {
-                        if !TpmiAlgHash::ALL.iter().copied().any(hmac_supported::<C>) {
-                            return Err(TpmRc::VALUE.with(P1));
-                        }
-                        if !hash_supported::<C>(hash_alg) || !hmac_supported::<C>(hash_alg) {
-                            return Err(TpmRc::HASH.with(P1));
-                        }
-                    }
-                    // #364: Derivation Parents (`KEYEDHASH` + `XOR`) are intentionally removed.
-                    TpmtKeyedHashScheme::Xor(_) => {
+fn unmarshal_p1<'a, T: Unmarshal<'a>>(src: &mut &'a [u8]) -> Result<T, TpmRc> {
+    T::unmarshal(src).map_err(|e| e.with(P1))
+}
+
+fn unmarshal_and_validate_public_parms<C: Crypto>(src: &mut &[u8]) -> Result<(), TpmRc> {
+    match unmarshal_p1::<Alg>(src)? {
+        Alg::KEYEDHASH => {
+            match unmarshal_p1::<Alg>(src)? {
+                Alg::NULL => {}
+                Alg::HMAC => {
+                    if !TpmiAlgHash::ALL
+                        .iter()
+                        .copied()
+                        .any(|h| hash_supported::<C>(h) && hmac_supported::<C>(h))
+                    {
                         return Err(TpmRc::VALUE.with(P1));
                     }
+                    let hash_alg: TpmiAlgHash = unmarshal_p1(src)?;
+                    if !hash_supported::<C>(hash_alg) || !hmac_supported::<C>(hash_alg) {
+                        return Err(TpmRc::HASH.with(P1));
+                    }
                 }
+                // #364: Derivation Parents (`KEYEDHASH` + `XOR`) are intentionally removed;
+                // reject the scheme selector before reading union details.
+                _ => return Err(TpmRc::VALUE.with(P1)),
             }
         }
-        TpmtPublicParms::Sym(sym) => {
+        Alg::SYMCIPHER => {
             if !AlgSym::ALL.iter().copied().any(sym_supported::<C>) {
                 return Err(TpmRc::TYPE.with(P1));
             }
+            let sym: TpmtSymDefObject = unmarshal_p1(src)?;
             validate_symmetric::<C>(Some(sym))?;
         }
-        TpmtPublicParms::Rsa(parms) => {
+        Alg::RSA => {
             if !any_rsa_supported::<C>() {
                 return Err(TpmRc::TYPE.with(P1));
             }
-            validate_symmetric::<C>(parms.symmetric)?;
-            if let Some(scheme) = parms.scheme {
+            let symmetric: Option<TpmtSymDefObject> = unmarshal_p1(src)?;
+            validate_symmetric::<C>(symmetric)?;
+            let scheme: Option<TpmtRsaScheme> = unmarshal_p1(src)?;
+            if let Some(scheme) = scheme {
                 match scheme {
                     TpmtRsaScheme::Rsassa(hash)
                     | TpmtRsaScheme::Rsapss(hash)
@@ -79,47 +90,70 @@ fn validate_public_parms<C: Crypto>(parameters: TpmtPublicParms) -> Result<(), T
                     TpmtRsaScheme::Rsaes => {}
                 }
             }
-            if !rsa_supported::<C>(parms.key_bits) {
+            let key_bits: TpmiRsaKeyBits = unmarshal_p1(src)?;
+            if !rsa_supported::<C>(key_bits) {
+                return Err(TpmRc::VALUE.with(P1));
+            }
+            let exponent: u32 = unmarshal_p1(src)?;
+            if exponent != 0 && (exponent < 3 || exponent.is_multiple_of(2)) {
                 return Err(TpmRc::VALUE.with(P1));
             }
         }
-        TpmtPublicParms::Ecc(parms) => {
+        Alg::ECC => {
             if !any_ecc_supported::<C>() {
                 return Err(TpmRc::TYPE.with(P1));
             }
-            validate_symmetric::<C>(parms.symmetric)?;
-            validate_ecc_scheme_and_curve::<C>(parms)?;
+            let symmetric: Option<TpmtSymDefObject> = unmarshal_p1(src)?;
+            validate_symmetric::<C>(symmetric)?;
+            let scheme = unmarshal_and_validate_ecc_scheme::<C>(src)?;
+            let curve_id: TpmEccCurve = unmarshal_p1(src)?;
+            validate_ecc_curve_and_scheme::<C>(curve_id, scheme)?;
+            let kdf: Option<Hkdf> = unmarshal_p1(src)?;
             // Spec Bug 6: ECC key encapsulation is not implemented yet; reject non-null KDF.
-            if parms.kdf.is_some() {
+            if kdf.is_some() {
                 return Err(TpmRc::KDF.with(P1));
             }
         }
-        TpmtPublicParms::Mldsa(parms) => {
+        Alg::MLDSA => {
             if !any_mldsa_supported::<C>() {
                 return Err(TpmRc::TYPE.with(P1));
             }
-            if !mldsa_supported::<C>(parms.parameter_set) {
+            let parameter_set: TpmiMldsaParms = unmarshal_p1(src)?;
+            if !mldsa_supported::<C>(parameter_set) {
                 return Err(TpmRc::PARMS.with(P1));
             }
+            let allow_external_mu: bool = unmarshal_p1(src)?;
+            if allow_external_mu && !mldsa_ext_mu_supported::<C>(parameter_set) {
+                return Err(TpmRc::EXT_MU.with(P1));
+            }
         }
-        TpmtPublicParms::HashMldsa(parms) => {
-            if !any_mldsa_supported::<C>() {
+        Alg::HASH_MLDSA => {
+            if !any_hash_mldsa_supported::<C>() {
                 return Err(TpmRc::TYPE.with(P1));
             }
-            if !mldsa_supported::<C>(parms.parameter_set) {
+            let parameter_set: TpmiMldsaParms = unmarshal_p1(src)?;
+            if !mldsa_supported::<C>(parameter_set) {
                 return Err(TpmRc::PARMS.with(P1));
             }
-            validate_hash::<C>(parms.hash_alg)?;
+            let hash_alg: TpmiAlgHash = unmarshal_p1(src)?;
+            if !hash_supported::<C>(hash_alg)
+                || !mldsa_prehash_supported::<C>(parameter_set, hash_alg)
+            {
+                return Err(TpmRc::HASH.with(P1));
+            }
         }
-        TpmtPublicParms::Mlkem(parms) => {
+        Alg::MLKEM => {
             if !any_mlkem_supported::<C>() {
                 return Err(TpmRc::TYPE.with(P1));
             }
-            validate_symmetric::<C>(parms.symmetric)?;
-            if !mlkem_supported::<C>(parms.parameter_set) {
+            let symmetric: Option<TpmtSymDefObject> = unmarshal_p1(src)?;
+            validate_symmetric::<C>(symmetric)?;
+            let parameter_set: TpmiMlkemParms = unmarshal_p1(src)?;
+            if !mlkem_supported::<C>(parameter_set) {
                 return Err(TpmRc::PARMS.with(P1));
             }
         }
+        _ => return Err(TpmRc::TYPE.with(P1)),
     }
     Ok(())
 }
@@ -159,94 +193,109 @@ fn is_edwards_or_montgomery(curve: TpmEccCurve) -> bool {
     matches!(curve, TpmEccCurve::Curve25519 | TpmEccCurve::Curve448)
 }
 
-fn validate_ecc_scheme_and_curve<C: Crypto>(parms: TpmsEccParms) -> Result<(), TpmRc> {
-    // Wire order in `TPMS_ECC_PARMS` is `symmetric`, `scheme`, `curveID`, `kdf`.
-    // Check global support for the scheme selector first, then its embedded hash,
-    // then `curveID`, then curve/scheme compatibility (Spec Bug 2).
-    if let Some(scheme) = parms.scheme {
-        match scheme {
-            TpmtEccScheme::Ecdsa(hash) => {
-                if !any_weierstrass_ecc_supported::<C>() {
-                    return Err(TpmRc::SCHEME.with(P1));
-                }
-                validate_hash::<C>(hash)?;
-            }
-            TpmtEccScheme::Ecdh(hash) => {
-                let any_montgomery = TpmEccCurve::ALL
-                    .iter()
-                    .copied()
-                    .any(montgomery_supported::<C>);
-                if !any_weierstrass_ecc_supported::<C>() && !any_montgomery {
-                    return Err(TpmRc::SCHEME.with(P1));
-                }
-                validate_hash::<C>(hash)?;
-            }
-            TpmtEccScheme::Sm2(hash) => {
-                if !any_sm2_supported::<C>() {
-                    return Err(TpmRc::SCHEME.with(P1));
-                }
-                validate_hash::<C>(hash)?;
-            }
-            TpmtEccScheme::Ecdaa(_) | TpmtEccScheme::Ecschnorr(_) | TpmtEccScheme::Ecmqv(_) => {
+fn unmarshal_and_validate_ecc_scheme<C: Crypto>(
+    src: &mut &[u8],
+) -> Result<Option<TpmtEccScheme>, TpmRc> {
+    let scheme = match unmarshal_p1::<Alg>(src)? {
+        Alg::NULL => return Ok(None),
+        Alg::ECDSA => {
+            if !any_ecdsa_supported::<C>() {
                 return Err(TpmRc::SCHEME.with(P1));
             }
-            TpmtEccScheme::Eddsa => {
-                if !TpmEccCurve::ALL.iter().copied().any(eddsa_supported::<C>) {
-                    return Err(TpmRc::SCHEME.with(P1));
-                }
-            }
-            TpmtEccScheme::HashEddsa => {
-                // Spec Bug 2: Curve25519 HashEdDSA requires SHA-512; Curve448 HashEdDSA is
-                // currently rejected until SHAKE256-512 is exposed.
-                if !eddsa_supported::<C>(TpmEccCurve::Curve25519)
-                    || !hash_supported::<C>(TpmiAlgHash::Sha512)
-                {
-                    return Err(TpmRc::SCHEME.with(P1));
-                }
-            }
+            let hash: TpmiAlgHash = unmarshal_p1(src)?;
+            validate_hash::<C>(hash)?;
+            TpmtEccScheme::Ecdsa(hash)
         }
-    }
+        Alg::ECDH => {
+            let any_montgomery = TpmEccCurve::ALL
+                .iter()
+                .copied()
+                .any(montgomery_supported::<C>);
+            if !any_weierstrass_ecc_supported::<C>() && !any_montgomery {
+                return Err(TpmRc::SCHEME.with(P1));
+            }
+            let hash: TpmiAlgHash = unmarshal_p1(src)?;
+            validate_hash::<C>(hash)?;
+            TpmtEccScheme::Ecdh(hash)
+        }
+        Alg::SM2 => {
+            if !any_sm2_supported::<C>() {
+                return Err(TpmRc::SCHEME.with(P1));
+            }
+            let hash: TpmiAlgHash = unmarshal_p1(src)?;
+            validate_hash::<C>(hash)?;
+            TpmtEccScheme::Sm2(hash)
+        }
+        Alg::EDDSA => {
+            if !TpmEccCurve::ALL.iter().copied().any(eddsa_supported::<C>) {
+                return Err(TpmRc::SCHEME.with(P1));
+            }
+            TpmtEccScheme::Eddsa
+        }
+        Alg::HASH_EDDSA => {
+            // Spec Bug 2: Curve25519 HashEdDSA requires SHA-512; Curve448 HashEdDSA is
+            // currently rejected until SHAKE256-512 is exposed.
+            if !eddsa_supported::<C>(TpmEccCurve::Curve25519)
+                || !hash_supported::<C>(TpmiAlgHash::Sha512)
+            {
+                return Err(TpmRc::SCHEME.with(P1));
+            }
+            TpmtEccScheme::HashEddsa
+        }
+        // Unimplemented schemes (`ECDAA`, `ECSCHNORR`, `ECMQV`) and unknown
+        // selectors fail immediately before reading union details.
+        _ => return Err(TpmRc::SCHEME.with(P1)),
+    };
+    Ok(Some(scheme))
+}
 
-    if !ecc_curve_supported::<C>(parms.curve_id) {
+fn validate_ecc_curve_and_scheme<C: Crypto>(
+    curve_id: TpmEccCurve,
+    scheme: Option<TpmtEccScheme>,
+) -> Result<(), TpmRc> {
+    if !ecc_curve_supported::<C>(curve_id) {
         return Err(TpmRc::CURVE.with(P1));
     }
 
     // Spec Bug 2: Curve25519/Curve448 only allow EdDSA, HashEdDSA, ECDH, or
     // TPM_ALG_NULL (Storage Keys, Montgomery form); Weierstrass curves reject
-    // EdDSA / HashEdDSA and require per-curve SM2 support for SM2.
-    if is_edwards_or_montgomery(parms.curve_id) {
-        match parms.scheme {
+    // EdDSA / HashEdDSA and require per-curve ECDSA / SM2 support.
+    if is_edwards_or_montgomery(curve_id) {
+        match scheme {
             None => {
-                if !montgomery_supported::<C>(parms.curve_id) {
+                if !montgomery_supported::<C>(curve_id) {
                     return Err(TpmRc::SCHEME.with(P1));
                 }
             }
             Some(TpmtEccScheme::Eddsa) => {
-                if !eddsa_supported::<C>(parms.curve_id) {
+                if !eddsa_supported::<C>(curve_id) {
                     return Err(TpmRc::SCHEME.with(P1));
                 }
             }
             Some(TpmtEccScheme::HashEddsa) => {
-                if parms.curve_id == TpmEccCurve::Curve448
-                    || !eddsa_supported::<C>(parms.curve_id)
+                if curve_id == TpmEccCurve::Curve448
+                    || !eddsa_supported::<C>(curve_id)
                     || !hash_supported::<C>(TpmiAlgHash::Sha512)
                 {
                     return Err(TpmRc::SCHEME.with(P1));
                 }
             }
             Some(TpmtEccScheme::Ecdh(_)) => {
-                if !montgomery_supported::<C>(parms.curve_id) {
+                if !montgomery_supported::<C>(curve_id) {
                     return Err(TpmRc::SCHEME.with(P1));
                 }
             }
             Some(_) => return Err(TpmRc::SCHEME.with(P1)),
         }
     } else {
-        match parms.scheme {
+        match scheme {
             Some(TpmtEccScheme::Eddsa | TpmtEccScheme::HashEddsa) => {
                 return Err(TpmRc::SCHEME.with(P1));
             }
-            Some(TpmtEccScheme::Sm2(_)) if !sm2_supported::<C>(parms.curve_id) => {
+            Some(TpmtEccScheme::Ecdsa(_)) if !ecdsa_supported::<C>(curve_id) => {
+                return Err(TpmRc::SCHEME.with(P1));
+            }
+            Some(TpmtEccScheme::Sm2(_)) if !sm2_supported::<C>(curve_id) => {
                 return Err(TpmRc::SCHEME.with(P1));
             }
             _ => {}

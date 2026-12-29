@@ -85,6 +85,14 @@ pub trait EccCurve<const COORD_SIZE: usize, const POINT_SIZE: usize, R: Random +
         sig_s: &[u8; COORD_SIZE],
     ) -> Result<bool, CryptoError>;
 
+    /// Whether `ECDSA` signing and verification ([`sign`](Self::sign) /
+    /// [`verify`](Self::verify)) are supported on this curve.
+    ///
+    /// Defaults to `true`. Backends that do not implement `ECDSA` on a curve
+    /// (for example, `SM2P256` when only `SM2` is supported) should override
+    /// this to `false`.
+    const ECDSA_SUPPORTED: bool = true;
+
     /// Whether `SM2` signing and verification ([`sm2_sign`](Self::sm2_sign) /
     /// [`sm2_verify`](Self::sm2_verify)) are supported on this curve.
     ///

@@ -242,6 +242,10 @@ impl Platform for TestPlatform {
     fn time_ms(&self) -> u64 {
         self.now_ms
     }
+
+    fn self_test(&mut self, _full_test: bool) -> Result<(), CryptoError> {
+        Ok(())
+    }
 }
 
 pub fn parse_error_response(rsp: &[u8]) -> TpmRc {

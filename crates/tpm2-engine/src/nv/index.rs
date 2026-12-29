@@ -788,6 +788,10 @@ mod tests {
             self.store_calls.set(self.store_calls.get() + 1);
             Ok(())
         }
+
+        fn self_test(&mut self, _full_test: bool) -> Result<(), CryptoError> {
+            Ok(())
+        }
     }
 
     fn define_test_index(

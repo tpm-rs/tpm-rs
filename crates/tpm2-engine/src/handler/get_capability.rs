@@ -1,6 +1,7 @@
 use tpm2::commands::{GetCapability, responses};
 use tpm2::crypto::{
-    Crypto, any_ecc_supported, any_mldsa_supported, any_mlkem_supported, any_rsa_supported,
+    Crypto, any_ecc_supported, any_ecdsa_supported, any_hash_mldsa_supported,
+    any_mldsa_ext_mu_supported, any_mldsa_supported, any_mlkem_supported, any_rsa_supported,
     any_sm2_supported, any_weierstrass_ecc_supported, ecc_curve_supported, eddsa_supported,
     hash_supported, hmac_supported, mldsa_supported, mlkem_supported, montgomery_supported,
     sym_supported,
@@ -10,8 +11,8 @@ use tpm2::limits::{MAX_CAP_BUFFER, MaxBuffer, MaxNvBuffer, Tag};
 use tpm2::{
     Alg, AlgSym, Handle, Locality, TpmCap, TpmEccCurve, TpmPt, TpmPtPcr, TpmaAlgorithm, TpmaCc,
     TpmaMemory, TpmaMlParameterSet, TpmaModes, TpmaPermanent, TpmaStartupClear, TpmiAlgHash,
-    TpmiMldsaParms, TpmiMlkemParms, TpmiStCommandTag, TpmlActData, TpmlAlgProperty, TpmlCc,
-    TpmlCca, TpmlEccCurve, TpmlHandle, TpmlPcrSelection, TpmlTaggedPcrProperty, TpmlTaggedPolicy,
+    TpmiMldsaParms, TpmiMlkemParms, TpmiStCommandTag, TpmlAlgProperty, TpmlCc, TpmlCca,
+    TpmlEccCurve, TpmlHandle, TpmlPcrSelection, TpmlTaggedPcrProperty, TpmlTaggedPolicy,
     TpmlTaggedTpmProperty, TpmsAlgProperty, TpmsCapabilityData, TpmsPcrSelect, TpmsPcrSelection,
     TpmsTaggedPcrSelect, TpmsTaggedPolicy, TpmsTaggedProperty, TpmtHaBuf,
 };
@@ -21,7 +22,7 @@ use crate::dispatch::{
     IMPLEMENTED_COMMANDS, MAX_COMMAND_SIZE, MAX_RESPONSE_BODY, MAX_RESPONSE_SIZE,
 };
 use crate::handler::{marshal_response, unmarshal_command};
-use crate::nv::{IndexState, manager::MAX_ITEMS, nv_capacity};
+use crate::nv::{IndexState, StorageError, nv_capacity};
 use crate::pcr::PcrState;
 use crate::platform::Platform;
 use crate::session::{marshal_response_with_sessions, parse_sessions};
@@ -141,7 +142,6 @@ pub(crate) fn get_capability_failure_mode<P: Platform>(
             false,
             TpmsCapabilityData::AuthPolicies(TpmlTaggedPolicy::default()),
         ),
-        TpmCap::ACT => (false, TpmsCapabilityData::ActData(TpmlActData::default())),
         _ => return Err(TpmRc::FAILURE),
     };
 
@@ -212,17 +212,58 @@ fn largest_supported_digest<C: Crypto>() -> u32 {
 }
 
 fn context_sym_info<C: Crypto>() -> (u32, u32) {
-    let candidates = [
-        (AlgSym::Aes256, 256u32),
-        (AlgSym::Aes192, 192u32),
-        (AlgSym::Aes128, 128u32),
-    ];
-    for (alg, bits) in candidates {
-        if sym_supported::<C>(alg) {
-            return (u16::from(Alg::AES) as u32, bits);
+    // Prefer AES > Camellia > SM4, and largest key size within each family.
+    for family in [Alg::AES, Alg::CAMELLIA, Alg::SM4] {
+        let mut best_bits = 0u16;
+        for &alg in AlgSym::ALL {
+            if alg.algorithm() == family && sym_supported::<C>(alg) && alg.key_bits() > best_bits {
+                best_bits = alg.key_bits();
+            }
+        }
+        if best_bits > 0 {
+            return (u16::from(family) as u32, u32::from(best_bits));
         }
     }
     (u16::from(Alg::NULL) as u32, 0)
+}
+
+fn map_nv_storage_error(err: StorageError) -> TpmRc {
+    match err {
+        StorageError::Unavailable => TpmRc::NV_UNAVAILABLE,
+        StorageError::RateLimited => TpmRc::NV_RATE,
+        StorageError::HardwareError | StorageError::OutOfBounds | StorageError::AccessDenied => {
+            TpmRc::FAILURE
+        }
+    }
+}
+
+fn insert_sorted_handle(
+    handles: &mut [Handle],
+    count: &mut usize,
+    more_data: &mut bool,
+    candidate: Handle,
+    key: impl Fn(Handle) -> u32,
+) {
+    let max = handles.len();
+    if max == 0 {
+        *more_data = true;
+        return;
+    }
+    let cand_key = key(candidate);
+    let pos = handles[..*count].partition_point(|&h| key(h) < cand_key);
+    if pos >= max {
+        *more_data = true;
+        return;
+    }
+    if *count < max {
+        handles.copy_within(pos..*count, pos + 1);
+        handles[pos] = candidate;
+        *count += 1;
+    } else {
+        *more_data = true;
+        handles.copy_within(pos..max - 1, pos + 1);
+        handles[pos] = candidate;
+    }
 }
 
 fn ml_parameter_sets<C: Crypto>() -> TpmaMlParameterSet {
@@ -245,7 +286,7 @@ fn ml_parameter_sets<C: Crypto>() -> TpmaMlParameterSet {
     if mldsa_supported::<C>(TpmiMldsaParms::Mldsa87) {
         sets |= TpmaMlParameterSet::ML_DSA_87;
     }
-    if any_mldsa_supported::<C>() {
+    if any_mldsa_ext_mu_supported::<C>() {
         sets |= TpmaMlParameterSet::EXT_MU;
     }
     sets
@@ -273,6 +314,7 @@ fn cap_algs<'a, C: Crypto>(
     let any_rsa = any_rsa_supported::<C>();
     let any_ecc = any_ecc_supported::<C>();
     let any_weierstrass = any_weierstrass_ecc_supported::<C>();
+    let any_ecdsa = any_ecdsa_supported::<C>();
     let any_sm2 = any_sm2_supported::<C>();
     let any_eddsa = TpmEccCurve::ALL.iter().copied().any(eddsa_supported::<C>);
     let hash_eddsa_ok =
@@ -282,6 +324,7 @@ fn cap_algs<'a, C: Crypto>(
         .copied()
         .any(montgomery_supported::<C>);
     let any_mldsa = any_mldsa_supported::<C>();
+    let any_hash_mldsa = any_hash_mldsa_supported::<C>();
     let any_mlkem = any_mlkem_supported::<C>();
 
     let hash_ok = |alg: Alg| -> bool {
@@ -302,7 +345,7 @@ fn cap_algs<'a, C: Crypto>(
         (
             Alg::HMAC,
             TpmaAlgorithm::HASH | TpmaAlgorithm::SIGNING,
-            any_hmac,
+            any_hash_and_hmac,
         ),
         (
             Alg::AES,
@@ -359,7 +402,7 @@ fn cap_algs<'a, C: Crypto>(
         (
             Alg::ECDSA,
             TpmaAlgorithm::ASYMMETRIC | TpmaAlgorithm::SIGNING,
-            any_weierstrass,
+            any_ecdsa,
         ),
         (
             Alg::ECDH,
@@ -443,7 +486,7 @@ fn cap_algs<'a, C: Crypto>(
         (
             Alg::HASH_MLDSA,
             TpmaAlgorithm::ASYMMETRIC | TpmaAlgorithm::OBJECT | TpmaAlgorithm::SIGNING,
-            any_mldsa,
+            any_hash_mldsa,
         ),
     ];
 
@@ -515,50 +558,36 @@ fn cap_handles<'a, P: Platform>(
         }
         // TPM_HT_NV_INDEX / TPM_HT_PERSISTENT
         0x01 | 0x81 => {
-            if let Ok(toc) = engine.state.nv.index.items() {
-                let mut matching = [0u32; MAX_ITEMS];
-                let mut n = 0;
-                for item in toc.iter() {
-                    if item.in_use != 0
-                        && (item.handle >> 24) as u8 == mso
-                        && item.handle >= property
-                        && n < matching.len()
-                    {
-                        matching[n] = item.handle;
-                        n += 1;
-                    }
-                }
-                matching[..n].sort_unstable();
-                for &h in &matching[..n] {
-                    if count < max {
-                        handles[count] = Handle(h);
-                        count += 1;
-                    } else {
-                        more_data = true;
-                        break;
-                    }
+            let toc = engine
+                .state
+                .nv
+                .index
+                .items()
+                .map_err(map_nv_storage_error)?;
+            for item in toc.iter() {
+                if item.in_use != 0 && (item.handle >> 24) as u8 == mso && item.handle >= property {
+                    insert_sorted_handle(
+                        &mut handles[..max],
+                        &mut count,
+                        &mut more_data,
+                        Handle(item.handle),
+                        |h| h.0,
+                    );
                 }
             }
         }
         // TPM_HT_LOADED_SESSION (0x02)
         0x02 => {
             let start_idx = property & SESSION_INDEX_MASK;
-            let mut matching = [0u32; TpmlHandle::CAP];
-            let mut n = 0;
             for sess in engine.state.sessions.iter() {
-                if (sess.handle.0 & SESSION_INDEX_MASK) >= start_idx && n < matching.len() {
-                    matching[n] = sess.handle.0;
-                    n += 1;
-                }
-            }
-            matching[..n].sort_unstable_by_key(|&h| h & SESSION_INDEX_MASK);
-            for &h in &matching[..n] {
-                if count < max {
-                    handles[count] = Handle(h);
-                    count += 1;
-                } else {
-                    more_data = true;
-                    break;
+                if (sess.handle.0 & SESSION_INDEX_MASK) >= start_idx {
+                    insert_sorted_handle(
+                        &mut handles[..max],
+                        &mut count,
+                        &mut more_data,
+                        sess.handle,
+                        |h| h.0 & SESSION_INDEX_MASK,
+                    );
                 }
             }
         }
@@ -590,22 +619,15 @@ fn cap_handles<'a, P: Platform>(
         }
         // TPM_HT_TRANSIENT (0x80)
         0x80 => {
-            let mut matching = [0u32; TpmlHandle::CAP];
-            let mut n = 0;
             for obj in engine.state.objects.iter() {
-                if (obj.handle.0 >> 24) == 0x80 && obj.handle.0 >= property && n < matching.len() {
-                    matching[n] = obj.handle.0;
-                    n += 1;
-                }
-            }
-            matching[..n].sort_unstable();
-            for &h in &matching[..n] {
-                if count < max {
-                    handles[count] = Handle(h);
-                    count += 1;
-                } else {
-                    more_data = true;
-                    break;
+                if (obj.handle.0 >> 24) == 0x80 && obj.handle.0 >= property {
+                    insert_sorted_handle(
+                        &mut handles[..max],
+                        &mut count,
+                        &mut more_data,
+                        obj.handle,
+                        |h| h.0,
+                    );
                 }
             }
         }
@@ -701,13 +723,28 @@ fn cap_tpm_properties<'a, P: Platform>(
     property: u32,
     property_count: u32,
 ) -> Result<(bool, TpmsCapabilityData<'a>), TpmRc> {
+    // Part 3 §30.2: properties are returned in groups on 256-value boundaries;
+    // a property below `PT_FIXED` (0x100) starts at `PT_FIXED`.
+    const PT_GROUP: u32 = 0x100;
+    const PT_VAR: u32 = 0x200;
+    let start = property.max(PT_GROUP);
+    let group_end = (start / PT_GROUP)
+        .saturating_mul(PT_GROUP)
+        .saturating_add(PT_GROUP);
+
     let loaded_sessions = engine.state.sessions.len() as u32;
     let session_cap = engine.state.sessions.capacity() as u32;
     let object_cap = engine.state.objects.capacity() as u32;
     let transient_avail = object_cap.saturating_sub(engine.state.objects.len() as u32);
 
-    let (persistent_count, nv_index_count) = match engine.state.nv.index.items() {
-        Ok(toc) => {
+    let (persistent_count, nv_index_count, nv_usage) =
+        if (PT_VAR..PT_VAR + PT_GROUP).contains(&start) {
+            let toc = engine
+                .state
+                .nv
+                .index
+                .items()
+                .map_err(map_nv_storage_error)?;
             let p = toc
                 .iter()
                 .filter(|item| item.in_use != 0 && (item.handle >> 24) == 0x81)
@@ -716,11 +753,11 @@ fn cap_tpm_properties<'a, P: Platform>(
                 .iter()
                 .filter(|item| item.in_use != 0 && (item.handle >> 24) == 0x01)
                 .count() as u32;
-            (p, n)
-        }
-        Err(_) => (0, 0),
-    };
-    let nv_usage = nv_capacity::scan(&engine.state.nv.index).unwrap_or_default();
+            let usage = nv_capacity::scan(&engine.state.nv.index).map_err(map_nv_storage_error)?;
+            (p, n, usage)
+        } else {
+            (0, 0, nv_capacity::NvUsage::default())
+        };
 
     let mut permanent = TpmaPermanent::TPM_GENERATED_EPS;
     if !engine.state.nv.persistent.owner_auth().is_empty() {
@@ -857,21 +894,13 @@ fn cap_tpm_properties<'a, P: Platform>(
             true,
         ),
         (TpmPt::LockoutCounter, 0, true),
-        (TpmPt::MaxAuthFail, 0, true),
-        (TpmPt::LockoutInterval, 0, true),
-        (TpmPt::LockoutRecovery, 0, true),
+        (TpmPt::MaxAuthFail, 3, true),
+        (TpmPt::LockoutInterval, 1000, true),
+        (TpmPt::LockoutRecovery, 1000, true),
         (TpmPt::NVWriteRecovery, 0, true),
         (TpmPt::AuditCounter0, 0, true),
         (TpmPt::AuditCounter1, 0, true),
     ];
-
-    // Part 3 §30.2: properties are returned in groups on 256-value boundaries;
-    // a property below `PT_FIXED` (0x100) starts at `PT_FIXED`.
-    const PT_GROUP: u32 = 0x100;
-    let start = property.max(PT_GROUP);
-    let group_end = (start / PT_GROUP)
-        .saturating_mul(PT_GROUP)
-        .saturating_add(PT_GROUP);
 
     let max = (property_count as usize).min(TpmlTaggedTpmProperty::CAP);
     let mut out = [TpmsTaggedProperty {
@@ -952,7 +981,7 @@ fn cap_pcr_properties<'a, P: Platform>(
         }
     }
 
-    // `TPM_PT_PCR_POLICY` and `TPM_PT_PCR_AUTH` are omitted per Part 2 Table 24
+    // `TPM_PT_PCR_POLICY` and `TPM_PT_PCR_AUTH` are omitted per Part 2 Table 26
     // until PCR policy/auth groups are implemented.
     let pcr_props: [(TpmPtPcr, [u8; TpmsPcrSelect::MAX]); 13] = [
         (TpmPtPcr::Save, save),

@@ -33,6 +33,9 @@ pub trait Ecdsa: CurveArithmetic {
 
 /// `ECDSA` signing (with the nonce `k`) and verification of a digest `z`.
 pub trait EcdsaImpl<C: CurveArithmetic> {
+    /// Whether `ECDSA` is supported by this implementation.
+    const SUPPORTED: bool;
+
     /// Returns the signature `(r, s)`.
     fn sign(
         d: &NonZeroScalar<C>,
@@ -53,6 +56,8 @@ pub trait EcdsaImpl<C: CurveArithmetic> {
 pub struct EcdsaSupported;
 
 impl<C: EcdsaCurve + CurveArithmetic> EcdsaImpl<C> for EcdsaSupported {
+    const SUPPORTED: bool = true;
+
     fn sign(
         d: &NonZeroScalar<C>,
         k: &NonZeroScalar<C>,
@@ -77,6 +82,8 @@ impl<C: EcdsaCurve + CurveArithmetic> EcdsaImpl<C> for EcdsaSupported {
 pub struct EcdsaUnsupported;
 
 impl<C: CurveArithmetic> EcdsaImpl<C> for EcdsaUnsupported {
+    const SUPPORTED: bool = false;
+
     fn sign(
         _: &NonZeroScalar<C>,
         _: &NonZeroScalar<C>,
@@ -213,6 +220,8 @@ where
         + ArraySize<ArrayType<u8> = [u8; SIZE]>
         + Mul<U2, Output: ArraySize<ArrayType<u8> = [u8; POINT_SIZE]>>,
 {
+    const ECDSA_SUPPORTED: bool = C::Impl::SUPPORTED;
+
     fn ecdh(
         &self,
         peer_public: &Self::PublicKey,

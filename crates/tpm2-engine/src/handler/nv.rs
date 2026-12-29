@@ -625,6 +625,10 @@ mod tests {
         fn time_ms(&self) -> u64 {
             0
         }
+
+        fn self_test(&mut self, _full_test: bool) -> Result<(), CryptoError> {
+            Ok(())
+        }
     }
 
     #[test]
