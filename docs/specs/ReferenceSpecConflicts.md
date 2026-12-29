@@ -108,9 +108,10 @@ TPM 2.0 Library Specification (Version 185 with Errata v1). See
   evaluating the integrity HMAC or decrypting `contextBlob`.
 - **Reference implementation:** `ContextLoad.c` does not check `sequence`
   against `gr.objectContextID` or `gr.contextCounter` before running
-  `CryptHmacStart2B`, so out-of-range `sequence` values (including pre-reset
-  contexts when `objectContextID == 0` or `contextCounter == 1`) undergo HMAC
-  verification and fail with `TPM_RC_INTEGRITY` instead of `TPM_RC_VALUE`.
+  `CryptoCommon_HmacStart2B`, so out-of-range `sequence` values (including
+  pre-reset contexts when `objectContextID == 0` or `contextCounter == 1`)
+  undergo HMAC verification and fail with `TPM_RC_INTEGRITY` instead of
+  `TPM_RC_VALUE`.
 - **tpm-rs:** Follows the specification: `TPM2_ContextLoad` rejects
   out-of-range `sequence` values with `TPM_RC_VALUE + P1` before any
   cryptographic processing.
