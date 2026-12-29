@@ -1578,31 +1578,49 @@ fn flush_context_read_public_slots_and_session_rules() {
         assert_eq!(rhdr.rc, Err(TpmRc::AUTH_CONTEXT));
     }
 
-    // 2. FlushContext on non-existent transient / session handle -> `HANDLE + P1`;
-    //    on permanent handle -> `VALUE + P1`.
+    // 2. Unloaded in-range handles return `HANDLE + P1`, whereas out-of-range
+    //    transient (`>= 4`), out-of-range session (`>= 4`), and non-context
+    //    handles return `VALUE + P1` (Part 2 §9.11 & §7.5).
     let mut rsp = [0u8; MAX_RESPONSE_SIZE];
-    assert_eq!(
-        run_command(
-            &FlushContext {
-                flush_handle: Handle(0x8000_0000),
-            },
-            &mut engine,
-            &mut rsp,
-        )
-        .unwrap_err(),
-        ClientError::Tpm(TpmRc::HANDLE.with(Position::parameter(1)))
-    );
-    assert_eq!(
-        run_command(
-            &FlushContext {
-                flush_handle: Handle::RH_OWNER,
-            },
-            &mut engine,
-            &mut rsp,
-        )
-        .unwrap_err(),
-        ClientError::Tpm(TpmRc::VALUE.with(Position::parameter(1)))
-    );
+    for unloaded_in_range in [
+        Handle(0x8000_0000),
+        Handle(0x8000_0003),
+        Handle(0x0200_0003),
+        Handle(0x0300_0003),
+    ] {
+        assert_eq!(
+            run_command(
+                &FlushContext {
+                    flush_handle: unloaded_in_range,
+                },
+                &mut engine,
+                &mut rsp,
+            )
+            .unwrap_err(),
+            ClientError::Tpm(TpmRc::HANDLE.with(Position::parameter(1)))
+        );
+    }
+    for out_of_range_or_invalid in [
+        Handle::RH_OWNER,
+        Handle(0x8000_0004),
+        Handle(0x8000_00FF),
+        Handle(0x0200_0004),
+        Handle(0x0200_00FF),
+        Handle(0x0300_0004),
+        Handle(0x0300_00FF),
+    ] {
+        assert_eq!(
+            run_command(
+                &FlushContext {
+                    flush_handle: out_of_range_or_invalid,
+                },
+                &mut engine,
+                &mut rsp,
+            )
+            .unwrap_err(),
+            ClientError::Tpm(TpmRc::VALUE.with(Position::parameter(1)))
+        );
+    }
 
     // 3. FlushContext flushes policy session even when referenced with 0x02 MSO alias (Part 3 §28.3).
     let sess_h = run_command(
