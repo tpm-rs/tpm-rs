@@ -1,5 +1,5 @@
 //! Object Name / Qualified Name computation, `TPMS_CREATION_DATA` construction,
-//! and parent-protected `TPM2B_PRIVATE` wrapping/unwrapping (TPM 2.0 Part 1 §23,
+//! and parent-protected `TPM2B_PRIVATE` wrapping/unwrapping (TPM 2.0 Part 1 §19,
 //! Part 2 §12 & §15, Part 3 §12 & §24).
 
 use tpm2::crypto::{Block, CipherInput, Crypto, Direction, Rng, SymmetricKey, hash, hmac, kdfa};
@@ -131,8 +131,8 @@ pub(crate) fn fill_in_creation_data<P: Platform>(
     Ok((cd_len, hash_len))
 }
 
-/// Derives `(sym_key, hmac_key)` for outer wrapping/unwrapping under `hash_alg`,
-/// `seed`, `sym_def`, and `object_name` (Part 1 §23.2).
+/// Derives `sym_key` for outer wrapping/unwrapping under `hash_alg`, `seed`,
+/// `sym_alg`, and `object_name` (Part 1 §19.4).
 fn derive_outer_sym_key<C: Crypto>(
     hash_alg: TpmiAlgHash,
     seed: &[u8],
@@ -180,7 +180,7 @@ fn compute_outer_integrity<C: Crypto>(
 }
 
 /// Wraps `sensitive` into a parent-protected `TPM2B_PRIVATE` payload
-/// (`SensitiveToPrivate`, Part 1 §23.2 / `Object_spt.c`):
+/// (`SensitiveToPrivate`, Part 1 §19.2–§19.5 / `Object_spt.c`):
 /// `TPM2B_DIGEST(integrityOuter) || TPM2B_IV(iv) || CFB_encrypt(TPM2B_SENSITIVE)`.
 ///
 /// Pads `sensitive.auth_value` with trailing zeros to `object_name_alg`'s digest
@@ -275,7 +275,7 @@ pub(crate) fn sensitive_to_private<C: Crypto>(
 }
 
 /// Unwraps a parent-protected `TPM2B_PRIVATE` payload (`PrivateToSensitive`,
-/// Part 1 §23.2 / Part 3 §12.2 / `Object_spt.c`) into `plain_buf`, returning
+/// Part 1 §19.2–§19.5 / Part 3 §12.2 / `Object_spt.c`) into `plain_buf`, returning
 /// the byte length of the decrypted marshaled `TPMT_SENSITIVE` inside
 /// `plain_buf[..len]`.
 ///
