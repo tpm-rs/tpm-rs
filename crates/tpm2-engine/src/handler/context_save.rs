@@ -19,19 +19,19 @@ use crate::state::{MAX_ACTIVE_SESSIONS, SESSION_INDEX_MASK};
 
 /// Handles `TPM2_ContextSave` (Part 3, Section 28.2).
 ///
-/// Sessions are forbidden for this command and rejected in `Engine::try_execute`
-/// with `TPM_RC_AUTH_CONTEXT`.
+/// Handle area validation (Part 3 §5.4) runs before rejecting `TPM_ST_SESSIONS`
+/// with `TPM_RC_AUTH_CONTEXT` (Part 3 §5.5 item 1).
 pub(crate) fn context_save<P: Platform>(
     engine: &mut Engine<'_, P>,
     _locality: Locality,
-    _tag: TpmiStCommandTag,
+    tag: TpmiStCommandTag,
     mut body: &[u8],
     rsp_body: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {
     let raw_handles = ContextSave::unmarshal_handles(&mut body)?;
     let [save_handle] = raw_handles;
 
-    // Handle area validation (Part 3 §5.4) precedes parameter area checks.
+    // Handle area validation (Part 3 §5.4) precedes session and parameter checks.
     match save_handle.handle_type() {
         Some(TpmHt::Transient) => {
             let _ = engine.resolve_object(save_handle, Position::handle(1))?;
@@ -50,6 +50,12 @@ pub(crate) fn context_save<P: Platform>(
             }
         }
         _ => return Err(TpmRc::VALUE.with(Position::handle(1))),
+    }
+
+    // Session area validation (Part 3 §5.5 item 1): `TPM2_ContextSave` forbids
+    // sessions (`TPM_ST_NO_SESSIONS`).
+    if tag == TpmiStCommandTag::Sessions {
+        return Err(TpmRc::AUTH_CONTEXT);
     }
 
     let handles = to_entity_handles(raw_handles);
