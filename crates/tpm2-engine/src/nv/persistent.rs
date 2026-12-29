@@ -213,12 +213,17 @@ pub(crate) fn decode_persistent_object<C: Crypto>(
     })
 }
 
-fn map_nv_storage_err(err: StorageError) -> TpmRc {
+/// Maps an NV storage error on a non-allocating read, write, metadata, or
+/// delete path where `StorageError::OutOfBounds` indicates corrupt or truncated
+/// NV state and must latch Failure Mode (`TPM_RC_FAILURE`, Part 1 §9.2.3.2,
+/// §9.4).
+fn map_nv_access_err(err: StorageError) -> TpmRc {
     match err {
         StorageError::Unavailable => TpmRc::NV_UNAVAILABLE,
         StorageError::RateLimited => TpmRc::NV_RATE,
-        StorageError::OutOfBounds => TpmRc::NV_SPACE,
-        StorageError::AccessDenied | StorageError::HardwareError => TpmRc::FAILURE,
+        StorageError::OutOfBounds | StorageError::AccessDenied | StorageError::HardwareError => {
+            TpmRc::FAILURE
+        }
     }
 }
 
@@ -233,10 +238,13 @@ impl<P: Platform> Engine<'_, P> {
         match self.state.nv.index.get_metadata(persistent_handle.0) {
             Ok(_) => return Err(TpmRc::NV_DEFINED),
             Err(StorageError::AccessDenied) => {}
-            Err(err) => return Err(map_nv_storage_err(err)),
+            Err(err) => return Err(map_nv_access_err(err)),
         }
 
-        let usage = nv_capacity::scan(&self.state.nv.index).map_err(map_nv_storage_err)?;
+        if self.state.nv.index.nv_capacity() < nv_capacity::NV_MEMORY_SIZE as usize {
+            return Err(TpmRc::NV_SPACE);
+        }
+        let usage = nv_capacity::scan(&self.state.nv.index).map_err(map_nv_access_err)?;
         if !usage.can_add_evict_object() {
             return Err(TpmRc::NV_SPACE);
         }
@@ -254,7 +262,8 @@ impl<P: Platform> Engine<'_, P> {
             .define_space(persistent_handle.0, encoded_u16, 0)
             .map_err(|err| match err {
                 StorageError::AccessDenied => TpmRc::NV_DEFINED,
-                other => map_nv_storage_err(other),
+                StorageError::OutOfBounds => TpmRc::NV_SPACE,
+                other => map_nv_access_err(other),
             })?;
 
         if let Err(err) =
@@ -274,7 +283,7 @@ impl<P: Platform> Engine<'_, P> {
             {
                 return Err(TpmRc::FAILURE);
             }
-            return Err(map_nv_storage_err(err));
+            return Err(map_nv_access_err(err));
         }
 
         self.state.nv.persistent.orderly_state = None;
@@ -294,7 +303,7 @@ impl<P: Platform> Engine<'_, P> {
             .undefine_space(persistent_handle.0)
             .map_err(|err| match err {
                 StorageError::AccessDenied => TpmRc::HANDLE.with(blame),
-                other => map_nv_storage_err(other),
+                other => map_nv_access_err(other),
             })?;
         self.state.nv.persistent.orderly_state = None;
         Ok(())
@@ -304,7 +313,7 @@ impl<P: Platform> Engine<'_, P> {
     /// mutating NV so `NV_UNAVAILABLE` / `NV_RATE` / corrupt-header errors
     /// leave both NV indices and persistent objects completely untouched.
     pub(crate) fn nv_precheck_owner_persistent_objects(&self) -> Result<(), TpmRc> {
-        let toc = self.state.nv.index.items().map_err(map_nv_storage_err)?;
+        let toc = self.state.nv.index.items().map_err(map_nv_access_err)?;
         for item in toc.iter().filter(|item| item.in_use != 0) {
             let handle = Handle(item.handle);
             if handle.handle_type() != Some(TpmHt::Persistent) {
@@ -315,7 +324,7 @@ impl<P: Platform> Engine<'_, P> {
                 .nv
                 .index
                 .read_item(handle.0, 0, &mut hdr)
-                .map_err(map_nv_storage_err)?;
+                .map_err(map_nv_access_err)?;
             let _ = read_persistent_hierarchy(&hdr)?;
         }
         Ok(())
