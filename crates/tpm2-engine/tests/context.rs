@@ -4,9 +4,9 @@
 
 use tpm2::commands::{
     Clear, ContextLoad, ContextSave, Create, CreatePrimary, Decapsulate, Encapsulate, FlushContext,
-    GetCapability, GetSessionAuditDigest, HMAC, Load, LoadExternal, PCRExtend, PolicyAuthValue,
-    PolicyCommandCode, PolicyGetDigest, PolicyPCR, ReadPublic, Shutdown, SignDigest,
-    StartAuthSession, Startup, Unseal, VerifyDigestSignature,
+    GetCapability, GetRandom, GetSessionAuditDigest, HMAC, Load, LoadExternal, PCRExtend,
+    PolicyAuthValue, PolicyCommandCode, PolicyGetDigest, PolicyPCR, ReadClock, ReadPublic,
+    Shutdown, SignDigest, StartAuthSession, Startup, Unseal, VerifyDigestSignature,
 };
 use tpm2::crypto::{Block, CipherInput, CryptoError, Direction, SymmetricKey, hash, hmac, kdfa};
 use tpm2::errors::{Position, TpmRc};
@@ -1096,11 +1096,27 @@ fn context_save_and_load_sessions_policy_replay_flush_and_gap() {
         );
 
         let ctx_trial = save_context(&mut engine, h_trial).unwrap();
+        // Establish audit exclusivity immediately before saving the audit
+        // session (the earlier policy commands cleared it).
+        engine
+            .state_mut()
+            .sessions
+            .set_exclusive_audit(audit_handle)
+            .unwrap();
         let ctx_audit = save_context(&mut engine, audit_handle).unwrap();
         assert_eq!(engine.state().sessions.free_slots(), 4);
 
-        // 3. Reload Audit session -> `exclusive` MUST be `false` (Part 1 §17).
+        // 3. Reload Audit session with no intervening auditable command ->
+        //    `exclusive_session` MUST be preserved as `true` (Part 1 §17.2).
         assert_eq!(load_context(&mut engine, &ctx_audit).unwrap(), audit_handle);
+        assert!(
+            engine
+                .state()
+                .sessions
+                .get(audit_handle)
+                .unwrap()
+                .is_exclusive_audit()
+        );
         let audit_rsp = run_command(
             &GetSessionAuditDigest {
                 privacy_admin_handle: Handle::RH_ENDORSEMENT,
@@ -1114,6 +1130,47 @@ fn context_save_and_load_sessions_policy_replay_flush_and_gap() {
         )
         .unwrap();
         match audit_rsp.audit_info.0.attested {
+            TpmuAttest::SessionAudit(info) => {
+                assert!(info.exclusive_session);
+                assert_eq!(info.session_digest.as_slice(), &[0xAB; 32]);
+            }
+            other => panic!("unexpected attest: {other:?}"),
+        }
+
+        // Executing an auditable command while the exclusive audit session is
+        // saved off-chip MUST clear exclusivity before reload.
+        engine
+            .state_mut()
+            .sessions
+            .set_exclusive_audit(audit_handle)
+            .unwrap();
+        let ctx_audit_v2 = save_context(&mut engine, audit_handle).unwrap();
+        run_command(&GetRandom { bytes_requested: 4 }, &mut engine, &mut rsp).unwrap();
+        assert_eq!(
+            load_context(&mut engine, &ctx_audit_v2).unwrap(),
+            audit_handle
+        );
+        assert!(
+            !engine
+                .state()
+                .sessions
+                .get(audit_handle)
+                .unwrap()
+                .is_exclusive_audit()
+        );
+        let audit_rsp2 = run_command(
+            &GetSessionAuditDigest {
+                privacy_admin_handle: Handle::RH_ENDORSEMENT,
+                sign_handle: None,
+                session_handle: audit_handle,
+                qualifying_data: Tpm2bData::default(),
+                in_scheme: None,
+            },
+            &mut engine,
+            &mut rsp,
+        )
+        .unwrap();
+        match audit_rsp2.audit_info.0.attested {
             TpmuAttest::SessionAudit(info) => {
                 assert!(!info.exclusive_session);
                 assert_eq!(info.session_digest.as_slice(), &[0xAB; 32]);
@@ -2112,5 +2169,146 @@ fn get_capability_reports_saved_sessions_and_context_properties() {
             panic!("expected Handles");
         };
         assert!(handles.as_slice().is_empty());
+    }
+}
+
+#[test]
+fn context_management_and_read_clock_audit_exclusivity() {
+    let mut platform = ContextPlatform::default();
+    let mut state = new_provisioned_state();
+
+    let (audit_handle, ctx_saved_across_resume) = {
+        let mut engine = Engine::init(&mut platform, &mut state);
+        startup(&mut engine, TpmSu::Clear);
+        let mut rsp = [0u8; MAX_RESPONSE_SIZE];
+
+        let (obj_h, _) = create_primary(
+            &mut engine,
+            Handle::RH_NULL,
+            ecc_storage_template(
+                TpmaObject::FIXED_TPM
+                    | TpmaObject::FIXED_PARENT
+                    | TpmaObject::SENSITIVE_DATA_ORIGIN
+                    | TpmaObject::USER_WITH_AUTH
+                    | TpmaObject::RESTRICTED
+                    | TpmaObject::DECRYPT,
+            ),
+            &[],
+        );
+        let other_sess = start_session(&mut engine, TpmSe::Policy, None).unwrap();
+
+        let audit_handle = Handle(0x0200_0003);
+        engine
+            .state_mut()
+            .sessions
+            .insert(Session::new(
+                audit_handle,
+                SessionKind::Audit {
+                    digest: TpmtHaBuf::new(TpmiAlgHash::Sha256, &[0x5A; 32]).unwrap(),
+                    exclusive: true,
+                },
+            ))
+            .unwrap();
+
+        // 1. Unrelated `ContextSave`, `ContextLoad`, and `FlushContext` leave
+        //    audit exclusivity intact both while the audit session is loaded
+        //    and while it is saved off-chip (Part 1 §17.2).
+        let ctx_obj = save_context(&mut engine, obj_h).unwrap();
+        flush(&mut engine, obj_h).unwrap();
+        let ctx_audit = save_context(&mut engine, audit_handle).unwrap();
+        let reloaded_obj = load_context(&mut engine, &ctx_obj).unwrap();
+        flush(&mut engine, reloaded_obj).unwrap();
+        flush(&mut engine, other_sess).unwrap();
+        assert_eq!(
+            engine.state().sessions.exclusive_audit(),
+            Some(audit_handle)
+        );
+
+        assert_eq!(load_context(&mut engine, &ctx_audit).unwrap(), audit_handle);
+        assert!(
+            engine
+                .state()
+                .sessions
+                .get(audit_handle)
+                .unwrap()
+                .is_exclusive_audit()
+        );
+
+        // 2. Unaudited `TPM2_ReadClock` clears audit exclusivity (Part 3 §29.1,
+        //    Spec Bug 8) even while the exclusive audit session is saved.
+        let ctx_audit_rc = save_context(&mut engine, audit_handle).unwrap();
+        run_command(&ReadClock, &mut engine, &mut rsp).unwrap();
+        assert_eq!(engine.state().sessions.exclusive_audit(), None);
+        assert_eq!(
+            load_context(&mut engine, &ctx_audit_rc).unwrap(),
+            audit_handle
+        );
+        assert!(
+            !engine
+                .state()
+                .sessions
+                .get(audit_handle)
+                .unwrap()
+                .is_exclusive_audit()
+        );
+
+        // 3. Flushing a saved exclusive audit session (including via `0x03` MSO
+        //    alias) clears `exclusive_audit`.
+        let audit2 = Handle(0x0200_0004);
+        engine
+            .state_mut()
+            .sessions
+            .insert(Session::new(
+                audit2,
+                SessionKind::Audit {
+                    digest: TpmtHaBuf::new(TpmiAlgHash::Sha256, &[0x6B; 32]).unwrap(),
+                    exclusive: true,
+                },
+            ))
+            .unwrap();
+        let _ctx_audit2 = save_context(&mut engine, audit2).unwrap();
+        assert_eq!(engine.state().sessions.exclusive_audit(), Some(audit2));
+        let audit2_policy_alias = Handle(0x0300_0000 | (audit2.0 & 0x00FF_FFFF));
+        flush(&mut engine, audit2_policy_alias).unwrap();
+        assert_eq!(engine.state().sessions.exclusive_audit(), None);
+
+        // 4. Unaudited `Shutdown(STATE)` + `Startup(STATE)` clears volatile
+        //    exclusivity so a saved audit session reloads non-exclusive.
+        engine
+            .state_mut()
+            .sessions
+            .set_exclusive_audit(audit_handle)
+            .unwrap();
+        let ctx_resume = save_context(&mut engine, audit_handle).unwrap();
+        shutdown(&mut engine, TpmSu::State);
+        assert_eq!(engine.state().sessions.exclusive_audit(), None);
+        (audit_handle, ctx_resume)
+    };
+
+    {
+        let mut engine = Engine::init(&mut platform, &mut state);
+        startup(&mut engine, TpmSu::State);
+        let mut rsp = [0u8; MAX_RESPONSE_SIZE];
+        assert_eq!(engine.state().sessions.exclusive_audit(), None);
+        assert_eq!(
+            load_context(&mut engine, &ctx_saved_across_resume).unwrap(),
+            audit_handle
+        );
+        let audit_rsp = run_command(
+            &GetSessionAuditDigest {
+                privacy_admin_handle: Handle::RH_ENDORSEMENT,
+                sign_handle: None,
+                session_handle: audit_handle,
+                qualifying_data: Tpm2bData::default(),
+                in_scheme: None,
+            },
+            &mut engine,
+            &mut rsp,
+        )
+        .unwrap();
+        match audit_rsp.audit_info.0.attested {
+            TpmuAttest::SessionAudit(info) => assert!(!info.exclusive_session),
+            other => panic!("unexpected attest: {other:?}"),
+        }
     }
 }

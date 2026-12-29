@@ -121,3 +121,29 @@ entry template.
 - **Fix:** Use the Part 1 rule in Part 3 §31.2 and §31.8.
 - **Reference implementation:** Already implements the fix (`NV_Increment.c`).
 - **tpm-rs:** Follows the fix.
+
+### Spec Bug 8: `TPM2_ReadClock` and exclusive audit sessions
+
+- **Spec:** Part 1 §17.2 (*Exclusive Audit Sessions*) states that a command not
+  allowed to have sessions does not change the current exclusive audit session,
+  and lists `TPM2_ReadClock()` alongside `TPM2_ContextSave()`,
+  `TPM2_ContextLoad()`, `TPM2_Flush()` (`TPM2_FlushContext()`), and
+  `TPM2_Startup()`. However, Part 3 §29.1 (`TPM2_ReadClock` Command Table)
+  specifies *tag* as `TPM_ST_SESSIONS` if an audit session is present and
+  `TPM_ST_NO_SESSIONS` otherwise, and Part 1 §17.1 allows an audit session with
+  any command whose description does not forbid sessions. Because
+  `TPM2_ReadClock` allows an audit session, the two clauses disagree on whether
+  an unaudited `TPM2_ReadClock` clears audit exclusivity.
+- **Fix:** Remove `TPM2_ReadClock()` from the list of sessionless commands in
+  Part 1 §17.2 (and correct `TPM2_Flush()` to `TPM2_FlushContext()`), so only
+  commands requiring `TPM_ST_NO_SESSIONS` in Part 3 (`TPM2_Startup`,
+  `TPM2_ContextSave`, `TPM2_ContextLoad`, and `TPM2_FlushContext`) leave the
+  current exclusive audit session unchanged.
+- **Reference implementation:** Already implements the fix: `CC_ReadClock` omits
+  `NO_SESSIONS` in `CommandAttributeData.h`, so `IsSessionAllowed(CC_ReadClock)`
+  is true and `SessionProcess.c` clears `g_exclusiveAuditSession` when
+  `TPM2_ReadClock` executes without the current exclusive audit session.
+- **tpm-rs:** Follows the fix: `TPM2_ReadClock` accepts sessions and clears
+  audit exclusivity when executed without an audit session, while
+  `TPM2_Startup`, `TPM2_ContextSave`, `TPM2_ContextLoad`, and
+  `TPM2_FlushContext` preserve it.
