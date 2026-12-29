@@ -1377,3 +1377,437 @@ fn evict_control_nv_write_fault_rolls_back_atomically() {
         Err(StorageError::AccessDenied)
     );
 }
+
+#[test]
+fn evict_control_and_clear_out_of_bounds_corrupt_nv_latches_failure_mode() {
+    #[derive(Default)]
+    struct OobFaultIndexState {
+        inner: RamStorageMock<{ NV_MEMORY_SIZE as usize }>,
+        capacity_override: Cell<Option<usize>>,
+        /// `(skip_calls, error)`: skips `skip_calls` invocations of `items()`,
+        /// then returns `Err(error)` on the next call.
+        items_err: Cell<Option<(usize, StorageError)>>,
+        define_err: Cell<Option<StorageError>>,
+        undefine_err: Cell<Option<StorageError>>,
+        write_err: Cell<Option<StorageError>>,
+        metadata_err_handle: Cell<Option<(u32, StorageError)>>,
+    }
+
+    impl IndexState for OobFaultIndexState {
+        fn nv_capacity(&self) -> usize {
+            self.capacity_override
+                .get()
+                .unwrap_or_else(|| self.inner.nv_capacity())
+        }
+        fn read_reserved(&self, offset: usize, buf: &mut [u8]) -> Result<(), StorageError> {
+            self.inner.read_reserved(offset, buf)
+        }
+        fn write_reserved(&mut self, offset: usize, data: &[u8]) -> Result<(), StorageError> {
+            self.inner.write_reserved(offset, data)
+        }
+        fn items(&self) -> Result<[ItemMetadata; MAX_ITEMS], StorageError> {
+            if let Some((skip, err)) = self.items_err.get() {
+                if skip == 0 {
+                    self.items_err.set(None);
+                    return Err(err);
+                }
+                self.items_err.set(Some((skip - 1, err)));
+            }
+            self.inner.items()
+        }
+        fn define_space(
+            &mut self,
+            handle: u32,
+            size: u16,
+            attributes: u32,
+        ) -> Result<(), StorageError> {
+            if let Some(err) = self.define_err.take() {
+                return Err(err);
+            }
+            self.inner.define_space(handle, size, attributes)
+        }
+        fn undefine_space(&mut self, handle: u32) -> Result<(), StorageError> {
+            if let Some(err) = self.undefine_err.take() {
+                return Err(err);
+            }
+            self.inner.undefine_space(handle)
+        }
+        fn resize_item(&mut self, handle: u32, new_size: u16) -> Result<(), StorageError> {
+            self.inner.resize_item(handle, new_size)
+        }
+        fn write_item(
+            &mut self,
+            handle: u32,
+            offset: u16,
+            data: &[u8],
+        ) -> Result<(), StorageError> {
+            if let Some(err) = self.write_err.take() {
+                return Err(err);
+            }
+            self.inner.write_item(handle, offset, data)
+        }
+        fn read_item(&self, handle: u32, offset: u16, buf: &mut [u8]) -> Result<(), StorageError> {
+            self.inner.read_item(handle, offset, buf)
+        }
+        fn get_metadata(&self, handle: u32) -> Result<ItemMetadata, StorageError> {
+            if let Some((target, err)) = self.metadata_err_handle.get()
+                && target == handle
+            {
+                self.metadata_err_handle.set(None);
+                return Err(err);
+            }
+            self.inner.get_metadata(handle)
+        }
+    }
+
+    #[derive(Default)]
+    struct OobFaultPlatform;
+    impl Platform for OobFaultPlatform {
+        type Crypto = RustCrypto;
+        type IndexData = OobFaultIndexState;
+        type ObjectSlots = FixedSlots<LoadedObject<Self::Crypto>, 2>;
+        type SessionSlots = FixedSlots<Session, 2>;
+        type PcrState = PcClientSha256Pcrs;
+
+        fn reseed(&mut self, _rng: &mut <Self::Crypto as Random>::Rng) -> Result<(), CryptoError> {
+            Ok(())
+        }
+        fn time_ms(&self) -> u64 {
+            0
+        }
+        fn self_test(&mut self, _full_test: bool) -> Result<(), CryptoError> {
+            Ok(())
+        }
+    }
+
+    let new_fault_state = || {
+        let mut rng = <RustCrypto as Random>::Rng::default();
+        let nv = Nv::<OobFaultPlatform> {
+            persistent: PersistentData::provision(&mut rng).unwrap(),
+            ..Default::default()
+        };
+        State::new(nv)
+    };
+
+    // 1. Truncated persistent-object record (< 7 header bytes) in NV causes
+    //    `TPM2_Clear` pre-check `read_item` to hit `StorageError::OutOfBounds`,
+    //    which must return `TPM_RC_FAILURE` (latching Failure Mode) and leave
+    //    other NV indices untouched.
+    {
+        let mut platform = OobFaultPlatform;
+        let mut state = new_fault_state();
+        let mut engine = Engine::init(&mut platform, &mut state);
+        startup(&mut engine, TpmSu::Clear);
+        let mut rsp = [0u8; MAX_RESPONSE_SIZE];
+
+        let owner_nv = Handle(0x0140_0001);
+        run_command_with_sessions(
+            &NVDefineSpace {
+                auth_handle: Handle::RH_OWNER,
+                auth: Tpm2bAuth::default(),
+                public_info: Tpm2b(TpmsNvPublic {
+                    nv_index: owner_nv,
+                    name_alg: TpmiAlgHash::Sha256,
+                    attributes: TpmaNv::OWNERWRITE | TpmaNv::OWNERREAD,
+                    auth_policy: Tpm2bDigest::default(),
+                    data_size: 16,
+                }),
+            },
+            PasswordSession::new(b"").unwrap(),
+            &mut engine,
+            &mut rsp,
+        )
+        .unwrap();
+
+        let corrupt_handle = Handle(0x8100_0060);
+        engine
+            .state_mut()
+            .nv
+            .index
+            .define_space(corrupt_handle.0, 4, 0)
+            .unwrap();
+
+        assert_eq!(
+            run_command_with_sessions(
+                &Clear {
+                    auth_handle: Handle::RH_LOCKOUT,
+                },
+                PasswordSession::new(b"").unwrap(),
+                &mut engine,
+                &mut rsp,
+            )
+            .unwrap_err(),
+            ClientError::Tpm(TpmRc::FAILURE)
+        );
+        assert!(engine.state().failure.is_some());
+        assert!(engine.state().nv.index.get_metadata(owner_nv.0).is_ok());
+    }
+
+    // 2. `items()` returning `StorageError::OutOfBounds` specifically inside
+    //    `nv_precheck_owner_persistent_objects` (the 2nd `items()` call during
+    //    `TPM2_Clear`, after `nv_precheck_owner_indices`) must latch Failure
+    //    Mode instead of returning `TPM_RC_NV_SPACE`.
+    {
+        let mut platform = OobFaultPlatform;
+        let mut state = new_fault_state();
+        let mut engine = Engine::init(&mut platform, &mut state);
+        startup(&mut engine, TpmSu::Clear);
+        let mut rsp = [0u8; MAX_RESPONSE_SIZE];
+
+        engine
+            .state()
+            .nv
+            .index
+            .items_err
+            .set(Some((1, StorageError::OutOfBounds)));
+        assert_eq!(
+            run_command_with_sessions(
+                &Clear {
+                    auth_handle: Handle::RH_LOCKOUT,
+                },
+                PasswordSession::new(b"").unwrap(),
+                &mut engine,
+                &mut rsp,
+            )
+            .unwrap_err(),
+            ClientError::Tpm(TpmRc::FAILURE)
+        );
+        assert!(engine.state().nv.index.items_err.get().is_none());
+        assert!(engine.state().failure.is_some());
+    }
+
+    // 3. `undefine_space` returning `StorageError::OutOfBounds` during
+    //    `TPM2_EvictControl` eviction must return `TPM_RC_FAILURE` and latch
+    //    Failure Mode.
+    {
+        let mut platform = OobFaultPlatform;
+        let mut state = new_fault_state();
+        let mut engine = Engine::init(&mut platform, &mut state);
+        startup(&mut engine, TpmSu::Clear);
+        let mut rsp = [0u8; MAX_RESPONSE_SIZE];
+
+        let h = create_primary(
+            &mut engine,
+            Handle::RH_OWNER,
+            signing_template(TpmaObject::empty()),
+        );
+        let p_handle = Handle(0x8100_0061);
+        run_command_with_sessions(
+            &EvictControl {
+                auth: Handle::RH_OWNER,
+                object_handle: obj_handle(h),
+                persistent_handle: p_handle,
+            },
+            PasswordSession::new(b"").unwrap(),
+            &mut engine,
+            &mut rsp,
+        )
+        .unwrap();
+        run_command(&FlushContext { flush_handle: h }, &mut engine, &mut rsp).unwrap();
+
+        engine
+            .state()
+            .nv
+            .index
+            .undefine_err
+            .set(Some(StorageError::OutOfBounds));
+        assert_eq!(
+            run_command_with_sessions(
+                &EvictControl {
+                    auth: Handle::RH_OWNER,
+                    object_handle: obj_handle(p_handle),
+                    persistent_handle: p_handle,
+                },
+                PasswordSession::new(b"").unwrap(),
+                &mut engine,
+                &mut rsp,
+            )
+            .unwrap_err(),
+            ClientError::Tpm(TpmRc::FAILURE)
+        );
+        assert!(engine.state().failure.is_some());
+    }
+
+    // 4. `get_metadata` returning `StorageError::OutOfBounds` during
+    //    `TPM2_EvictControl` persist must return `TPM_RC_FAILURE` and latch
+    //    Failure Mode.
+    {
+        let mut platform = OobFaultPlatform;
+        let mut state = new_fault_state();
+        let mut engine = Engine::init(&mut platform, &mut state);
+        startup(&mut engine, TpmSu::Clear);
+        let mut rsp = [0u8; MAX_RESPONSE_SIZE];
+
+        let h = create_primary(
+            &mut engine,
+            Handle::RH_OWNER,
+            signing_template(TpmaObject::empty()),
+        );
+        let p_handle = Handle(0x8100_0062);
+        engine
+            .state()
+            .nv
+            .index
+            .metadata_err_handle
+            .set(Some((p_handle.0, StorageError::OutOfBounds)));
+        assert_eq!(
+            run_command_with_sessions(
+                &EvictControl {
+                    auth: Handle::RH_OWNER,
+                    object_handle: obj_handle(h),
+                    persistent_handle: p_handle,
+                },
+                PasswordSession::new(b"").unwrap(),
+                &mut engine,
+                &mut rsp,
+            )
+            .unwrap_err(),
+            ClientError::Tpm(TpmRc::FAILURE)
+        );
+        assert!(engine.state().failure.is_some());
+    }
+
+    // 5. `write_item` returning `StorageError::OutOfBounds` immediately after
+    //    `define_space` succeeded must roll back the empty space definition and
+    //    return `TPM_RC_FAILURE` (latching Failure Mode).
+    {
+        let mut platform = OobFaultPlatform;
+        let mut state = new_fault_state();
+        let mut engine = Engine::init(&mut platform, &mut state);
+        startup(&mut engine, TpmSu::Clear);
+        let mut rsp = [0u8; MAX_RESPONSE_SIZE];
+
+        let h = create_primary(
+            &mut engine,
+            Handle::RH_OWNER,
+            signing_template(TpmaObject::empty()),
+        );
+        let p_handle = Handle(0x8100_0063);
+        engine
+            .state()
+            .nv
+            .index
+            .write_err
+            .set(Some(StorageError::OutOfBounds));
+        assert_eq!(
+            run_command_with_sessions(
+                &EvictControl {
+                    auth: Handle::RH_OWNER,
+                    object_handle: obj_handle(h),
+                    persistent_handle: p_handle,
+                },
+                PasswordSession::new(b"").unwrap(),
+                &mut engine,
+                &mut rsp,
+            )
+            .unwrap_err(),
+            ClientError::Tpm(TpmRc::FAILURE)
+        );
+        assert!(engine.state().failure.is_some());
+        assert_eq!(
+            engine.state().nv.index.get_metadata(p_handle.0),
+            Err(StorageError::AccessDenied)
+        );
+    }
+
+    // 6. `items()` returning `StorageError::OutOfBounds` inside
+    //    `nv_capacity::scan` during `TPM2_EvictControl` persist (when NV
+    //    capacity itself is sufficient) indicates corrupt NV state and must
+    //    return `TPM_RC_FAILURE` (latching Failure Mode).
+    {
+        let mut platform = OobFaultPlatform;
+        let mut state = new_fault_state();
+        let mut engine = Engine::init(&mut platform, &mut state);
+        startup(&mut engine, TpmSu::Clear);
+        let mut rsp = [0u8; MAX_RESPONSE_SIZE];
+
+        let h = create_primary(
+            &mut engine,
+            Handle::RH_OWNER,
+            signing_template(TpmaObject::empty()),
+        );
+        let p_handle = Handle(0x8100_0065);
+        engine
+            .state()
+            .nv
+            .index
+            .items_err
+            .set(Some((0, StorageError::OutOfBounds)));
+        assert_eq!(
+            run_command_with_sessions(
+                &EvictControl {
+                    auth: Handle::RH_OWNER,
+                    object_handle: obj_handle(h),
+                    persistent_handle: p_handle,
+                },
+                PasswordSession::new(b"").unwrap(),
+                &mut engine,
+                &mut rsp,
+            )
+            .unwrap_err(),
+            ClientError::Tpm(TpmRc::FAILURE)
+        );
+        assert!(engine.state().nv.index.items_err.get().is_none());
+        assert!(engine.state().failure.is_some());
+    }
+
+    // 7. Allocation paths (undersized `nv_capacity()` and `define_space`) must
+    //    STILL map insufficient space / `StorageError::OutOfBounds` to
+    //    `TPM_RC_NV_SPACE` without latching Failure Mode.
+    {
+        let mut platform = OobFaultPlatform;
+        let mut state = new_fault_state();
+        let mut engine = Engine::init(&mut platform, &mut state);
+        startup(&mut engine, TpmSu::Clear);
+        let mut rsp = [0u8; MAX_RESPONSE_SIZE];
+
+        let h = create_primary(
+            &mut engine,
+            Handle::RH_OWNER,
+            signing_template(TpmaObject::empty()),
+        );
+        let p_handle = Handle(0x8100_0064);
+
+        // Undersized NV (`nv_capacity() < NV_MEMORY_SIZE`) returns `NV_SPACE` without Failure Mode.
+        engine.state().nv.index.capacity_override.set(Some(64));
+        assert_eq!(
+            run_command_with_sessions(
+                &EvictControl {
+                    auth: Handle::RH_OWNER,
+                    object_handle: obj_handle(h),
+                    persistent_handle: p_handle,
+                },
+                PasswordSession::new(b"").unwrap(),
+                &mut engine,
+                &mut rsp,
+            )
+            .unwrap_err(),
+            ClientError::Tpm(TpmRc::NV_SPACE)
+        );
+        assert!(engine.state().failure.is_none());
+        engine.state().nv.index.capacity_override.set(None);
+
+        // `define_space` returning `OutOfBounds` returns `NV_SPACE` without Failure Mode.
+        engine
+            .state()
+            .nv
+            .index
+            .define_err
+            .set(Some(StorageError::OutOfBounds));
+        assert_eq!(
+            run_command_with_sessions(
+                &EvictControl {
+                    auth: Handle::RH_OWNER,
+                    object_handle: obj_handle(h),
+                    persistent_handle: p_handle,
+                },
+                PasswordSession::new(b"").unwrap(),
+                &mut engine,
+                &mut rsp,
+            )
+            .unwrap_err(),
+            ClientError::Tpm(TpmRc::NV_SPACE)
+        );
+        assert!(engine.state().failure.is_none());
+    }
+}
