@@ -48,6 +48,10 @@ impl Platform for CryptoPlatform {
     fn time_ms(&self) -> u64 {
         0
     }
+
+    fn self_test(&mut self, _full_test: bool) -> Result<(), CryptoError> {
+        Ok(())
+    }
 }
 
 fn startup(engine: &mut Engine<'_, CryptoPlatform>) {
@@ -1365,6 +1369,10 @@ fn hmac_rejects_hash_without_hmac_backend_with_hash_p2() {
         }
         fn time_ms(&self) -> u64 {
             0
+        }
+
+        fn self_test(&mut self, _full_test: bool) -> Result<(), CryptoError> {
+            Ok(())
         }
     }
 

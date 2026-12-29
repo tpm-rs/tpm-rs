@@ -60,6 +60,10 @@ impl Platform for CryptoPlatform {
         self.store_calls += 1;
         Ok(())
     }
+
+    fn self_test(&mut self, _full_test: bool) -> Result<(), CryptoError> {
+        Ok(())
+    }
 }
 
 fn start_engine<'a>(
@@ -1698,6 +1702,10 @@ impl Platform for SmallStoragePlatform {
     fn time_ms(&self) -> u64 {
         0
     }
+
+    fn self_test(&mut self, _full_test: bool) -> Result<(), CryptoError> {
+        Ok(())
+    }
 }
 
 #[derive(Default)]
@@ -1717,6 +1725,10 @@ impl Platform for FaultingOrderlyPlatform {
 
     fn time_ms(&self) -> u64 {
         0
+    }
+
+    fn self_test(&mut self, _full_test: bool) -> Result<(), CryptoError> {
+        Ok(())
     }
 }
 

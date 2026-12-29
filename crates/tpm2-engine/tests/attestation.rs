@@ -1057,6 +1057,10 @@ impl Platform for CryptoPlatform {
     fn firmware_version(&self) -> u64 {
         self.firmware_version
     }
+
+    fn self_test(&mut self, _full_test: bool) -> Result<(), CryptoError> {
+        Ok(())
+    }
 }
 
 fn start_engine<'a>(

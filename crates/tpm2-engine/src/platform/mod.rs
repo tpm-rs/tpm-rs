@@ -134,13 +134,11 @@ pub trait Platform: Sized {
     }
 
     /// Executes platform-specific cryptographic / hardware self-tests for
-    /// `TPM2_SelfTest`.
+    /// `TPM2_SelfTest` and on-demand self-testing before cryptographic
+    /// commands (Part 1 §9.3, Part 3 §10.1).
     ///
     /// Returning `Err(_)` puts the TPM into failure mode (`TPM_RC_FAILURE`).
-    fn self_test(&mut self, full_test: bool) -> Result<(), CryptoError> {
-        let _ = full_test;
-        Ok(())
-    }
+    fn self_test(&mut self, full_test: bool) -> Result<(), CryptoError>;
 
     /// Reads NV data from external storage into `nv` on `_TPM_Init`.
     ///

@@ -154,9 +154,9 @@ impl<'a, P: Platform> Engine<'a, P> {
         } else {
             let mut res = self.try_execute(locality, cmd, rsp_body);
             if res == Err(TpmRc::FAILURE) {
-                self.state.failure.get_or_insert_default();
+                self.enter_failure_mode();
             } else if self.platform.store_nv(&self.state.nv).is_err() {
-                self.state.failure.get_or_insert_default();
+                self.enter_failure_mode();
                 res = Err(TpmRc::FAILURE);
             }
             res
@@ -174,6 +174,13 @@ impl<'a, P: Platform> Engine<'a, P> {
         }
         .marshal(hdr_buf);
         &mut rsp[..len]
+    }
+
+    fn enter_failure_mode(&mut self) {
+        self.state.failure.get_or_insert_default();
+        self.state.objects.clear();
+        self.state.sessions.clear();
+        self.state.rng = Default::default();
     }
 
     fn try_execute_failure_mode(
@@ -237,6 +244,21 @@ impl<'a, P: Platform> Engine<'a, P> {
             )
         {
             return Err(TpmRc::AUTH_CONTEXT);
+        }
+
+        if !self.state.self_test_done
+            && !matches!(
+                hdr.code,
+                TpmCc::Startup
+                    | TpmCc::Shutdown
+                    | TpmCc::SelfTest
+                    | TpmCc::GetTestResult
+                    | TpmCc::GetCapability
+                    | TpmCc::TestParms
+            )
+        {
+            self.platform.self_test(false).map_err(|_| TpmRc::FAILURE)?;
+            self.state.self_test_done = true;
         }
 
         if self.state.startup_locality.is_some() {

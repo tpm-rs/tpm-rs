@@ -48,6 +48,10 @@ impl Platform for CryptoTestPlatform {
     fn time_ms(&self) -> u64 {
         0
     }
+
+    fn self_test(&mut self, _full_test: bool) -> Result<(), CryptoError> {
+        Ok(())
+    }
 }
 
 #[test]
@@ -899,6 +903,10 @@ fn nv_load_and_store_hooks_and_reload() {
             self.saved_clock_safe = nv.orderly.clock_safe;
             self.saved_orderly_state = nv.persistent.orderly_state;
             self.saved_owner_auth = nv.persistent.owner_auth().to_vec();
+            Ok(())
+        }
+
+        fn self_test(&mut self, _full_test: bool) -> Result<(), CryptoError> {
             Ok(())
         }
     }

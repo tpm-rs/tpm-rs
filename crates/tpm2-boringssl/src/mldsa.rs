@@ -236,6 +236,10 @@ macro_rules! impl_mldsa {
         }
 
         impl MldsaKey<$pub_size, $sig_size, BoringSsl> for $PrivKey {
+            fn prehash_supported(alg: TpmiAlgHash) -> bool {
+                hash_mldsa_oid(alg).is_ok()
+            }
+
             #[inline(never)]
             fn sign_message(
                 &self,

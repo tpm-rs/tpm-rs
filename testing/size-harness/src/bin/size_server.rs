@@ -90,6 +90,10 @@ impl Platform for StubPlatform {
     fn time_ms(&self) -> u64 {
         black_box(0)
     }
+
+    fn self_test(&mut self, _full_test: bool) -> Result<(), CryptoError> {
+        Ok(())
+    }
 }
 
 #[expect(unsafe_code, reason = "freestanding ELF entry point symbol")]

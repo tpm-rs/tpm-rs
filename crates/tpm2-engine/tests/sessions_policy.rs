@@ -67,6 +67,10 @@ impl Platform for PolicyPlatform {
     fn time_ms(&self) -> u64 {
         self.now_ms.get()
     }
+
+    fn self_test(&mut self, _full_test: bool) -> Result<(), CryptoError> {
+        Ok(())
+    }
 }
 
 fn new_provisioned_state() -> State<PolicyPlatform> {
@@ -1091,6 +1095,10 @@ impl Platform for PartialPlatform {
     }
     fn time_ms(&self) -> u64 {
         0
+    }
+
+    fn self_test(&mut self, _full_test: bool) -> Result<(), CryptoError> {
+        Ok(())
     }
 }
 
@@ -3761,6 +3769,10 @@ impl Platform for PartialSigPlatform {
 
     fn time_ms(&self) -> u64 {
         0
+    }
+
+    fn self_test(&mut self, _full_test: bool) -> Result<(), CryptoError> {
+        Ok(())
     }
 }
 

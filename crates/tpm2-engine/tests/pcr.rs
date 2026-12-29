@@ -48,6 +48,10 @@ impl Platform for CryptoPlatform {
     fn time_ms(&self) -> u64 {
         0
     }
+
+    fn self_test(&mut self, _full_test: bool) -> Result<(), CryptoError> {
+        Ok(())
+    }
 }
 
 /// Multi-bank PC Client platform with SHA-1 and SHA-256 enabled.
@@ -68,6 +72,10 @@ impl Platform for DualBankPlatform {
 
     fn time_ms(&self) -> u64 {
         0
+    }
+
+    fn self_test(&mut self, _full_test: bool) -> Result<(), CryptoError> {
+        Ok(())
     }
 }
 
@@ -90,6 +98,10 @@ impl Platform for QuadBankPlatform {
     fn time_ms(&self) -> u64 {
         0
     }
+
+    fn self_test(&mut self, _full_test: bool) -> Result<(), CryptoError> {
+        Ok(())
+    }
 }
 
 /// Platform whose crypto backend implements no hashes (`TestCrypto`), but which
@@ -111,6 +123,10 @@ impl Platform for NoHashPlatform {
 
     fn time_ms(&self) -> u64 {
         0
+    }
+
+    fn self_test(&mut self, _full_test: bool) -> Result<(), CryptoError> {
+        Ok(())
     }
 }
 
@@ -850,6 +866,10 @@ fn custom_platform_pcr_count_and_attributes() {
         fn time_ms(&self) -> u64 {
             0
         }
+
+        fn self_test(&mut self, _full_test: bool) -> Result<(), CryptoError> {
+            Ok(())
+        }
     }
 
     let mut platform = CustomPlatform;
@@ -1154,6 +1174,10 @@ fn remaining_bank_aliases_tri_tuple_state_new_and_misbehaving_pcr_state() {
         }
         fn time_ms(&self) -> u64 {
             0
+        }
+
+        fn self_test(&mut self, _full_test: bool) -> Result<(), CryptoError> {
+            Ok(())
         }
     }
 
