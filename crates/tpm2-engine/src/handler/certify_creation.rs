@@ -9,7 +9,7 @@ use tpm2::{
 };
 
 use crate::Engine;
-use crate::attest::{check_in_scheme_hash, resolve_attest_scheme};
+use crate::attest::{resolve_attest_scheme, validate_in_scheme};
 use crate::dispatch::MAX_RESPONSE_BODY;
 use crate::handler::{marshal_response, to_entity_handles, unmarshal_command};
 use crate::platform::Platform;
@@ -41,7 +41,7 @@ pub(crate) fn certify_creation<P: Platform>(
 
     let handles = to_entity_handles(raw_handles);
     let cmd: CertifyCreation<'_> = unmarshal_command(&handles, body)?;
-    check_in_scheme_hash::<P::Crypto>(cmd.in_scheme, Position::parameter(3))?;
+    validate_in_scheme::<P::Crypto>(cmd.in_scheme, Position::parameter(3))?;
 
     // 1. Reject sequence objects as `objectHandle`.
     if certified.sequence.is_some() {

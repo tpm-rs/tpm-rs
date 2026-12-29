@@ -281,6 +281,13 @@ impl<P: Platform> Engine<'_, P> {
             .read_item(nv_index.0, 0, &mut read_buf[..read_len])
             .map_err(|_| TpmRc::FAILURE)?;
         let record = NvIndexRecord::decode(&read_buf[..read_len])?;
+        if record
+            .metadata_size
+            .checked_add(usize::from(record.public.data_size))
+            != Some(usize::from(meta.data_size))
+        {
+            return Err(TpmRc::FAILURE);
+        }
         NvIndexHeader::from_record(&record)
     }
 
