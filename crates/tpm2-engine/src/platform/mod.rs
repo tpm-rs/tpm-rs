@@ -4,64 +4,47 @@ use tpm2::crypto::backend::{Random, Symmetric};
 use tpm2::crypto::{Crypto, CryptoError};
 use tpm2::{Alg, AlgSym, TpmiAlgHash};
 
+/// Returns `true` if `candidate` has strictly stronger key size than `current`,
+/// or ties on key size while preferring `Alg::AES` over non-AES families.
+const fn is_stronger_sym(candidate: AlgSym, current: Option<AlgSym>) -> bool {
+    match current {
+        None => true,
+        Some(prev) => {
+            let c_bytes = candidate.key_bytes();
+            let p_bytes = prev.key_bytes();
+            c_bytes > p_bytes
+                || (c_bytes == p_bytes
+                    && matches!(candidate.algorithm(), Alg::AES)
+                    && !matches!(prev.algorithm(), Alg::AES))
+        }
+    }
+}
+
 /// Selects the strongest symmetric block cipher supported by `C` for context
-/// encryption (TPM 2.0 Part 1 §27.3.1), preferring the largest supported AES
-/// key size (`Aes256` -> `Aes192` -> `Aes128`), then the largest supported
-/// cipher of any family, and finally falling back to the strongest
+/// encryption (TPM 2.0 Part 1 §27.3.1), comparing key strength across all
+/// supported block cipher families first and using `Alg::AES` only as a
+/// tie-breaker for equal key sizes. Falls back to the strongest
 /// feature-enabled cipher in `AlgSym::ALL` so cipherless test platforms still
 /// compile.
 const fn default_context_encrypt_alg<C: Symmetric>() -> AlgSym {
-    let mut best_supported_aes: Option<AlgSym> = None;
-    let mut best_supported_any: Option<AlgSym> = None;
-    let mut fallback_aes: Option<AlgSym> = None;
-    let mut fallback_any: Option<AlgSym> = None;
+    let mut best_supported: Option<AlgSym> = None;
+    let mut fallback: Option<AlgSym> = None;
     let mut i = 0;
     while i < AlgSym::ALL.len() {
         let alg = AlgSym::ALL[i];
-        let is_aes = matches!(alg.algorithm(), Alg::AES);
-        if crate::object_validation::sym_alg_supported::<C>(alg) {
-            if is_aes {
-                let replace = match best_supported_aes {
-                    None => true,
-                    Some(prev) => alg.key_bytes() > prev.key_bytes(),
-                };
-                if replace {
-                    best_supported_aes = Some(alg);
-                }
-            }
-            let replace_any = match best_supported_any {
-                None => true,
-                Some(prev) => alg.key_bytes() > prev.key_bytes(),
-            };
-            if replace_any {
-                best_supported_any = Some(alg);
-            }
+        if crate::object_validation::sym_alg_supported::<C>(alg)
+            && is_stronger_sym(alg, best_supported)
+        {
+            best_supported = Some(alg);
         }
-        if is_aes {
-            let replace = match fallback_aes {
-                None => true,
-                Some(prev) => alg.key_bytes() > prev.key_bytes(),
-            };
-            if replace {
-                fallback_aes = Some(alg);
-            }
-        }
-        let replace_fallback = match fallback_any {
-            None => true,
-            Some(prev) => alg.key_bytes() > prev.key_bytes(),
-        };
-        if replace_fallback {
-            fallback_any = Some(alg);
+        if is_stronger_sym(alg, fallback) {
+            fallback = Some(alg);
         }
         i += 1;
     }
-    if let Some(alg) = best_supported_aes {
+    if let Some(alg) = best_supported {
         alg
-    } else if let Some(alg) = best_supported_any {
-        alg
-    } else if let Some(alg) = fallback_aes {
-        alg
-    } else if let Some(alg) = fallback_any {
+    } else if let Some(alg) = fallback {
         alg
     } else {
         panic!("at least one symmetric block cipher feature must be enabled in tpm2")
@@ -220,5 +203,124 @@ pub trait Platform: Sized {
     fn store_nv(&mut self, nv: &Nv<Self>) -> Result<(), StorageError> {
         let _ = nv;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tpm2::crypto::backend::{Symmetric, SymmetricState};
+    use tpm2::crypto::{Block, CryptoError, Direction};
+
+    use super::*;
+
+    struct StubSym;
+
+    impl<const KEY_SIZE: usize> SymmetricState<KEY_SIZE> for StubSym {
+        fn init(_: &[u8; KEY_SIZE]) -> Result<Self, CryptoError> {
+            Err(CryptoError::Unsupported)
+        }
+        fn ctr(&self, _: &mut Block, _: &mut [u8]) -> Result<(), CryptoError> {
+            Err(CryptoError::Unsupported)
+        }
+        fn ofb(&self, _: &mut Block, _: &mut [u8]) -> Result<(), CryptoError> {
+            Err(CryptoError::Unsupported)
+        }
+        fn cbc(&self, _: Direction, _: &mut Block, _: &mut [Block]) -> Result<(), CryptoError> {
+            Err(CryptoError::Unsupported)
+        }
+        fn cfb(&self, _: Direction, _: &mut Block, _: &mut [u8]) -> Result<(), CryptoError> {
+            Err(CryptoError::Unsupported)
+        }
+        fn ecb(&self, _: Direction, _: &mut [Block]) -> Result<(), CryptoError> {
+            Err(CryptoError::Unsupported)
+        }
+    }
+
+    struct Aes128AndCamellia256;
+    impl Symmetric for Aes128AndCamellia256 {
+        type Aes128 = StubSym;
+        type Aes192 = !;
+        type Aes256 = !;
+        type Sm4_128 = !;
+        type Camellia128 = !;
+        type Camellia192 = !;
+        type Camellia256 = StubSym;
+    }
+
+    struct Aes128AndCamellia192;
+    impl Symmetric for Aes128AndCamellia192 {
+        type Aes128 = StubSym;
+        type Aes192 = !;
+        type Aes256 = !;
+        type Sm4_128 = !;
+        type Camellia128 = !;
+        type Camellia192 = StubSym;
+        type Camellia256 = !;
+    }
+
+    struct Aes256AndCamellia256;
+    impl Symmetric for Aes256AndCamellia256 {
+        type Aes128 = !;
+        type Aes192 = !;
+        type Aes256 = StubSym;
+        type Sm4_128 = !;
+        type Camellia128 = !;
+        type Camellia192 = !;
+        type Camellia256 = StubSym;
+    }
+
+    struct Aes128AndSm4;
+    impl Symmetric for Aes128AndSm4 {
+        type Aes128 = StubSym;
+        type Aes192 = !;
+        type Aes256 = !;
+        type Sm4_128 = StubSym;
+        type Camellia128 = !;
+        type Camellia192 = !;
+        type Camellia256 = !;
+    }
+
+    struct Sm4Only;
+    impl Symmetric for Sm4Only {
+        type Aes128 = !;
+        type Aes192 = !;
+        type Aes256 = !;
+        type Sm4_128 = StubSym;
+        type Camellia128 = !;
+        type Camellia192 = !;
+        type Camellia256 = !;
+    }
+
+    struct NoCiphers;
+    impl Symmetric for NoCiphers {
+        type Aes128 = !;
+        type Aes192 = !;
+        type Aes256 = !;
+        type Sm4_128 = !;
+        type Camellia128 = !;
+        type Camellia192 = !;
+        type Camellia256 = !;
+    }
+
+    #[test]
+    fn default_context_encrypt_alg_picks_strongest_cipher_with_aes_tiebreaker() {
+        assert_eq!(
+            default_context_encrypt_alg::<Aes128AndCamellia256>(),
+            AlgSym::Camellia256
+        );
+        assert_eq!(
+            default_context_encrypt_alg::<Aes128AndCamellia192>(),
+            AlgSym::Camellia192
+        );
+        assert_eq!(
+            default_context_encrypt_alg::<Aes256AndCamellia256>(),
+            AlgSym::Aes256
+        );
+        assert_eq!(
+            default_context_encrypt_alg::<Aes128AndSm4>(),
+            AlgSym::Aes128
+        );
+        assert_eq!(default_context_encrypt_alg::<Sm4Only>(), AlgSym::Sm4_128);
+        assert_eq!(default_context_encrypt_alg::<NoCiphers>(), AlgSym::Aes256);
     }
 }
