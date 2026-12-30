@@ -19,6 +19,7 @@ use tpm2::{
     TpmsMldsaParms, TpmsNvPublic, TpmtEccScheme, TpmtHa, TpmtKeyedHashScheme, TpmtSigScheme,
     TpmtSignature, TpmuAttest,
 };
+use tpm2_boringssl::BoringSsl as CryptoBackend;
 use tpm2_client::sessions::PasswordSession;
 use tpm2_client::{ClientError, run_command, run_command_with_sessions};
 use tpm2_engine::nv::nv_capacity::NV_MEMORY_SIZE;
@@ -27,7 +28,6 @@ use tpm2_engine::object::{AuthBuf, KeyedHashSecret, LoadedObject, ObjectKey};
 use tpm2_engine::platform::{FixedSlots, Platform};
 use tpm2_engine::state::{OrderlyState, Session, State};
 use tpm2_engine::{Engine, MAX_RESPONSE_SIZE};
-use tpm2_rustcrypto::RustCrypto;
 
 const MAX_NV_INDEX_SIZE: u16 = 2048;
 
@@ -38,7 +38,7 @@ struct CryptoPlatform {
 }
 
 impl Platform for CryptoPlatform {
-    type Crypto = RustCrypto;
+    type Crypto = CryptoBackend;
     type IndexData = RamStorageMock<{ NV_MEMORY_SIZE as usize }>;
     type PcrState = ();
     type ObjectSlots = FixedSlots<LoadedObject<Self::Crypto>, 4>;
@@ -66,12 +66,12 @@ impl Platform for CryptoPlatform {
 struct Sha256OnlyCrypto;
 
 impl Random for Sha256OnlyCrypto {
-    type Rng = <RustCrypto as Random>::Rng;
-    type Drbg = <RustCrypto as Random>::Drbg;
+    type Rng = <CryptoBackend as Random>::Rng;
+    type Drbg = <CryptoBackend as Random>::Drbg;
 }
 impl Hash for Sha256OnlyCrypto {
     type Sha1 = !;
-    type Sha256 = <RustCrypto as Hash>::Sha256;
+    type Sha256 = <CryptoBackend as Hash>::Sha256;
     type Sha384 = !;
     type Sha512 = !;
     type Sm3_256 = !;
@@ -81,7 +81,7 @@ impl Hash for Sha256OnlyCrypto {
 }
 impl Hmac for Sha256OnlyCrypto {
     type Sha1 = !;
-    type Sha256 = <RustCrypto as Hmac>::Sha256;
+    type Sha256 = <CryptoBackend as Hmac>::Sha256;
     type Sha384 = !;
     type Sha512 = !;
     type Sm3_256 = !;
@@ -142,7 +142,7 @@ impl Mlkem for Sha256OnlyCrypto {
 }
 impl Crypto for Sha256OnlyCrypto {
     fn ct_eq(a: &[u8], b: &[u8]) -> bool {
-        RustCrypto::ct_eq(a, b)
+        CryptoBackend::ct_eq(a, b)
     }
 }
 
@@ -278,22 +278,22 @@ fn read_nv_name<P: Platform>(engine: &mut Engine<'_, P>, nv_index: Handle) -> Na
 }
 
 fn make_ecdsa_signer(
-    rng: &mut <RustCrypto as Random>::Rng,
+    rng: &mut <CryptoBackend as Random>::Rng,
     handle: Handle,
     hierarchy: Handle,
     auth: &[u8],
     attrs: TpmaObject,
-) -> (LoadedObject<RustCrypto>, EccPublicKey<RustCrypto>) {
+) -> (LoadedObject<CryptoBackend>, EccPublicKey<CryptoBackend>) {
     let scheme = Some(TpmtEccScheme::Ecdsa(TpmiAlgHash::Sha256));
     let priv_key =
-        EccPrivateKey::<RustCrypto>::generate(rng, TpmEccCurve::NistP256, scheme).unwrap();
+        EccPrivateKey::<CryptoBackend>::generate(rng, TpmEccCurve::NistP256, scheme).unwrap();
     let mut x_buf: EccCoordBuffer = [0u8; MAX_ECC_COORD_BYTES];
     let mut y_buf: EccCoordBuffer = [0u8; MAX_ECC_COORD_BYTES];
     let point = priv_key.point(&mut x_buf, &mut y_buf).unwrap();
-    let pub_key = EccPublicKey::<RustCrypto>::load(TpmEccCurve::NistP256, scheme, point)
+    let pub_key = EccPublicKey::<CryptoBackend>::load(TpmEccCurve::NistP256, scheme, point)
         .unwrap()
         .unwrap();
-    let verify_key = EccPublicKey::<RustCrypto>::load(TpmEccCurve::NistP256, scheme, point)
+    let verify_key = EccPublicKey::<CryptoBackend>::load(TpmEccCurve::NistP256, scheme, point)
         .unwrap()
         .unwrap();
     let mut qn_buf = [0u8; 32];
@@ -328,17 +328,18 @@ fn make_ecdsa_signer(
 }
 
 fn make_ed25519_signer(
-    rng: &mut <RustCrypto as Random>::Rng,
+    rng: &mut <CryptoBackend as Random>::Rng,
     handle: Handle,
     scheme: TpmtEccScheme,
     name_alg: TpmiAlgHash,
-) -> LoadedObject<RustCrypto> {
+) -> LoadedObject<CryptoBackend> {
     let priv_key =
-        EccPrivateKey::<RustCrypto>::generate(rng, TpmEccCurve::Curve25519, Some(scheme)).unwrap();
+        EccPrivateKey::<CryptoBackend>::generate(rng, TpmEccCurve::Curve25519, Some(scheme))
+            .unwrap();
     let mut x_buf: EccCoordBuffer = [0u8; MAX_ECC_COORD_BYTES];
     let mut y_buf: EccCoordBuffer = [0u8; MAX_ECC_COORD_BYTES];
     let point = priv_key.point(&mut x_buf, &mut y_buf).unwrap();
-    let pub_key = EccPublicKey::<RustCrypto>::load(TpmEccCurve::Curve25519, Some(scheme), point)
+    let pub_key = EccPublicKey::<CryptoBackend>::load(TpmEccCurve::Curve25519, Some(scheme), point)
         .unwrap()
         .unwrap();
     let qn = NameBuf::Digest(TpmtHa::Sha256(&[0xBB; 32]).to_buf());
@@ -370,14 +371,15 @@ fn make_ed25519_signer(
 }
 
 fn make_mldsa_signer(
-    rng: &mut <RustCrypto as Random>::Rng,
+    rng: &mut <CryptoBackend as Random>::Rng,
     handle: Handle,
     name_alg: TpmiAlgHash,
-) -> LoadedObject<RustCrypto> {
-    let priv_key = MldsaPrivateKey::<RustCrypto>::generate(rng, TpmiMldsaParms::Mldsa44).unwrap();
+) -> LoadedObject<CryptoBackend> {
+    let priv_key =
+        MldsaPrivateKey::<CryptoBackend>::generate(rng, TpmiMldsaParms::Mldsa44).unwrap();
     let mut pk_buf: MldsaPubKeyBuffer = [0u8; TpmiMldsaParms::MAX_PUB_KEY_BYTES];
     let pk = priv_key.public(&mut pk_buf).unwrap();
-    let pub_key = MldsaPublicKey::<RustCrypto>::load(TpmiMldsaParms::Mldsa44, pk)
+    let pub_key = MldsaPublicKey::<CryptoBackend>::load(TpmiMldsaParms::Mldsa44, pk)
         .unwrap()
         .unwrap();
     let qn = NameBuf::Digest(TpmtHa::Sha256(&[0xCC; 32]).to_buf());
@@ -407,14 +409,15 @@ fn make_mldsa_signer(
 }
 
 fn make_hash_mldsa_signer(
-    rng: &mut <RustCrypto as Random>::Rng,
+    rng: &mut <CryptoBackend as Random>::Rng,
     handle: Handle,
     prehash: TpmiAlgHash,
-) -> LoadedObject<RustCrypto> {
-    let priv_key = MldsaPrivateKey::<RustCrypto>::generate(rng, TpmiMldsaParms::Mldsa44).unwrap();
+) -> LoadedObject<CryptoBackend> {
+    let priv_key =
+        MldsaPrivateKey::<CryptoBackend>::generate(rng, TpmiMldsaParms::Mldsa44).unwrap();
     let mut pk_buf: MldsaPubKeyBuffer = [0u8; TpmiMldsaParms::MAX_PUB_KEY_BYTES];
     let pk = priv_key.public(&mut pk_buf).unwrap();
-    let pub_key = MldsaPublicKey::<RustCrypto>::load(TpmiMldsaParms::Mldsa44, pk)
+    let pub_key = MldsaPublicKey::<CryptoBackend>::load(TpmiMldsaParms::Mldsa44, pk)
         .unwrap()
         .unwrap();
     let qn = NameBuf::Digest(TpmtHa::Sha256(&[0xDD; 32]).to_buf());
@@ -443,7 +446,7 @@ fn make_hash_mldsa_signer(
     }
 }
 
-fn make_hmac_signer(handle: Handle, secret: &[u8]) -> LoadedObject<RustCrypto> {
+fn make_hmac_signer(handle: Handle, secret: &[u8]) -> LoadedObject<CryptoBackend> {
     let qn = NameBuf::Digest(TpmtHa::Sha256(&[0xEE; 32]).to_buf());
     LoadedObject {
         handle,
@@ -722,7 +725,8 @@ fn large_index_digest_certify_and_size_limit() {
     assert_eq!(out.signature, None);
     let mut expected_digest_buf = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
     let expected_digest =
-        hash::<RustCrypto>(TpmiAlgHash::Sha384, &[&full_data], &mut expected_digest_buf).unwrap();
+        hash::<CryptoBackend>(TpmiAlgHash::Sha384, &[&full_data], &mut expected_digest_buf)
+            .unwrap();
     match out.certify_info.0.attested {
         TpmuAttest::NvDigest(info) => {
             assert_eq!(info.index_name, expected_name.as_name());
@@ -743,7 +747,7 @@ fn signed_certify_ecdsa_hmac_eddsa_mldsa_and_obfuscation() {
     let data = b"certified-nv-payload-0123456789";
 
     let mut engine = start_engine(&mut platform, &mut state);
-    let mut rng = <RustCrypto as Random>::Rng::default();
+    let mut rng = <CryptoBackend as Random>::Rng::default();
     let ecdsa_handle = Handle(0x8000_0000);
     let (ecdsa_obj, ecdsa_verify_key) = make_ecdsa_signer(
         &mut rng,
@@ -807,7 +811,7 @@ fn signed_certify_ecdsa_hmac_eddsa_mldsa_and_obfuscation() {
     assert_eq!(out.certify_info.0.firmware_version, 0xDEAD_BEEF_CAFE_BABE);
     assert!(matches!(out.signature, Some(TpmtSignature::Ecdsa(_))));
     let attest_len = out.certify_info.0.marshal(&mut attest_buf);
-    let attest_digest = hash::<RustCrypto>(
+    let attest_digest = hash::<CryptoBackend>(
         TpmiAlgHash::Sha256,
         &[&attest_buf[..attest_len]],
         &mut digest_buf,
@@ -837,14 +841,14 @@ fn signed_certify_ecdsa_hmac_eddsa_mldsa_and_obfuscation() {
     .unwrap();
     assert_ne!(out.certify_info.0.firmware_version, 0xDEAD_BEEF_CAFE_BABE);
     let attest_len = out.certify_info.0.marshal(&mut attest_buf);
-    let attest_digest = hash::<RustCrypto>(
+    let attest_digest = hash::<CryptoBackend>(
         TpmiAlgHash::Sha256,
         &[&attest_buf[..attest_len]],
         &mut digest_buf,
     )
     .unwrap();
     let mut mac_buf = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
-    let expected_mac = hmac::<RustCrypto>(
+    let expected_mac = hmac::<CryptoBackend>(
         TpmiAlgHash::Sha256,
         hmac_secret,
         &[attest_digest.digest()],
@@ -870,7 +874,7 @@ fn signed_certify_ecdsa_hmac_eddsa_mldsa_and_obfuscation() {
     )
     .unwrap();
     assert!(matches!(out.signature, Some(TpmtSignature::Mldsa(_))));
-    let expected = hash::<RustCrypto>(TpmiAlgHash::Sha384, &[data], &mut digest_buf).unwrap();
+    let expected = hash::<CryptoBackend>(TpmiAlgHash::Sha384, &[data], &mut digest_buf).unwrap();
     match out.certify_info.0.attested {
         TpmuAttest::NvDigest(info) => assert_eq!(info.nv_digest.as_slice(), expected.digest()),
         other => panic!("expected NvDigest, got {other:?}"),
@@ -893,7 +897,7 @@ fn signed_certify_ecdsa_hmac_eddsa_mldsa_and_obfuscation() {
     )
     .unwrap();
     assert!(matches!(out.signature, Some(TpmtSignature::HashMldsa(_))));
-    let expected = hash::<RustCrypto>(TpmiAlgHash::Sha512, &[data], &mut digest_buf).unwrap();
+    let expected = hash::<CryptoBackend>(TpmiAlgHash::Sha512, &[data], &mut digest_buf).unwrap();
     match out.certify_info.0.attested {
         TpmuAttest::NvDigest(info) => assert_eq!(info.nv_digest.as_slice(), expected.digest()),
         other => panic!("expected NvDigest, got {other:?}"),
@@ -908,7 +912,7 @@ fn ed25519_eddsa_and_hasheddsa_nv_digest_hash_selection() {
     let data = b"ed25519-digest-selection";
 
     let mut engine = start_engine(&mut platform, &mut state);
-    let mut rng = <RustCrypto as Random>::Rng::default();
+    let mut rng = <CryptoBackend as Random>::Rng::default();
     // Pure Ed25519 (`name_alg = Sha384`) -> uses `name_alg` (SHA-384).
     let ed_handle = Handle(0x8000_0000);
     let ed_obj = make_ed25519_signer(
@@ -957,7 +961,7 @@ fn ed25519_eddsa_and_hasheddsa_nv_digest_hash_selection() {
     )
     .unwrap();
     assert!(matches!(out.signature, Some(TpmtSignature::Eddsa(_))));
-    let expected = hash::<RustCrypto>(TpmiAlgHash::Sha384, &[data], &mut digest_buf).unwrap();
+    let expected = hash::<CryptoBackend>(TpmiAlgHash::Sha384, &[data], &mut digest_buf).unwrap();
     match out.certify_info.0.attested {
         TpmuAttest::NvDigest(info) => assert_eq!(info.nv_digest.as_slice(), expected.digest()),
         other => panic!("expected NvDigest, got {other:?}"),
@@ -979,7 +983,7 @@ fn ed25519_eddsa_and_hasheddsa_nv_digest_hash_selection() {
     )
     .unwrap();
     assert!(matches!(out.signature, Some(TpmtSignature::HashEddsa(_))));
-    let expected = hash::<RustCrypto>(TpmiAlgHash::Sha512, &[data], &mut digest_buf).unwrap();
+    let expected = hash::<CryptoBackend>(TpmiAlgHash::Sha512, &[data], &mut digest_buf).unwrap();
     match out.certify_info.0.attested {
         TpmuAttest::NvDigest(info) => assert_eq!(info.nv_digest.as_slice(), expected.digest()),
         other => panic!("expected NvDigest, got {other:?}"),
@@ -1160,7 +1164,7 @@ fn handle_session_auth_and_scheme_validation_order() {
     let idx = Handle(0x0150_0007);
 
     let mut engine = start_engine(&mut platform, &mut state);
-    let mut rng = <RustCrypto as Random>::Rng::default();
+    let mut rng = <CryptoBackend as Random>::Rng::default();
     let signer_handle = Handle(0x8000_0000);
     let (signer_obj, _) = make_ecdsa_signer(
         &mut rng,

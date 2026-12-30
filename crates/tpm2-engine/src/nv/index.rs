@@ -690,7 +690,7 @@ mod tests {
     use tpm2::crypto::backend::Random;
     use tpm2::errors::Position;
     use tpm2::{Handle, Tpm2b, Tpm2bAuth, Tpm2bDigest, TpmaNv, TpmiAlgHash, TpmsNvPublic};
-    use tpm2_rustcrypto::RustCrypto;
+    use tpm2_boringssl::BoringSsl as CryptoBackend;
 
     use super::super::manager::MAX_ITEMS;
     use super::super::types::ItemMetadata;
@@ -780,7 +780,7 @@ mod tests {
     }
 
     impl Platform for TestPlatform {
-        type Crypto = RustCrypto;
+        type Crypto = CryptoBackend;
         type IndexData = FaultyStorage;
         type PcrState = ();
         type ObjectSlots = FixedSlots<crate::object::LoadedObject<Self::Crypto>, 0>;

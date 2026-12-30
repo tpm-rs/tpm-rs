@@ -20,6 +20,7 @@ use tpm2::{
     TpmtEccScheme, TpmtKeyedHashScheme, TpmtPublic, TpmtSensitive, TpmtSymDefObject,
     TpmtTkHashcheck, TpmtTkVerified, TpmuSensitiveComposite, Unmarshal,
 };
+use tpm2_boringssl::BoringSsl as CryptoBackend;
 use tpm2_client::protocol::unmarshal_response;
 use tpm2_client::sessions::{AuthorizationArea, PasswordSession};
 use tpm2_client::{ClientError, run_command, run_command_with_sessions};
@@ -30,13 +31,12 @@ use tpm2_engine::pcr::PcClientSha256Pcrs;
 use tpm2_engine::platform::{FixedSlots, Platform};
 use tpm2_engine::state::{Nv, PersistentData, Session, State};
 use tpm2_engine::{Engine, MAX_COMMAND_SIZE, MAX_RESPONSE_SIZE};
-use tpm2_rustcrypto::RustCrypto;
 
 #[derive(Default)]
 struct ImportPlatform;
 
 impl Platform for ImportPlatform {
-    type Crypto = RustCrypto;
+    type Crypto = CryptoBackend;
     type IndexData = RamStorageMock<{ NV_MEMORY_SIZE as usize }>;
     type ObjectSlots = FixedSlots<LoadedObject<Self::Crypto>, 6>;
     type SessionSlots = FixedSlots<Session, 4>;
@@ -54,7 +54,7 @@ impl Platform for ImportPlatform {
 }
 
 fn new_state() -> State<ImportPlatform> {
-    let mut rng = <RustCrypto as Random>::Rng::default();
+    let mut rng = <CryptoBackend as Random>::Rng::default();
     let nv = Nv::<ImportPlatform> {
         persistent: PersistentData::provision(&mut rng).unwrap(),
         ..Default::default()
@@ -156,7 +156,7 @@ fn compute_name(public: &TpmtPublic<'_>) -> Vec<u8> {
     let mut pub_buf = [0u8; TpmtPublic::MAX_SIZE];
     let pub_len = public.marshal(&mut pub_buf);
     let mut d_buf = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
-    let digest = hash::<RustCrypto>(alg, &[&pub_buf[..pub_len]], &mut d_buf).unwrap();
+    let digest = hash::<CryptoBackend>(alg, &[&pub_buf[..pub_len]], &mut d_buf).unwrap();
     let mut name_buf = [0u8; Name::MAX_BYTES];
     Name::Digest(digest).to_bytes(&mut name_buf).to_vec()
 }
@@ -165,24 +165,25 @@ fn compute_name(public: &TpmtPublic<'_>) -> Vec<u8> {
 /// `"DUPLICATE"` label (supports ECC ECDH+KDFe and ML-KEM Labeled KEM).
 fn encapsulate_duplicate_seed(
     parent_pub: &TpmtPublic<'_>,
-    rng: &mut <RustCrypto as Random>::Rng,
+    rng: &mut <CryptoBackend as Random>::Rng,
 ) -> (Vec<u8>, Vec<u8>) {
     let parent_name_alg = parent_pub.name_alg.unwrap();
     let digest_size = parent_name_alg.digest_size();
     let mut seed = vec![0u8; digest_size];
     match parent_pub.parms_and_id {
         PublicParmsAndId::Ecc(parms, point) => {
-            let parent_key = EccPublicKey::<RustCrypto>::load(parms.curve_id, parms.scheme, point)
-                .unwrap()
-                .unwrap();
-            let eph = EccPrivateKey::<RustCrypto>::generate(rng, parms.curve_id, None).unwrap();
+            let parent_key =
+                EccPublicKey::<CryptoBackend>::load(parms.curve_id, parms.scheme, point)
+                    .unwrap()
+                    .unwrap();
+            let eph = EccPrivateKey::<CryptoBackend>::generate(rng, parms.curve_id, None).unwrap();
             let mut ex: EccCoordBuffer = [0u8; tpm2::crypto::MAX_ECC_COORD_BYTES];
             let mut ey: EccCoordBuffer = [0u8; tpm2::crypto::MAX_ECC_COORD_BYTES];
             let eph_pt = eph.point(&mut ex, &mut ey).unwrap();
             let mut zx: EccCoordBuffer = [0u8; tpm2::crypto::MAX_ECC_COORD_BYTES];
             let mut zy: EccCoordBuffer = [0u8; tpm2::crypto::MAX_ECC_COORD_BYTES];
             let z = eph.ecdh(&parent_key, &mut zx, &mut zy).unwrap().unwrap();
-            kdfe::<RustCrypto>(
+            kdfe::<CryptoBackend>(
                 parent_name_alg,
                 z.x.as_slice(),
                 c"DUPLICATE",
@@ -195,7 +196,7 @@ fn encapsulate_duplicate_seed(
             (seed, pt_buf[..pt_len].to_vec())
         }
         PublicParmsAndId::Mlkem(parms, pk) => {
-            let parent_key = MlkemPublicKey::<RustCrypto>::load(parms.parameter_set, pk)
+            let parent_key = MlkemPublicKey::<CryptoBackend>::load(parms.parameter_set, pk)
                 .unwrap()
                 .unwrap();
             let mut ct_buf: MlkemCiphertextBuffer = [0u8; TpmiMlkemParms::MAX_CT_BYTES];
@@ -203,7 +204,7 @@ fn encapsulate_duplicate_seed(
             let (ct, ss) = parent_key
                 .encapsulate(rng, &mut ct_buf, &mut ss_buf)
                 .unwrap();
-            kdfa::<RustCrypto>(
+            kdfa::<CryptoBackend>(
                 parent_name_alg,
                 ss.as_slice(),
                 c"DUPLICATE",
@@ -225,7 +226,7 @@ fn build_duplication_package(
     sensitive: &TpmtSensitive<'_>,
     inner: Option<(TpmtSymDefObject, &[u8])>,
     use_outer: bool,
-    rng: &mut <RustCrypto as Random>::Rng,
+    rng: &mut <CryptoBackend as Random>::Rng,
 ) -> (Vec<u8>, Vec<u8>) {
     let obj_name_alg = public.name_alg.unwrap();
     let obj_name = compute_name(public);
@@ -239,7 +240,7 @@ fn build_duplication_package(
     // Optional inner wrapper: prepend `TPM2B_DIGEST(H(2b_sens || name))` and CFB-encrypt (zero IV).
     if let Some((sym_def, key_bytes)) = inner {
         let mut d_buf = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
-        let inner_digest = hash::<RustCrypto>(obj_name_alg, &[&payload, &obj_name], &mut d_buf)
+        let inner_digest = hash::<CryptoBackend>(obj_name_alg, &[&payload, &obj_name], &mut d_buf)
             .unwrap()
             .digest()
             .to_vec();
@@ -251,7 +252,7 @@ fn build_duplication_package(
         let sym_key = SymmetricKey::new(sym_def.alg, key_bytes).unwrap();
         let mut iv = Block::default();
         sym_key
-            .crypt::<RustCrypto>(Direction::Encrypt, CipherInput::Cfb(&mut iv, &mut wrapped))
+            .crypt::<CryptoBackend>(Direction::Encrypt, CipherInput::Cfb(&mut iv, &mut wrapped))
             .unwrap();
         payload = wrapped;
     }
@@ -269,7 +270,7 @@ fn build_duplication_package(
         in_sym_seed = enc_seed;
 
         let mut sym_key_bytes = vec![0u8; parent_sym.alg.key_bytes()];
-        kdfa::<RustCrypto>(
+        kdfa::<CryptoBackend>(
             parent_name_alg,
             &seed,
             c"STORAGE",
@@ -280,11 +281,11 @@ fn build_duplication_package(
         let sym_key = SymmetricKey::new(parent_sym.alg, &sym_key_bytes).unwrap();
         let mut iv = Block::default();
         sym_key
-            .crypt::<RustCrypto>(Direction::Encrypt, CipherInput::Cfb(&mut iv, &mut payload))
+            .crypt::<CryptoBackend>(Direction::Encrypt, CipherInput::Cfb(&mut iv, &mut payload))
             .unwrap();
 
         let mut hmac_key = vec![0u8; parent_name_alg.digest_size()];
-        kdfa::<RustCrypto>(
+        kdfa::<CryptoBackend>(
             parent_name_alg,
             &seed,
             c"INTEGRITY",
@@ -293,7 +294,7 @@ fn build_duplication_package(
         )
         .unwrap();
         let mut mac_buf = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
-        let mac = hmac::<RustCrypto>(
+        let mac = hmac::<CryptoBackend>(
             parent_name_alg,
             &hmac_key,
             &[&payload, &obj_name],
@@ -344,7 +345,7 @@ fn import_all_wrapper_combos_across_ecc_and_mlkem_parents_and_use_keys() {
     let mut state = new_state();
     let mut engine = Engine::init(&mut platform, &mut state);
     startup(&mut engine);
-    let mut rng = <RustCrypto as Random>::Rng::default();
+    let mut rng = <CryptoBackend as Random>::Rng::default();
 
     let storage_attrs = TpmaObject::FIXED_TPM
         | TpmaObject::FIXED_PARENT
@@ -413,7 +414,7 @@ fn import_all_wrapper_combos_across_ecc_and_mlkem_parents_and_use_keys() {
     }
 
     // Generate an external ECDSA P-256 signing key to import across all 4 wrapper combos.
-    let sign_priv = EccPrivateKey::<RustCrypto>::generate(
+    let sign_priv = EccPrivateKey::<CryptoBackend>::generate(
         &mut rng,
         TpmEccCurve::NistP256,
         Some(TpmtEccScheme::Ecdsa(TpmiAlgHash::Sha256)),
@@ -567,7 +568,7 @@ fn import_all_wrapper_combos_across_ecc_and_mlkem_parents_and_use_keys() {
     {
         let secret = b"imported-sealed-payload";
         let mut hbuf = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
-        let unique = hash::<RustCrypto>(TpmiAlgHash::Sha256, &[&seed, secret], &mut hbuf)
+        let unique = hash::<CryptoBackend>(TpmiAlgHash::Sha256, &[&seed, secret], &mut hbuf)
             .unwrap()
             .digest()
             .to_vec();
@@ -638,7 +639,7 @@ fn import_all_wrapper_combos_across_ecc_and_mlkem_parents_and_use_keys() {
     {
         let key_bytes = b"imported-hmac-secret-key";
         let mut hbuf = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
-        let unique = hash::<RustCrypto>(TpmiAlgHash::Sha256, &[&seed, key_bytes], &mut hbuf)
+        let unique = hash::<CryptoBackend>(TpmiAlgHash::Sha256, &[&seed, key_bytes], &mut hbuf)
             .unwrap()
             .digest()
             .to_vec();
@@ -708,7 +709,7 @@ fn import_all_wrapper_combos_across_ecc_and_mlkem_parents_and_use_keys() {
         )
         .unwrap();
         let mut exp_buf = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
-        let exp = hmac::<RustCrypto>(
+        let exp = hmac::<CryptoBackend>(
             TpmiAlgHash::Sha256,
             key_bytes,
             &[b"hello-import"],
@@ -726,10 +727,10 @@ fn import_all_wrapper_combos_across_ecc_and_mlkem_parents_and_use_keys() {
         .unwrap();
     }
 
-    // (c) ML-KEM-512 decrypt key
+    // (c) ML-KEM-768 decrypt key
     {
         let kem_priv =
-            MlkemPrivateKey::<RustCrypto>::generate(&mut rng, TpmiMlkemParms::Mlkem512).unwrap();
+            MlkemPrivateKey::<CryptoBackend>::generate(&mut rng, TpmiMlkemParms::Mlkem768).unwrap();
         let mut pk_buf = [0u8; TpmiMlkemParms::MAX_PUB_KEY_BYTES];
         let pk = kem_priv.public(&mut pk_buf).unwrap();
         let mut seed_buf = [0u8; 64];
@@ -741,7 +742,7 @@ fn import_all_wrapper_combos_across_ecc_and_mlkem_parents_and_use_keys() {
             parms_and_id: PublicParmsAndId::Mlkem(
                 TpmsMlkemParms {
                     symmetric: None,
-                    parameter_set: TpmiMlkemParms::Mlkem512,
+                    parameter_set: TpmiMlkemParms::Mlkem768,
                 },
                 pk,
             ),
@@ -822,7 +823,7 @@ fn import_negative_error_matrix() {
     let mut state = new_state();
     let mut engine = Engine::init(&mut platform, &mut state);
     startup(&mut engine);
-    let mut rng = <RustCrypto as Random>::Rng::default();
+    let mut rng = <CryptoBackend as Random>::Rng::default();
 
     let storage_attrs = TpmaObject::FIXED_TPM
         | TpmaObject::FIXED_PARENT
@@ -882,7 +883,7 @@ fn import_negative_error_matrix() {
         },
     );
 
-    let key_priv = EccPrivateKey::<RustCrypto>::generate(
+    let key_priv = EccPrivateKey::<CryptoBackend>::generate(
         &mut rng,
         TpmEccCurve::NistP256,
         Some(TpmtEccScheme::Ecdsa(TpmiAlgHash::Sha256)),

@@ -21,6 +21,7 @@ use tpm2::{
     TpmsSignatureRsa, TpmtEccScheme, TpmtHa, TpmtHaBuf, TpmtRsaScheme, TpmtSignature,
     TpmtTkHashcheck, TpmtTkVerified, Unmarshal, UnmarshalResponse,
 };
+use tpm2_boringssl::BoringSsl as CryptoBackend;
 use tpm2_client::sessions::PasswordSession;
 use tpm2_client::{ClientError, run_command, run_command_with_sessions};
 use tpm2_engine::nv::nv_capacity::NV_MEMORY_SIZE;
@@ -29,7 +30,6 @@ use tpm2_engine::object::{AuthBuf, KeyedHashSecret, LoadedObject, ObjectKey};
 use tpm2_engine::platform::{FixedSlots, Platform};
 use tpm2_engine::state::{PROOF_SIZE, Session, State};
 use tpm2_engine::{Engine, MAX_COMMAND_SIZE, MAX_RESPONSE_SIZE, ResponseBufferTooSmall};
-use tpm2_rustcrypto::RustCrypto;
 
 type TestClientError = ClientError<ResponseBufferTooSmall>;
 
@@ -37,7 +37,7 @@ type TestClientError = ClientError<ResponseBufferTooSmall>;
 struct CryptoPlatform;
 
 impl Platform for CryptoPlatform {
-    type Crypto = RustCrypto;
+    type Crypto = CryptoBackend;
     type IndexData = RamStorageMock<{ NV_MEMORY_SIZE as usize }>;
     type ObjectSlots = FixedSlots<LoadedObject<Self::Crypto>, 16>;
     type SessionSlots = FixedSlots<Session, 0>;
@@ -85,7 +85,7 @@ fn compute_hashcheck_hmac(
     let tag_bytes = TpmSt::HASHCHECK.id().to_be_bytes();
     let alg_bytes = Alg::from(hash_alg).id().to_be_bytes();
     let mut out = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
-    let mac = hmac::<RustCrypto>(
+    let mac = hmac::<CryptoBackend>(
         CryptoPlatform::CONTEXT_INTEGRITY_HASH_ALG,
         proof,
         &[&tag_bytes, &alg_bytes, digest],
@@ -106,7 +106,7 @@ fn compute_verified_hmac(
     let mut name_buf = [0u8; Name::MAX_BYTES];
     let name_bytes = name.as_name().to_bytes(&mut name_buf);
     let mut out = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
-    let mac = hmac::<RustCrypto>(
+    let mac = hmac::<CryptoBackend>(
         CryptoPlatform::CONTEXT_INTEGRITY_HASH_ALG,
         proof,
         &[&tag_bytes, digest, name_bytes, &alg_bytes],
@@ -317,27 +317,27 @@ fn make_mldsa(
     auth: &[u8],
     parms: TpmsMldsaParms,
     include_private: bool,
-) -> (LoadedObject<RustCrypto>, MldsaPublicKey<RustCrypto>) {
+) -> (LoadedObject<CryptoBackend>, MldsaPublicKey<CryptoBackend>) {
     let parameter_set = parms.parameter_set;
-    let mut rng = <RustCrypto as Random>::Rng::default();
-    let priv_key = MldsaPrivateKey::<RustCrypto>::generate(&mut rng, parameter_set).unwrap();
+    let mut rng = <CryptoBackend as Random>::Rng::default();
+    let priv_key = MldsaPrivateKey::<CryptoBackend>::generate(&mut rng, parameter_set).unwrap();
     let mut pk_buf: MldsaPubKeyBuffer = [0u8; TpmiMldsaParms::MAX_PUB_KEY_BYTES];
     let pk_2b = priv_key.public(&mut pk_buf).unwrap();
-    let pub_key = MldsaPublicKey::<RustCrypto>::load(parameter_set, pk_2b)
+    let pub_key = MldsaPublicKey::<CryptoBackend>::load(parameter_set, pk_2b)
         .unwrap()
         .unwrap();
-    let pub_key_copy = MldsaPublicKey::<RustCrypto>::load(parameter_set, pk_2b)
+    let pub_key_copy = MldsaPublicKey::<CryptoBackend>::load(parameter_set, pk_2b)
         .unwrap()
         .unwrap();
 
     let private = if include_private {
         let mut seed_buf = [0u8; 32];
         let seed_2b = priv_key.seed(&mut seed_buf).unwrap();
-        let pk_for_priv = MldsaPublicKey::<RustCrypto>::load(parameter_set, pk_2b)
+        let pk_for_priv = MldsaPublicKey::<CryptoBackend>::load(parameter_set, pk_2b)
             .unwrap()
             .unwrap();
         Some(
-            MldsaPrivateKey::<RustCrypto>::load(pk_for_priv, seed_2b)
+            MldsaPrivateKey::<CryptoBackend>::load(pk_for_priv, seed_2b)
                 .unwrap()
                 .unwrap(),
         )
@@ -383,28 +383,32 @@ fn make_ecdsa_p384(
     auth: &[u8],
     scheme: Option<TpmtEccScheme>,
     include_private: bool,
-) -> (LoadedObject<RustCrypto>, EccPublicKey<RustCrypto>, NameBuf) {
-    let mut rng = <RustCrypto as Random>::Rng::default();
+) -> (
+    LoadedObject<CryptoBackend>,
+    EccPublicKey<CryptoBackend>,
+    NameBuf,
+) {
+    let mut rng = <CryptoBackend as Random>::Rng::default();
     let priv_key =
-        EccPrivateKey::<RustCrypto>::generate(&mut rng, TpmEccCurve::NistP384, scheme).unwrap();
+        EccPrivateKey::<CryptoBackend>::generate(&mut rng, TpmEccCurve::NistP384, scheme).unwrap();
     let mut x_buf: EccCoordBuffer = [0u8; TpmEccCurve::MAX_ECC_KEY_BYTES];
     let mut y_buf: EccCoordBuffer = [0u8; TpmEccCurve::MAX_ECC_KEY_BYTES];
     let pt = priv_key.point(&mut x_buf, &mut y_buf).unwrap();
-    let pub_key = EccPublicKey::<RustCrypto>::load(TpmEccCurve::NistP384, scheme, pt)
+    let pub_key = EccPublicKey::<CryptoBackend>::load(TpmEccCurve::NistP384, scheme, pt)
         .unwrap()
         .unwrap();
-    let pub_key_copy = EccPublicKey::<RustCrypto>::load(TpmEccCurve::NistP384, scheme, pt)
+    let pub_key_copy = EccPublicKey::<CryptoBackend>::load(TpmEccCurve::NistP384, scheme, pt)
         .unwrap()
         .unwrap();
 
     let private = if include_private {
         let mut d_buf: EccCoordBuffer = [0u8; TpmEccCurve::MAX_ECC_KEY_BYTES];
         let d = priv_key.scalar(&mut d_buf).unwrap();
-        let pk_for_priv = EccPublicKey::<RustCrypto>::load(TpmEccCurve::NistP384, scheme, pt)
+        let pk_for_priv = EccPublicKey::<CryptoBackend>::load(TpmEccCurve::NistP384, scheme, pt)
             .unwrap()
             .unwrap();
         Some(
-            EccPrivateKey::<RustCrypto>::load(pk_for_priv, d)
+            EccPrivateKey::<CryptoBackend>::load(pk_for_priv, d)
                 .unwrap()
                 .unwrap(),
         )
@@ -1194,12 +1198,12 @@ fn ecdsa_and_general_signing_error_cases() {
         Err(TpmRc::KEY.with(Position::handle(1)))
     );
 
-    let mut kem_rng = <RustCrypto as Random>::Rng::default();
+    let mut kem_rng = <CryptoBackend as Random>::Rng::default();
     let kem_priv =
-        MlkemPrivateKey::<RustCrypto>::generate(&mut kem_rng, TpmiMlkemParms::Mlkem768).unwrap();
+        MlkemPrivateKey::<CryptoBackend>::generate(&mut kem_rng, TpmiMlkemParms::Mlkem768).unwrap();
     let mut kem_pk_buf: MlkemPubKeyBuffer = [0u8; TpmiMlkemParms::MAX_PUB_KEY_BYTES];
     let kem_pk_2b = kem_priv.public(&mut kem_pk_buf).unwrap();
-    let kem_pub = MlkemPublicKey::<RustCrypto>::load(TpmiMlkemParms::Mlkem768, kem_pk_2b)
+    let kem_pub = MlkemPublicKey::<CryptoBackend>::load(TpmiMlkemParms::Mlkem768, kem_pk_2b)
         .unwrap()
         .unwrap();
     let h_kem = Handle(0x8000_0006);
@@ -1787,18 +1791,19 @@ fn make_hash_mldsa(
     attrs: TpmaObject,
     parms: TpmsHashMldsaParms,
 ) -> (
-    LoadedObject<RustCrypto>,
-    MldsaPublicKey<RustCrypto>,
+    LoadedObject<CryptoBackend>,
+    MldsaPublicKey<CryptoBackend>,
     NameBuf,
 ) {
-    let mut rng = <RustCrypto as Random>::Rng::default();
-    let priv_key = MldsaPrivateKey::<RustCrypto>::generate(&mut rng, parms.parameter_set).unwrap();
+    let mut rng = <CryptoBackend as Random>::Rng::default();
+    let priv_key =
+        MldsaPrivateKey::<CryptoBackend>::generate(&mut rng, parms.parameter_set).unwrap();
     let mut pk_buf: MldsaPubKeyBuffer = [0u8; TpmiMldsaParms::MAX_PUB_KEY_BYTES];
     let pk_2b = priv_key.public(&mut pk_buf).unwrap();
-    let pub_key = MldsaPublicKey::<RustCrypto>::load(parms.parameter_set, pk_2b)
+    let pub_key = MldsaPublicKey::<CryptoBackend>::load(parms.parameter_set, pk_2b)
         .unwrap()
         .unwrap();
-    let pub_key_copy = MldsaPublicKey::<RustCrypto>::load(parms.parameter_set, pk_2b)
+    let pub_key_copy = MldsaPublicKey::<CryptoBackend>::load(parms.parameter_set, pk_2b)
         .unwrap()
         .unwrap();
     let name = NameBuf::Digest(TpmtHaBuf::Sha256([0x61; 32]));
@@ -2000,20 +2005,25 @@ fn make_ed25519(
     hierarchy: Handle,
     attrs: TpmaObject,
     scheme: TpmtEccScheme,
-) -> (LoadedObject<RustCrypto>, EccPublicKey<RustCrypto>, NameBuf) {
-    let mut rng = <RustCrypto as Random>::Rng::default();
+) -> (
+    LoadedObject<CryptoBackend>,
+    EccPublicKey<CryptoBackend>,
+    NameBuf,
+) {
+    let mut rng = <CryptoBackend as Random>::Rng::default();
     let priv_key =
-        EccPrivateKey::<RustCrypto>::generate(&mut rng, TpmEccCurve::Curve25519, Some(scheme))
+        EccPrivateKey::<CryptoBackend>::generate(&mut rng, TpmEccCurve::Curve25519, Some(scheme))
             .unwrap();
     let mut x_buf: EccCoordBuffer = [0u8; TpmEccCurve::MAX_ECC_KEY_BYTES];
     let mut y_buf: EccCoordBuffer = [0u8; TpmEccCurve::MAX_ECC_KEY_BYTES];
     let pt = priv_key.point(&mut x_buf, &mut y_buf).unwrap();
-    let pub_key = EccPublicKey::<RustCrypto>::load(TpmEccCurve::Curve25519, Some(scheme), pt)
+    let pub_key = EccPublicKey::<CryptoBackend>::load(TpmEccCurve::Curve25519, Some(scheme), pt)
         .unwrap()
         .unwrap();
-    let pub_key_copy = EccPublicKey::<RustCrypto>::load(TpmEccCurve::Curve25519, Some(scheme), pt)
-        .unwrap()
-        .unwrap();
+    let pub_key_copy =
+        EccPublicKey::<CryptoBackend>::load(TpmEccCurve::Curve25519, Some(scheme), pt)
+            .unwrap()
+            .unwrap();
     let name = NameBuf::Digest(TpmtHaBuf::Sha256([0x51; 32]));
     let obj = LoadedObject {
         handle,
@@ -2210,7 +2220,7 @@ fn rsa_and_sm2_sign_and_verify_digest() {
     fn mock_rsa_sig(domain: &[u8], modulus: &[u8; 256], digest: TpmtHa<'_>, out: &mut [u8; 256]) {
         let alg = Alg::from(digest.hash_alg()).id().to_be_bytes();
         out.fill(0);
-        let _ = hash::<RustCrypto>(
+        let _ = hash::<CryptoBackend>(
             TpmiAlgHash::Sha256,
             &[domain, modulus, &alg, digest.digest()],
             &mut out[..32],
@@ -2391,8 +2401,10 @@ fn rsa_and_sm2_sign_and_verify_digest() {
             out_r: &mut [u8; 32],
             out_s: &mut [u8; 32],
         ) -> Result<(), CryptoError> {
-            let _ = hash::<RustCrypto>(TpmiAlgHash::Sha256, &[b"SM2-R", &self.public.0, e], out_r)?;
-            let _ = hash::<RustCrypto>(TpmiAlgHash::Sha256, &[b"SM2-S", &self.public.0, e], out_s)?;
+            let _ =
+                hash::<CryptoBackend>(TpmiAlgHash::Sha256, &[b"SM2-R", &self.public.0, e], out_r)?;
+            let _ =
+                hash::<CryptoBackend>(TpmiAlgHash::Sha256, &[b"SM2-S", &self.public.0, e], out_s)?;
             Ok(())
         }
         fn sm2_verify(
@@ -2403,8 +2415,8 @@ fn rsa_and_sm2_sign_and_verify_digest() {
         ) -> Result<bool, CryptoError> {
             let mut r = [0u8; 32];
             let mut s = [0u8; 32];
-            let _ = hash::<RustCrypto>(TpmiAlgHash::Sha256, &[b"SM2-R", &public.0, e], &mut r)?;
-            let _ = hash::<RustCrypto>(TpmiAlgHash::Sha256, &[b"SM2-S", &public.0, e], &mut s)?;
+            let _ = hash::<CryptoBackend>(TpmiAlgHash::Sha256, &[b"SM2-R", &public.0, e], &mut r)?;
+            let _ = hash::<CryptoBackend>(TpmiAlgHash::Sha256, &[b"SM2-S", &public.0, e], &mut s)?;
             Ok(sig_r == &r && sig_s == &s)
         }
     }
@@ -2415,9 +2427,9 @@ fn rsa_and_sm2_sign_and_verify_digest() {
     }
     impl Hash for RsaSm2Crypto {
         type Sha1 = !;
-        type Sha256 = <RustCrypto as Hash>::Sha256;
-        type Sha384 = <RustCrypto as Hash>::Sha384;
-        type Sha512 = <RustCrypto as Hash>::Sha512;
+        type Sha256 = <CryptoBackend as Hash>::Sha256;
+        type Sha384 = <CryptoBackend as Hash>::Sha384;
+        type Sha512 = <CryptoBackend as Hash>::Sha512;
         type Sm3_256 = !;
         type Sha3_256 = !;
         type Sha3_384 = !;
@@ -2425,9 +2437,9 @@ fn rsa_and_sm2_sign_and_verify_digest() {
     }
     impl Hmac for RsaSm2Crypto {
         type Sha1 = !;
-        type Sha256 = <RustCrypto as Hmac>::Sha256;
-        type Sha384 = <RustCrypto as Hmac>::Sha384;
-        type Sha512 = <RustCrypto as Hmac>::Sha512;
+        type Sha256 = <CryptoBackend as Hmac>::Sha256;
+        type Sha384 = <CryptoBackend as Hmac>::Sha384;
+        type Sha512 = <CryptoBackend as Hmac>::Sha512;
         type Sm3_256 = !;
         type Sha3_256 = !;
         type Sha3_384 = !;

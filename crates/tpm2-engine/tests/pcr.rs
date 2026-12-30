@@ -7,6 +7,7 @@ use tpm2::{
     Command, Connection, Handle, Locality, Tpm2bEvent, TpmSu, TpmaLocality, TpmiAlgHash,
     TpmlDigestValues, TpmlPcrSelection, TpmsPcrSelect, TpmsPcrSelection, TpmtHa,
 };
+use tpm2_boringssl::BoringSsl as CryptoBackend;
 use tpm2_client::protocol::{CMD_BUFFER_SIZE, marshal_command, unmarshal_response};
 use tpm2_client::sessions::PasswordSession;
 use tpm2_client::{ClientError, run_command, run_command_with_sessions};
@@ -18,7 +19,6 @@ use tpm2_engine::pcr::{
 use tpm2_engine::platform::{FixedSlots, Platform};
 use tpm2_engine::state::{Nv, OrderlyState, Session, State};
 use tpm2_engine::{Engine, MAX_RESPONSE_SIZE, ResponseBufferTooSmall};
-use tpm2_rustcrypto::RustCrypto;
 
 type DummyIndexData = tpm2_engine::nv::ram_storage_mock::RamStorageMock<
     { tpm2_engine::nv::nv_capacity::NV_MEMORY_SIZE as usize },
@@ -30,7 +30,7 @@ type DummyIndexData = tpm2_engine::nv::ram_storage_mock::RamStorageMock<
 struct CryptoPlatform;
 
 impl Platform for CryptoPlatform {
-    type Crypto = RustCrypto;
+    type Crypto = CryptoBackend;
     type IndexData = DummyIndexData;
     type ObjectSlots = FixedSlots<LoadedObject<Self::Crypto>, 0>;
     type SessionSlots = FixedSlots<Session, 0>;
@@ -54,7 +54,7 @@ impl Platform for CryptoPlatform {
 struct DualBankPlatform;
 
 impl Platform for DualBankPlatform {
-    type Crypto = RustCrypto;
+    type Crypto = CryptoBackend;
     type IndexData = DummyIndexData;
     type ObjectSlots = FixedSlots<LoadedObject<Self::Crypto>, 0>;
     type SessionSlots = FixedSlots<Session, 0>;
@@ -78,7 +78,7 @@ impl Platform for DualBankPlatform {
 struct QuadBankPlatform;
 
 impl Platform for QuadBankPlatform {
-    type Crypto = RustCrypto;
+    type Crypto = CryptoBackend;
     type IndexData = DummyIndexData;
     type ObjectSlots = FixedSlots<LoadedObject<Self::Crypto>, 0>;
     type SessionSlots = FixedSlots<Session, 0>;
@@ -325,7 +325,7 @@ fn pcr_extend_hashing_null_handle_and_orderly_clear() {
     assert_eq!(engine.state().nv.persistent.orderly_state, None);
 
     let mut expected1 = [0u8; 32];
-    hash::<RustCrypto>(TpmiAlgHash::Sha256, &[&[0u8; 32], &d1], &mut expected1).unwrap();
+    hash::<CryptoBackend>(TpmiAlgHash::Sha256, &[&[0u8; 32], &d1], &mut expected1).unwrap();
     let (counter, val1) = read_pcr_sha256(&mut engine, 0);
     assert_eq!(counter, 21);
     assert_eq!(val1, expected1);
@@ -368,8 +368,8 @@ fn pcr_event_single_and_multi_bank_empty_data_and_null_handle() {
     let event = b"firmware-measurement";
     let mut exp_sha1 = [0u8; 20];
     let mut exp_sha256 = [0u8; 32];
-    hash::<RustCrypto>(TpmiAlgHash::Sha1, &[event], &mut exp_sha1).unwrap();
-    hash::<RustCrypto>(TpmiAlgHash::Sha256, &[event], &mut exp_sha256).unwrap();
+    hash::<CryptoBackend>(TpmiAlgHash::Sha1, &[event], &mut exp_sha1).unwrap();
+    hash::<CryptoBackend>(TpmiAlgHash::Sha256, &[event], &mut exp_sha256).unwrap();
 
     // Single-bank platform (SHA-256 only): PCR_Event returns only SHA-256 even
     // though RustCrypto also supports SHA-1/384/512.
@@ -432,7 +432,7 @@ fn pcr_event_single_and_multi_bank_empty_data_and_null_handle() {
     assert_eq!(rsp.digests.as_slice().len(), 2);
 
     let mut exp_pcr4_sha256 = [0u8; 32];
-    hash::<RustCrypto>(
+    hash::<CryptoBackend>(
         TpmiAlgHash::Sha256,
         &[&[0u8; 32], &exp_sha256],
         &mut exp_pcr4_sha256,
@@ -441,7 +441,7 @@ fn pcr_event_single_and_multi_bank_empty_data_and_null_handle() {
     assert_eq!(read_pcr_sha256(&mut engine, 4), (22, exp_pcr4_sha256));
 
     let mut exp_pcr4_sha1 = [0u8; 20];
-    hash::<RustCrypto>(
+    hash::<CryptoBackend>(
         TpmiAlgHash::Sha1,
         &[&[0u8; 20], &exp_sha1],
         &mut exp_pcr4_sha1,
@@ -461,7 +461,7 @@ fn pcr_event_single_and_multi_bank_empty_data_and_null_handle() {
     )
     .unwrap();
     let mut empty_sha256 = [0u8; 32];
-    hash::<RustCrypto>(TpmiAlgHash::Sha256, &[&[]], &mut empty_sha256).unwrap();
+    hash::<CryptoBackend>(TpmiAlgHash::Sha256, &[&[]], &mut empty_sha256).unwrap();
     assert_eq!(rsp.digests.as_slice()[1].digest(), &empty_sha256);
     assert_eq!(read_pcr_sha256(&mut engine, 5).0, 24);
 }
@@ -844,7 +844,7 @@ fn custom_platform_pcr_count_and_attributes() {
     #[derive(Default)]
     struct CustomPlatform;
     impl Platform for CustomPlatform {
-        type Crypto = RustCrypto;
+        type Crypto = CryptoBackend;
         type IndexData = DummyIndexData;
         type ObjectSlots = FixedSlots<LoadedObject<Self::Crypto>, 0>;
         type SessionSlots = FixedSlots<Session, 0>;
@@ -1154,7 +1154,7 @@ fn remaining_bank_aliases_tri_tuple_state_new_and_misbehaving_pcr_state() {
 
     struct BadPlatform;
     impl Platform for BadPlatform {
-        type Crypto = RustCrypto;
+        type Crypto = CryptoBackend;
         type IndexData = DummyIndexData;
         type ObjectSlots = FixedSlots<LoadedObject<Self::Crypto>, 0>;
         type SessionSlots = FixedSlots<Session, 0>;

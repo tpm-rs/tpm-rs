@@ -860,7 +860,7 @@ mod tests {
         AlgSym, Handle, NameBuf, TpmCc, TpmSe, TpmaObject, TpmiAlgCipherMode, TpmiAlgHash,
         TpmiAlgSymMode, TpmtHaBuf, TpmtSymDef, TpmtSymDefObject,
     };
-    use tpm2_rustcrypto::RustCrypto;
+    use tpm2_boringssl::BoringSsl as CryptoBackend;
 
     use super::*;
     use crate::nv::ram_storage_mock::RamStorageMock;
@@ -872,9 +872,9 @@ mod tests {
     struct TestPlatform;
 
     impl Platform for TestPlatform {
-        type Crypto = RustCrypto;
+        type Crypto = CryptoBackend;
         type IndexData = RamStorageMock<4096>;
-        type ObjectSlots = FixedSlots<LoadedObject<RustCrypto>, 4>;
+        type ObjectSlots = FixedSlots<LoadedObject<CryptoBackend>, 4>;
         type SessionSlots = FixedSlots<Session, 4>;
         type PcrState = PcClientSha256Pcrs;
 
@@ -895,7 +895,7 @@ mod tests {
     }
 
     fn make_provisioned_state() -> State<TestPlatform> {
-        let mut rng = <RustCrypto as tpm2::crypto::backend::Random>::Rng::default();
+        let mut rng = <CryptoBackend as tpm2::crypto::backend::Random>::Rng::default();
         let mut persistent = PersistentData::provision(&mut rng).unwrap();
         persistent.total_reset_count = 7;
         let mut reset = ResetData {
@@ -953,7 +953,7 @@ mod tests {
             let h_b = saved_handle.0.to_be_bytes();
             let mut mac_out = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
             let expected = if include_clear {
-                hmac::<RustCrypto>(
+                hmac::<CryptoBackend>(
                     TestPlatform::CONTEXT_INTEGRITY_HASH_ALG,
                     proof,
                     &[&reset_b, &clear_b, &seq_b, &h_b, enc],
@@ -961,7 +961,7 @@ mod tests {
                 )
                 .unwrap()
             } else {
-                hmac::<RustCrypto>(
+                hmac::<CryptoBackend>(
                     TestPlatform::CONTEXT_INTEGRITY_HASH_ALG,
                     proof,
                     &[&reset_b, &seq_b, &h_b, enc],
@@ -989,7 +989,7 @@ mod tests {
             let mut forged = Zeroizing::new([0u8; MAX_CONTEXT_BLOB_SIZE]);
             let key_bytes = TestPlatform::CONTEXT_ENCRYPT_ALG.key_bytes();
             let mut kdf_out = [0u8; AlgSym::MAX_KEY_BYTES + AlgSym::BLOCK_SIZE];
-            kdfa::<RustCrypto>(
+            kdfa::<CryptoBackend>(
                 TestPlatform::CONTEXT_INTEGRITY_HASH_ALG,
                 proof,
                 c"CONTEXT_ENCRYPT",
@@ -1007,14 +1007,14 @@ mod tests {
                 SymmetricKey::new(TestPlatform::CONTEXT_ENCRYPT_ALG, &kdf_out[..key_bytes])
                     .unwrap();
             sym_key
-                .crypt::<RustCrypto>(
+                .crypt::<CryptoBackend>(
                     Direction::Encrypt,
                     CipherInput::Cfb(&mut iv, &mut forged[2 + digest_len..blob_len]),
                 )
                 .unwrap();
             let forged_enc = &forged[2 + digest_len..blob_len];
             let forged_mac = if include_clear {
-                hmac::<RustCrypto>(
+                hmac::<CryptoBackend>(
                     TestPlatform::CONTEXT_INTEGRITY_HASH_ALG,
                     proof,
                     &[&reset_b, &clear_b, &seq_b, &h_b, forged_enc],
@@ -1022,7 +1022,7 @@ mod tests {
                 )
                 .unwrap()
             } else {
-                hmac::<RustCrypto>(
+                hmac::<CryptoBackend>(
                     TestPlatform::CONTEXT_INTEGRITY_HASH_ALG,
                     proof,
                     &[&reset_b, &seq_b, &h_b, forged_enc],
@@ -1150,7 +1150,7 @@ mod tests {
         }
 
         // Sequence object round-trip (with empty `unique` placeholder).
-        let seq_obj = LoadedObject::<RustCrypto> {
+        let seq_obj = LoadedObject::<CryptoBackend> {
             handle: Handle(0x8000_0000),
             hierarchy: Handle::RH_NULL,
             object_attributes: TpmaObject::USER_WITH_AUTH,
@@ -1176,7 +1176,7 @@ mod tests {
         let mut buf = Zeroizing::new([0u8; MAX_CONTEXT_PAYLOAD_SIZE]);
         let len = encode_context_sequence(&seq_obj, &mut buf).unwrap();
         let decoded =
-            decode_context_sequence::<RustCrypto>(Handle(0x8000_0002), &buf[..len]).unwrap();
+            decode_context_sequence::<CryptoBackend>(Handle(0x8000_0002), &buf[..len]).unwrap();
         assert_eq!(decoded.handle, Handle(0x8000_0002));
         assert_eq!(decoded.sequence, Some(SequenceType::Hash));
         assert_eq!(decoded.hierarchy, Handle::RH_NULL);

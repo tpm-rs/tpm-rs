@@ -24,6 +24,7 @@ use tpm2::{
     TpmtKeyedHashScheme, TpmtPublic, TpmtSensitive, TpmtSymDefObject, TpmtTkCreation,
     TpmtTkHashcheck, TpmtTkVerified, TpmuSensitiveComposite, Unmarshal,
 };
+use tpm2_boringssl::BoringSsl as CryptoBackend;
 use tpm2_client::protocol::unmarshal_response;
 use tpm2_client::sessions::{AuthorizationArea, PasswordSession};
 use tpm2_client::{ClientError, run_command, run_command_with_sessions};
@@ -34,7 +35,6 @@ use tpm2_engine::pcr::PcClientSha256Pcrs;
 use tpm2_engine::platform::{FixedSlots, Platform};
 use tpm2_engine::state::{Nv, PersistentData, Session, State};
 use tpm2_engine::{Engine, MAX_COMMAND_SIZE, MAX_RESPONSE_SIZE};
-use tpm2_rustcrypto::RustCrypto;
 
 #[derive(Default)]
 struct ObjectPlatform {
@@ -42,7 +42,7 @@ struct ObjectPlatform {
 }
 
 impl Platform for ObjectPlatform {
-    type Crypto = RustCrypto;
+    type Crypto = CryptoBackend;
     type IndexData = RamStorageMock<{ NV_MEMORY_SIZE as usize }>;
     type ObjectSlots = FixedSlots<LoadedObject<Self::Crypto>, 4>;
     type SessionSlots = FixedSlots<Session, 4>;
@@ -62,7 +62,7 @@ impl Platform for ObjectPlatform {
 }
 
 fn new_provisioned_state() -> State<ObjectPlatform> {
-    let mut rng = <RustCrypto as Random>::Rng::default();
+    let mut rng = <CryptoBackend as Random>::Rng::default();
     let nv = Nv::<ObjectPlatform> {
         persistent: PersistentData::provision(&mut rng).unwrap(),
         ..Default::default()
@@ -295,7 +295,7 @@ fn create_primary_determinism_seeds_and_endorsement_clear_semantics() {
         assert_eq!(cd.parent_qualified_name, Name::Handle(Handle::RH_OWNER));
         assert_eq!(cd.outside_info.as_slice(), b"info");
         let mut ch_check = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
-        let expected_ch = hash::<RustCrypto>(TpmiAlgHash::Sha256, &[&cd_bytes], &mut ch_check)
+        let expected_ch = hash::<CryptoBackend>(TpmiAlgHash::Sha256, &[&cd_bytes], &mut ch_check)
             .unwrap()
             .digest()
             .to_vec();
@@ -595,7 +595,7 @@ fn full_hierarchy_and_cross_command_integration() {
         let mut qnb = [0u8; Name::MAX_BYTES];
         let qn_bytes = rp.qualified_name.to_bytes(&mut qnb).to_vec();
         let mut expected_qn = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
-        let h = hash::<RustCrypto>(
+        let h = hash::<CryptoBackend>(
             TpmiAlgHash::Sha256,
             &[&Handle::RH_OWNER.0.to_be_bytes(), &srk_name],
             &mut expected_qn,
@@ -707,8 +707,8 @@ fn full_hierarchy_and_cross_command_integration() {
         let mut qnb = [0u8; Name::MAX_BYTES];
         let qn = rp.qualified_name.to_bytes(&mut qnb).to_vec();
         let mut expected = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
-        let h =
-            hash::<RustCrypto>(TpmiAlgHash::Sha256, &[&srk_qn, &sign_name], &mut expected).unwrap();
+        let h = hash::<CryptoBackend>(TpmiAlgHash::Sha256, &[&srk_qn, &sign_name], &mut expected)
+            .unwrap();
         assert_eq!(&qn[2..], h.digest());
     }
 
@@ -984,7 +984,7 @@ fn full_hierarchy_and_cross_command_integration() {
             parms_and_id: PublicParmsAndId::Mlkem(
                 TpmsMlkemParms {
                     symmetric: None,
-                    parameter_set: TpmiMlkemParms::Mlkem512,
+                    parameter_set: TpmiMlkemParms::Mlkem768,
                 },
                 Tpm2bPublicKeyMlkem::default(),
             ),
@@ -1195,8 +1195,8 @@ fn load_external_public_private_tickets_and_error_matrix() {
     let mut engine = Engine::init(&mut platform, &mut state);
     startup(&mut engine, TpmSu::Clear);
 
-    let mut rng = <RustCrypto as Random>::Rng::default();
-    let ec_priv = EccPrivateKey::<RustCrypto>::generate(
+    let mut rng = <CryptoBackend as Random>::Rng::default();
+    let ec_priv = EccPrivateKey::<CryptoBackend>::generate(
         &mut rng,
         TpmEccCurve::NistP256,
         Some(TpmtEccScheme::Ecdsa(TpmiAlgHash::Sha256)),
@@ -1474,7 +1474,7 @@ fn load_external_public_private_tickets_and_error_matrix() {
 
     // 3g. ML-DSA-44 and ML-KEM-512 external private+public load works, and bad binding rejected.
     let mldsa_priv =
-        MldsaPrivateKey::<RustCrypto>::generate(&mut rng, TpmiMldsaParms::Mldsa44).unwrap();
+        MldsaPrivateKey::<CryptoBackend>::generate(&mut rng, TpmiMldsaParms::Mldsa44).unwrap();
     let mut pk_buf = [0u8; TpmiMldsaParms::MAX_PUB_KEY_BYTES];
     let pk = mldsa_priv.public(&mut pk_buf).unwrap();
     let mut seed_buf = [0u8; 32];
@@ -1509,7 +1509,7 @@ fn load_external_public_private_tickets_and_error_matrix() {
     flush(&mut engine, h_mldsa);
 
     let mlkem_priv =
-        MlkemPrivateKey::<RustCrypto>::generate(&mut rng, TpmiMlkemParms::Mlkem512).unwrap();
+        MlkemPrivateKey::<CryptoBackend>::generate(&mut rng, TpmiMlkemParms::Mlkem768).unwrap();
     let mut kpk_buf = [0u8; TpmiMlkemParms::MAX_PUB_KEY_BYTES];
     let kpk = mlkem_priv.public(&mut kpk_buf).unwrap();
     let mut kseed_buf = [0u8; 64];
@@ -1521,7 +1521,7 @@ fn load_external_public_private_tickets_and_error_matrix() {
         parms_and_id: PublicParmsAndId::Mlkem(
             TpmsMlkemParms {
                 symmetric: None,
-                parameter_set: TpmiMlkemParms::Mlkem512,
+                parameter_set: TpmiMlkemParms::Mlkem768,
             },
             kpk,
         ),
@@ -1965,7 +1965,7 @@ fn fault_injection_and_unsupported_crypto_backend_errors() {
     /// unsupported algorithms and sticky `TPM_RC_FAILURE` without slot leaks.
     #[derive(Default)]
     struct FaultRng {
-        inner: <RustCrypto as Random>::Rng,
+        inner: <CryptoBackend as Random>::Rng,
         fail_after: Option<usize>,
         calls: usize,
     }
@@ -1981,7 +1981,7 @@ fn fault_injection_and_unsupported_crypto_backend_errors() {
             self.inner.stir_bytes(data)
         }
     }
-    struct FaultDrbg(<RustCrypto as Random>::Drbg);
+    struct FaultDrbg(<CryptoBackend as Random>::Drbg);
     impl Rng for FaultDrbg {
         fn fill_bytes(&mut self, out: &mut [u8]) -> Result<(), CryptoError> {
             self.0.fill_bytes(out)
@@ -1992,7 +1992,7 @@ fn fault_injection_and_unsupported_crypto_backend_errors() {
     }
     impl Drbg for FaultDrbg {
         fn from_seed(seed: &[u8]) -> Result<Self, CryptoError> {
-            Ok(Self(<<RustCrypto as Random>::Drbg as Drbg>::from_seed(
+            Ok(Self(<<CryptoBackend as Random>::Drbg as Drbg>::from_seed(
                 seed,
             )?))
         }
@@ -2001,7 +2001,7 @@ fn fault_injection_and_unsupported_crypto_backend_errors() {
     struct PartialCrypto;
     impl Crypto for PartialCrypto {
         fn ct_eq(a: &[u8], b: &[u8]) -> bool {
-            RustCrypto::ct_eq(a, b)
+            CryptoBackend::ct_eq(a, b)
         }
     }
     impl Random for PartialCrypto {
@@ -2010,7 +2010,7 @@ fn fault_injection_and_unsupported_crypto_backend_errors() {
     }
     impl Hash for PartialCrypto {
         type Sha1 = !;
-        type Sha256 = <RustCrypto as Hash>::Sha256;
+        type Sha256 = <CryptoBackend as Hash>::Sha256;
         type Sha384 = !;
         type Sha512 = !;
         type Sm3_256 = !;
@@ -2020,7 +2020,7 @@ fn fault_injection_and_unsupported_crypto_backend_errors() {
     }
     impl Hmac for PartialCrypto {
         type Sha1 = !;
-        type Sha256 = <RustCrypto as Hmac>::Sha256;
+        type Sha256 = <CryptoBackend as Hmac>::Sha256;
         type Sha384 = !;
         type Sha512 = !;
         type Sm3_256 = !;
@@ -2029,7 +2029,7 @@ fn fault_injection_and_unsupported_crypto_backend_errors() {
         type Sha3_512 = !;
     }
     impl Symmetric for PartialCrypto {
-        type Aes128 = <RustCrypto as Symmetric>::Aes128;
+        type Aes128 = <CryptoBackend as Symmetric>::Aes128;
         type Aes192 = !;
         type Aes256 = !;
         type Sm4_128 = !;
@@ -2476,12 +2476,12 @@ fn fault_injection_and_unsupported_crypto_backend_errors() {
     {
         struct KeyedHashOnlyCrypto;
         impl Random for KeyedHashOnlyCrypto {
-            type Rng = <RustCrypto as Random>::Rng;
-            type Drbg = <RustCrypto as Random>::Drbg;
+            type Rng = <CryptoBackend as Random>::Rng;
+            type Drbg = <CryptoBackend as Random>::Drbg;
         }
         impl Hash for KeyedHashOnlyCrypto {
             type Sha1 = !;
-            type Sha256 = <RustCrypto as Hash>::Sha256;
+            type Sha256 = <CryptoBackend as Hash>::Sha256;
             type Sha384 = !;
             type Sha512 = !;
             type Sm3_256 = !;
@@ -2491,7 +2491,7 @@ fn fault_injection_and_unsupported_crypto_backend_errors() {
         }
         impl Hmac for KeyedHashOnlyCrypto {
             type Sha1 = !;
-            type Sha256 = <RustCrypto as Hmac>::Sha256;
+            type Sha256 = <CryptoBackend as Hmac>::Sha256;
             type Sha384 = !;
             type Sha512 = !;
             type Sm3_256 = !;
@@ -2552,7 +2552,7 @@ fn fault_injection_and_unsupported_crypto_backend_errors() {
         }
         impl Crypto for KeyedHashOnlyCrypto {
             fn ct_eq(a: &[u8], b: &[u8]) -> bool {
-                RustCrypto::ct_eq(a, b)
+                CryptoBackend::ct_eq(a, b)
             }
         }
         #[derive(Default)]
