@@ -808,8 +808,9 @@ fn rsa_decryption_vectors() {
     );
     assert_eq!(out, RAW_M2048);
 
-    let len = key.rsaes_decrypt(&mut rng, &RSAES_C2048, &mut out);
-    assert_eq!(&out[..len.unwrap().unwrap()], MESSAGE, "RSAES");
+    if let Some(len) = supported(key.rsaes_decrypt(&mut rng, &RSAES_C2048, &mut out)) {
+        assert_eq!(&out[..len.unwrap()], MESSAGE, "RSAES");
+    }
 
     let len = key.oaep_decrypt(&mut rng, TpmiAlgHash::Sha1, b"", &OAEP_SHA1_C2048, &mut out);
     assert_eq!(&out[..len.unwrap().unwrap()], MESSAGE, "OAEP SHA-1");
@@ -919,8 +920,8 @@ fn rsa_raw_encryption() {
     assert!(got.unwrap().is_none());
 }
 
-/// RSAES and OAEP encryption round trips, and tampered ciphertexts are rejected
-/// (RSAES may instead use implicit rejection; see [`RsaKey::rsaes_decrypt`]).
+/// RSAES and OAEP encryption round trips, and tampered ciphertexts are
+/// explicitly rejected (or the scheme returns `CryptoError::Unsupported`).
 #[test]
 fn rsa_encryption_round_trip() {
     let mut rng = CRng::default();
@@ -960,15 +961,14 @@ fn rsa_encryption_round_trip() {
             _ => key.rsaes_decrypt(&mut rng, ct, pt),
         };
         let mut pt = [0; 128];
-        let len = decrypt(&ct, &mut pt).unwrap().unwrap();
-        assert_eq!(&pt[..len], msg, "{scheme:?}");
+        if let Some(len) = supported(decrypt(&ct, &mut pt)) {
+            assert_eq!(&pt[..len.unwrap()], msg, "{scheme:?}");
 
-        ct[127] ^= 1;
-        match (scheme, decrypt(&ct, &mut pt).unwrap()) {
-            (_, None) => {}
-            // Implicit rejection: a synthetic message, never the original.
-            (RsaEncryptScheme::Rsaes, Some(len)) => assert_ne!(&pt[..len], msg),
-            (_, Some(_)) => panic!("{scheme:?} accepted a tampered ciphertext"),
+            ct[127] ^= 1;
+            assert!(
+                decrypt(&ct, &mut pt).unwrap().is_none(),
+                "{scheme:?} accepted a tampered ciphertext"
+            );
         }
     }
 
@@ -977,9 +977,20 @@ fn rsa_encryption_round_trip() {
     let public = RsaPublicKey::<C>::load(TpmiRsaKeyBits::Rsa1024, 0, modulus)
         .unwrap()
         .unwrap();
-    let mut ct = [0; 512];
-    let len = public
-        .encrypt(&mut rng, RsaEncryptScheme::Rsaes, b"hello", &mut ct)
+    let mut oaep_ct = [0; 512];
+    let oaep = RsaEncryptScheme::Oaep {
+        hash: TpmiAlgHash::Sha256,
+        label: None,
+    };
+    let oaep_len = public
+        .encrypt(&mut rng, oaep, b"hello", &mut oaep_ct)
+        .unwrap()
+        .unwrap()
+        .as_slice()
+        .len();
+    let mut rsaes_ct = [0; 512];
+    let rsaes_len = public
+        .encrypt(&mut rng, RsaEncryptScheme::Rsaes, b"hello", &mut rsaes_ct)
         .unwrap()
         .unwrap()
         .as_slice()
@@ -987,8 +998,16 @@ fn rsa_encryption_round_trip() {
     let prime = Tpm2bPrivateKeyRsa::new(&p).unwrap();
     let key = RsaPrivateKey::<C>::load(public, prime).unwrap().unwrap();
     let mut pt = [0; 512];
-    let got = key.decrypt(&mut rng, RsaEncryptScheme::Rsaes, &ct[..len], &mut pt);
+    let got = key.decrypt(&mut rng, oaep, &oaep_ct[..oaep_len], &mut pt);
     assert_eq!(got.unwrap().unwrap().as_slice(), b"hello");
+    if let Some(got) = supported(key.decrypt(
+        &mut rng,
+        RsaEncryptScheme::Rsaes,
+        &rsaes_ct[..rsaes_len],
+        &mut pt,
+    )) {
+        assert_eq!(got.unwrap().as_slice(), b"hello");
+    }
 }
 
 /// RSASSA and RSAPSS (the SHA-512 RSAPSS salt is truncated to 62 bytes on

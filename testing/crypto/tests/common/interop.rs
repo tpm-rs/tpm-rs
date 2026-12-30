@@ -120,8 +120,11 @@ fn rsa_encryption<E: Crypto, D: Crypto>() {
         let mut ct = [0; 256];
         let ct = public.encrypt(&mut rng_e, scheme, msg, &mut ct).unwrap();
         let mut pt = [0; 256];
-        let pt = key.decrypt(&mut rng_d, scheme, ct.unwrap().as_slice(), &mut pt);
-        assert_eq!(pt.unwrap().unwrap().as_slice(), msg, "{scheme:?}");
+        if let Some(pt) =
+            supported(key.decrypt(&mut rng_d, scheme, ct.unwrap().as_slice(), &mut pt))
+        {
+            assert_eq!(pt.unwrap().as_slice(), msg, "{scheme:?}");
+        }
     }
 }
 

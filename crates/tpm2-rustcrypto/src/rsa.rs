@@ -110,15 +110,24 @@ fn oaep<D: sha2::digest::Digest + sha2::digest::FixedOutputReset>(label_bytes: &
     }
 }
 
-/// Writes the big-endian `value` into `out`, left-padded with zeros.
+/// Writes the big-endian `value` into `out`, left-padded with zeros, using
+/// fixed-width serialization so secret values' leading-zero count does not
+/// affect control flow or memory access patterns.
 fn write_be<const N: usize>(value: &BoxedUint, out: &mut [u8; N]) -> Result<(), CryptoError> {
-    let bytes = value.to_be_bytes_trimmed_vartime();
-    if bytes.len() > N {
-        return Err(CryptoError::Internal);
+    let bytes = value.to_be_bytes();
+    if bytes.len() <= N {
+        out.fill(0);
+        out[N - bytes.len()..].copy_from_slice(&bytes);
+        Ok(())
+    } else {
+        let excess = bytes.len() - N;
+        let overflow = bytes[..excess].iter().fold(0u8, |acc, &b| acc | b);
+        if overflow != 0 {
+            return Err(CryptoError::Internal);
+        }
+        out.copy_from_slice(&bytes[excess..]);
+        Ok(())
     }
-    out.fill(0);
-    out[N - bytes.len()..].copy_from_slice(&bytes);
-    Ok(())
 }
 
 /// Copies an `rsa` crate ciphertext into `out`, mapping a too-long message to
@@ -247,7 +256,9 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize>
         if modulus[0] & 0x80 == 0 || modulus[MOD_SIZE - 1] & 1 == 0 {
             return Ok(None);
         }
-        let n = BoxedUint::from_be_slice_vartime(modulus);
+        let Ok(n) = BoxedUint::from_be_slice(modulus, (MOD_SIZE * 8) as u32) else {
+            return Ok(None);
+        };
         let e = BoxedUint::from(exponent);
         Ok(RsaPublicKey::new(n, e).ok())
     }
@@ -278,7 +289,8 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize>
             return Ok(None);
         }
 
-        let p = BoxedUint::from_be_slice_vartime(prime_p);
+        let p = BoxedUint::from_be_slice(prime_p, (PRIME_SIZE * 8) as u32)
+            .map_err(|_| CryptoError::Internal)?;
         if p <= BoxedUint::one() {
             return Ok(None);
         }
@@ -331,7 +343,8 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> RsaKey<MOD_SIZE, PRIME_SIZE
         m: &[u8; MOD_SIZE],
         out: &mut [u8; MOD_SIZE],
     ) -> Result<Option<()>, CryptoError> {
-        let m = BoxedUint::from_be_slice_vartime(m);
+        let m = BoxedUint::from_be_slice(m, (MOD_SIZE * 8) as u32)
+            .map_err(|_| CryptoError::Internal)?;
         if m >= public.n().as_ref() {
             return Ok(None);
         }
@@ -398,12 +411,16 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> RsaKey<MOD_SIZE, PRIME_SIZE
 
     fn rsaes_decrypt(
         &self,
-        rng: &mut <RustCrypto as Random>::Rng,
-        c: &[u8; MOD_SIZE],
-        out: &mut [u8; MOD_SIZE],
+        _rng: &mut <RustCrypto as Random>::Rng,
+        _c: &[u8; MOD_SIZE],
+        _out: &mut [u8; MOD_SIZE],
     ) -> Result<Option<usize>, CryptoError> {
-        let pt = self.0.decrypt_blinded(&mut rng.0, Pkcs1v15Encrypt, c);
-        write_pt(pt, out)
+        // `rsa` 0.10 uses Marvin-attack implicit rejection for
+        // `Pkcs1v15Encrypt`, returning a synthetic plaintext instead of an
+        // error on invalid padding. TPM 2.0 Part 3 (`TPM2_RSA_Decrypt`)
+        // requires explicit `TPM_RC_VALUE` rejection, so report the scheme as
+        // unsupported rather than returning silent garbage.
+        Err(CryptoError::Unsupported)
     }
 
     fn rsassa_sign(
@@ -462,5 +479,34 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> RsaKey<MOD_SIZE, PRIME_SIZE
             public.verify(padding, digest.digest(), sig)
         });
         Ok(res.is_ok())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn write_be_fixed_width_preserves_leading_zeros_and_rejects_overflow() {
+        let mut input = [0u8; 64];
+        input[63] = 0x42;
+        let small = BoxedUint::from_be_slice(&input, 512).unwrap();
+        let mut out = [0xffu8; 64];
+        write_be(&small, &mut out).unwrap();
+        assert_eq!(out, input);
+
+        // Wider BoxedUint whose high bytes are zero still fits into a smaller
+        // output array without relying on variable-time trimming.
+        let mut out_narrow = [0xffu8; 32];
+        write_be(&small, &mut out_narrow).unwrap();
+        let mut expected_narrow = [0u8; 32];
+        expected_narrow[31] = 0x42;
+        assert_eq!(out_narrow, expected_narrow);
+
+        // Non-zero high byte beyond `N` is rejected with `CryptoError::Internal`.
+        let mut wide_input = [0u8; 64];
+        wide_input[0] = 0x01;
+        let wide = BoxedUint::from_be_slice(&wide_input, 512).unwrap();
+        assert_eq!(write_be(&wide, &mut out_narrow), Err(CryptoError::Internal));
     }
 }
