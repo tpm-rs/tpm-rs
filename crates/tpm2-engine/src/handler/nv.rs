@@ -592,10 +592,10 @@ mod tests {
     use tpm2::crypto::{CryptoError, backend::Random};
     use tpm2::errors::{Position, TpmRc};
     use tpm2::{Handle, Tpm2b, Tpm2bAuth, Tpm2bDigest, TpmSu, TpmaNv, TpmiAlgHash, TpmsNvPublic};
+    use tpm2_boringssl::BoringSsl as CryptoBackend;
     use tpm2_client::run_command;
     use tpm2_client::run_command_with_sessions;
     use tpm2_client::sessions::PasswordSession;
-    use tpm2_rustcrypto::RustCrypto;
 
     use crate::nv::ram_storage_mock::RamStorageMock;
     use crate::object::LoadedObject;
@@ -607,7 +607,7 @@ mod tests {
     struct CryptoPlatform;
 
     impl Platform for CryptoPlatform {
-        type Crypto = RustCrypto;
+        type Crypto = CryptoBackend;
         type IndexData = RamStorageMock<{ crate::nv::nv_capacity::NV_MEMORY_SIZE as usize }>;
         type PcrState = ();
         type ObjectSlots = FixedSlots<LoadedObject<Self::Crypto>, 0>;

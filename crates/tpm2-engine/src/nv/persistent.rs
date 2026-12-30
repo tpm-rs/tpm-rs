@@ -473,13 +473,13 @@ mod tests {
         TpmiAlgSymMode, TpmiMldsaParms, TpmiMlkemParms, TpmsEccParms, TpmsHashMldsaParms,
         TpmsMldsaParms, TpmsMlkemParms, TpmtEccScheme, TpmtKeyedHashScheme, TpmtSymDefObject,
     };
-    use tpm2_rustcrypto::RustCrypto;
+    use tpm2_boringssl::BoringSsl as CryptoBackend;
 
     use super::*;
     use crate::object::{KeyedHashSecret, ObjectKey, PublicKeyExportBuf, SymKeySecret};
     use crate::object_validation::compute_symmetric_unique;
 
-    fn roundtrip_and_assert(obj: &LoadedObject<RustCrypto>, handle: Handle) {
+    fn roundtrip_and_assert(obj: &LoadedObject<CryptoBackend>, handle: Handle) {
         let mut buf = Zeroizing::new([0u8; PERSISTENT_RECORD_MAX_SIZE]);
         let len = encode_persistent_object(obj, &mut buf).unwrap();
         assert_eq!(
@@ -487,7 +487,7 @@ mod tests {
             obj.hierarchy
         );
 
-        let decoded = decode_persistent_object::<RustCrypto>(handle, &buf[..len]).unwrap();
+        let decoded = decode_persistent_object::<CryptoBackend>(handle, &buf[..len]).unwrap();
         assert_eq!(decoded.handle, handle);
         assert!(decoded.is_evict_copy);
         assert_eq!(decoded.hierarchy, obj.hierarchy);
@@ -504,14 +504,14 @@ mod tests {
 
         // Truncated or trailing bytes must fail with `TPM_RC_FAILURE`.
         assert_eq!(
-            decode_persistent_object::<RustCrypto>(handle, &buf[..len - 1]).err(),
+            decode_persistent_object::<CryptoBackend>(handle, &buf[..len - 1]).err(),
             Some(TpmRc::FAILURE)
         );
         let mut with_extra = Zeroizing::new([0u8; PERSISTENT_RECORD_MAX_SIZE]);
         with_extra[..len].copy_from_slice(&buf[..len]);
         with_extra[len] = 0xFF;
         assert_eq!(
-            decode_persistent_object::<RustCrypto>(handle, &with_extra[..len + 1]).err(),
+            decode_persistent_object::<CryptoBackend>(handle, &with_extra[..len + 1]).err(),
             Some(TpmRc::FAILURE)
         );
         // Bad magic or unknown flag bit -> `TPM_RC_FAILURE`.
@@ -519,22 +519,22 @@ mod tests {
         bad_magic[..len].copy_from_slice(&buf[..len]);
         bad_magic[0] ^= 0xFF;
         assert_eq!(
-            decode_persistent_object::<RustCrypto>(handle, &bad_magic[..len]).err(),
+            decode_persistent_object::<CryptoBackend>(handle, &bad_magic[..len]).err(),
             Some(TpmRc::FAILURE)
         );
         let mut bad_flag = Zeroizing::new([0u8; PERSISTENT_RECORD_MAX_SIZE]);
         bad_flag[..len].copy_from_slice(&buf[..len]);
         bad_flag[6] |= 0x80;
         assert_eq!(
-            decode_persistent_object::<RustCrypto>(handle, &bad_flag[..len]).err(),
+            decode_persistent_object::<CryptoBackend>(handle, &bad_flag[..len]).err(),
             Some(TpmRc::FAILURE)
         );
     }
 
-    fn finalize_names(obj: &mut LoadedObject<RustCrypto>, qn_tag: u8) {
+    fn finalize_names(obj: &mut LoadedObject<CryptoBackend>, qn_tag: u8) {
         let mut pb = PublicKeyExportBuf::default();
         let pub_area = obj.export_public(&mut pb).unwrap();
-        obj.name = compute_public_name::<RustCrypto>(&pub_area, obj.name_alg).unwrap();
+        obj.name = compute_public_name::<CryptoBackend>(&pub_area, obj.name_alg).unwrap();
         let mut qd = [qn_tag; 32];
         qd[0] = 0xAA;
         obj.qualified_name = NameBuf::Digest(tpm2::TpmtHaBuf::Sha256(qd));
@@ -542,11 +542,11 @@ mod tests {
 
     #[test]
     fn persistent_codec_roundtrip_all_key_types_and_public_only() {
-        let mut rng = <RustCrypto as Random>::Rng::default();
+        let mut rng = <CryptoBackend as Random>::Rng::default();
         let persist_h = Handle(0x8100_0001);
 
         // 1. ECC P-256 private + public.
-        let ecc_priv = EccPrivateKey::<RustCrypto>::generate(
+        let ecc_priv = EccPrivateKey::<CryptoBackend>::generate(
             &mut rng,
             TpmEccCurve::NistP256,
             Some(TpmtEccScheme::Ecdsa(TpmiAlgHash::Sha256)),
@@ -555,7 +555,7 @@ mod tests {
         let mut ex: EccCoordBuffer = [0u8; MAX_ECC_COORD_BYTES];
         let mut ey: EccCoordBuffer = [0u8; MAX_ECC_COORD_BYTES];
         let ecc_pt = ecc_priv.point(&mut ex, &mut ey).unwrap();
-        let ecc_pub = EccPublicKey::<RustCrypto>::load(
+        let ecc_pub = EccPublicKey::<CryptoBackend>::load(
             TpmEccCurve::NistP256,
             Some(TpmtEccScheme::Ecdsa(TpmiAlgHash::Sha256)),
             ecc_pt,
@@ -592,10 +592,10 @@ mod tests {
 
         // 2. ML-DSA-87 public-only (largest public key) in Endorsement hierarchy.
         let mldsa_priv =
-            MldsaPrivateKey::<RustCrypto>::generate(&mut rng, TpmiMldsaParms::Mldsa87).unwrap();
+            MldsaPrivateKey::<CryptoBackend>::generate(&mut rng, TpmiMldsaParms::Mldsa87).unwrap();
         let mut mldsa_pk_buf: MldsaPubKeyBuffer = [0u8; TpmiMldsaParms::MAX_PUB_KEY_BYTES];
         let mldsa_pk = mldsa_priv.public(&mut mldsa_pk_buf).unwrap();
-        let mldsa_pub = MldsaPublicKey::<RustCrypto>::load(TpmiMldsaParms::Mldsa87, mldsa_pk)
+        let mldsa_pub = MldsaPublicKey::<CryptoBackend>::load(TpmiMldsaParms::Mldsa87, mldsa_pk)
             .unwrap()
             .unwrap();
         let mut obj_mldsa_pub = LoadedObject {
@@ -626,10 +626,10 @@ mod tests {
 
         // 3. HashML-DSA-44 private+public.
         let hmldsa_priv =
-            MldsaPrivateKey::<RustCrypto>::generate(&mut rng, TpmiMldsaParms::Mldsa44).unwrap();
+            MldsaPrivateKey::<CryptoBackend>::generate(&mut rng, TpmiMldsaParms::Mldsa44).unwrap();
         let mut hmldsa_pk_buf: MldsaPubKeyBuffer = [0u8; TpmiMldsaParms::MAX_PUB_KEY_BYTES];
         let hmldsa_pk = hmldsa_priv.public(&mut hmldsa_pk_buf).unwrap();
-        let hmldsa_pub = MldsaPublicKey::<RustCrypto>::load(TpmiMldsaParms::Mldsa44, hmldsa_pk)
+        let hmldsa_pub = MldsaPublicKey::<CryptoBackend>::load(TpmiMldsaParms::Mldsa44, hmldsa_pk)
             .unwrap()
             .unwrap();
         let mut obj_hmldsa = LoadedObject {
@@ -660,10 +660,10 @@ mod tests {
 
         // 4. ML-KEM-768 storage key.
         let mlkem_priv =
-            MlkemPrivateKey::<RustCrypto>::generate(&mut rng, TpmiMlkemParms::Mlkem768).unwrap();
+            MlkemPrivateKey::<CryptoBackend>::generate(&mut rng, TpmiMlkemParms::Mlkem768).unwrap();
         let mut mlkem_pk_buf: MlkemPubKeyBuffer = [0u8; TpmiMlkemParms::MAX_PUB_KEY_BYTES];
         let mlkem_pk = mlkem_priv.public(&mut mlkem_pk_buf).unwrap();
-        let mlkem_pub = MlkemPublicKey::<RustCrypto>::load(TpmiMlkemParms::Mlkem768, mlkem_pk)
+        let mlkem_pub = MlkemPublicKey::<CryptoBackend>::load(TpmiMlkemParms::Mlkem768, mlkem_pk)
             .unwrap()
             .unwrap();
         let mut obj_mlkem = LoadedObject {
@@ -699,7 +699,7 @@ mod tests {
         let seed = [0x66u8; 32];
         let secret = b"my-hmac-key";
         let kh_unique =
-            compute_symmetric_unique::<RustCrypto>(TpmiAlgHash::Sha256, &seed, secret).unwrap();
+            compute_symmetric_unique::<CryptoBackend>(TpmiAlgHash::Sha256, &seed, secret).unwrap();
         let mut obj_kh = LoadedObject {
             handle: Handle(0x8000_0004),
             hierarchy: Handle::RH_OWNER,
@@ -725,7 +725,8 @@ mod tests {
 
         let sym_key = [0x99u8; 16];
         let sym_unique =
-            compute_symmetric_unique::<RustCrypto>(TpmiAlgHash::Sha256, &seed, &sym_key).unwrap();
+            compute_symmetric_unique::<CryptoBackend>(TpmiAlgHash::Sha256, &seed, &sym_key)
+                .unwrap();
         let mut obj_sym = LoadedObject {
             handle: Handle(0x8000_0005),
             hierarchy: Handle::RH_OWNER,

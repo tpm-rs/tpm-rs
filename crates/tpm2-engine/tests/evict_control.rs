@@ -20,6 +20,7 @@ use tpm2::{
     TpmsSensitiveCreate, TpmtEccScheme, TpmtPublic, TpmtSymDefObject, TpmtTkHashcheck,
     TpmtTkVerified, Unmarshal,
 };
+use tpm2_boringssl::BoringSsl as CryptoBackend;
 use tpm2_client::protocol::unmarshal_response;
 use tpm2_client::sessions::{AuthorizationArea, PasswordSession};
 use tpm2_client::{ClientError, run_command, run_command_with_sessions};
@@ -33,13 +34,12 @@ use tpm2_engine::pcr::PcClientSha256Pcrs;
 use tpm2_engine::platform::{FixedSlots, Platform};
 use tpm2_engine::state::{Nv, PersistentData, Session, State};
 use tpm2_engine::{Engine, MAX_COMMAND_SIZE, MAX_RESPONSE_SIZE};
-use tpm2_rustcrypto::RustCrypto;
 
 #[derive(Default)]
 struct EvictPlatform;
 
 impl Platform for EvictPlatform {
-    type Crypto = RustCrypto;
+    type Crypto = CryptoBackend;
     type IndexData = RamStorageMock<{ NV_MEMORY_SIZE as usize }>;
     type ObjectSlots = FixedSlots<LoadedObject<Self::Crypto>, 2>;
     type SessionSlots = FixedSlots<Session, 4>;
@@ -57,7 +57,7 @@ impl Platform for EvictPlatform {
 }
 
 fn new_state() -> State<EvictPlatform> {
-    let mut rng = <RustCrypto as Random>::Rng::default();
+    let mut rng = <CryptoBackend as Random>::Rng::default();
     let nv = Nv::<EvictPlatform> {
         persistent: PersistentData::provision(&mut rng).unwrap(),
         ..Default::default()
@@ -335,8 +335,8 @@ fn evict_control_lifecycle_power_cycles_public_only_and_cross_commands() {
         .unwrap();
 
         // 3. v1.85: Persist a public-only `LoadExternal` key in Owner hierarchy!
-        let mut rng = <RustCrypto as Random>::Rng::default();
-        let ext_key = EccPrivateKey::<RustCrypto>::generate(
+        let mut rng = <CryptoBackend as Random>::Rng::default();
+        let ext_key = EccPrivateKey::<CryptoBackend>::generate(
             &mut rng,
             TpmEccCurve::NistP256,
             Some(TpmtEccScheme::Ecdsa(TpmiAlgHash::Sha256)),
@@ -1233,7 +1233,7 @@ fn evict_control_nv_write_fault_rolls_back_atomically() {
     #[derive(Default)]
     struct FaultPlatform;
     impl Platform for FaultPlatform {
-        type Crypto = RustCrypto;
+        type Crypto = CryptoBackend;
         type IndexData = FaultIndexState;
         type ObjectSlots = FixedSlots<LoadedObject<Self::Crypto>, 2>;
         type SessionSlots = FixedSlots<Session, 2>;
@@ -1251,7 +1251,7 @@ fn evict_control_nv_write_fault_rolls_back_atomically() {
     }
 
     let mut platform = FaultPlatform;
-    let mut rng = <RustCrypto as Random>::Rng::default();
+    let mut rng = <CryptoBackend as Random>::Rng::default();
     let nv = Nv::<FaultPlatform> {
         persistent: PersistentData::provision(&mut rng).unwrap(),
         ..Default::default()
@@ -1463,7 +1463,7 @@ fn evict_control_and_clear_out_of_bounds_corrupt_nv_latches_failure_mode() {
     #[derive(Default)]
     struct OobFaultPlatform;
     impl Platform for OobFaultPlatform {
-        type Crypto = RustCrypto;
+        type Crypto = CryptoBackend;
         type IndexData = OobFaultIndexState;
         type ObjectSlots = FixedSlots<LoadedObject<Self::Crypto>, 2>;
         type SessionSlots = FixedSlots<Session, 2>;
@@ -1481,7 +1481,7 @@ fn evict_control_and_clear_out_of_bounds_corrupt_nv_latches_failure_mode() {
     }
 
     let new_fault_state = || {
-        let mut rng = <RustCrypto as Random>::Rng::default();
+        let mut rng = <CryptoBackend as Random>::Rng::default();
         let nv = Nv::<OobFaultPlatform> {
             persistent: PersistentData::provision(&mut rng).unwrap(),
             ..Default::default()

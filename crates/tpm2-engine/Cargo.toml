@@ -18,5 +18,5 @@ tpm2 = { workspace = true }
 zeroize = { workspace = true }
 
 [dev-dependencies]
+tpm2-boringssl = { workspace = true }
 tpm2-client = { workspace = true }
-tpm2-rustcrypto = { workspace = true }

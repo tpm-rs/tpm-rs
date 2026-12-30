@@ -11,6 +11,7 @@ use tpm2::{
     CommandHeader, EntityHandle, Handle, Locality, Marshal, Name, NvHandle, Tpm2b, Tpm2bAuth,
     Tpm2bDigest, Tpm2bMaxNvBuffer, TpmCc, TpmNt, TpmSu, TpmaNv, TpmiAlgHash, TpmsNvPublic, TpmtHa,
 };
+use tpm2_boringssl::BoringSsl as CryptoBackend;
 use tpm2_client::sessions::PasswordSession;
 use tpm2_client::{ClientError, run_command, run_command_with_sessions};
 use tpm2_engine::nv::manager::{RESERVED_SIZE, TOC_SIZE};
@@ -23,7 +24,6 @@ use tpm2_engine::object::LoadedObject;
 use tpm2_engine::platform::{FixedSlots, Platform};
 use tpm2_engine::state::{Nv, Session, State};
 use tpm2_engine::{Engine, MAX_RESPONSE_SIZE};
-use tpm2_rustcrypto::RustCrypto;
 
 #[derive(Default)]
 struct CryptoPlatform {
@@ -32,7 +32,7 @@ struct CryptoPlatform {
 }
 
 impl Platform for CryptoPlatform {
-    type Crypto = RustCrypto;
+    type Crypto = CryptoBackend;
     type IndexData = RamStorageMock<{ NV_MEMORY_SIZE as usize }>;
     type PcrState = ();
     type ObjectSlots = FixedSlots<LoadedObject<Self::Crypto>, 4>;
@@ -159,7 +159,7 @@ fn nv_define_read_public_write_read_and_undefine() {
     let mut pub_wire = [0u8; TpmsNvPublic::MAX_SIZE];
     let pub_len = pub_rsp.nv_public.0.marshal(&mut pub_wire);
     let mut expected_name = [0u8; 32];
-    let ha = hash::<RustCrypto>(
+    let ha = hash::<CryptoBackend>(
         TpmiAlgHash::Sha256,
         &[&pub_wire[..pub_len]],
         &mut expected_name,
@@ -475,7 +475,7 @@ fn nv_counter_bits_extend_and_orderly_counter_recovery() {
         )
         .unwrap();
         let mut expected_ext = [0u8; 32];
-        hash::<RustCrypto>(
+        hash::<CryptoBackend>(
             TpmiAlgHash::Sha256,
             &[&[0u8; 32], b"ev1"],
             &mut expected_ext,
@@ -1681,7 +1681,7 @@ impl<const OUT_OF_BOUNDS: bool> IndexState for FaultingOrderlyRamStorage<OUT_OF_
 struct SmallStoragePlatform;
 
 impl Platform for SmallStoragePlatform {
-    type Crypto = RustCrypto;
+    type Crypto = CryptoBackend;
     // Passes `nv_capacity::scan` (>= NV_MEMORY_SIZE) but fails `ORDERLY_RAM_HANDLE`
     // allocation with `StorageError::OutOfBounds` inside `orderly_ram::save`.
     type IndexData = FaultingOrderlyRamStorage<true>;
@@ -1706,7 +1706,7 @@ impl Platform for SmallStoragePlatform {
 struct FaultingOrderlyPlatform;
 
 impl Platform for FaultingOrderlyPlatform {
-    type Crypto = RustCrypto;
+    type Crypto = CryptoBackend;
     type IndexData = FaultingOrderlyRamStorage<false>;
     type PcrState = ();
     type ObjectSlots = FixedSlots<LoadedObject<Self::Crypto>, 4>;

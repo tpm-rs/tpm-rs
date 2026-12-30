@@ -16,6 +16,7 @@ use tpm2::{
     EntityHandle, Handle, Marshal, NvHandle, Tpm2b, Tpm2bAuth, Tpm2bDigest, Tpm2bMaxNvBuffer,
     Tpm2bNvPublic, TpmCc, TpmNt, TpmSu, TpmaNv, TpmiAlgHash, TpmsNvPublic, TpmtHa, TpmtHaBuf,
 };
+use tpm2_boringssl::BoringSsl as CryptoBackend;
 use tpm2_client::sessions::PasswordSession;
 use tpm2_client::{ClientError, run_command, run_command_with_sessions};
 use tpm2_engine::nv::record::NV_INDEX_HEADER_BUF_SIZE;
@@ -27,14 +28,13 @@ use tpm2_engine::state::{
     Session, State,
 };
 use tpm2_engine::{Engine, MAX_RESPONSE_SIZE};
-use tpm2_rustcrypto::RustCrypto;
 
 /// Minimal platform backed by `RustCrypto` for tests exercising hash validation.
 #[derive(Default)]
 struct CryptoTestPlatform;
 
 impl Platform for CryptoTestPlatform {
-    type Crypto = RustCrypto;
+    type Crypto = CryptoBackend;
     type IndexData = TestIndexData;
     type ObjectSlots = FixedSlots<LoadedObject<Self::Crypto>, 0>;
     type SessionSlots = FixedSlots<Session, 0>;

@@ -21,6 +21,7 @@ use tpm2::{
     TpmtEccScheme, TpmtHa, TpmtHaBuf, TpmtKeyedHashScheme, TpmtPublic, TpmtSymDef,
     TpmtSymDefObject, TpmtTkHashcheck, TpmuAttest, Unmarshal,
 };
+use tpm2_boringssl::BoringSsl as CryptoBackend;
 use tpm2_client::protocol::unmarshal_response;
 use tpm2_client::sessions::{AuthorizationArea, PasswordSession};
 use tpm2_client::{ClientError, run_command, run_command_with_sessions};
@@ -31,7 +32,6 @@ use tpm2_engine::pcr::PcClientSha256Pcrs;
 use tpm2_engine::platform::{FixedSlots, Platform};
 use tpm2_engine::state::{MAX_ACTIVE_SESSIONS, Nv, PersistentData, Session, SessionKind, State};
 use tpm2_engine::{Engine, MAX_COMMAND_SIZE, MAX_RESPONSE_SIZE, ResponseBufferTooSmall};
-use tpm2_rustcrypto::RustCrypto;
 
 type EngineError = ClientError<ResponseBufferTooSmall>;
 
@@ -41,9 +41,9 @@ struct ContextPlatform {
 }
 
 impl Platform for ContextPlatform {
-    type Crypto = RustCrypto;
+    type Crypto = CryptoBackend;
     type IndexData = RamStorageMock<{ NV_MEMORY_SIZE as usize }>;
-    type ObjectSlots = FixedSlots<LoadedObject<RustCrypto>, 4>;
+    type ObjectSlots = FixedSlots<LoadedObject<CryptoBackend>, 4>;
     type SessionSlots = FixedSlots<Session, 4>;
     type PcrState = PcClientSha256Pcrs;
 
@@ -64,7 +64,7 @@ impl Platform for ContextPlatform {
 }
 
 fn new_provisioned_state() -> State<ContextPlatform> {
-    let mut rng = <RustCrypto as tpm2::crypto::backend::Random>::Rng::default();
+    let mut rng = <CryptoBackend as tpm2::crypto::backend::Random>::Rng::default();
     let persistent = PersistentData::provision(&mut rng).unwrap();
     State::new(Nv {
         persistent,
@@ -461,7 +461,7 @@ fn context_save_and_load_objects_hierarchies_clear_and_st_clear() {
                 parms_and_id: PublicParmsAndId::Mlkem(
                     TpmsMlkemParms {
                         symmetric: None,
-                        parameter_set: TpmiMlkemParms::Mlkem512,
+                        parameter_set: TpmiMlkemParms::Mlkem768,
                     },
                     tpm2::Tpm2bPublicKeyMlkem::default(),
                 ),
@@ -583,7 +583,8 @@ fn context_save_and_load_objects_hierarchies_clear_and_st_clear() {
         let h_ecdsa = load_context(&mut engine, &ctx_ecdsa).unwrap();
         assert_eq!(read_public_names(&mut engine, h_ecdsa), ecdsa_names);
         let mut digest_buf = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
-        let digest = hash::<RustCrypto>(TpmiAlgHash::Sha256, &[b"msg"], &mut digest_buf).unwrap();
+        let digest =
+            hash::<CryptoBackend>(TpmiAlgHash::Sha256, &[b"msg"], &mut digest_buf).unwrap();
         let mut rsp = [0u8; MAX_RESPONSE_SIZE];
         let sig_rsp = run_command_with_sessions(
             &SignDigest {
@@ -690,7 +691,7 @@ fn context_save_and_load_objects_hierarchies_clear_and_st_clear() {
         )
         .unwrap();
         let mut expected_hmac = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
-        let exp = hmac::<RustCrypto>(
+        let exp = hmac::<CryptoBackend>(
             TpmiAlgHash::Sha256,
             b"hmac-key-material-1234",
             &[b"hello-hmac"],
@@ -1769,7 +1770,7 @@ fn context_wire_errors_tampering_and_failure_mode() {
 
         let key_bytes = ContextPlatform::CONTEXT_ENCRYPT_ALG.key_bytes();
         let mut kdf_out = [0u8; AlgSym::MAX_KEY_BYTES + AlgSym::BLOCK_SIZE];
-        kdfa::<RustCrypto>(
+        kdfa::<CryptoBackend>(
             ContextPlatform::CONTEXT_INTEGRITY_HASH_ALG,
             &proof,
             c"CONTEXT_ENCRYPT",
@@ -1786,11 +1787,11 @@ fn context_wire_errors_tampering_and_failure_mode() {
         let sym_key =
             SymmetricKey::new(ContextPlatform::CONTEXT_ENCRYPT_ALG, &kdf_out[..key_bytes]).unwrap();
         sym_key
-            .crypt::<RustCrypto>(Direction::Encrypt, CipherInput::Cfb(&mut iv, &mut enc))
+            .crypt::<CryptoBackend>(Direction::Encrypt, CipherInput::Cfb(&mut iv, &mut enc))
             .unwrap();
 
         let mut mac_out = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
-        let mac = hmac::<RustCrypto>(
+        let mac = hmac::<CryptoBackend>(
             ContextPlatform::CONTEXT_INTEGRITY_HASH_ALG,
             &proof,
             &[&total_reset, &seq_b, &sh_b, &enc],
@@ -1853,12 +1854,12 @@ fn context_encrypt_alg_auto_selects_backend_supported_cipher() {
 
     struct Aes128OnlyCrypto;
     impl Random for Aes128OnlyCrypto {
-        type Rng = <RustCrypto as Random>::Rng;
-        type Drbg = <RustCrypto as Random>::Drbg;
+        type Rng = <CryptoBackend as Random>::Rng;
+        type Drbg = <CryptoBackend as Random>::Drbg;
     }
     impl Hash for Aes128OnlyCrypto {
         type Sha1 = !;
-        type Sha256 = <RustCrypto as Hash>::Sha256;
+        type Sha256 = <CryptoBackend as Hash>::Sha256;
         type Sha384 = !;
         type Sha512 = !;
         type Sm3_256 = !;
@@ -1868,7 +1869,7 @@ fn context_encrypt_alg_auto_selects_backend_supported_cipher() {
     }
     impl Hmac for Aes128OnlyCrypto {
         type Sha1 = !;
-        type Sha256 = <RustCrypto as Hmac>::Sha256;
+        type Sha256 = <CryptoBackend as Hmac>::Sha256;
         type Sha384 = !;
         type Sha512 = !;
         type Sm3_256 = !;
@@ -1877,7 +1878,7 @@ fn context_encrypt_alg_auto_selects_backend_supported_cipher() {
         type Sha3_512 = !;
     }
     impl Symmetric for Aes128OnlyCrypto {
-        type Aes128 = <RustCrypto as Symmetric>::Aes128;
+        type Aes128 = <CryptoBackend as Symmetric>::Aes128;
         type Aes192 = !;
         type Aes256 = !;
         type Sm4_128 = !;
@@ -1929,7 +1930,7 @@ fn context_encrypt_alg_auto_selects_backend_supported_cipher() {
     }
     impl Crypto for Aes128OnlyCrypto {
         fn ct_eq(a: &[u8], b: &[u8]) -> bool {
-            RustCrypto::ct_eq(a, b)
+            CryptoBackend::ct_eq(a, b)
         }
     }
 
@@ -1958,7 +1959,7 @@ fn context_encrypt_alg_auto_selects_backend_supported_cipher() {
     // pick `Aes128` rather than failing at runtime with `Aes256`!
     assert_eq!(Aes128OnlyPlatform::CONTEXT_ENCRYPT_ALG, AlgSym::Aes128);
 
-    let mut rng = <RustCrypto as Random>::Rng::default();
+    let mut rng = <CryptoBackend as Random>::Rng::default();
     let mut state = State::<Aes128OnlyPlatform>::new(Nv {
         persistent: PersistentData::provision(&mut rng).unwrap(),
         ..Nv::default()
