@@ -75,8 +75,11 @@ pub(crate) fn activate_credential<P: Platform>(
         return Err(TpmRc::TYPE.with(Position::handle(1)));
     }
     let act_attrs = activate_obj.object_attributes;
+    let is_unrestricted_sym = matches!(activate_obj.key, ObjectKey::Sym { .. })
+        && !act_attrs.contains(TpmaObject::RESTRICTED);
     if act_attrs.contains(TpmaObject::X509_SIGN)
-        || (act_attrs.contains(TpmaObject::SIGN_ENCRYPT) && act_attrs.contains(TpmaObject::DECRYPT))
+        || (act_attrs.contains(TpmaObject::SIGN_ENCRYPT | TpmaObject::DECRYPT)
+            && !is_unrestricted_sym)
     {
         return Err(TpmRc::ATTRIBUTES.with(Position::handle(1)));
     }
