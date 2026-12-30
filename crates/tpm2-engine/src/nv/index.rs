@@ -328,14 +328,31 @@ impl<P: Platform> Engine<'_, P> {
             .write_item(nv_index.0, 0, &write_buf[..len])
             .map_err(map_nv_storage_err)?;
         let changed = header.attributes ^ attributes;
-        let stclear_lock_changed = (attributes.contains(TpmaNv::WRITE_STCLEAR)
+        // Part 3 §9.3–§9.4: `TPM2_Shutdown(STATE)` saves STCLEAR state, which
+        // `nv_entity_startup` clears on TPM Restart (`Startup(CLEAR)`) but
+        // preserves on TPM Resume (`Startup(STATE)`). Mutating any attribute
+        // reset on Restart must invalidate a pending `Shutdown(STATE)`:
+        // - `WRITE_STCLEAR` `WRITELOCKED`
+        // - `READ_STCLEAR` `READLOCKED`
+        // - `CLEAR_STCLEAR` `WRITTEN` (non-counter indices)
+        // - `WRITEDEFINE` `WRITELOCKED` when `WRITTEN` is clear OR `CLEAR_STCLEAR`
+        //   is set (since `nv_entity_startup` clears `WRITTEN` on `CLEAR_STCLEAR`
+        //   and clears `WRITELOCKED` whenever `!WRITTEN` on TPM Restart)
+        let stclear_state_changed = (attributes.contains(TpmaNv::WRITE_STCLEAR)
             && changed.contains(TpmaNv::WRITELOCKED))
-            || (attributes.contains(TpmaNv::READ_STCLEAR) && changed.contains(TpmaNv::READLOCKED));
+            || (attributes.contains(TpmaNv::READ_STCLEAR) && changed.contains(TpmaNv::READLOCKED))
+            || (attributes.contains(TpmaNv::CLEAR_STCLEAR)
+                && attributes.get_index_type() != Some(TpmNt::Counter)
+                && changed.contains(TpmaNv::WRITTEN))
+            || ((!attributes.contains(TpmaNv::WRITTEN)
+                || attributes.contains(TpmaNv::CLEAR_STCLEAR))
+                && attributes.contains(TpmaNv::WRITEDEFINE)
+                && changed.contains(TpmaNv::WRITELOCKED));
         if attributes.contains(TpmaNv::ORDERLY)
             || (matches!(
                 self.state.nv.persistent.orderly_state,
                 Some(OrderlyState::State { .. })
-            ) && stclear_lock_changed)
+            ) && stclear_state_changed)
         {
             self.state.nv.persistent.orderly_state = None;
         }
