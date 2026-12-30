@@ -55,6 +55,8 @@ impl Platform for CryptoTestPlatform {
 
 #[test]
 fn hierarchy_change_auth_lifecycle_and_trailing_zeros() {
+    const MAX_AUTH: usize = TestPlatform::CONTEXT_INTEGRITY_HASH_ALG.digest_size();
+
     let mut platform = TestPlatform::default();
     let mut state = State::default();
 
@@ -91,25 +93,9 @@ fn hierarchy_change_auth_lifecycle_and_trailing_zeros() {
             ))
         );
 
-        // 32 non-zero bytes plus trailing zeros succeeds (stripped length ==
-        // CONTEXT_INTEGRITY_HASH_ALG digest size, SHA-256 = 32B).
-        const MAX_AUTH: usize = TestPlatform::CONTEXT_INTEGRITY_HASH_ALG.digest_size();
-        assert_eq!(MAX_AUTH, 32);
-        let mut max_with_zeros = [0u8; 40];
-        max_with_zeros[..MAX_AUTH].fill(0xA5);
-        hierarchy_change_auth(&mut engine, Handle::RH_OWNER, b"owner2", &max_with_zeros).unwrap();
+        // Storing `CONTEXT_INTEGRITY_HASH_ALG.digest_size()` non-zero bytes succeeds.
+        hierarchy_change_auth(&mut engine, Handle::RH_OWNER, b"owner2", &[0xA5; MAX_AUTH]).unwrap();
         assert_eq!(engine.state().nv.persistent.owner_auth(), &[0xA5; MAX_AUTH]);
-
-        // 33 non-zero bytes fails with SIZE + P1 even though AuthBuf capacity is 64B.
-        assert_eq!(
-            hierarchy_change_auth(
-                &mut engine,
-                Handle::RH_OWNER,
-                &[0xA5; MAX_AUTH],
-                &[0xBB; MAX_AUTH + 1],
-            ),
-            Err(ClientError::Tpm(TpmRc::SIZE.with(Position::parameter(1))))
-        );
 
         // Platform auth clears pending orderly_state and persists across Shutdown(State) -> Resume.
         shutdown(&mut engine, TpmSu::State).unwrap();
@@ -133,9 +119,65 @@ fn hierarchy_change_auth_lifecycle_and_trailing_zeros() {
         let mut engine = Engine::init(&mut platform, &mut state);
         startup(&mut engine, TpmSu::Clear).unwrap();
         assert!(engine.state().nv.clear.platform_auth().is_empty());
-        assert_eq!(engine.state().nv.persistent.owner_auth(), &[0xA5; 32]);
+        assert_eq!(engine.state().nv.persistent.owner_auth(), &[0xA5; MAX_AUTH]);
         assert_eq!(engine.state().nv.persistent.endorsement_auth(), b"endorse");
         assert_eq!(engine.state().nv.persistent.lockout_auth(), b"lockout");
+    }
+
+    // On a platform whose `CONTEXT_INTEGRITY_HASH_ALG` is SHA-256 (32B < 64B
+    // `AuthBuf` capacity), 32 non-zero bytes plus trailing zeros succeeds and
+    // 33 non-zero bytes fails with SIZE + P1.
+    {
+        #[derive(Default)]
+        struct Sha256IntegrityPlatform;
+
+        impl Platform for Sha256IntegrityPlatform {
+            type Crypto = TestCrypto;
+            type IndexData = TestIndexData;
+            type ObjectSlots = FixedSlots<LoadedObject<Self::Crypto>, 0>;
+            type SessionSlots = FixedSlots<Session, 0>;
+            type PcrState = ();
+            const CONTEXT_INTEGRITY_HASH_ALG: TpmiAlgHash = TpmiAlgHash::Sha256;
+
+            fn reseed(&mut self, _rng: &mut TestRng) -> Result<(), CryptoError> {
+                Ok(())
+            }
+
+            fn time_ms(&self) -> u64 {
+                0
+            }
+
+            fn self_test(&mut self, _full_test: bool) -> Result<(), CryptoError> {
+                Ok(())
+            }
+        }
+
+        const SHA256_MAX_AUTH: usize =
+            Sha256IntegrityPlatform::CONTEXT_INTEGRITY_HASH_ALG.digest_size();
+        assert_eq!(SHA256_MAX_AUTH, 32);
+
+        let mut sha256_platform = Sha256IntegrityPlatform;
+        let mut sha256_state = State::default();
+        let mut engine = Engine::init(&mut sha256_platform, &mut sha256_state);
+        startup(&mut engine, TpmSu::Clear).unwrap();
+
+        let mut max_with_zeros = [0u8; 40];
+        max_with_zeros[..SHA256_MAX_AUTH].fill(0xA5);
+        hierarchy_change_auth(&mut engine, Handle::RH_OWNER, b"", &max_with_zeros).unwrap();
+        assert_eq!(
+            engine.state().nv.persistent.owner_auth(),
+            &[0xA5; SHA256_MAX_AUTH]
+        );
+
+        assert_eq!(
+            hierarchy_change_auth(
+                &mut engine,
+                Handle::RH_OWNER,
+                &[0xA5; SHA256_MAX_AUTH],
+                &[0xBB; SHA256_MAX_AUTH + 1],
+            ),
+            Err(ClientError::Tpm(TpmRc::SIZE.with(Position::parameter(1))))
+        );
     }
 }
 

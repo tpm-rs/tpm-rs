@@ -1186,6 +1186,10 @@ fn get_capability_tpm_properties_pcrs_handles_and_auth_policies() {
         Some(engine.platform().manufacturer)
     );
     assert_eq!(find_pt(fs, TpmPt::PCRCount), Some(24));
+    assert_eq!(
+        find_pt(fs, TpmPt::ContextHash),
+        Some(u16::from(Alg::SHA256) as u32)
+    );
     assert_eq!(find_pt(fs, TpmPt::MaxDigest), Some(48));
     assert_eq!(
         find_pt(fs, TpmPt::MaxCommandSize),
