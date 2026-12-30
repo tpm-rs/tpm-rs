@@ -39,12 +39,14 @@ fn header_validation_and_precedence() {
         ),
         (&raw_cmd(0x8003, 10, TpmCc::Startup, &[]), TpmRc::BAD_TAG),
         (&raw_cmd(u16::MAX, 10, TpmCc::Startup, &[]), TpmRc::BAD_TAG),
-        // Truncated 6–9 B header fails with INSUFFICIENT.
-        (
-            b"\x80\x01\x00\x00\x00\x0a\x00\x00\x01",
-            TpmRc::INSUFFICIENT.to_rc(),
-        ),
+        // Truncated 6–9 B header whose `commandSize` matches buffer length fails
+        // with INSUFFICIENT when unmarshaling `commandCode`; mismatched
+        // `commandSize` fails with COMMAND_SIZE before unmarshaling `commandCode`
+        // (Part 3 §5.3, `ExecCommand.c:121-146`).
         (b"\x80\x01\x00\x00\x00\x06", TpmRc::INSUFFICIENT.to_rc()),
+        (b"\x80\x01\x00\x00\x00\x07\x00", TpmRc::INSUFFICIENT.to_rc()),
+        (b"\x80\x01\x00\x00\x00\x0a\x00\x00\x01", TpmRc::COMMAND_SIZE),
+        (b"\x80\x01\x00\x00\x00\x63", TpmRc::COMMAND_SIZE),
         // Size mismatch and MAX_COMMAND_SIZE win over command code.
         (
             &raw_cmd(NO_SESSIONS, 99, TpmCc::FieldUpgradeStart, &[]),
