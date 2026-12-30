@@ -19,6 +19,21 @@ impl EvpPkey {
     }
 }
 
+/// Creates an `EVP_PKEY_CTX` for the named OpenSSL 3 algorithm.
+///
+/// Maps a `NULL` return (algorithm unavailable in the loaded OpenSSL version or
+/// providers, such as ML-KEM on OpenSSL < 3.5 or a restricted FIPS provider) to
+/// [`CryptoError::Unsupported`] and clears the OpenSSL error queue.
+fn new_pkey_ctx_from_name(alg: &CStr) -> Result<*mut EVP_PKEY_CTX, CryptoError> {
+    let pctx =
+        unsafe { EVP_PKEY_CTX_new_from_name(ptr::null_mut(), alg.as_ptr(), ptr::null_mut()) };
+    if pctx.is_null() {
+        unsafe { ERR_clear_error() };
+        return Err(CryptoError::Unsupported);
+    }
+    Ok(pctx)
+}
+
 /// ML-KEM private key with a `PUB_SIZE`-byte public key and `CT_SIZE`-byte
 /// ciphertexts.
 pub struct OpensslMlkemKey<const PUB_SIZE: usize, const CT_SIZE: usize>(EvpPkey);
@@ -55,14 +70,16 @@ impl<const PUB_SIZE: usize, const CT_SIZE: usize> OpensslMlkemKey<PUB_SIZE, CT_S
                 return Err(CryptoError::Internal);
             }
 
-            let alg = Self::ALG;
-            let pctx = EVP_PKEY_CTX_new_from_name(ptr::null_mut(), alg.as_ptr(), ptr::null_mut());
-            if pctx.is_null() {
-                OSSL_PARAM_free(params);
-                return Err(CryptoError::Internal);
-            }
+            let pctx = match new_pkey_ctx_from_name(Self::ALG) {
+                Ok(pctx) => pctx,
+                Err(err) => {
+                    OSSL_PARAM_free(params);
+                    return Err(err);
+                }
+            };
 
             if EVP_PKEY_fromdata_init(pctx) != 1 {
+                ERR_clear_error();
                 EVP_PKEY_CTX_free(pctx);
                 OSSL_PARAM_free(params);
                 return Err(CryptoError::Internal);
@@ -112,14 +129,16 @@ impl<const PUB_SIZE: usize, const CT_SIZE: usize> PrivateKey<PUB_SIZE, 64, Opens
                 return Err(CryptoError::Internal);
             }
 
-            let alg = Self::ALG;
-            let pctx = EVP_PKEY_CTX_new_from_name(ptr::null_mut(), alg.as_ptr(), ptr::null_mut());
-            if pctx.is_null() {
-                OSSL_PARAM_free(params);
-                return Err(CryptoError::Internal);
-            }
+            let pctx = match new_pkey_ctx_from_name(Self::ALG) {
+                Ok(pctx) => pctx,
+                Err(err) => {
+                    OSSL_PARAM_free(params);
+                    return Err(err);
+                }
+            };
 
             if EVP_PKEY_fromdata_init(pctx) != 1 {
+                ERR_clear_error();
                 EVP_PKEY_CTX_free(pctx);
                 OSSL_PARAM_free(params);
                 return Err(CryptoError::Internal);
@@ -304,4 +323,18 @@ impl tpm2::crypto::backend::Mlkem for super::OpensslBackend {
     type Mlkem512 = OpensslMlkemKey<800, 768>;
     type Mlkem768 = OpensslMlkemKey<1184, 1088>;
     type Mlkem1024 = OpensslMlkemKey<1568, 1568>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_algorithm_returns_unsupported() {
+        assert_eq!(
+            new_pkey_ctx_from_name(c"NONEXISTENT-TPM-RS-ALG"),
+            Err(CryptoError::Unsupported)
+        );
+        assert!(openssl::error::ErrorStack::get().errors().is_empty());
+    }
 }
