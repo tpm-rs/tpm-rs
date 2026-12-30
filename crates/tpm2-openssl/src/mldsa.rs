@@ -123,6 +123,7 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> OpensslMldsaKey<PUB_SIZE, SIG
             EVP_PKEY_CTX_free(pctx);
 
             if res != 1 {
+                ERR_clear_error();
                 return Ok(None);
             }
             Ok(Some(Self(EvpPkey(pkey_ptr))))
@@ -142,6 +143,7 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> PrivateKey<PUB_SIZE, 32, Open
         unsafe {
             let bld = OSSL_PARAM_BLD_new();
             if bld.is_null() {
+                ERR_clear_error();
                 return Err(CryptoError::Internal);
             }
             let key_name = CString::new("pub").unwrap();
@@ -153,11 +155,13 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> PrivateKey<PUB_SIZE, 32, Open
             ) != 1
             {
                 OSSL_PARAM_BLD_free(bld);
+                ERR_clear_error();
                 return Err(CryptoError::Internal);
             }
             let params = OSSL_PARAM_BLD_to_param(bld);
             OSSL_PARAM_BLD_free(bld);
             if params.is_null() {
+                ERR_clear_error();
                 return Err(CryptoError::Internal);
             }
 
@@ -170,9 +174,9 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> PrivateKey<PUB_SIZE, 32, Open
             };
 
             if EVP_PKEY_fromdata_init(pctx) != 1 {
-                ERR_clear_error();
                 EVP_PKEY_CTX_free(pctx);
                 OSSL_PARAM_free(params);
+                ERR_clear_error();
                 return Err(CryptoError::Internal);
             }
 
@@ -182,6 +186,7 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> PrivateKey<PUB_SIZE, 32, Open
             OSSL_PARAM_free(params);
 
             if res != 1 {
+                ERR_clear_error();
                 return Ok(None);
             }
             Ok(Some(EvpPkey(pkey_ptr)))
@@ -200,6 +205,7 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> PrivateKey<PUB_SIZE, 32, Open
             ) != 1
                 || size != PUB_SIZE
             {
+                ERR_clear_error();
                 return Err(CryptoError::Internal);
             }
             if EVP_PKEY_get_octet_string_param(
@@ -210,6 +216,7 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> PrivateKey<PUB_SIZE, 32, Open
                 &mut size,
             ) != 1
             {
+                ERR_clear_error();
                 return Err(CryptoError::Internal);
             }
             Ok(())
@@ -261,6 +268,7 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> PrivateKey<PUB_SIZE, 32, Open
             ) != 1
                 || size != 32
             {
+                ERR_clear_error();
                 return Err(CryptoError::Internal);
             }
             if EVP_PKEY_get_octet_string_param(
@@ -271,6 +279,7 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> PrivateKey<PUB_SIZE, 32, Open
                 &mut size,
             ) != 1
             {
+                ERR_clear_error();
                 return Err(CryptoError::Internal);
             }
             Ok(())
@@ -298,6 +307,7 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> MldsaKey<PUB_SIZE, SIG_SIZE, 
         unsafe {
             let mctx = EVP_MD_CTX_new();
             if mctx.is_null() {
+                ERR_clear_error();
                 return Err(CryptoError::Internal);
             }
 
@@ -328,12 +338,14 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> MldsaKey<PUB_SIZE, SIG_SIZE, 
             ) != 1
             {
                 EVP_MD_CTX_free(mctx);
+                ERR_clear_error();
                 return Err(CryptoError::Internal);
             }
 
             let pctx = EVP_MD_CTX_get_pkey_ctx(mctx);
             if pctx.is_null() || EVP_PKEY_CTX_set_params(pctx, params.as_mut_ptr()) != 1 {
                 EVP_MD_CTX_free(mctx);
+                ERR_clear_error();
                 return Err(CryptoError::Internal);
             }
 
@@ -351,6 +363,7 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> MldsaKey<PUB_SIZE, SIG_SIZE, 
             ) != 1
             {
                 EVP_MD_CTX_free(mctx);
+                ERR_clear_error();
                 return Err(CryptoError::Internal);
             }
             EVP_MD_CTX_free(mctx);
@@ -373,6 +386,7 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> MldsaKey<PUB_SIZE, SIG_SIZE, 
         unsafe {
             let mctx = EVP_MD_CTX_new();
             if mctx.is_null() {
+                ERR_clear_error();
                 return Err(CryptoError::Internal);
             }
 
@@ -403,12 +417,14 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> MldsaKey<PUB_SIZE, SIG_SIZE, 
             ) != 1
             {
                 EVP_MD_CTX_free(mctx);
+                ERR_clear_error();
                 return Err(CryptoError::Internal);
             }
 
             let pctx = EVP_MD_CTX_get_pkey_ctx(mctx);
             if pctx.is_null() || EVP_PKEY_CTX_set_params(pctx, params.as_mut_ptr()) != 1 {
                 EVP_MD_CTX_free(mctx);
+                ERR_clear_error();
                 return Err(CryptoError::Internal);
             }
 
@@ -427,8 +443,14 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> MldsaKey<PUB_SIZE, SIG_SIZE, 
 
             match res {
                 1 => Ok(true),
-                0 => Ok(false),
-                _ => Err(CryptoError::Internal),
+                0 => {
+                    ERR_clear_error();
+                    Ok(false)
+                }
+                _ => {
+                    ERR_clear_error();
+                    Err(CryptoError::Internal)
+                }
             }
         }
     }
@@ -442,6 +464,7 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> MldsaKey<PUB_SIZE, SIG_SIZE, 
         unsafe {
             let mctx = EVP_MD_CTX_new();
             if mctx.is_null() {
+                ERR_clear_error();
                 return Err(CryptoError::Internal);
             }
 
@@ -473,12 +496,14 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> MldsaKey<PUB_SIZE, SIG_SIZE, 
             ) != 1
             {
                 EVP_MD_CTX_free(mctx);
+                ERR_clear_error();
                 return Err(CryptoError::Internal);
             }
 
             let pctx = EVP_MD_CTX_get_pkey_ctx(mctx);
             if pctx.is_null() || EVP_PKEY_CTX_set_params(pctx, params.as_mut_ptr()) != 1 {
                 EVP_MD_CTX_free(mctx);
+                ERR_clear_error();
                 return Err(CryptoError::Internal);
             }
 
@@ -492,6 +517,7 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> MldsaKey<PUB_SIZE, SIG_SIZE, 
             ) != 1
             {
                 EVP_MD_CTX_free(mctx);
+                ERR_clear_error();
                 return Err(CryptoError::Internal);
             }
             EVP_MD_CTX_free(mctx);
@@ -510,6 +536,7 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> MldsaKey<PUB_SIZE, SIG_SIZE, 
         unsafe {
             let mctx = EVP_MD_CTX_new();
             if mctx.is_null() {
+                ERR_clear_error();
                 return Err(CryptoError::Internal);
             }
 
@@ -541,12 +568,14 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> MldsaKey<PUB_SIZE, SIG_SIZE, 
             ) != 1
             {
                 EVP_MD_CTX_free(mctx);
+                ERR_clear_error();
                 return Err(CryptoError::Internal);
             }
 
             let pctx = EVP_MD_CTX_get_pkey_ctx(mctx);
             if pctx.is_null() || EVP_PKEY_CTX_set_params(pctx, params.as_mut_ptr()) != 1 {
                 EVP_MD_CTX_free(mctx);
+                ERR_clear_error();
                 return Err(CryptoError::Internal);
             }
 
@@ -555,8 +584,14 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> MldsaKey<PUB_SIZE, SIG_SIZE, 
 
             match res {
                 1 => Ok(true),
-                0 => Ok(false),
-                _ => Err(CryptoError::Internal),
+                0 => {
+                    ERR_clear_error();
+                    Ok(false)
+                }
+                _ => {
+                    ERR_clear_error();
+                    Err(CryptoError::Internal)
+                }
             }
         }
     }
@@ -590,6 +625,7 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> MldsaKey<PUB_SIZE, SIG_SIZE, 
         unsafe {
             let mctx = EVP_MD_CTX_new();
             if mctx.is_null() {
+                ERR_clear_error();
                 return Err(CryptoError::Internal);
             }
 
@@ -621,12 +657,14 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> MldsaKey<PUB_SIZE, SIG_SIZE, 
             ) != 1
             {
                 EVP_MD_CTX_free(mctx);
+                ERR_clear_error();
                 return Err(CryptoError::Internal);
             }
 
             let pctx = EVP_MD_CTX_get_pkey_ctx(mctx);
             if pctx.is_null() || EVP_PKEY_CTX_set_params(pctx, params.as_mut_ptr()) != 1 {
                 EVP_MD_CTX_free(mctx);
+                ERR_clear_error();
                 return Err(CryptoError::Internal);
             }
 
@@ -640,6 +678,7 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> MldsaKey<PUB_SIZE, SIG_SIZE, 
             ) != 1
             {
                 EVP_MD_CTX_free(mctx);
+                ERR_clear_error();
                 return Err(CryptoError::Internal);
             }
             EVP_MD_CTX_free(mctx);
@@ -678,6 +717,7 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> MldsaKey<PUB_SIZE, SIG_SIZE, 
         unsafe {
             let mctx = EVP_MD_CTX_new();
             if mctx.is_null() {
+                ERR_clear_error();
                 return Err(CryptoError::Internal);
             }
 
@@ -709,12 +749,14 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> MldsaKey<PUB_SIZE, SIG_SIZE, 
             ) != 1
             {
                 EVP_MD_CTX_free(mctx);
+                ERR_clear_error();
                 return Err(CryptoError::Internal);
             }
 
             let pctx = EVP_MD_CTX_get_pkey_ctx(mctx);
             if pctx.is_null() || EVP_PKEY_CTX_set_params(pctx, params.as_mut_ptr()) != 1 {
                 EVP_MD_CTX_free(mctx);
+                ERR_clear_error();
                 return Err(CryptoError::Internal);
             }
 
@@ -729,8 +771,14 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> MldsaKey<PUB_SIZE, SIG_SIZE, 
 
             match res {
                 1 => Ok(true),
-                0 => Ok(false),
-                _ => Err(CryptoError::Internal),
+                0 => {
+                    ERR_clear_error();
+                    Ok(false)
+                }
+                _ => {
+                    ERR_clear_error();
+                    Err(CryptoError::Internal)
+                }
             }
         }
     }
@@ -745,6 +793,7 @@ impl tpm2::crypto::backend::Mldsa for super::OpensslBackend {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tpm2::crypto::backend::Mldsa;
 
     #[test]
     fn missing_algorithm_returns_unsupported() {
@@ -753,5 +802,71 @@ mod tests {
             Err(CryptoError::Unsupported)
         );
         assert!(openssl::error::ErrorStack::get().errors().is_empty());
+    }
+
+    #[test]
+    fn invalid_signature_clears_error_queue() {
+        let _ = openssl::error::ErrorStack::get();
+        let key = match <OpensslBackend as Mldsa>::Mldsa44::from_seed(&[0x42; 32]) {
+            Ok(Some(key)) => key,
+            Ok(None) | Err(_) => {
+                assert!(
+                    openssl::error::ErrorStack::get().errors().is_empty(),
+                    "OpenSSL error queue must be empty after ML-DSA key expansion failure"
+                );
+                return;
+            }
+        };
+
+        let mut rng = OpensslRng;
+        let mut sig = [0u8; 2420];
+        key.sign_message(&mut rng, b"ctx", &[b"hello"], &mut sig)
+            .unwrap();
+        sig[0] ^= 0x01;
+
+        let res = <OpensslBackend as Mldsa>::Mldsa44::verify_message(
+            key.as_public(),
+            b"ctx",
+            &[b"hello"],
+            &sig,
+        );
+        assert!(matches!(res, Ok(false)));
+        assert!(
+            openssl::error::ErrorStack::get().errors().is_empty(),
+            "OpenSSL error queue must be empty after invalid ML-DSA verify_message"
+        );
+
+        let bad_sig = [0xff; 2420];
+        let res = <OpensslBackend as Mldsa>::Mldsa44::verify_message(
+            key.as_public(),
+            b"ctx",
+            &[b"hello"],
+            &bad_sig,
+        );
+        assert!(matches!(res, Ok(false) | Err(CryptoError::Internal)));
+        assert!(
+            openssl::error::ErrorStack::get().errors().is_empty(),
+            "OpenSSL error queue must be empty after malformed ML-DSA verify_message"
+        );
+
+        let res =
+            <OpensslBackend as Mldsa>::Mldsa44::verify_mu(key.as_public(), &[0x11; 64], &bad_sig);
+        assert!(matches!(res, Ok(false) | Err(CryptoError::Internal)));
+        assert!(
+            openssl::error::ErrorStack::get().errors().is_empty(),
+            "OpenSSL error queue must be empty after invalid ML-DSA verify_mu"
+        );
+
+        let res = <OpensslBackend as Mldsa>::Mldsa44::verify_prehash(
+            key.as_public(),
+            b"ctx",
+            TpmtHa::Sha256(&[0x22; 32]),
+            &bad_sig,
+        );
+        assert!(matches!(res, Ok(false) | Err(CryptoError::Internal)));
+        assert!(
+            openssl::error::ErrorStack::get().errors().is_empty(),
+            "OpenSSL error queue must be empty after invalid ML-DSA verify_prehash"
+        );
     }
 }

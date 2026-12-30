@@ -83,6 +83,7 @@ impl<const PUB_SIZE: usize, const CT_SIZE: usize> OpensslMlkemKey<PUB_SIZE, CT_S
             EVP_PKEY_CTX_free(pctx);
 
             if res != 1 {
+                ERR_clear_error();
                 return Ok(None);
             }
             Ok(Some(Self(EvpPkey(pkey_ptr))))
@@ -102,6 +103,7 @@ impl<const PUB_SIZE: usize, const CT_SIZE: usize> PrivateKey<PUB_SIZE, 64, Opens
         unsafe {
             let bld = OSSL_PARAM_BLD_new();
             if bld.is_null() {
+                ERR_clear_error();
                 return Err(CryptoError::Internal);
             }
             let key_name = CString::new("pub").unwrap();
@@ -113,11 +115,13 @@ impl<const PUB_SIZE: usize, const CT_SIZE: usize> PrivateKey<PUB_SIZE, 64, Opens
             ) != 1
             {
                 OSSL_PARAM_BLD_free(bld);
+                ERR_clear_error();
                 return Err(CryptoError::Internal);
             }
             let params = OSSL_PARAM_BLD_to_param(bld);
             OSSL_PARAM_BLD_free(bld);
             if params.is_null() {
+                ERR_clear_error();
                 return Err(CryptoError::Internal);
             }
 
@@ -130,9 +134,9 @@ impl<const PUB_SIZE: usize, const CT_SIZE: usize> PrivateKey<PUB_SIZE, 64, Opens
             };
 
             if EVP_PKEY_fromdata_init(pctx) != 1 {
-                ERR_clear_error();
                 EVP_PKEY_CTX_free(pctx);
                 OSSL_PARAM_free(params);
+                ERR_clear_error();
                 return Err(CryptoError::Internal);
             }
 
@@ -142,6 +146,7 @@ impl<const PUB_SIZE: usize, const CT_SIZE: usize> PrivateKey<PUB_SIZE, 64, Opens
             OSSL_PARAM_free(params);
 
             if res != 1 {
+                ERR_clear_error();
                 return Ok(None);
             }
             Ok(Some(EvpPkey(pkey_ptr)))
@@ -160,6 +165,7 @@ impl<const PUB_SIZE: usize, const CT_SIZE: usize> PrivateKey<PUB_SIZE, 64, Opens
             ) != 1
                 || size != PUB_SIZE
             {
+                ERR_clear_error();
                 return Err(CryptoError::Internal);
             }
             if EVP_PKEY_get_octet_string_param(
@@ -170,6 +176,7 @@ impl<const PUB_SIZE: usize, const CT_SIZE: usize> PrivateKey<PUB_SIZE, 64, Opens
                 &mut size,
             ) != 1
             {
+                ERR_clear_error();
                 return Err(CryptoError::Internal);
             }
             Ok(())
@@ -221,6 +228,7 @@ impl<const PUB_SIZE: usize, const CT_SIZE: usize> PrivateKey<PUB_SIZE, 64, Opens
             ) != 1
                 || size != 64
             {
+                ERR_clear_error();
                 return Err(CryptoError::Internal);
             }
             if EVP_PKEY_get_octet_string_param(
@@ -231,6 +239,7 @@ impl<const PUB_SIZE: usize, const CT_SIZE: usize> PrivateKey<PUB_SIZE, 64, Opens
                 &mut size,
             ) != 1
             {
+                ERR_clear_error();
                 return Err(CryptoError::Internal);
             }
             Ok(())
@@ -250,10 +259,12 @@ impl<const PUB_SIZE: usize, const CT_SIZE: usize> MlkemKey<PUB_SIZE, CT_SIZE, Op
         unsafe {
             let pctx = EVP_PKEY_CTX_new(public.as_ptr(), ptr::null_mut());
             if pctx.is_null() {
+                ERR_clear_error();
                 return Err(CryptoError::Internal);
             }
             if EVP_PKEY_encapsulate_init(pctx, ptr::null()) != 1 {
                 EVP_PKEY_CTX_free(pctx);
+                ERR_clear_error();
                 return Err(CryptoError::Internal);
             }
 
@@ -269,6 +280,7 @@ impl<const PUB_SIZE: usize, const CT_SIZE: usize> MlkemKey<PUB_SIZE, CT_SIZE, Op
             ) != 1
             {
                 EVP_PKEY_CTX_free(pctx);
+                ERR_clear_error();
                 return Err(CryptoError::Internal);
             }
             EVP_PKEY_CTX_free(pctx);
@@ -283,10 +295,12 @@ impl<const PUB_SIZE: usize, const CT_SIZE: usize> MlkemKey<PUB_SIZE, CT_SIZE, Op
         unsafe {
             let pctx = EVP_PKEY_CTX_new(self.0.as_ptr(), ptr::null_mut());
             if pctx.is_null() {
+                ERR_clear_error();
                 return Err(CryptoError::Internal);
             }
             if EVP_PKEY_decapsulate_init(pctx, ptr::null()) != 1 {
                 EVP_PKEY_CTX_free(pctx);
+                ERR_clear_error();
                 return Err(CryptoError::Internal);
             }
 
@@ -300,6 +314,7 @@ impl<const PUB_SIZE: usize, const CT_SIZE: usize> MlkemKey<PUB_SIZE, CT_SIZE, Op
             ) != 1
             {
                 EVP_PKEY_CTX_free(pctx);
+                ERR_clear_error();
                 return Err(CryptoError::Internal);
             }
             EVP_PKEY_CTX_free(pctx);
@@ -320,6 +335,7 @@ impl tpm2::crypto::backend::Mlkem for super::OpensslBackend {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tpm2::crypto::backend::Mlkem;
 
     #[test]
     fn missing_algorithm_returns_unsupported() {
@@ -328,5 +344,19 @@ mod tests {
             Err(CryptoError::Unsupported)
         );
         assert!(openssl::error::ErrorStack::get().errors().is_empty());
+    }
+
+    #[test]
+    fn rejected_public_key_clears_error_queue() {
+        let _ = openssl::error::ErrorStack::get();
+        // All-0xff bytes contain 12-bit coefficients >= q (3329), which
+        // OpenSSL's ML-KEM `EVP_PKEY_fromdata` rejects with an error on the
+        // thread-local queue.
+        let res = <OpensslBackend as Mlkem>::Mlkem768::load_public((), &[0xff; 1184]);
+        assert!(matches!(res, Ok(None) | Err(_)));
+        assert!(
+            openssl::error::ErrorStack::get().errors().is_empty(),
+            "OpenSSL error queue must be empty after rejected ML-KEM public key"
+        );
     }
 }

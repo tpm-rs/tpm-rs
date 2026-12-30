@@ -698,11 +698,13 @@ impl<const ID: c_int, const SIZE: usize> EdwardsCurve<SIZE, OpensslBackend>
             let pctx = openssl_sys::EVP_PKEY_CTX_new(self.priv_key.as_ptr(), ptr::null_mut());
             if pctx.is_null() {
                 EVP_SIGNATURE_free(sig_fetch);
+                ffi::ERR_clear_error();
                 return Err(CryptoError::Internal);
             }
             if EVP_PKEY_sign_init_ex2(pctx, sig_fetch, ptr::null()) != 1 {
                 openssl_sys::EVP_PKEY_CTX_free(pctx);
                 EVP_SIGNATURE_free(sig_fetch);
+                ffi::ERR_clear_error();
                 return Err(CryptoError::Internal);
             }
             EVP_SIGNATURE_free(sig_fetch);
@@ -718,6 +720,7 @@ impl<const ID: c_int, const SIZE: usize> EdwardsCurve<SIZE, OpensslBackend>
             ) != 1
             {
                 openssl_sys::EVP_PKEY_CTX_free(pctx);
+                ffi::ERR_clear_error();
                 return Err(CryptoError::Internal);
             }
             openssl_sys::EVP_PKEY_CTX_free(pctx);
@@ -766,11 +769,13 @@ impl<const ID: c_int, const SIZE: usize> EdwardsCurve<SIZE, OpensslBackend>
             let pctx = openssl_sys::EVP_PKEY_CTX_new(public.as_ptr(), ptr::null_mut());
             if pctx.is_null() {
                 EVP_SIGNATURE_free(sig_fetch);
+                ffi::ERR_clear_error();
                 return Err(CryptoError::Internal);
             }
             if EVP_PKEY_verify_init_ex2(pctx, sig_fetch, ptr::null()) != 1 {
                 openssl_sys::EVP_PKEY_CTX_free(pctx);
                 EVP_SIGNATURE_free(sig_fetch);
+                ffi::ERR_clear_error();
                 return Err(CryptoError::Internal);
             }
             EVP_SIGNATURE_free(sig_fetch);
@@ -788,8 +793,14 @@ impl<const ID: c_int, const SIZE: usize> EdwardsCurve<SIZE, OpensslBackend>
             openssl_sys::EVP_PKEY_CTX_free(pctx);
             match res {
                 1 => Ok(true),
-                0 => Ok(false),
-                _ => Err(CryptoError::Internal),
+                0 => {
+                    ffi::ERR_clear_error();
+                    Ok(false)
+                }
+                _ => {
+                    ffi::ERR_clear_error();
+                    Err(CryptoError::Internal)
+                }
             }
         }
     }
@@ -946,6 +957,25 @@ mod tests {
         assert_eq!(
             UndefMontgomery::generate(&mut OpensslRng, ()).err(),
             Some(CryptoError::Unsupported)
+        );
+    }
+
+    #[test]
+    fn invalid_ed25519_prehash_signature_clears_error_queue() {
+        let _ = openssl::error::ErrorStack::get();
+        let key = OpensslEdwardsKey::<{ ffi::EVP_PKEY_ED25519 }, 32>::from_secret(&[0x11; 32])
+            .unwrap()
+            .unwrap();
+        let res = OpensslEdwardsKey::<{ ffi::EVP_PKEY_ED25519 }, 32>::verify_prehash(
+            key.as_public(),
+            &[0x22; 64],
+            &[0xff; 32],
+            &[0xff; 32],
+        );
+        assert!(matches!(res, Ok(false) | Err(CryptoError::Unsupported)));
+        assert!(
+            openssl::error::ErrorStack::get().errors().is_empty(),
+            "OpenSSL error queue must be empty after rejected Ed25519ph verification"
         );
     }
 }

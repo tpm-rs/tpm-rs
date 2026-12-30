@@ -77,6 +77,7 @@ fn shake256(parts: &[&[u8]]) -> Result<[u8; 64], CryptoError> {
             && bssl_sys::EVP_DigestFinalXOF(ctx, out.as_mut_ptr(), out.len()) == 1;
         bssl_sys::EVP_MD_CTX_cleanup(ctx);
         if !ok {
+            util::clear_error();
             return Err(CryptoError::Internal);
         }
     }
@@ -167,15 +168,12 @@ macro_rules! impl_mldsa {
                 let prehash = prehash.as_mut_ptr();
                 let mut mu = [0u8; 64];
                 unsafe {
-                    let ok = bssl_sys::$prehash_init(
+                    util::check(bssl_sys::$prehash_init(
                         prehash,
                         public.key.as_ptr(),
                         context.as_ptr(),
                         context.len(),
-                    );
-                    if ok != 1 {
-                        return Err(CryptoError::Internal);
-                    }
+                    ))?;
                     for slice in msg {
                         bssl_sys::$prehash_update(prehash, slice.as_ptr(), slice.len());
                     }
@@ -281,13 +279,9 @@ macro_rules! impl_mldsa {
                 mu: &[u8; 64],
                 out_sig: &mut [u8; $sig_size],
             ) -> Result<(), CryptoError> {
-                let ok = unsafe {
+                util::check(unsafe {
                     bssl_sys::$sign_mu(out_sig.as_mut_ptr(), self.key.as_ptr(), mu.as_ptr())
-                };
-                if ok != 1 {
-                    return Err(CryptoError::Internal);
-                }
-                Ok(())
+                })
             }
 
             #[inline(never)]
@@ -296,10 +290,9 @@ macro_rules! impl_mldsa {
                 mu: &[u8; 64],
                 sig: &[u8; $sig_size],
             ) -> Result<bool, CryptoError> {
-                let ok = unsafe {
+                Ok(util::check_bool(unsafe {
                     bssl_sys::$verify_mu(public.key.as_ptr(), sig.as_ptr(), sig.len(), mu.as_ptr())
-                };
-                Ok(ok == 1)
+                }))
             }
 
             #[inline(never)]
@@ -395,4 +388,33 @@ impl Mldsa for BoringSsl {
     type Mldsa44 = BoringSslMldsa44PrivateKey;
     type Mldsa65 = BoringSslMldsa65PrivateKey;
     type Mldsa87 = BoringSslMldsa87PrivateKey;
+}
+
+#[cfg(all(test, not(docsrs)))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn invalid_signature_clears_error_queue() {
+        util::clear_error();
+        let key = BoringSslMldsa44PrivateKey::from_seed(&[0x42; 32]).unwrap();
+        let ok = BoringSslMldsa44PrivateKey::verify_message(
+            key.as_public(),
+            b"ctx",
+            &[b"hello"],
+            &[0xff; 2420],
+        )
+        .unwrap();
+        assert!(!ok);
+        assert_eq!(unsafe { bssl_sys::ERR_peek_error() }, 0);
+
+        let err = BoringSslMldsa44PrivateKey::verify_message(
+            key.as_public(),
+            &[0u8; 256],
+            &[b"hello"],
+            &[0xff; 2420],
+        );
+        assert!(matches!(err, Err(CryptoError::Internal)));
+        assert_eq!(unsafe { bssl_sys::ERR_peek_error() }, 0);
+    }
 }
