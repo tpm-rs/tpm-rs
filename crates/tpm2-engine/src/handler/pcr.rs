@@ -51,6 +51,12 @@ pub(crate) fn pcr_read<P: Platform>(
     engine.verify_non_auth_sessions(&mut sessions)?;
     let cmd: PCRRead = unmarshal_command(&[], body)?;
 
+    // Part 1 §17.6 / `tcgtpm` `TPMS_PCR_SELECTION_Unmarshal`: validate every
+    // requested bank's hash algorithm against `P::Crypto` upfront.
+    for in_sel in cmd.pcr_selection_in.as_slice() {
+        check_hash_supported::<P>(in_sel.hash, Position::parameter(1))?;
+    }
+
     let mut param_buf = Zeroizing::new([0u8; responses::PCRRead::MAX_SIZE]);
     let param_len = {
         let mut sel_out = [TpmsPcrSelection::DEFAULT; TpmlPcrSelection::CAP];
