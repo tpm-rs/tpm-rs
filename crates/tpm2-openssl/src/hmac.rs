@@ -27,8 +27,10 @@ impl<const NID: c_int, const SIZE: usize> HmacState<SIZE> for OpensslHmac<NID, S
         self.0.update(data).map_err(|_| CryptoError::Internal)
     }
     fn finalize(&mut self, out: &mut [u8; SIZE]) -> Result<(), CryptoError> {
-        let sig = self.0.sign_to_vec().map_err(|_| CryptoError::Internal)?;
-        out.copy_from_slice(&sig);
+        let len = self.0.sign(out).map_err(|_| CryptoError::Internal)?;
+        if len != SIZE {
+            return Err(CryptoError::Internal);
+        }
         Ok(())
     }
 }

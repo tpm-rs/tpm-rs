@@ -13,6 +13,7 @@ use tpm2::crypto::{
     CryptoError,
     backend::{EccCurve, PrivateKey, Random},
 };
+use zeroize::Zeroizing;
 
 use crate::RustCrypto;
 
@@ -132,7 +133,7 @@ where
     C::AffinePoint: FromSec1Point<C> + ToSec1Point<C>,
     FieldBytesSize<C>: ModulusSize,
 {
-    let pt = point.to_sec1_point(false);
+    let pt = Zeroizing::new(point.to_sec1_point(false));
     let (Some(x), Some(y)) = (pt.x(), pt.y()) else {
         return Err(CryptoError::Internal);
     };
@@ -202,7 +203,8 @@ where
     }
 
     fn store(&self, out: &mut [u8; SIZE]) -> Result<(), CryptoError> {
-        out.copy_from_slice(&self.private.to_bytes());
+        let bytes = Zeroizing::new(self.private.to_bytes());
+        out.copy_from_slice(bytes.as_slice());
         Ok(())
     }
 
@@ -228,7 +230,8 @@ where
         out_x: &mut [u8; SIZE],
         out_y: &mut [u8; SIZE],
     ) -> Result<Option<()>, CryptoError> {
-        let shared = peer_public.to_projective() * *self.private.to_nonzero_scalar();
+        let d = Zeroizing::new(self.private.to_nonzero_scalar());
+        let shared = peer_public.to_projective() * **d;
         // Fails for the point at infinity.
         let Ok(shared) = PublicKey::<C>::from_affine(shared.to_affine()) else {
             return Ok(None);
@@ -243,9 +246,12 @@ where
         out_r: &mut [u8; SIZE],
         out_s: &mut [u8; SIZE],
     ) -> Result<(), CryptoError> {
-        let k = NonZeroScalar::<C>::try_generate_from_rng(&mut rng.0)
-            .map_err(|_| CryptoError::Internal)?;
-        let (r, s) = C::Impl::sign(&self.private.to_nonzero_scalar(), &k, digest)?;
+        let k = Zeroizing::new(
+            NonZeroScalar::<C>::try_generate_from_rng(&mut rng.0)
+                .map_err(|_| CryptoError::Internal)?,
+        );
+        let d = Zeroizing::new(self.private.to_nonzero_scalar());
+        let (r, s) = C::Impl::sign(&d, &k, digest)?;
         out_r.copy_from_slice(&r);
         out_s.copy_from_slice(&s);
         Ok(())

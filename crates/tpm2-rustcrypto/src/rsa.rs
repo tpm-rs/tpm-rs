@@ -15,6 +15,7 @@ use tpm2::{
         backend::{PrivateKey, Random, RsaKey},
     },
 };
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::RustCrypto;
 
@@ -114,8 +115,8 @@ fn oaep<D: sha2::digest::Digest + sha2::digest::FixedOutputReset>(label_bytes: &
 /// fixed-width serialization so secret values' leading-zero count does not
 /// affect control flow or memory access patterns.
 fn write_be<const N: usize>(value: &BoxedUint, out: &mut [u8; N]) -> Result<(), CryptoError> {
-    let bytes = value.to_be_bytes();
-    if bytes.len() <= N {
+    let mut bytes = value.to_be_bytes();
+    let res = if bytes.len() <= N {
         out.fill(0);
         out[N - bytes.len()..].copy_from_slice(&bytes);
         Ok(())
@@ -123,11 +124,14 @@ fn write_be<const N: usize>(value: &BoxedUint, out: &mut [u8; N]) -> Result<(), 
         let excess = bytes.len() - N;
         let overflow = bytes[..excess].iter().fold(0u8, |acc, &b| acc | b);
         if overflow != 0 {
-            return Err(CryptoError::Internal);
+            Err(CryptoError::Internal)
+        } else {
+            out.copy_from_slice(&bytes[excess..]);
+            Ok(())
         }
-        out.copy_from_slice(&bytes[excess..]);
-        Ok(())
-    }
+    };
+    bytes[..].zeroize();
+    res
 }
 
 /// Copies an `rsa` crate ciphertext into `out`, mapping a too-long message to
@@ -153,12 +157,18 @@ fn write_pt<const N: usize>(
     pt: rsa::Result<Vec<u8>>,
     out: &mut [u8; N],
 ) -> Result<Option<usize>, CryptoError> {
-    let Ok(pt) = pt else {
+    let Ok(mut pt) = pt else {
         return Ok(None);
     };
-    let dst = out.get_mut(..pt.len()).ok_or(CryptoError::Internal)?;
-    dst.copy_from_slice(&pt);
-    Ok(Some(pt.len()))
+    let res = match out.get_mut(..pt.len()) {
+        Some(dst) => {
+            dst.copy_from_slice(&pt);
+            Ok(Some(pt.len()))
+        }
+        None => Err(CryptoError::Internal),
+    };
+    pt.as_mut_slice().zeroize();
+    res
 }
 
 /// Copies an `rsa` crate signature into `out`.
@@ -187,7 +197,7 @@ fn pkcs1v15_sign(digest: TpmtHa<'_>) -> Result<Pkcs1v15Sign, CryptoError> {
 fn prime_satisfies_part1_43_1<const MOD_SIZE: usize, const PRIME_SIZE: usize>(
     prime: &BoxedUint,
 ) -> bool {
-    let mut p_bytes = [0u8; PRIME_SIZE];
+    let mut p_bytes = Zeroizing::new([0u8; PRIME_SIZE]);
     if write_be(prime, &mut p_bytes).is_err() {
         return false;
     }
@@ -195,15 +205,15 @@ fn prime_satisfies_part1_43_1<const MOD_SIZE: usize, const PRIME_SIZE: usize>(
         return false;
     }
     let n_bits = (MOD_SIZE * 8) as u32;
-    let mut p_padded = [0u8; MOD_SIZE];
-    p_padded[MOD_SIZE - PRIME_SIZE..].copy_from_slice(&p_bytes);
-    let Ok(p_wide) = BoxedUint::from_be_slice(&p_padded, n_bits) else {
+    let mut p_padded = Zeroizing::new([0u8; MOD_SIZE]);
+    p_padded[MOD_SIZE - PRIME_SIZE..].copy_from_slice(&*p_bytes);
+    let Ok(p_wide) = BoxedUint::from_be_slice(&*p_padded, n_bits).map(Zeroizing::new) else {
         return false;
     };
     p_wide
-        .checked_mul(&p_wide)
+        .checked_mul(&*p_wide)
         .into_option()
-        .is_some_and(|sq| sq.bit_width() == n_bits)
+        .is_some_and(|sq| Zeroizing::new(sq).bit_width() == n_bits)
 }
 
 /// Generates an RSA key pair whose primes both satisfy TPM 2.0 Part 1 §43.1
@@ -277,12 +287,16 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize>
             return Ok(None);
         }
         let n_bits = (MOD_SIZE * 8) as u32;
-        let mut p_padded = [0u8; MOD_SIZE];
+        let mut p_padded = Zeroizing::new([0u8; MOD_SIZE]);
         p_padded[MOD_SIZE - PRIME_SIZE..].copy_from_slice(prime_p);
-        let Ok(p_wide) = BoxedUint::from_be_slice(&p_padded, n_bits) else {
+        let Ok(p_wide) = BoxedUint::from_be_slice(&*p_padded, n_bits).map(Zeroizing::new) else {
             return Ok(None);
         };
-        let Some(p_sq) = p_wide.checked_mul(&p_wide).into_option() else {
+        let Some(p_sq) = p_wide
+            .checked_mul(&*p_wide)
+            .into_option()
+            .map(Zeroizing::new)
+        else {
             return Ok(None);
         };
         if p_sq.bit_width() != n_bits {
@@ -302,7 +316,7 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize>
         {
             return Ok(None);
         }
-        let Some(q_sq) = q.checked_mul(&q).into_option() else {
+        let Some(q_sq) = q.checked_mul(&q).into_option().map(Zeroizing::new) else {
             return Ok(None);
         };
         if q_sq.bit_width() != n_bits {
@@ -343,9 +357,11 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> RsaKey<MOD_SIZE, PRIME_SIZE
         m: &[u8; MOD_SIZE],
         out: &mut [u8; MOD_SIZE],
     ) -> Result<Option<()>, CryptoError> {
-        let m = BoxedUint::from_be_slice(m, (MOD_SIZE * 8) as u32)
-            .map_err(|_| CryptoError::Internal)?;
-        if m >= public.n().as_ref() {
+        let m = Zeroizing::new(
+            BoxedUint::from_be_slice(m, (MOD_SIZE * 8) as u32)
+                .map_err(|_| CryptoError::Internal)?,
+        );
+        if &*m >= public.n().as_ref() {
             return Ok(None);
         }
         let c = rsa_encrypt(public, &m).map_err(|_| CryptoError::Internal)?;
@@ -365,8 +381,10 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> RsaKey<MOD_SIZE, PRIME_SIZE
         if c >= self.0.n().as_ref() {
             return Ok(None);
         }
-        let m = rsa_decrypt_and_check(&self.0, Some(&mut rng.0), &c)
-            .map_err(|_| CryptoError::Internal)?;
+        let m = Zeroizing::new(
+            rsa_decrypt_and_check(&self.0, Some(&mut rng.0), &c)
+                .map_err(|_| CryptoError::Internal)?,
+        );
         write_be(&m, out)?;
         Ok(Some(()))
     }

@@ -90,46 +90,37 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> OpensslMldsaKey<PUB_SIZE, SIG
 
     fn from_seed(seed: &[u8; 32]) -> Result<Option<Self>, CryptoError> {
         unsafe {
-            let bld = OSSL_PARAM_BLD_new();
-            if bld.is_null() {
-                return Err(CryptoError::Internal);
-            }
-            let key_name = CString::new("seed").unwrap();
-            if OSSL_PARAM_BLD_push_octet_string(
-                bld,
-                key_name.as_ptr(),
-                seed.as_ptr() as *const _,
-                32,
-            ) != 1
-            {
-                OSSL_PARAM_BLD_free(bld);
-                return Err(CryptoError::Internal);
-            }
-            let params = OSSL_PARAM_BLD_to_param(bld);
-            OSSL_PARAM_BLD_free(bld);
-            if params.is_null() {
-                return Err(CryptoError::Internal);
-            }
+            // Pass the caller's seed directly on the stack rather than through
+            // `OSSL_PARAM_BLD`, whose `OSSL_PARAM_free` does not cleanse the
+            // heap copy of the seed bytes.
+            let mut params = [
+                OSSL_PARAM {
+                    key: c"seed".as_ptr(),
+                    data_type: OSSL_PARAM_OCTET_STRING,
+                    data: seed.as_ptr().cast_mut().cast::<core::ffi::c_void>(),
+                    data_size: seed.len(),
+                    return_size: 0,
+                },
+                OSSL_PARAM {
+                    key: ptr::null(),
+                    data_type: 0,
+                    data: ptr::null_mut(),
+                    data_size: 0,
+                    return_size: 0,
+                },
+            ];
 
-            let pctx = match new_pkey_ctx_from_name(Self::ALG) {
-                Ok(pctx) => pctx,
-                Err(err) => {
-                    OSSL_PARAM_free(params);
-                    return Err(err);
-                }
-            };
+            let pctx = new_pkey_ctx_from_name(Self::ALG)?;
 
             if EVP_PKEY_fromdata_init(pctx) != 1 {
                 ERR_clear_error();
                 EVP_PKEY_CTX_free(pctx);
-                OSSL_PARAM_free(params);
                 return Err(CryptoError::Internal);
             }
 
             let mut pkey_ptr = ptr::null_mut();
-            let res = EVP_PKEY_fromdata(pctx, &mut pkey_ptr, EVP_PKEY_KEYPAIR, params);
+            let res = EVP_PKEY_fromdata(pctx, &mut pkey_ptr, EVP_PKEY_KEYPAIR, params.as_mut_ptr());
             EVP_PKEY_CTX_free(pctx);
-            OSSL_PARAM_free(params);
 
             if res != 1 {
                 return Ok(None);

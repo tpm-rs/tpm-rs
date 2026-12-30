@@ -13,6 +13,7 @@ use tpm2::crypto::{
     CryptoError, Rng,
     backend::{MlkemKey, PrivateKey, Random},
 };
+use zeroize::Zeroize;
 
 use crate::RustCrypto;
 
@@ -65,13 +66,16 @@ where
     R: Rng,
 {
     let mut adapter = FallibleRng { rng, err: None };
-    let (ct, ss) = public.encapsulate_with_rng(&mut adapter);
-    if let Some(err) = adapter.err {
-        return Err(err);
-    }
-    *out_ct = ct.into();
-    *out_ss = ss.into();
-    Ok(())
+    let (ct, mut ss) = public.encapsulate_with_rng(&mut adapter);
+    let res = if let Some(err) = adapter.err {
+        Err(err)
+    } else {
+        *out_ct = ct.into();
+        out_ss.copy_from_slice(ss.as_slice());
+        Ok(())
+    };
+    ss.as_mut_slice().zeroize();
+    res
 }
 
 /// ML-KEM private key, wrapping `ml-kem`'s decapsulation key (which retains
@@ -116,7 +120,9 @@ where
     }
 
     fn store(&self, out: &mut [u8; 64]) -> Result<(), CryptoError> {
-        out.copy_from_slice(&self.0.to_bytes());
+        let mut seed = self.0.to_bytes();
+        out.copy_from_slice(seed.as_slice());
+        seed.as_mut_slice().zeroize();
         Ok(())
     }
 
@@ -143,7 +149,9 @@ where
     }
 
     fn decapsulate(&self, ct: &[u8; CT_SIZE], out_ss: &mut [u8; 32]) -> Result<(), CryptoError> {
-        *out_ss = self.0.decapsulate(ct.into()).into();
+        let mut ss = self.0.decapsulate(ct.into());
+        out_ss.copy_from_slice(ss.as_slice());
+        ss.as_mut_slice().zeroize();
         Ok(())
     }
 }

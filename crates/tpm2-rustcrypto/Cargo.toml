@@ -16,6 +16,7 @@ categories.workspace = true
 
 [dependencies]
 tpm2 = { workspace = true }
+zeroize = { workspace = true }
 aes = { version = "0.9", default-features = false }
 cbc = { version = "0.2", default-features = false }
 cfb-mode = { version = "0.9", default-features = false }

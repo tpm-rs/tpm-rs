@@ -144,11 +144,11 @@ pub trait Crypto:
 #[cfg(feature = "ecc")]
 // Unused if `ecc` is enabled without any Weierstrass curve.
 #[allow(dead_code)]
-pub(crate) fn left_pad_be<const N: usize>(src: &[u8]) -> Option<[u8; N]> {
+pub(crate) fn left_pad_be<const N: usize>(src: &[u8]) -> Option<zeroize::Zeroizing<[u8; N]>> {
     if src.is_empty() || src.len() > N {
         return None;
     }
-    let mut out = [0u8; N];
+    let mut out = zeroize::Zeroizing::new([0u8; N]);
     out[N - src.len()..].copy_from_slice(src);
     Some(out)
 }

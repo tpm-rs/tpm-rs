@@ -8,6 +8,7 @@ use tpm2::crypto::{
     CryptoError,
     backend::{Hash, HashState},
 };
+use zeroize::Zeroize;
 
 /// Returns the OpenSSL digest with NID `nid`.
 pub(crate) fn digest(nid: c_int) -> Result<MessageDigest, CryptoError> {
@@ -27,8 +28,13 @@ impl<const NID: c_int, const SIZE: usize> HashState<SIZE> for OpensslHash<NID, S
         self.0.update(data).map_err(|_| CryptoError::Internal)
     }
     fn finalize(&mut self, out: &mut [u8; SIZE]) -> Result<(), CryptoError> {
-        let digest = self.0.finish().map_err(|_| CryptoError::Internal)?;
+        let mut digest = self.0.finish().map_err(|_| CryptoError::Internal)?;
+        if digest.len() != SIZE {
+            digest.zeroize();
+            return Err(CryptoError::Internal);
+        }
         out.copy_from_slice(&digest);
+        digest.zeroize();
         Ok(())
     }
 }

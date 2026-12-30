@@ -49,13 +49,21 @@ impl_free! {
     BIGNUM => BN_clear_free;
     BN_CTX => BN_CTX_free;
     CMAC_CTX => CMAC_CTX_free;
-    CTR_DRBG_STATE => CTR_DRBG_free;
     EC_KEY => EC_KEY_free, EC_KEY_up_ref;
     EC_POINT => EC_POINT_free;
     EVP_PKEY => EVP_PKEY_free;
     EVP_PKEY_CTX => EVP_PKEY_CTX_free;
     HMAC_CTX => HMAC_CTX_free;
     RSA => RSA_free, RSA_up_ref;
+}
+
+impl Free for bssl_sys::CTR_DRBG_STATE {
+    unsafe fn free(ptr: *mut Self) {
+        unsafe {
+            bssl_sys::CTR_DRBG_clear(ptr);
+            bssl_sys::CTR_DRBG_free(ptr);
+        }
+    }
 }
 
 /// An owned BoringSSL object: freed on drop, and (if reference-counted)

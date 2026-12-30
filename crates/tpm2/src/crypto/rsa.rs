@@ -125,13 +125,13 @@ const fn normalize_exponent(exponent: u32) -> Option<u32> {
 /// shorter than `N` bytes or have extra leading zero bytes, per TPM 2.0
 /// Part 3 `CryptRsaEncrypt`) into an `N`-byte big-endian integer, returning
 /// `None` if it doesn't fit.
-fn raw_input<const N: usize>(plaintext: &[u8]) -> Option<[u8; N]> {
+fn raw_input<const N: usize>(plaintext: &[u8]) -> Option<zeroize::Zeroizing<[u8; N]>> {
     let start = plaintext
         .iter()
         .position(|&b| b != 0)
         .unwrap_or(plaintext.len());
     let m = &plaintext[start..];
-    let mut out = [0u8; N];
+    let mut out = zeroize::Zeroizing::new([0u8; N]);
     out.get_mut(N.checked_sub(m.len())?..)?.copy_from_slice(m);
     Some(out)
 }
