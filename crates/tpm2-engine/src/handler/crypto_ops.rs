@@ -245,7 +245,7 @@ pub(crate) fn encapsulate<P: Platform>(
     let (ciphertext, shared_secret) = public
         .encapsulate(&mut engine.state.rng, &mut ct_buf, &mut *ss_buf)
         .map_err(|e| match e {
-            CryptoError::Unsupported => TpmRc::PARMS.to_rc(),
+            CryptoError::Unsupported => TpmRc::PARMS.with(Position::handle(1)),
             CryptoError::Internal => TpmRc::FAILURE,
         })?;
 
@@ -311,10 +311,10 @@ pub(crate) fn decapsulate<P: Platform>(
     let shared_secret = private
         .decapsulate(cmd.ciphertext, &mut *ss_buf)
         .map_err(|e| match e {
-            CryptoError::Unsupported => TpmRc::PARMS.to_rc(),
+            CryptoError::Unsupported => TpmRc::PARMS.with(Position::handle(1)),
             CryptoError::Internal => TpmRc::FAILURE,
         })?
-        .ok_or_else(|| TpmRc::PARMS.to_rc())?;
+        .ok_or_else(|| TpmRc::PARMS.with(Position::parameter(1)))?;
 
     marshal_response_with_sessions(
         engine,
