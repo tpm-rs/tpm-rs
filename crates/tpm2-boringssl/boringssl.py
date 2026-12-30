@@ -5,9 +5,9 @@ pinned revision.
 
   boringssl.py build          Build BoringSSL into $BORINGSSL_BUILD_DIR
                               (default: target/boringssl), for the host.
-  boringssl.py build-miri     Build shared BoringSSL (`libcrypto.so` with
-                              `-Wl,-z,nodelete`) and Rust bindings for Miri's
-                              `-Zmiri-native-lib`.
+  boringssl.py build-miri     Build BoringSSL into $BORINGSSL_BUILD_DIR plus
+                              shared `libcrypto.so` (with `-Wl,-z,nodelete`) in
+                              `target/boringssl-miri` for Miri's `-Zmiri-native-lib`.
   boringssl.py docs-bindings  Regenerate src/docsrs_bindings.rs.
 
 Needs CMake, a C/C++ compiler, and the `bindgen` CLI (or $BINDGEN). CMake uses
@@ -43,17 +43,15 @@ def build():
 
 
 def build_miri():
-    out = os.environ.get("BORINGSSL_BUILD_DIR", ROOT / "target/boringssl")
-    host = re.search(r"host: (\S+)", run("rustc", "-vV", capture_output=True).stdout)[1]
+    build()
+    out = os.environ.get("BORINGSSL_MIRI_BUILD_DIR", ROOT / "target/boringssl-miri")
     os.environ.setdefault("CMAKE_BUILD_PARALLEL_LEVEL", str(os.cpu_count()))
     # Miri's `-Zmiri-native-lib` requires a shared library with exported symbols,
     # and `-Wl,-z,nodelete` prevents `dlclose` teardown crashes on Miri exit.
     run("cmake", "-S", boringssl_src(), "-B", out, "-DCMAKE_BUILD_TYPE=Release",
         "-DBUILD_TESTING=OFF", "-DBUILD_SHARED_LIBS=ON",
-        "-DCMAKE_SHARED_LINKER_FLAGS=-Wl,-z,nodelete",
-        f"-DRUST_BINDINGS={host}", f"-DBINDGEN_EXECUTABLE={BINDGEN}")
-    run("cmake", "--build", out, "--target", "crypto", "bssl_sys")
-    run("cargo", "clean", "--quiet", "-p", "bssl-sys")
+        "-DCMAKE_SHARED_LINKER_FLAGS=-Wl,-z,nodelete")
+    run("cmake", "--build", out, "--target", "crypto")
 
 
 DOCS_TARGET = "x86_64-unknown-linux-gnu"

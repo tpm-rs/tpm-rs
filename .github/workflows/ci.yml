@@ -162,5 +162,5 @@ jobs:
       - run: rustup component add miri rust-src --toolchain nightly
       - run: rustc +nightly --version
       - run: >-
-          MIRIFLAGS="-Zmiri-disable-isolation -Zmiri-native-lib=$PWD/target/boringssl/libcrypto.so"
+          MIRIFLAGS="-Zmiri-disable-isolation -Zmiri-native-lib=$PWD/target/boringssl-miri/libcrypto.so"
           cargo +nightly miri test --workspace --exclude tpm2-boringssl --exclude tpm2-openssl --exclude testing-crypto
