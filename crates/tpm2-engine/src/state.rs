@@ -1092,7 +1092,7 @@ impl PersistentData {
 /// Because `tpm2-engine` is `no_std` with no global RNG, `Default` cannot draw
 /// random primary seeds or hierarchy proofs; platforms must provision them via
 /// [`PersistentData::provision`] (or load provisioned NV state) before
-/// production use.
+/// production use, and can assert [`PersistentData::is_provisioned`] at startup.
 impl Default for PersistentData {
     fn default() -> Self {
         Self {
@@ -1122,6 +1122,23 @@ impl Default for PersistentData {
 }
 
 impl PersistentData {
+    /// Returns `true` if all primary seeds (`sp_seed`, `ep_seed`, `pp_seed`)
+    /// and persistent hierarchy proofs (`sh_proof`, `eh_proof`, `ph_proof`)
+    /// contain at least one non-zero byte.
+    ///
+    /// Platforms should verify `is_provisioned()` before serving production
+    /// commands to guard against accidentally booting an unprovisioned
+    /// [`PersistentData::default()`].
+    pub fn is_provisioned(&self) -> bool {
+        let non_zero = |slice: &[u8]| slice.iter().any(|&b| b != 0);
+        non_zero(&self.sp_seed)
+            && non_zero(&self.ep_seed)
+            && non_zero(&self.pp_seed)
+            && non_zero(&self.sh_proof)
+            && non_zero(&self.eh_proof)
+            && non_zero(&self.ph_proof)
+    }
+
     /// Returns the active slice of `ownerAuth`.
     pub fn owner_auth(&self) -> &[u8] {
         &self.owner_auth[..self.owner_auth_len.min(self.owner_auth.len())]

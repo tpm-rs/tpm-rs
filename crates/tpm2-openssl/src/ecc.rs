@@ -161,13 +161,13 @@ impl<const NID: c_int, const COORD_SIZE: usize, const POINT_SIZE: usize>
         } else {
             order
         };
-        if d == BigNum::new().unwrap() || d >= max_exclusive {
+        if d.num_bits() == 0 || d >= max_exclusive {
             return Ok(None);
         }
 
         // Compute `[d]G`.
         let mut pub_pt = EcPoint::new(&group).map_err(|_| CryptoError::Internal)?;
-        let generator = group.generator_opt().unwrap();
+        let generator = group.generator_opt().ok_or(CryptoError::Internal)?;
         pub_pt
             .mul2(&group, generator, &d, &mut ctx)
             .map_err(|_| CryptoError::Internal)?;
@@ -226,7 +226,13 @@ impl<const NID: c_int, const COORD_SIZE: usize, const POINT_SIZE: usize>
         let mut ctx = BigNumContext::new().map_err(internal)?;
         let mut order = BigNum::new().map_err(internal)?;
         group.order(&mut order, &mut ctx).map_err(internal)?;
-        let excess_bits = COORD_SIZE * 8 - group.order_bits() as usize;
+        let order_bits = usize::try_from(group.order_bits()).map_err(|_| CryptoError::Internal)?;
+        let excess_bits = (COORD_SIZE * 8)
+            .checked_sub(order_bits)
+            .ok_or(CryptoError::Internal)?;
+        if excess_bits >= 8 {
+            return Err(CryptoError::Internal);
+        }
         let max_exclusive = if NID == ffi::NID_sm2 {
             let one = BigNum::from_u32(1).map_err(internal)?;
             let mut limit = BigNum::new().map_err(internal)?;
@@ -237,15 +243,18 @@ impl<const NID: c_int, const COORD_SIZE: usize, const POINT_SIZE: usize>
         };
 
         let mut bytes = [0u8; COORD_SIZE];
-        let d = loop {
+        let mut sampled = None;
+        for _ in 0..256 {
             rng.fill_bytes(&mut bytes)?;
             bytes[0] &= 0xff >> excess_bits;
             let d = BigNum::from_slice(&bytes).map_err(internal)?;
             if d.num_bits() > 0 && d < max_exclusive {
-                break d;
+                sampled = Some(d);
+                break;
             }
-        };
+        }
         bytes.fill(0);
+        let d = sampled.ok_or(CryptoError::Internal)?;
 
         let mut point = EcPoint::new(&group).map_err(internal)?;
         point

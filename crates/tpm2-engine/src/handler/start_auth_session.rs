@@ -240,8 +240,11 @@ pub(crate) fn start_auth_session<P: Platform>(
     let nonce_tpm_slice = &nonce_tpm_bytes[..nonce_caller.len()];
 
     // Derive `sessionKey` for non-trial salted or bound sessions (Part 1 §16.6.8).
+    // Match `tcgtpm` (`Session.c:476`, `bind != TPM_RH_NULL || seed->t.size != 0`)
+    // so an unbound session whose RSA-OAEP `encryptedSalt` decrypts to zero bytes
+    // leaves `sessionKey` empty rather than deriving from an empty key.
     let mut session_key = AuthBuf::default();
-    if cmd.session_type != TpmSe::Trial && (tpm_key != Handle::RH_NULL || bind != Handle::RH_NULL) {
+    if cmd.session_type != TpmSe::Trial && (bind != Handle::RH_NULL || decrypted_salt_len != 0) {
         let mut secret = Zeroizing::new([0u8; 2 * TpmiAlgHash::MAX_DIGEST_BYTES]);
         let secret_len = bind_auth_len + decrypted_salt_len;
         secret[..bind_auth_len].copy_from_slice(&bind_auth_buf[..bind_auth_len]);

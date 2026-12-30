@@ -229,6 +229,7 @@ impl<T> BsslBox<T> {
     pub(crate) fn try_init(
         init: impl FnOnce(*mut T) -> Result<bool, CryptoError>,
     ) -> Result<Option<Self>, CryptoError> {
+        const { assert!(align_of::<T>() <= align_of::<u64>()) };
         let raw = unsafe { bssl_sys::OPENSSL_malloc(size_of::<T>()) }.cast::<T>();
         let Some(ptr) = NonNull::new(raw) else {
             clear_error();
@@ -255,14 +256,28 @@ impl<T> BsslBox<T> {
     }
 }
 
-impl<T: Copy> Clone for BsslBox<T> {
-    fn clone(&self) -> Self {
+impl<T: Copy> BsslBox<T> {
+    /// Fallibly clones the allocation, returning [`CryptoError::Internal`] on
+    /// allocation failure instead of panicking.
+    #[allow(dead_code)]
+    pub(crate) fn try_clone(&self) -> Result<Self, CryptoError> {
+        const { assert!(align_of::<T>() <= align_of::<u64>()) };
         let raw = unsafe { bssl_sys::OPENSSL_malloc(size_of::<T>()) }.cast::<T>();
-        let ptr = NonNull::new(raw).expect("OPENSSL_malloc failed in BsslBox::clone");
+        let Some(ptr) = NonNull::new(raw) else {
+            clear_error();
+            return Err(CryptoError::Internal);
+        };
         unsafe {
             ptr::copy_nonoverlapping(self.ptr.as_ptr(), ptr.as_ptr(), 1);
         }
-        Self { ptr }
+        Ok(Self { ptr })
+    }
+}
+
+impl<T: Copy> Clone for BsslBox<T> {
+    fn clone(&self) -> Self {
+        self.try_clone()
+            .expect("OPENSSL_malloc failed in BsslBox::clone")
     }
 }
 

@@ -79,29 +79,41 @@ fn internal(_: ErrorStack) -> CryptoError {
 fn generate_prime<const PRIME_SIZE: usize>(
     rng: &mut impl Rng,
     e: &BigNumRef,
+    other: Option<&BigNumRef>,
     ctx: &mut BigNumContextRef,
 ) -> Result<BigNum, CryptoError> {
+    let prime_bits = PRIME_SIZE * 8;
     let one = BigNum::from_u32(1).map_err(internal)?;
-    let (mut p1, mut gcd) = (
+    let (mut p1, mut gcd, mut diff) = (
+        BigNum::new().map_err(internal)?,
         BigNum::new().map_err(internal)?,
         BigNum::new().map_err(internal)?,
     );
     let mut bytes = [0u8; PRIME_SIZE];
-    loop {
+    for _ in 0..prime_bits * 16 {
         rng.fill_bytes(&mut bytes)?;
         bytes[0] |= 0xc0;
         bytes[PRIME_SIZE - 1] |= 1;
         let p = BigNum::from_slice(&bytes).map_err(internal)?;
-        if !p.is_prime_fasttest(0, ctx, true).map_err(internal)? {
-            continue;
+        if let Some(q) = other {
+            // FIPS 186-5, Appendix A.1.3: `|p - q| > 2^(nlen/2 - 100)`.
+            diff.checked_sub(&p, q).map_err(internal)?;
+            if diff.num_bits() <= (prime_bits - 100) as i32 {
+                continue;
+            }
         }
         p1.checked_sub(&p, &one).map_err(internal)?;
         gcd.gcd(e, &p1, ctx).map_err(internal)?;
-        if gcd == one {
+        if gcd != one {
+            continue;
+        }
+        if p.is_prime_fasttest(0, ctx, true).map_err(internal)? {
             bytes.fill(0);
             return Ok(p);
         }
     }
+    bytes.fill(0);
+    Err(CryptoError::Internal)
 }
 
 /// Returns the RSA private key with primes `p` and `q` and public exponent `e`
@@ -216,6 +228,9 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize>
         exponent: u32,
         modulus: &[u8; MOD_SIZE],
     ) -> Result<Option<Self::PublicKey>, CryptoError> {
+        if exponent < 3 || exponent.is_multiple_of(2) {
+            return Err(CryptoError::Unsupported);
+        }
         // Per TPM 2.0 Part 1, the modulus has its top bit set and is odd.
         if modulus[0] & 0x80 == 0 || modulus[MOD_SIZE - 1] & 1 == 0 {
             return Ok(None);
@@ -296,7 +311,7 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize>
     }
 
     fn store(&self, out: &mut [u8; PRIME_SIZE]) -> Result<(), CryptoError> {
-        let p_bytes = self.priv_key.p().unwrap().to_vec();
+        let p_bytes = self.priv_key.p().ok_or(CryptoError::Internal)?.to_vec();
         if p_bytes.len() > PRIME_SIZE {
             return Err(CryptoError::Internal);
         }
@@ -308,18 +323,13 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize>
 
 impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> OpensslRsaKey<MOD_SIZE, PRIME_SIZE> {
     fn generate_with(rng: &mut impl Rng, exponent: u32) -> Result<Self, CryptoError> {
+        if exponent < 3 || exponent.is_multiple_of(2) {
+            return Err(CryptoError::Unsupported);
+        }
         let mut ctx = BigNumContext::new().map_err(internal)?;
         let e = BigNum::from_u32(exponent).map_err(internal)?;
-        let p = generate_prime::<PRIME_SIZE>(rng, &e, &mut ctx)?;
-        // FIPS 186-5, Appendix A.1.3: `|p - q| > 2^(nlen/2 - 100)`.
-        let q = loop {
-            let q = generate_prime::<PRIME_SIZE>(rng, &e, &mut ctx)?;
-            let mut diff = BigNum::new().map_err(internal)?;
-            diff.checked_sub(&p, &q).map_err(internal)?;
-            if diff.num_bits() > (PRIME_SIZE * 8 - 100) as i32 {
-                break q;
-            }
-        };
+        let p = generate_prime::<PRIME_SIZE>(rng, &e, None, &mut ctx)?;
+        let q = generate_prime::<PRIME_SIZE>(rng, &e, Some(&p), &mut ctx)?;
         let priv_key = private_key_from_primes(p, q, e, &mut ctx)?.ok_or(CryptoError::Internal)?;
         let n = priv_key.n().to_owned().map_err(internal)?;
         let e = priv_key.e().to_owned().map_err(internal)?;
