@@ -72,7 +72,7 @@ pub(crate) fn nv_certify<P: Platform>(
     // Part 3 §31.1: checking `TPMA_NV_WRITTEN` on self-authorized `NV_Certify`
     // precedes verifying the NV Index `authValue` (returning `NV_UNINITIALIZED`
     // without triggering DA), while preserving `AUTH_UNAVAILABLE` when
-    // `AUTHREAD` is clear or for unsupported PIN indices.
+    // `AUTHREAD` is clear or for unwritten PIN indices.
     if auth_handle == nv_index
         && header.attributes.contains(TpmaNv::AUTHREAD)
         && !matches!(
@@ -91,6 +91,10 @@ pub(crate) fn nv_certify<P: Platform>(
         Some(auth_header.as_ref().unwrap_or(&header)),
         false,
     )?;
+    let signer = match sign_handle {
+        None => None,
+        Some(h) => Some(engine.resolve_object(h, Position::handle(1))?),
+    };
 
     // Unmarshal and validate command parameters in strict wire order
     // (P1: `qualifyingData`, P2: `inScheme`, P3: `size`, P4: `offset`,

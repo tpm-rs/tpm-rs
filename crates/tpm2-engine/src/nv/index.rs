@@ -204,7 +204,7 @@ impl<P: Platform> Engine<'_, P> {
     /// When `auth_handle` is an NV Index, `auth_header` must be that index's
     /// accessible header.
     pub(crate) fn authorize_nv_handle(
-        &self,
+        &mut self,
         sessions: &ParsedSessions<'_>,
         session_idx: usize,
         auth_handle: Handle,
@@ -216,6 +216,7 @@ impl<P: Platform> Engine<'_, P> {
             return Err(TpmRc::AUTH_MISSING);
         };
         let session_pos = Position::session((session_idx + 1) as u8);
+        let mut pin_state: Option<(TpmNt, &NvIndexHeader, u32, u32)> = None;
         let (expected, da_exempt): (&[u8], bool) = if auth_handle == Handle::RH_OWNER {
             (self.state.nv.persistent.owner_auth(), true)
         } else if auth_handle == Handle::RH_PLATFORM {
@@ -226,21 +227,33 @@ impl<P: Platform> Engine<'_, P> {
         } else if let Some(hdr) = auth_header
             && auth_handle == hdr.nv_index
         {
-            // PIN indices require `pinCount < pinLimit` validation and counter
-            // updates during session processing, which are not yet implemented.
-            if matches!(
-                hdr.attributes.get_index_type(),
-                Some(TpmNt::PinFail | TpmNt::PinPass)
-            ) {
-                return Err(TpmRc::AUTH_UNAVAILABLE);
-            }
-            let attr_needed = if write {
-                TpmaNv::AUTHWRITE
-            } else {
-                TpmaNv::AUTHREAD
-            };
-            if !hdr.attributes.contains(attr_needed) {
-                return Err(TpmRc::AUTH_UNAVAILABLE);
+            match hdr.attributes.get_index_type() {
+                Some(pin_type @ (TpmNt::PinFail | TpmNt::PinPass)) => {
+                    // Per Part 1 §31.3.2 & `SessionProcess.c:361-386`:
+                    // `AUTHWRITE` cannot be set on PIN indices, and read/secret
+                    // `authValue` is available only when `WRITTEN` is set and
+                    // `pinCount < pinLimit`.
+                    if write || !hdr.attributes.contains(TpmaNv::WRITTEN) {
+                        return Err(TpmRc::AUTH_UNAVAILABLE);
+                    }
+                    let raw = self.nv_read_u64_data(hdr.nv_index, hdr)?;
+                    let pin_count = (raw >> 32) as u32;
+                    let pin_limit = raw as u32;
+                    if pin_count >= pin_limit {
+                        return Err(TpmRc::AUTH_UNAVAILABLE);
+                    }
+                    pin_state = Some((pin_type, hdr, pin_count, pin_limit));
+                }
+                _ => {
+                    let attr_needed = if write {
+                        TpmaNv::AUTHWRITE
+                    } else {
+                        TpmaNv::AUTHREAD
+                    };
+                    if !hdr.attributes.contains(attr_needed) {
+                        return Err(TpmRc::AUTH_UNAVAILABLE);
+                    }
+                }
             }
             (
                 &hdr.auth[..hdr.auth_len],
@@ -249,7 +262,41 @@ impl<P: Platform> Engine<'_, P> {
         } else {
             return Err(TpmRc::VALUE.with(auth_pos));
         };
-        if !verify_password_auth::<P::Crypto>(auth_cmd, expected) {
+
+        let auth_ok = verify_password_auth::<P::Crypto>(auth_cmd, expected);
+
+        if let Some((pin_type, hdr, pin_count, pin_limit)) = pin_state {
+            // Per Part 1 §31.3.2 & `SessionProcess.c:1556-1584`:
+            // - `PinFail`: reset `pinCount` to 0 on success; increment on failure.
+            // - `PinPass`: increment `pinCount` on success; unchanged on failure.
+            let new_pin_count = match (pin_type, auth_ok) {
+                (TpmNt::PinFail, true) => 0,
+                (TpmNt::PinFail, false) => pin_count.saturating_add(1),
+                (TpmNt::PinPass, true) => pin_count.saturating_add(1),
+                (TpmNt::PinPass, false) => pin_count,
+                _ => unreachable!(),
+            };
+            if new_pin_count != pin_count {
+                let updated = (u64::from(new_pin_count) << 32) | u64::from(pin_limit);
+                self.nv_write_index_data(hdr.nv_index, hdr, 0, &updated.to_be_bytes())?;
+            } else if pin_type == TpmNt::PinFail
+                && pin_count == 0
+                && !hdr.attributes.contains(TpmaNv::ORDERLY)
+            {
+                // Non-orderly `PinFail` relies solely on `pinCount` for brute-force
+                // limiting (`NO_DA` is required). Verify NV write availability even
+                // when `pinCount == 0` stays 0 on a matching guess so write-unavailable
+                // or rate-limited flash cannot be abused as an unlimited PIN oracle.
+                let unchanged = (u64::from(pin_count) << 32) | u64::from(pin_limit);
+                self.state
+                    .nv
+                    .index
+                    .write_item(hdr.nv_index.0, hdr.metadata_size, &unchanged.to_be_bytes())
+                    .map_err(map_nv_storage_err)?;
+            }
+        }
+
+        if !auth_ok {
             let rc = if da_exempt {
                 TpmRc::BAD_AUTH
             } else {
@@ -669,22 +716,28 @@ pub(crate) fn validate_nv_public_attributes<P: Platform>(
 
     let nv_type = index_type(attributes, Some(blame_public))?;
 
-    // Per TCG TPM 2.0 v185 `NV_spt.c`, `TPM_NT_PIN_FAIL` and `TPM_NT_PIN_PASS`
-    // are gated on `CC_PolicySecret` and session PIN counter handling, which
-    // are not yet implemented.
     let size_ok = match nv_type {
         TpmNt::Ordinary => nv_public.data_size <= MAX_NV_INDEX_SIZE,
         TpmNt::Extend => nv_public.data_size == name_size,
-        TpmNt::Counter | TpmNt::Bits => nv_public.data_size == 8,
-        TpmNt::PinFail | TpmNt::PinPass => {
-            return Err(TpmRc::ATTRIBUTES.with(blame_public));
-        }
+        TpmNt::Counter | TpmNt::Bits | TpmNt::PinFail | TpmNt::PinPass => nv_public.data_size == 8,
     };
     if !size_ok {
         return Err(TpmRc::SIZE.with(blame_public));
     }
 
+    // Per TCG TPM 2.0 v185 `NV_spt.c:420-454`:
+    // - `Counter` forbids `CLEAR_STCLEAR`.
+    // - `PinFail` requires `NO_DA`.
+    // - `PinFail` and `PinPass` forbid `AUTHWRITE`, `GLOBALLOCK`, and `WRITEDEFINE`.
     if nv_type == TpmNt::Counter && attributes.contains(TpmaNv::CLEAR_STCLEAR) {
+        return Err(TpmRc::ATTRIBUTES.with(blame_public));
+    }
+    if nv_type == TpmNt::PinFail && !attributes.contains(TpmaNv::NO_DA) {
+        return Err(TpmRc::ATTRIBUTES.with(blame_public));
+    }
+    if matches!(nv_type, TpmNt::PinFail | TpmNt::PinPass)
+        && attributes.intersects(TpmaNv::AUTHWRITE | TpmaNv::GLOBALLOCK | TpmaNv::WRITEDEFINE)
+    {
         return Err(TpmRc::ATTRIBUTES.with(blame_public));
     }
 

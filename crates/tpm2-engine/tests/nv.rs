@@ -1397,53 +1397,71 @@ fn seed_raw_nv_index(
 }
 
 #[test]
-fn nv_define_space_rejects_pin_indices_and_blocks_pin_self_auth() {
+fn nv_define_space_validates_pin_indices_and_blocks_unavailable_pin_self_auth() {
     let mut platform = CryptoPlatform::default();
     let mut state = State::default();
     let mut engine = start_engine(&mut platform, &mut state, TpmSu::Clear);
     let mut rsp_buf = [0u8; MAX_RESPONSE_SIZE];
 
-    // 1. Both PinFail and PinPass are rejected with ATTRIBUTES + P2 per TCG v185
-    //    `NV_spt.c` (gated on `CC_PolicySecret`), even if `data_size != 8`.
-    for (nt, extra, data_size, idx) in [
+    // 1. Valid PinFail (with NO_DA, 8B) and PinPass (8B) definitions succeed;
+    //    wrong sizes return SIZE + P2 and forbidden attributes return ATTRIBUTES + P2.
+    for (nt, extra, idx) in [
         (
             TpmNt::PinFail,
             TpmaNv::NO_DA | TpmaNv::OWNERWRITE | TpmaNv::OWNERREAD | TpmaNv::READ_STCLEAR,
-            8,
             Handle(0x0100_0080),
         ),
         (
             TpmNt::PinPass,
             TpmaNv::OWNERWRITE | TpmaNv::OWNERREAD | TpmaNv::READ_STCLEAR,
-            8,
             Handle(0x0100_0081),
         ),
+    ] {
+        define_index(&mut engine, Handle::RH_OWNER, idx, nt, extra, 8).unwrap();
+    }
+
+    for (nt, extra, data_size, expected_rc, idx) in [
         (
             TpmNt::PinFail,
             TpmaNv::NO_DA | TpmaNv::OWNERWRITE | TpmaNv::AUTHREAD,
             4,
+            TpmRc::SIZE.with(Position::parameter(2)),
             Handle(0x0100_0082),
         ),
         (
             TpmNt::PinPass,
             TpmaNv::OWNERWRITE | TpmaNv::AUTHREAD,
             4,
+            TpmRc::SIZE.with(Position::parameter(2)),
             Handle(0x0100_0083),
+        ),
+        (
+            TpmNt::PinFail,
+            TpmaNv::OWNERWRITE | TpmaNv::OWNERREAD,
+            8,
+            TpmRc::ATTRIBUTES.with(Position::parameter(2)),
+            Handle(0x0100_0088),
+        ),
+        (
+            TpmNt::PinPass,
+            TpmaNv::AUTHWRITE | TpmaNv::OWNERREAD,
+            8,
+            TpmRc::ATTRIBUTES.with(Position::parameter(2)),
+            Handle(0x0100_0089),
         ),
     ] {
         let err =
             define_index(&mut engine, Handle::RH_OWNER, idx, nt, extra, data_size).unwrap_err();
         assert_eq!(
             err,
-            ClientError::Tpm(TpmRc::ATTRIBUTES.with(Position::parameter(2))),
-            "expected ATTRIBUTES + P2 for {nt:?} (data_size={data_size})"
+            ClientError::Tpm(expected_rc),
+            "unexpected error for {nt:?} (data_size={data_size})"
         );
     }
 
-    // 2. Defense-in-depth: even if a pre-populated NV image contains a PinFail or
-    //    PinPass index (unwritten or written/exhausted, with or without AUTHREAD),
-    //    self-authorization fails closed with AUTH_UNAVAILABLE before password
-    //    comparison or lock persistence.
+    // 2. Unwritten or exhausted (`pinCount >= pinLimit`) PinFail and PinPass
+    //    indices fail closed with AUTH_UNAVAILABLE before password comparison
+    //    or lock persistence.
     let cases = [
         (
             Handle(0x0100_0084),

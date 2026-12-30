@@ -73,7 +73,7 @@ fn resolve_nv_handles_and_sessions<'a, P: Platform>(
 /// and validates the single authorization session, and verifies `auth_handle`'s
 /// authorization before command parameters are unmarshaled (Part 3 §5.4–§5.6).
 fn resolve_and_authorize_nv<'a, P: Platform>(
-    engine: &Engine<'_, P>,
+    engine: &mut Engine<'_, P>,
     tag: TpmiStCommandTag,
     body: &mut &'a [u8],
     raw_handles: [Handle; 2],
@@ -488,7 +488,7 @@ pub(crate) fn nv_read<P: Platform>(
     // Part 3 §31.1: checking `TPMA_NV_WRITTEN` on self-authorized `NV_Read`
     // precedes verifying the NV Index `authValue` (returning `NV_UNINITIALIZED`
     // without triggering DA), while preserving `AUTH_UNAVAILABLE` when `AUTHREAD`
-    // is clear or for unsupported PIN indices.
+    // is clear or for unwritten PIN indices.
     if auth_handle == nv_index
         && header.attributes.contains(TpmaNv::AUTHREAD)
         && !matches!(
