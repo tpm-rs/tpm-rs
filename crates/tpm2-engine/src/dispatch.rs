@@ -4,17 +4,19 @@
 //! parameter areas of the implemented commands.
 
 use tpm2::commands::{
-    ActivateCredential, Certify, CertifyCreation, Clear, Decapsulate, Encapsulate, GetRandom,
-    GetSessionAuditDigest, HMAC, HierarchyChangeAuth, MakeCredential, NVDefineSpace, NVExtend,
-    NVIncrement, NVRead, NVReadLock, NVReadPublic, NVSetBits, NVUndefineSpace, NVWrite,
-    NVWriteLock, PCREvent, PCRExtend, PCRRead, PolicyAuthValue, PolicyAuthorize, PolicyCommandCode,
-    PolicyGetDigest, PolicyNV, PolicyOR, PolicyPCR, PolicyPassword, PolicyRestart, PolicySecret,
-    PolicySigned, Quote, ReadClock, SetPrimaryPolicy, Shutdown, SignDigest, StartAuthSession,
-    Startup, StirRandom, Unseal, VerifyDigestSignature,
+    ActivateCredential, Certify, CertifyCreation, Clear, ContextLoad, ContextSave, Create,
+    CreatePrimary, Decapsulate, Encapsulate, EvictControl, FlushContext, GetCapability, GetRandom,
+    GetSessionAuditDigest, GetTestResult, HMAC, HierarchyChangeAuth, Import, Load, LoadExternal,
+    MakeCredential, NVCertify, NVDefineSpace, NVExtend, NVIncrement, NVRead, NVReadLock,
+    NVReadPublic, NVSetBits, NVUndefineSpace, NVWrite, NVWriteLock, PCREvent, PCRExtend, PCRRead,
+    PolicyAuthValue, PolicyAuthorize, PolicyCommandCode, PolicyGetDigest, PolicyNV, PolicyOR,
+    PolicyPCR, PolicyPassword, PolicyRestart, PolicySecret, PolicySigned, Quote, ReadClock,
+    ReadPublic, SelfTest, SetPrimaryPolicy, Shutdown, SignDigest, StartAuthSession, Startup,
+    StirRandom, TestParms, Unseal, VerifyDigestSignature,
 };
 use tpm2::errors::TpmRc;
 use tpm2::{
-    Command, CommandHeader, Handle, Locality, Marshal, Response, ResponseHeader, TpmCc,
+    Command, CommandHeader, Handle, Locality, Marshal, Response, ResponseHeader, TpmCc, TpmaCc,
     TpmiStCommandTag, TpmsAuthCommand, TpmsAuthResponse,
 };
 
@@ -46,19 +48,33 @@ const fn cmd_max_size<C: Command>() -> usize {
 pub const MAX_COMMAND_SIZE: usize = max(&[
     cmd_max_size::<Startup>(),
     cmd_max_size::<Shutdown>(),
+    cmd_max_size::<SelfTest>(),
+    cmd_max_size::<GetTestResult>(),
+    cmd_max_size::<GetCapability>(),
+    cmd_max_size::<TestParms>(),
     cmd_max_size::<GetRandom>(),
     cmd_max_size::<StirRandom<'_>>(),
     cmd_max_size::<ActivateCredential<'_>>(),
     cmd_max_size::<Certify<'_>>(),
     cmd_max_size::<CertifyCreation<'_>>(),
     cmd_max_size::<Clear>(),
+    cmd_max_size::<ContextLoad<'_>>(),
+    cmd_max_size::<ContextSave>(),
+    cmd_max_size::<Create<'_>>(),
+    cmd_max_size::<CreatePrimary<'_>>(),
     cmd_max_size::<Decapsulate<'_>>(),
     cmd_max_size::<Encapsulate<'_>>(),
+    cmd_max_size::<EvictControl<'_>>(),
+    cmd_max_size::<FlushContext>(),
     cmd_max_size::<GetSessionAuditDigest<'_>>(),
     cmd_max_size::<HMAC<'_>>(),
     cmd_max_size::<HierarchyChangeAuth<'_>>(),
+    cmd_max_size::<Import<'_>>(),
+    cmd_max_size::<Load<'_>>(),
+    cmd_max_size::<LoadExternal<'_>>(),
     cmd_max_size::<Quote<'_>>(),
     cmd_max_size::<MakeCredential<'_>>(),
+    cmd_max_size::<NVCertify<'_>>(),
     cmd_max_size::<NVUndefineSpace<'_>>(),
     cmd_max_size::<NVDefineSpace<'_>>(),
     cmd_max_size::<NVIncrement<'_>>(),
@@ -84,6 +100,7 @@ pub const MAX_COMMAND_SIZE: usize = max(&[
     cmd_max_size::<PolicySecret<'_>>(),
     cmd_max_size::<PolicySigned<'_>>(),
     cmd_max_size::<ReadClock>(),
+    cmd_max_size::<ReadPublic<'_>>(),
     cmd_max_size::<SetPrimaryPolicy<'_>>(),
     cmd_max_size::<SignDigest<'_>>(),
     cmd_max_size::<StartAuthSession<'_>>(),
@@ -103,19 +120,33 @@ const fn rsp_max_size<C: Command>() -> usize {
 pub const MAX_RESPONSE_SIZE: usize = max(&[
     rsp_max_size::<Startup>(),
     rsp_max_size::<Shutdown>(),
+    rsp_max_size::<SelfTest>(),
+    rsp_max_size::<GetTestResult>(),
+    rsp_max_size::<GetCapability>(),
+    rsp_max_size::<TestParms>(),
     rsp_max_size::<GetRandom>(),
     rsp_max_size::<StirRandom<'_>>(),
     rsp_max_size::<ActivateCredential<'_>>(),
     rsp_max_size::<Certify<'_>>(),
     rsp_max_size::<CertifyCreation<'_>>(),
     rsp_max_size::<Clear>(),
+    rsp_max_size::<ContextLoad<'_>>(),
+    rsp_max_size::<ContextSave>(),
+    rsp_max_size::<Create<'_>>(),
+    rsp_max_size::<CreatePrimary<'_>>(),
     rsp_max_size::<Decapsulate<'_>>(),
     rsp_max_size::<Encapsulate<'_>>(),
+    rsp_max_size::<EvictControl<'_>>(),
+    rsp_max_size::<FlushContext>(),
     rsp_max_size::<GetSessionAuditDigest<'_>>(),
     rsp_max_size::<HMAC<'_>>(),
     rsp_max_size::<HierarchyChangeAuth<'_>>(),
+    rsp_max_size::<Import<'_>>(),
+    rsp_max_size::<Load<'_>>(),
+    rsp_max_size::<LoadExternal<'_>>(),
     rsp_max_size::<Quote<'_>>(),
     rsp_max_size::<MakeCredential<'_>>(),
+    rsp_max_size::<NVCertify<'_>>(),
     rsp_max_size::<NVUndefineSpace<'_>>(),
     rsp_max_size::<NVDefineSpace<'_>>(),
     rsp_max_size::<NVIncrement<'_>>(),
@@ -141,6 +172,7 @@ pub const MAX_RESPONSE_SIZE: usize = max(&[
     rsp_max_size::<PolicySecret<'_>>(),
     rsp_max_size::<PolicySigned<'_>>(),
     rsp_max_size::<ReadClock>(),
+    rsp_max_size::<ReadPublic<'_>>(),
     rsp_max_size::<SetPrimaryPolicy<'_>>(),
     rsp_max_size::<SignDigest<'_>>(),
     rsp_max_size::<StartAuthSession<'_>>(),
@@ -150,6 +182,110 @@ pub const MAX_RESPONSE_SIZE: usize = max(&[
 
 /// Maximum response payload size following [`ResponseHeader`].
 pub(crate) const MAX_RESPONSE_BODY: usize = MAX_RESPONSE_SIZE - ResponseHeader::MAX_SIZE;
+
+const fn cca<C: Command>(nv: bool, extensive: bool, r_handle: bool) -> (TpmCc, TpmaCc) {
+    let mut bits = TpmaCc::command_index(C::CMD_CODE.code() as u16).0
+        | TpmaCc::c_handles(C::NUM_HANDLES as u8).0;
+    if nv {
+        bits |= TpmaCc::NV.bits();
+    }
+    if extensive {
+        bits |= TpmaCc::EXTENSIVE.bits();
+    }
+    if r_handle {
+        bits |= TpmaCc::R_HANDLE.bits();
+    }
+    (C::CMD_CODE, TpmaCc(bits))
+}
+
+const fn sort_commands<const N: usize>(mut cmds: [(TpmCc, TpmaCc); N]) -> [(TpmCc, TpmaCc); N] {
+    let mut i = 1;
+    while i < N {
+        let mut j = i;
+        while j > 0 && cmds[j - 1].0.code() > cmds[j].0.code() {
+            cmds.swap(j - 1, j);
+            j -= 1;
+        }
+        i += 1;
+    }
+    cmds
+}
+
+/// Implemented library commands and their [`TpmaCc`] attributes, sorted in
+/// ascending `TPM_CC` order for `TPM2_GetCapability(TPM_CAP_COMMANDS)`.
+pub(crate) const IMPLEMENTED_COMMANDS: &[(TpmCc, TpmaCc)] = &sort_commands([
+    cca::<Startup>(true, false, false),
+    cca::<Shutdown>(true, false, false),
+    cca::<SelfTest>(true, false, false),
+    cca::<GetTestResult>(false, false, false),
+    cca::<GetCapability>(false, false, false),
+    cca::<TestParms>(false, false, false),
+    cca::<GetRandom>(false, false, false),
+    cca::<StirRandom<'_>>(true, false, false),
+    cca::<ActivateCredential<'_>>(false, false, false),
+    cca::<Certify<'_>>(false, false, false),
+    cca::<CertifyCreation<'_>>(false, false, false),
+    cca::<Clear>(true, true, false),
+    cca::<ContextLoad<'_>>(false, false, true),
+    cca::<ContextSave>(false, false, false),
+    cca::<Create<'_>>(false, false, false),
+    cca::<CreatePrimary<'_>>(false, false, true),
+    cca::<Decapsulate<'_>>(false, false, false),
+    cca::<Encapsulate<'_>>(false, false, false),
+    cca::<EvictControl<'_>>(true, false, false),
+    cca::<FlushContext>(false, false, false),
+    cca::<GetSessionAuditDigest<'_>>(false, false, false),
+    cca::<HMAC<'_>>(false, false, false),
+    cca::<HierarchyChangeAuth<'_>>(true, false, false),
+    cca::<Import<'_>>(false, false, false),
+    cca::<Load<'_>>(false, false, true),
+    cca::<LoadExternal<'_>>(false, false, true),
+    cca::<Quote<'_>>(false, false, false),
+    cca::<MakeCredential<'_>>(false, false, false),
+    cca::<NVCertify<'_>>(false, false, false),
+    cca::<NVUndefineSpace<'_>>(true, false, false),
+    cca::<NVDefineSpace<'_>>(true, false, false),
+    cca::<NVIncrement<'_>>(true, false, false),
+    cca::<NVSetBits<'_>>(true, false, false),
+    cca::<NVExtend<'_>>(true, false, false),
+    cca::<NVWrite<'_>>(true, false, false),
+    cca::<NVWriteLock<'_>>(true, false, false),
+    cca::<NVRead<'_>>(false, false, false),
+    cca::<NVReadLock<'_>>(true, false, false),
+    cca::<NVReadPublic<'_>>(false, false, false),
+    cca::<PCREvent<'_>>(true, false, false),
+    cca::<PCRRead>(false, false, false),
+    cca::<PCRExtend<'_>>(true, false, false),
+    cca::<PolicyAuthValue>(false, false, false),
+    cca::<PolicyAuthorize<'_>>(false, false, false),
+    cca::<PolicyCommandCode>(false, false, false),
+    cca::<PolicyGetDigest>(false, false, false),
+    cca::<PolicyNV<'_>>(false, false, false),
+    cca::<PolicyOR<'_>>(false, false, false),
+    cca::<PolicyPCR<'_>>(false, false, false),
+    cca::<PolicyPassword>(false, false, false),
+    cca::<PolicyRestart>(false, false, false),
+    cca::<PolicySecret<'_>>(false, false, false),
+    cca::<PolicySigned<'_>>(false, false, false),
+    cca::<ReadClock>(false, false, false),
+    cca::<ReadPublic<'_>>(false, false, false),
+    cca::<SetPrimaryPolicy<'_>>(true, false, false),
+    cca::<SignDigest<'_>>(false, false, false),
+    cca::<StartAuthSession<'_>>(false, false, true),
+    cca::<Unseal<'_>>(false, false, false),
+    cca::<VerifyDigestSignature<'_>>(false, false, false),
+]);
+
+const _: () = {
+    let mut i = 1;
+    while i < IMPLEMENTED_COMMANDS.len() {
+        assert!(
+            IMPLEMENTED_COMMANDS[i - 1].0.code() < IMPLEMENTED_COMMANDS[i].0.code(),
+            "duplicate or unsorted command code in IMPLEMENTED_COMMANDS"
+        );
+        i += 1;
+    }
+};
 
 type Handler<P> = fn(
     engine: &mut Engine<'_, P>,
@@ -164,19 +300,33 @@ pub(crate) fn handler<P: Platform>(code: TpmCc) -> Option<Handler<P>> {
     Some(match code {
         TpmCc::Startup => handler::startup::startup,
         TpmCc::Shutdown => handler::startup::shutdown,
+        TpmCc::SelfTest => handler::self_test::self_test,
+        TpmCc::GetTestResult => handler::get_test_result::get_test_result,
+        TpmCc::GetCapability => handler::get_capability::get_capability,
+        TpmCc::TestParms => handler::test_parms::test_parms,
         TpmCc::GetRandom => handler::random::get_random,
         TpmCc::StirRandom => handler::random::stir_random,
         TpmCc::ActivateCredential => handler::activate_credential::activate_credential,
         TpmCc::Certify => handler::certify::certify,
         TpmCc::CertifyCreation => handler::certify_creation::certify_creation,
         TpmCc::Clear => handler::hierarchy::clear,
+        TpmCc::ContextLoad => handler::context_load::context_load,
+        TpmCc::ContextSave => handler::context_save::context_save,
+        TpmCc::Create => handler::create::create,
+        TpmCc::CreatePrimary => handler::create_primary::create_primary,
         TpmCc::Decapsulate => handler::crypto_ops::decapsulate,
         TpmCc::Encapsulate => handler::crypto_ops::encapsulate,
+        TpmCc::EvictControl => handler::evict_control::evict_control,
+        TpmCc::FlushContext => handler::flush_context::flush_context,
         TpmCc::GetSessionAuditDigest => handler::get_session_audit_digest::get_session_audit_digest,
         TpmCc::HMAC => handler::crypto_ops::hmac_cmd,
         TpmCc::HierarchyChangeAuth => handler::hierarchy::hierarchy_change_auth,
+        TpmCc::Import => handler::import::import,
+        TpmCc::Load => handler::load::load,
+        TpmCc::LoadExternal => handler::load_external::load_external,
         TpmCc::Quote => handler::quote::quote,
         TpmCc::MakeCredential => handler::make_credential::make_credential,
+        TpmCc::NVCertify => handler::nv_certify::nv_certify,
         TpmCc::NVUndefineSpace => handler::nv::nv_undefine_space,
         TpmCc::NVDefineSpace => handler::nv::nv_define_space,
         TpmCc::NVIncrement => handler::nv::nv_increment,
@@ -202,6 +352,7 @@ pub(crate) fn handler<P: Platform>(code: TpmCc) -> Option<Handler<P>> {
         TpmCc::PolicySecret => handler::policy_secret::policy_secret,
         TpmCc::PolicySigned => handler::policy_signed::policy_signed,
         TpmCc::ReadClock => handler::clock::read_clock,
+        TpmCc::ReadPublic => handler::read_public::read_public,
         TpmCc::SetPrimaryPolicy => handler::hierarchy::set_primary_policy,
         TpmCc::SignDigest => handler::sign_digest::sign_digest,
         TpmCc::StartAuthSession => handler::start_auth_session::start_auth_session,

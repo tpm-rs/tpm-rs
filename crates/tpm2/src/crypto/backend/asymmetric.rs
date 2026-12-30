@@ -24,6 +24,9 @@ use crate::crypto::CryptoError;
 pub trait PrivateKey<const PUB_SIZE: usize, const PRIV_SIZE: usize, R: Random + ?Sized, P = ()>:
     Sized
 {
+    /// Whether this asymmetric key type / parameter set is supported (`false` for [`!`]).
+    const IS_SUPPORTED: bool = true;
+
     /// Validated public key.
     type PublicKey;
 
@@ -63,6 +66,8 @@ pub trait PrivateKey<const PUB_SIZE: usize, const PRIV_SIZE: usize, R: Random + 
 impl<const PUB_SIZE: usize, const PRIV_SIZE: usize, R: Random + ?Sized, P>
     PrivateKey<PUB_SIZE, PRIV_SIZE, R, P> for !
 {
+    const IS_SUPPORTED: bool = false;
+
     type PublicKey = !;
 
     fn generate(_: &mut R::Rng, _: P) -> Result<Self, CryptoError> {

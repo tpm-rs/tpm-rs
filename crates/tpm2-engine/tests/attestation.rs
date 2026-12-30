@@ -21,7 +21,7 @@ use tpm2::{
 use tpm2_client::{ClientError, run_command};
 use tpm2_engine::object::{KeyedHashSecret, LoadedObject, ObjectKey, SequenceType};
 use tpm2_engine::pcr::PcClientSha256Pcrs;
-use tpm2_engine::platform::{EvictData, FixedSlots, Platform};
+use tpm2_engine::platform::{FixedSlots, Platform};
 use tpm2_engine::state::{OrderlyState, PROOF_SIZE, PolicyState, Session, SessionKind, State};
 use tpm2_engine::{Engine, MAX_RESPONSE_SIZE};
 
@@ -1013,10 +1013,6 @@ type DummyIndexData = tpm2_engine::nv::ram_storage_mock::RamStorageMock<
     { tpm2_engine::nv::nv_capacity::NV_MEMORY_SIZE as usize },
 >;
 
-#[derive(Default)]
-struct DummyEvictData;
-impl EvictData for DummyEvictData {}
-
 struct CryptoPlatform {
     firmware_version: u64,
     reseed_calls: usize,
@@ -1036,7 +1032,6 @@ impl Default for CryptoPlatform {
 impl Platform for CryptoPlatform {
     type Crypto = MockCrypto;
     type IndexData = DummyIndexData;
-    type EvictData = DummyEvictData;
     type ObjectSlots = FixedSlots<LoadedObject<Self::Crypto>, 6>;
     type SessionSlots = FixedSlots<Session, 4>;
     type PcrState = PcClientSha256Pcrs;
@@ -1056,6 +1051,10 @@ impl Platform for CryptoPlatform {
 
     fn firmware_version(&self) -> u64 {
         self.firmware_version
+    }
+
+    fn self_test(&mut self, _full_test: bool) -> Result<(), CryptoError> {
+        Ok(())
     }
 }
 
@@ -1102,9 +1101,15 @@ fn make_hmac_signer(
         name: sha256_name(b"hmac-signer-name"),
         qualified_name: sha256_name(b"hmac-signer-qname"),
         auth_value: Default::default(),
+        auth_policy: Default::default(),
+        seed_value: Default::default(),
+        st_clear: false,
+        is_external: false,
+        is_evict_copy: false,
         sequence: None,
         key: ObjectKey::KeyedHash {
             scheme: Some(TpmtKeyedHashScheme::Hmac(TpmiAlgHash::Sha256)),
+            unique: Default::default(),
             secret: Some(KeyedHashSecret::new(secret_bytes).unwrap()),
         },
     }
@@ -1137,6 +1142,11 @@ fn make_ecc_signer(
         name: sha256_name(b"ecc-signer-name"),
         qualified_name: sha256_name(b"ecc-signer-qname"),
         auth_value: Default::default(),
+        auth_policy: Default::default(),
+        seed_value: Default::default(),
+        st_clear: false,
+        is_external: false,
+        is_evict_copy: false,
         sequence: None,
         key: ObjectKey::Ecc {
             parms: TpmsEccParms {
@@ -1177,6 +1187,11 @@ fn make_mldsa_signer(
         name: sha256_name(b"mldsa-signer-name"),
         qualified_name: sha256_name(b"mldsa-signer-qname"),
         auth_value: Default::default(),
+        auth_policy: Default::default(),
+        seed_value: Default::default(),
+        st_clear: false,
+        is_external: false,
+        is_evict_copy: false,
         sequence: None,
         key: ObjectKey::Mldsa {
             parms: TpmsMldsaParms {
@@ -1208,6 +1223,11 @@ fn make_rsa_protector(handle: Handle) -> LoadedObject<MockCrypto> {
         name: sha256_name(b"rsa-ek-name"),
         qualified_name: sha256_name(b"rsa-ek-qname"),
         auth_value: Default::default(),
+        auth_policy: Default::default(),
+        seed_value: Default::default(),
+        st_clear: false,
+        is_external: false,
+        is_evict_copy: false,
         sequence: None,
         key: ObjectKey::Rsa {
             parms: TpmsRsaParms {
@@ -1243,6 +1263,11 @@ fn make_mlkem_protector(handle: Handle) -> LoadedObject<MockCrypto> {
         name: sha256_name(b"mlkem-ek-name"),
         qualified_name: sha256_name(b"mlkem-ek-qname"),
         auth_value: Default::default(),
+        auth_policy: Default::default(),
+        seed_value: Default::default(),
+        st_clear: false,
+        is_external: false,
+        is_evict_copy: false,
         sequence: None,
         key: ObjectKey::Mlkem {
             parms: TpmsMlkemParms {
@@ -1277,6 +1302,11 @@ fn make_ecc_protector(handle: Handle) -> LoadedObject<MockCrypto> {
         name: sha256_name(b"ecc-ek-name"),
         qualified_name: sha256_name(b"ecc-ek-qname"),
         auth_value: Default::default(),
+        auth_policy: Default::default(),
+        seed_value: Default::default(),
+        st_clear: false,
+        is_external: false,
+        is_evict_copy: false,
         sequence: None,
         key: ObjectKey::Ecc {
             parms: TpmsEccParms {
@@ -1336,8 +1366,20 @@ fn make_and_activate_credential_rsa_mlkem_and_ecc() {
             name: target_name.clone(),
             qualified_name: sha256_name(b"target-ak-qname"),
             auth_value: Default::default(),
+            auth_policy: Default::default(),
+            seed_value: Default::default(),
+            st_clear: false,
+            is_external: false,
+            is_evict_copy: false,
             sequence: None,
-            key: ObjectKey::Sym { has_private: true },
+            key: ObjectKey::Sym {
+                parms: tpm2::TpmtSymDefObject {
+                    alg: tpm2::AlgSym::Aes128,
+                    mode: Some(tpm2::TpmiAlgSymMode::Cipher(tpm2::TpmiAlgCipherMode::Cfb)),
+                },
+                unique: Default::default(),
+                key: Some(tpm2_engine::object::SymKeySecret::new(&[0x11; 16]).unwrap()),
+            },
         })
         .unwrap();
     engine
@@ -1351,8 +1393,20 @@ fn make_and_activate_credential_rsa_mlkem_and_ecc() {
             name: other_name,
             qualified_name: sha256_name(b"other-ak-qname"),
             auth_value: Default::default(),
+            auth_policy: Default::default(),
+            seed_value: Default::default(),
+            st_clear: false,
+            is_external: false,
+            is_evict_copy: false,
             sequence: None,
-            key: ObjectKey::Sym { has_private: true },
+            key: ObjectKey::Sym {
+                parms: tpm2::TpmtSymDefObject {
+                    alg: tpm2::AlgSym::Aes128,
+                    mode: Some(tpm2::TpmiAlgSymMode::Cipher(tpm2::TpmiAlgCipherMode::Cfb)),
+                },
+                unique: Default::default(),
+                key: Some(tpm2_engine::object::SymKeySecret::new(&[0x11; 16]).unwrap()),
+            },
         })
         .unwrap();
     engine
@@ -1366,8 +1420,20 @@ fn make_and_activate_credential_rsa_mlkem_and_ecc() {
             name: NameBuf::Empty,
             qualified_name: NameBuf::Empty,
             auth_value: Default::default(),
+            auth_policy: Default::default(),
+            seed_value: Default::default(),
+            st_clear: false,
+            is_external: false,
+            is_evict_copy: false,
             sequence: Some(SequenceType::Hash),
-            key: ObjectKey::Sym { has_private: true },
+            key: ObjectKey::Sym {
+                parms: tpm2::TpmtSymDefObject {
+                    alg: tpm2::AlgSym::Aes128,
+                    mode: Some(tpm2::TpmiAlgSymMode::Cipher(tpm2::TpmiAlgCipherMode::Cfb)),
+                },
+                unique: Default::default(),
+                key: Some(tpm2_engine::object::SymKeySecret::new(&[0x11; 16]).unwrap()),
+            },
         })
         .unwrap();
 
@@ -1381,8 +1447,20 @@ fn make_and_activate_credential_rsa_mlkem_and_ecc() {
             name: NameBuf::Empty,
             qualified_name: NameBuf::Empty,
             auth_value: Default::default(),
+            auth_policy: Default::default(),
+            seed_value: Default::default(),
+            st_clear: false,
+            is_external: false,
+            is_evict_copy: false,
             sequence: Some(SequenceType::Event),
-            key: ObjectKey::Sym { has_private: true },
+            key: ObjectKey::Sym {
+                parms: tpm2::TpmtSymDefObject {
+                    alg: tpm2::AlgSym::Aes128,
+                    mode: Some(tpm2::TpmiAlgSymMode::Cipher(tpm2::TpmiAlgCipherMode::Cfb)),
+                },
+                unique: Default::default(),
+                key: Some(tpm2_engine::object::SymKeySecret::new(&[0x11; 16]).unwrap()),
+            },
         }),
         Err(TpmRc::OBJECT_MEMORY)
     );
@@ -1562,8 +1640,20 @@ fn certify_signatures_obfuscation_and_orderly_clear() {
             name: cert_name.clone(),
             qualified_name: cert_qname.clone(),
             auth_value: Default::default(),
+            auth_policy: Default::default(),
+            seed_value: Default::default(),
+            st_clear: false,
+            is_external: false,
+            is_evict_copy: false,
             sequence: None,
-            key: ObjectKey::Sym { has_private: true },
+            key: ObjectKey::Sym {
+                parms: tpm2::TpmtSymDefObject {
+                    alg: tpm2::AlgSym::Aes128,
+                    mode: Some(tpm2::TpmiAlgSymMode::Cipher(tpm2::TpmiAlgCipherMode::Cfb)),
+                },
+                unique: Default::default(),
+                key: Some(tpm2_engine::object::SymKeySecret::new(&[0x11; 16]).unwrap()),
+            },
         })
         .unwrap();
 
@@ -1782,8 +1872,20 @@ fn certify_creation_valid_and_invalid_tickets() {
             name: obj_name.clone(),
             qualified_name: sha256_name(b"created-obj-qname"),
             auth_value: Default::default(),
+            auth_policy: Default::default(),
+            seed_value: Default::default(),
+            st_clear: false,
+            is_external: false,
+            is_evict_copy: false,
             sequence: None,
-            key: ObjectKey::Sym { has_private: true },
+            key: ObjectKey::Sym {
+                parms: tpm2::TpmtSymDefObject {
+                    alg: tpm2::AlgSym::Aes128,
+                    mode: Some(tpm2::TpmiAlgSymMode::Cipher(tpm2::TpmiAlgCipherMode::Cfb)),
+                },
+                unique: Default::default(),
+                key: Some(tpm2_engine::object::SymKeySecret::new(&[0x11; 16]).unwrap()),
+            },
         })
         .unwrap();
 
@@ -1947,8 +2049,20 @@ fn certify_creation_null_ticket_invalidated_by_tpm_reset() {
                 name: obj_name.clone(),
                 qualified_name: sha256_name(b"created-null-obj-qname"),
                 auth_value: Default::default(),
+                auth_policy: Default::default(),
+                seed_value: Default::default(),
+                st_clear: false,
+                is_external: false,
+                is_evict_copy: false,
                 sequence: None,
-                key: ObjectKey::Sym { has_private: true },
+                key: ObjectKey::Sym {
+                    parms: tpm2::TpmtSymDefObject {
+                        alg: tpm2::AlgSym::Aes128,
+                        mode: Some(tpm2::TpmiAlgSymMode::Cipher(tpm2::TpmiAlgCipherMode::Cfb)),
+                    },
+                    unique: Default::default(),
+                    key: Some(tpm2_engine::object::SymKeySecret::new(&[0x11; 16]).unwrap()),
+                },
             })
             .unwrap();
     };
@@ -2084,8 +2198,20 @@ fn get_session_audit_digest_exclusive_non_exclusive_and_errors() {
             name: sha256_name(b"non-signer"),
             qualified_name: sha256_name(b"non-signer-q"),
             auth_value: Default::default(),
+            auth_policy: Default::default(),
+            seed_value: Default::default(),
+            st_clear: false,
+            is_external: false,
+            is_evict_copy: false,
             sequence: None,
-            key: ObjectKey::Sym { has_private: true },
+            key: ObjectKey::Sym {
+                parms: tpm2::TpmtSymDefObject {
+                    alg: tpm2::AlgSym::Aes128,
+                    mode: Some(tpm2::TpmiAlgSymMode::Cipher(tpm2::TpmiAlgCipherMode::Cfb)),
+                },
+                unique: Default::default(),
+                key: Some(tpm2_engine::object::SymKeySecret::new(&[0x11; 16]).unwrap()),
+            },
         })
         .unwrap();
 
@@ -2494,6 +2620,11 @@ fn certify_hash_eddsa_and_unsupported_scheme_does_not_enter_failure_mode() {
             name: sha256_name(b"ed25519ph-signer"),
             qualified_name: sha256_name(b"ed25519ph-signer-q"),
             auth_value: Default::default(),
+            auth_policy: Default::default(),
+            seed_value: Default::default(),
+            st_clear: false,
+            is_external: false,
+            is_evict_copy: false,
             sequence: None,
             key: ObjectKey::Ecc {
                 parms: TpmsEccParms {
@@ -2527,6 +2658,11 @@ fn certify_hash_eddsa_and_unsupported_scheme_does_not_enter_failure_mode() {
             name: sha256_name(b"sm2-signer"),
             qualified_name: sha256_name(b"sm2-signer-q"),
             auth_value: Default::default(),
+            auth_policy: Default::default(),
+            seed_value: Default::default(),
+            st_clear: false,
+            is_external: false,
+            is_evict_copy: false,
             sequence: None,
             key: ObjectKey::Ecc {
                 parms: TpmsEccParms {
@@ -2552,8 +2688,20 @@ fn certify_hash_eddsa_and_unsupported_scheme_does_not_enter_failure_mode() {
             name: sha256_name(b"target"),
             qualified_name: sha256_name(b"target-q"),
             auth_value: Default::default(),
+            auth_policy: Default::default(),
+            seed_value: Default::default(),
+            st_clear: false,
+            is_external: false,
+            is_evict_copy: false,
             sequence: None,
-            key: ObjectKey::Sym { has_private: true },
+            key: ObjectKey::Sym {
+                parms: tpm2::TpmtSymDefObject {
+                    alg: tpm2::AlgSym::Aes128,
+                    mode: Some(tpm2::TpmiAlgSymMode::Cipher(tpm2::TpmiAlgCipherMode::Cfb)),
+                },
+                unique: Default::default(),
+                key: Some(tpm2_engine::object::SymKeySecret::new(&[0x11; 16]).unwrap()),
+            },
         })
         .unwrap();
 
@@ -2632,13 +2780,25 @@ fn attest_and_quote_reject_unsupported_hashes_with_position() {
             name: sha256_name(b"target"),
             qualified_name: sha256_name(b"target-q"),
             auth_value: Default::default(),
+            auth_policy: Default::default(),
+            seed_value: Default::default(),
+            st_clear: false,
+            is_external: false,
+            is_evict_copy: false,
             sequence: None,
-            key: ObjectKey::Sym { has_private: true },
+            key: ObjectKey::Sym {
+                parms: tpm2::TpmtSymDefObject {
+                    alg: tpm2::AlgSym::Aes128,
+                    mode: Some(tpm2::TpmiAlgSymMode::Cipher(tpm2::TpmiAlgCipherMode::Cfb)),
+                },
+                unique: Default::default(),
+                key: Some(tpm2_engine::object::SymKeySecret::new(&[0x11; 16]).unwrap()),
+            },
         })
         .unwrap();
 
-    // Unsupported hash in `in_scheme` (P2) is rejected with HASH + P2 even when
-    // `sign_handle` is `TPM_RH_NULL`.
+    // Unsupported scheme in `in_scheme` (P2) is rejected with SCHEME + P2 even
+    // when `sign_handle` is `TPM_RH_NULL` (`TestPlatform` has no ECDSA support).
     let err = run_command(
         &Certify {
             object_handle: make_obj_handle(target_handle),
@@ -2652,7 +2812,7 @@ fn attest_and_quote_reject_unsupported_hashes_with_position() {
     .unwrap_err();
     assert_eq!(
         err,
-        ClientError::Tpm(TpmRc::HASH.with(Position::parameter(2)))
+        ClientError::Tpm(TpmRc::SCHEME.with(Position::parameter(2)))
     );
 
     // Unsupported hash in `Quote::pcr_select` (P3) is rejected with HASH + P3.
@@ -2693,7 +2853,7 @@ fn unloaded_handles_return_reference_h_or_handle_in_wire_order() {
     let unloaded_transient_2 = Handle(0x8000_0092);
     let unloaded_persistent_1 = Handle(0x8100_0091);
     let unloaded_persistent_2 = Handle(0x8100_0092);
-    let unloaded_hmac_sess = Handle(0x0200_0099);
+    let unloaded_hmac_sess = Handle(0x0200_0039);
 
     engine
         .state_mut()
@@ -2713,8 +2873,20 @@ fn unloaded_handles_return_reference_h_or_handle_in_wire_order() {
             name: sha256_name(b"sym-obj"),
             qualified_name: sha256_name(b"sym-obj-q"),
             auth_value: Default::default(),
+            auth_policy: Default::default(),
+            seed_value: Default::default(),
+            st_clear: false,
+            is_external: false,
+            is_evict_copy: false,
             sequence: None,
-            key: ObjectKey::Sym { has_private: true },
+            key: ObjectKey::Sym {
+                parms: tpm2::TpmtSymDefObject {
+                    alg: tpm2::AlgSym::Aes128,
+                    mode: Some(tpm2::TpmiAlgSymMode::Cipher(tpm2::TpmiAlgCipherMode::Cfb)),
+                },
+                unique: Default::default(),
+                key: Some(tpm2_engine::object::SymKeySecret::new(&[0x11; 16]).unwrap()),
+            },
         })
         .unwrap();
     engine
@@ -3145,7 +3317,7 @@ fn handle_load_status_precedes_parameter_unmarshaling() {
 
     let unloaded_transient = Handle(0x8000_0099);
     let unloaded_persistent = Handle(0x8100_0099);
-    let unloaded_hmac_sess = Handle(0x0200_0099);
+    let unloaded_hmac_sess = Handle(0x0200_0039);
 
     let exec_raw = |engine: &mut Engine<'_, CryptoPlatform>,
                     code: TpmCc,
@@ -3352,8 +3524,20 @@ fn certify_creation_rejects_fw_and_svn_limited_hierarchies() {
             name: obj_name.clone(),
             qualified_name: sha256_name(b"limited-hierarchy-created-obj-qname"),
             auth_value: Default::default(),
+            auth_policy: Default::default(),
+            seed_value: Default::default(),
+            st_clear: false,
+            is_external: false,
+            is_evict_copy: false,
             sequence: None,
-            key: ObjectKey::Sym { has_private: true },
+            key: ObjectKey::Sym {
+                parms: tpm2::TpmtSymDefObject {
+                    alg: tpm2::AlgSym::Aes128,
+                    mode: Some(tpm2::TpmiAlgSymMode::Cipher(tpm2::TpmiAlgCipherMode::Cfb)),
+                },
+                unique: Default::default(),
+                key: Some(tpm2_engine::object::SymKeySecret::new(&[0x11; 16]).unwrap()),
+            },
         })
         .unwrap();
 
@@ -3491,7 +3675,7 @@ fn public_only_keys_return_auth_unavailable_without_latching_failure() {
             ObjectKey::HashMldsa { private, .. } => *private = None,
             ObjectKey::Mlkem { private, .. } => *private = None,
             ObjectKey::KeyedHash { secret, .. } => *secret = None,
-            ObjectKey::Sym { has_private } => *has_private = false,
+            ObjectKey::Sym { key, .. } => *key = None,
         }
         assert!(!obj.key.has_private());
     }
@@ -3510,8 +3694,20 @@ fn public_only_keys_return_auth_unavailable_without_latching_failure() {
         name: priv_obj_name.clone(),
         qualified_name: sha256_name(b"private-object-qname"),
         auth_value: Default::default(),
+        auth_policy: Default::default(),
+        seed_value: Default::default(),
+        st_clear: false,
+        is_external: false,
+        is_evict_copy: false,
         sequence: None,
-        key: ObjectKey::Sym { has_private: true },
+        key: ObjectKey::Sym {
+            parms: tpm2::TpmtSymDefObject {
+                alg: tpm2::AlgSym::Aes128,
+                mode: Some(tpm2::TpmiAlgSymMode::Cipher(tpm2::TpmiAlgCipherMode::Cfb)),
+            },
+            unique: Default::default(),
+            key: Some(tpm2_engine::object::SymKeySecret::new(&[0x11; 16]).unwrap()),
+        },
     };
     assert!(priv_obj.key.has_private());
     engine.state_mut().objects.insert(priv_obj).unwrap();
@@ -3722,6 +3918,11 @@ fn quote_curve25519_eddsa_and_hasheddsa() {
                 name: sha256_name(b"ed25519-quote-signer"),
                 qualified_name: sha256_name(b"ed25519-quote-signer-q"),
                 auth_value: Default::default(),
+                auth_policy: Default::default(),
+                seed_value: Default::default(),
+                st_clear: false,
+                is_external: false,
+                is_evict_copy: false,
                 sequence: None,
                 key: ObjectKey::Ecc {
                     parms: TpmsEccParms {
@@ -3920,8 +4121,20 @@ fn review_fixes_audit_hierarchy_obfuscation_and_validation_order() {
         name: sha256_name(b"eh-obj"),
         qualified_name: sha256_name(b"eh-obj-q"),
         auth_value: Default::default(),
+        auth_policy: Default::default(),
+        seed_value: Default::default(),
+        st_clear: false,
+        is_external: false,
+        is_evict_copy: false,
         sequence: None,
-        key: ObjectKey::Sym { has_private: true },
+        key: ObjectKey::Sym {
+            parms: tpm2::TpmtSymDefObject {
+                alg: tpm2::AlgSym::Aes128,
+                mode: Some(tpm2::TpmiAlgSymMode::Cipher(tpm2::TpmiAlgCipherMode::Cfb)),
+            },
+            unique: Default::default(),
+            key: Some(tpm2_engine::object::SymKeySecret::new(&[0x11; 16]).unwrap()),
+        },
     };
     engine
         .state_mut()
@@ -4007,8 +4220,20 @@ fn review_fixes_audit_hierarchy_obfuscation_and_validation_order() {
             name: NameBuf::Empty,
             qualified_name: NameBuf::Empty,
             auth_value: Default::default(),
+            auth_policy: Default::default(),
+            seed_value: Default::default(),
+            st_clear: false,
+            is_external: false,
+            is_evict_copy: false,
             sequence: Some(SequenceType::Verify),
-            key: ObjectKey::Sym { has_private: false },
+            key: ObjectKey::Sym {
+                parms: tpm2::TpmtSymDefObject {
+                    alg: tpm2::AlgSym::Aes128,
+                    mode: Some(tpm2::TpmiAlgSymMode::Cipher(tpm2::TpmiAlgCipherMode::Cfb)),
+                },
+                unique: Default::default(),
+                key: None,
+            },
         })
         .unwrap();
     assert_eq!(
@@ -4037,9 +4262,15 @@ fn review_fixes_audit_hierarchy_obfuscation_and_validation_order() {
             name: sha256_name(b"pub-hmac"),
             qualified_name: sha256_name(b"pub-hmac-q"),
             auth_value: Default::default(),
+            auth_policy: Default::default(),
+            seed_value: Default::default(),
+            st_clear: false,
+            is_external: false,
+            is_evict_copy: false,
             sequence: None,
             key: ObjectKey::KeyedHash {
                 scheme: Some(TpmtKeyedHashScheme::Hmac(TpmiAlgHash::Sha256)),
+                unique: Default::default(),
                 secret: None,
             },
         })
@@ -4229,8 +4460,20 @@ fn resolve_object_rejects_owner_objects_when_sh_enable_clear() {
                 name: sha256_name(b"obj"),
                 qualified_name: sha256_name(b"qobj"),
                 auth_value: Default::default(),
+                auth_policy: Default::default(),
+                seed_value: Default::default(),
+                st_clear: false,
+                is_external: false,
+                is_evict_copy: false,
                 sequence: None,
-                key: ObjectKey::Sym { has_private: true },
+                key: ObjectKey::Sym {
+                    parms: tpm2::TpmtSymDefObject {
+                        alg: tpm2::AlgSym::Aes128,
+                        mode: Some(tpm2::TpmiAlgSymMode::Cipher(tpm2::TpmiAlgCipherMode::Cfb)),
+                    },
+                    unique: Default::default(),
+                    key: Some(tpm2_engine::object::SymKeySecret::new(&[0x11; 16]).unwrap()),
+                },
             })
             .unwrap();
     }
@@ -4261,4 +4504,197 @@ fn resolve_object_rejects_owner_objects_when_sh_enable_clear() {
         ClientError::Tpm(TpmRc::HANDLE.with(Position::handle(1)))
     );
     certify_null(&mut engine, transient_platform).unwrap();
+}
+
+#[test]
+fn certify_creation_rejects_disabled_hierarchy_tickets() {
+    let mut platform = CryptoPlatform::default();
+    let mut state = State::default();
+    let mut engine = start_engine(&mut platform, &mut state);
+
+    let sh_proof = [0x11; PROOF_SIZE];
+    let eh_proof = [0x22; PROOF_SIZE];
+    let ph_proof = [0x33; PROOF_SIZE];
+    let null_proof = [0x44; PROOF_SIZE];
+    engine.state_mut().nv.persistent.sh_proof = sh_proof;
+    engine.state_mut().nv.persistent.eh_proof = eh_proof;
+    engine.state_mut().nv.persistent.ph_proof = ph_proof;
+    engine.state_mut().nv.reset.null_proof = null_proof;
+
+    // Load the certified object in `TPM_RH_NULL` so object handle resolution
+    // stays enabled while each named hierarchy is individually disabled.
+    let obj_handle = Handle(0x8000_0060);
+    let obj_name = sha256_name(b"disabled-hierarchy-ticket-obj");
+    engine
+        .state_mut()
+        .objects
+        .insert(LoadedObject {
+            handle: obj_handle,
+            hierarchy: Handle::RH_NULL,
+            object_attributes: TpmaObject::DECRYPT,
+            name_alg: TpmiAlgHash::Sha256,
+            name: obj_name.clone(),
+            qualified_name: sha256_name(b"disabled-hierarchy-ticket-qname"),
+            auth_value: Default::default(),
+            auth_policy: Default::default(),
+            seed_value: Default::default(),
+            st_clear: false,
+            is_external: false,
+            is_evict_copy: false,
+            sequence: None,
+            key: ObjectKey::Sym {
+                parms: tpm2::TpmtSymDefObject {
+                    alg: tpm2::AlgSym::Aes128,
+                    mode: Some(tpm2::TpmiAlgSymMode::Cipher(tpm2::TpmiAlgCipherMode::Cfb)),
+                },
+                unique: Default::default(),
+                key: Some(tpm2_engine::object::SymKeySecret::new(&[0x11; 16]).unwrap()),
+            },
+        })
+        .unwrap();
+
+    let creation_hash = [0x66u8; 32];
+    let mut obj_name_buf = [0u8; Name::MAX_BYTES];
+    let obj_name_bytes = obj_name.as_name().to_bytes(&mut obj_name_buf);
+    let mut rsp_buf = [0u8; MAX_RESPONSE_SIZE];
+
+    let make_ticket = |hierarchy: Handle, proof: &[u8; PROOF_SIZE]| {
+        let mut mac_buf = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
+        let mac = hmac::<MockCrypto>(
+            TpmiAlgHash::Sha256,
+            proof,
+            &[&0x8021u16.to_be_bytes(), obj_name_bytes, &creation_hash],
+            &mut mac_buf,
+        )
+        .unwrap();
+        let mut out = [0u8; 32];
+        out.copy_from_slice(mac.digest());
+        (hierarchy, out)
+    };
+
+    let cases = [
+        (
+            make_ticket(Handle::RH_OWNER, &sh_proof),
+            Handle::RH_FW_OWNER,
+            Handle::RH_SVN_OWNER_BASE,
+        ),
+        (
+            make_ticket(Handle::RH_ENDORSEMENT, &eh_proof),
+            Handle::RH_FW_ENDORSEMENT,
+            Handle::RH_SVN_ENDORSEMENT_BASE,
+        ),
+        (
+            make_ticket(Handle::RH_PLATFORM, &ph_proof),
+            Handle::RH_FW_PLATFORM,
+            Handle::RH_SVN_PLATFORM_BASE,
+        ),
+    ];
+
+    for ((hierarchy, digest_bytes), fw_handle, svn_handle) in cases {
+        let digest = Tpm2bDigest::new(&digest_bytes).unwrap();
+
+        // Baseline: valid ticket succeeds while its hierarchy is enabled.
+        run_command(
+            &CertifyCreation {
+                sign_handle: None,
+                object_handle: make_obj_handle(obj_handle),
+                qualifying_data: Tpm2bData::new(b"").unwrap(),
+                creation_hash: Tpm2bDigest::new(&creation_hash).unwrap(),
+                in_scheme: None,
+                creation_ticket: TpmtTkCreation::Creation(hierarchy, digest),
+            },
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap();
+
+        // Disable the hierarchy and verify Part 1 §11.5 rejection (`TICKET + P4`).
+        match hierarchy {
+            Handle::RH_OWNER => engine.state_mut().nv.clear.sh_enable = false,
+            Handle::RH_ENDORSEMENT => engine.state_mut().nv.clear.eh_enable = false,
+            Handle::RH_PLATFORM => engine.state_mut().ph_enable = false,
+            _ => unreachable!(),
+        }
+
+        let err = run_command(
+            &CertifyCreation {
+                sign_handle: None,
+                object_handle: make_obj_handle(obj_handle),
+                qualifying_data: Tpm2bData::new(b"").unwrap(),
+                creation_hash: Tpm2bDigest::new(&creation_hash).unwrap(),
+                in_scheme: None,
+                creation_ticket: TpmtTkCreation::Creation(hierarchy, digest),
+            },
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap_err();
+        assert_eq!(
+            err,
+            ClientError::Tpm(TpmRc::TICKET.with(Position::parameter(4)))
+        );
+
+        // Unsupported FW/SVN-limited hierarchies must still report `FW_LIMITED` /
+        // `SVN_LIMITED` even when the base hierarchy is disabled.
+        let fw_err = run_command(
+            &CertifyCreation {
+                sign_handle: None,
+                object_handle: make_obj_handle(obj_handle),
+                qualifying_data: Tpm2bData::new(b"").unwrap(),
+                creation_hash: Tpm2bDigest::new(&creation_hash).unwrap(),
+                in_scheme: None,
+                creation_ticket: TpmtTkCreation::Creation(fw_handle, digest),
+            },
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap_err();
+        assert_eq!(fw_err, ClientError::Tpm(TpmRc::FW_LIMITED.to_rc()));
+
+        let svn_err = run_command(
+            &CertifyCreation {
+                sign_handle: None,
+                object_handle: make_obj_handle(obj_handle),
+                qualifying_data: Tpm2bData::new(b"").unwrap(),
+                creation_hash: Tpm2bDigest::new(&creation_hash).unwrap(),
+                in_scheme: None,
+                creation_ticket: TpmtTkCreation::Creation(svn_handle, digest),
+            },
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap_err();
+        assert_eq!(svn_err, ClientError::Tpm(TpmRc::SVN_LIMITED.to_rc()));
+
+        // Re-enable the hierarchy before the next iteration.
+        match hierarchy {
+            Handle::RH_OWNER => engine.state_mut().nv.clear.sh_enable = true,
+            Handle::RH_ENDORSEMENT => engine.state_mut().nv.clear.eh_enable = true,
+            Handle::RH_PLATFORM => engine.state_mut().ph_enable = true,
+            _ => unreachable!(),
+        }
+    }
+
+    // `TPM_RH_NULL` tickets remain valid even when all three named hierarchies
+    // are disabled.
+    engine.state_mut().nv.clear.sh_enable = false;
+    engine.state_mut().nv.clear.eh_enable = false;
+    engine.state_mut().ph_enable = false;
+    let (null_h, null_bytes) = make_ticket(Handle::RH_NULL, &null_proof);
+    run_command(
+        &CertifyCreation {
+            sign_handle: None,
+            object_handle: make_obj_handle(obj_handle),
+            qualifying_data: Tpm2bData::new(b"").unwrap(),
+            creation_hash: Tpm2bDigest::new(&creation_hash).unwrap(),
+            in_scheme: None,
+            creation_ticket: TpmtTkCreation::Creation(
+                null_h,
+                Tpm2bDigest::new(&null_bytes).unwrap(),
+            ),
+        },
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap();
 }

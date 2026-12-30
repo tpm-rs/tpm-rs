@@ -9,11 +9,11 @@ use tpm2::{
 };
 
 use crate::Engine;
-use crate::attest::{check_in_scheme_hash, resolve_attest_scheme};
+use crate::attest::{resolve_attest_scheme, validate_in_scheme};
 use crate::dispatch::MAX_RESPONSE_BODY;
 use crate::handler::{marshal_response, to_entity_handles, unmarshal_command};
 use crate::platform::Platform;
-use crate::state::SessionKind;
+use crate::state::{MAX_ACTIVE_SESSIONS, SESSION_INDEX_MASK, SessionKind};
 
 /// Handles `TPM2_GetSessionAuditDigest` (Part 3, Section 18.5).
 pub(crate) fn get_session_audit_digest<P: Platform>(
@@ -35,11 +35,16 @@ pub(crate) fn get_session_audit_digest<P: Platform>(
     if !engine.state.is_hierarchy_enabled(privacy_admin_handle) {
         return Err(TpmRc::HIERARCHY.with(Position::handle(1)));
     }
+    if let Some(h) = sign_handle {
+        engine.ensure_object_loaded(h, Position::handle(2), false)?;
+    }
     let signer = match sign_handle {
         None => None,
         Some(h) => Some(engine.resolve_object(h, Position::handle(2))?),
     };
-    if session_handle.handle_type() != Some(TpmHt::HMACSession) {
+    if session_handle.handle_type() != Some(TpmHt::HMACSession)
+        || (session_handle.0 & SESSION_INDEX_MASK) as usize >= MAX_ACTIVE_SESSIONS
+    {
         return Err(TpmRc::VALUE.with(Position::handle(3)));
     }
     let session = engine
@@ -58,7 +63,7 @@ pub(crate) fn get_session_audit_digest<P: Platform>(
 
     let handles = to_entity_handles(raw_handles);
     let cmd: GetSessionAuditDigest<'_> = unmarshal_command(&handles, body)?;
-    check_in_scheme_hash::<P::Crypto>(cmd.in_scheme, Position::parameter(2))?;
+    validate_in_scheme::<P::Crypto>(cmd.in_scheme, Position::parameter(2))?;
 
     // 1. Validate signer key and scheme before checking the session's audit attribute.
     let actual_scheme = resolve_attest_scheme(
@@ -69,10 +74,11 @@ pub(crate) fn get_session_audit_digest<P: Platform>(
     )?;
 
     // 2. Session must be an audit session (`TPM_RC_TYPE + handle 3`).
-    let (digest, exclusive_session) = match &session.kind {
-        SessionKind::Audit { digest, exclusive } => (digest.as_tpmt_ha(), *exclusive),
+    let digest = match &session.kind {
+        SessionKind::Audit { digest, .. } => digest.as_tpmt_ha(),
         _ => return Err(TpmRc::TYPE.with(Position::handle(3))),
     };
+    let exclusive_session = engine.state.sessions.exclusive_audit() == Some(session_handle);
 
     // 3. Build and marshal `TPMS_ATTEST`.
     let session_digest = Tpm2bDigest::new(digest.digest()).ok_or(TpmRc::FAILURE)?;

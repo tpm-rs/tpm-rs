@@ -3,8 +3,8 @@ mod common;
 use std::cell::Cell;
 
 use common::{
-    SESSIONS, TestCrypto, TestEvictData, TestIndexData, TestPlatform, TestRng, clear, exec_rc,
-    get_random, hierarchy_change_auth, raw_cmd, read_clock, set_primary_policy, shutdown, startup,
+    SESSIONS, TestCrypto, TestIndexData, TestPlatform, TestRng, clear, exec_rc, get_random,
+    hierarchy_change_auth, raw_cmd, read_clock, set_primary_policy, shutdown, startup,
 };
 use tpm2::commands::{
     Clear, HierarchyChangeAuth, NVDefineSpace, NVIncrement, NVRead, NVReadPublic, NVWrite,
@@ -16,6 +16,7 @@ use tpm2::{
     EntityHandle, Handle, Marshal, NvHandle, Tpm2b, Tpm2bAuth, Tpm2bDigest, Tpm2bMaxNvBuffer,
     Tpm2bNvPublic, TpmCc, TpmNt, TpmSu, TpmaNv, TpmiAlgHash, TpmsNvPublic, TpmtHa, TpmtHaBuf,
 };
+use tpm2_boringssl::BoringSsl as CryptoBackend;
 use tpm2_client::sessions::PasswordSession;
 use tpm2_client::{ClientError, run_command, run_command_with_sessions};
 use tpm2_engine::nv::record::NV_INDEX_HEADER_BUF_SIZE;
@@ -27,16 +28,14 @@ use tpm2_engine::state::{
     Session, State,
 };
 use tpm2_engine::{Engine, MAX_RESPONSE_SIZE};
-use tpm2_rustcrypto::RustCrypto;
 
 /// Minimal platform backed by `RustCrypto` for tests exercising hash validation.
 #[derive(Default)]
 struct CryptoTestPlatform;
 
 impl Platform for CryptoTestPlatform {
-    type Crypto = RustCrypto;
+    type Crypto = CryptoBackend;
     type IndexData = TestIndexData;
-    type EvictData = TestEvictData;
     type ObjectSlots = FixedSlots<LoadedObject<Self::Crypto>, 0>;
     type SessionSlots = FixedSlots<Session, 0>;
     type PcrState = ();
@@ -47,6 +46,10 @@ impl Platform for CryptoTestPlatform {
 
     fn time_ms(&self) -> u64 {
         0
+    }
+
+    fn self_test(&mut self, _full_test: bool) -> Result<(), CryptoError> {
+        Ok(())
     }
 }
 
@@ -763,7 +766,7 @@ fn management_disabled_hierarchies_disable_clear_and_session_errors() {
 fn clear_rng_failure_is_atomic_and_latches_failure_mode() {
     let mut platform = TestPlatform {
         fail_fill: true,
-        fail_fill_after: 1,
+        fail_fill_after: 2,
         ..Default::default()
     };
     let mut state = State::<TestPlatform>::default();
@@ -871,7 +874,6 @@ fn nv_load_and_store_hooks_and_reload() {
     impl Platform for TrackingPlatform {
         type Crypto = TestCrypto;
         type IndexData = TestIndexData;
-        type EvictData = TestEvictData;
         type ObjectSlots = FixedSlots<LoadedObject<Self::Crypto>, 0>;
         type SessionSlots = FixedSlots<Session, 0>;
         type PcrState = ();
@@ -899,6 +901,10 @@ fn nv_load_and_store_hooks_and_reload() {
             self.saved_clock_safe = nv.orderly.clock_safe;
             self.saved_orderly_state = nv.persistent.orderly_state;
             self.saved_owner_auth = nv.persistent.owner_auth().to_vec();
+            Ok(())
+        }
+
+        fn self_test(&mut self, _full_test: bool) -> Result<(), CryptoError> {
             Ok(())
         }
     }
@@ -1269,7 +1275,7 @@ fn persistent_data_provision_draws_sp_seed_and_propagates_rng_error() {
             }
             for byte in out {
                 self.next = self.next.wrapping_add(1);
-                *byte = self.next;
+                *byte = self.next ^ (call as u8).wrapping_mul(0x37);
             }
             Ok(())
         }
@@ -1279,9 +1285,9 @@ fn persistent_data_provision_draws_sp_seed_and_propagates_rng_error() {
         }
     }
 
-    // Failure on any of the 4 secret draws (sp_seed, sh_proof, eh_proof, ph_proof)
-    // must propagate the RNG error.
-    for fail_on_call in 0..4 {
+    // Failure on any of the 6 secret draws (sp_seed, ep_seed, pp_seed,
+    // sh_proof, eh_proof, ph_proof) must propagate the RNG error.
+    for fail_on_call in 0..6 {
         let mut rng = FailingRng {
             fail_on_call,
             calls: 0,
@@ -1293,22 +1299,26 @@ fn persistent_data_provision_draws_sp_seed_and_propagates_rng_error() {
         ));
     }
 
-    // Succeeding draw initializes all four secrets to non-zero, pairwise distinct values.
+    // Succeeding draw initializes all six secrets to non-zero, pairwise distinct values.
     let mut rng = FailingRng {
         fail_on_call: usize::MAX,
         calls: 0,
         next: 0,
     };
     let pd = PersistentData::provision(&mut rng).unwrap();
-    assert_eq!(rng.calls, 4);
-    assert_ne!(pd.sp_seed, [0u8; PRIMARY_SEED_SIZE]);
-    assert_ne!(pd.sh_proof, [0u8; PROOF_SIZE]);
-    assert_ne!(pd.eh_proof, [0u8; PROOF_SIZE]);
-    assert_ne!(pd.ph_proof, [0u8; PROOF_SIZE]);
-    assert_ne!(pd.sp_seed, pd.sh_proof);
-    assert_ne!(pd.sp_seed, pd.eh_proof);
-    assert_ne!(pd.sp_seed, pd.ph_proof);
-    assert_ne!(pd.sh_proof, pd.eh_proof);
-    assert_ne!(pd.sh_proof, pd.ph_proof);
-    assert_ne!(pd.eh_proof, pd.ph_proof);
+    assert_eq!(rng.calls, 6);
+    let secrets: [&[u8]; 6] = [
+        &pd.sp_seed,
+        &pd.ep_seed,
+        &pd.pp_seed,
+        &pd.sh_proof,
+        &pd.eh_proof,
+        &pd.ph_proof,
+    ];
+    for (i, a) in secrets.iter().enumerate() {
+        assert_ne!(*a, &[0u8; PRIMARY_SEED_SIZE][..]);
+        for b in &secrets[i + 1..] {
+            assert_ne!(a, b);
+        }
+    }
 }

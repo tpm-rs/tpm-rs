@@ -1201,11 +1201,11 @@ impl Unmarshal<'_> for TpmsTaggedPcrSelect {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct TpmsTaggedPolicy<'a> {
     pub handle: Handle,
-    pub policy_hash: TpmtHa<'a>,
+    pub policy_hash: Option<TpmtHa<'a>>,
 }
 
 impl Marshal for TpmsTaggedPolicy<'_> {
-    const MAX_SIZE: usize = Handle::MAX_SIZE + TpmtHa::MAX_SIZE;
+    const MAX_SIZE: usize = Handle::MAX_SIZE + <Option<TpmtHa<'_>>>::MAX_SIZE;
     type MaxBuffer = [u8; TpmsTaggedPolicy::MAX_SIZE];
 
     fn marshal(&self, dst: &mut [u8; TpmsTaggedPolicy::MAX_SIZE]) -> usize {

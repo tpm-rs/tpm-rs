@@ -291,6 +291,8 @@ impl<const NID: c_int, const COORD_SIZE: usize, const POINT_SIZE: usize>
     }
 
     // OpenSSL only implements `SM2` signatures on the `SM2` curve.
+    const SM2_SUPPORTED: bool = NID == ffi::NID_sm2;
+
     fn sm2_sign(
         &self,
         _rng: &mut OpensslRng,

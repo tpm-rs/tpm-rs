@@ -18,7 +18,7 @@ use tpm2::{
 use tpm2_client::sessions::PasswordSession;
 use tpm2_client::{ClientError, run_command, run_command_with_sessions};
 use tpm2_engine::object::LoadedObject;
-use tpm2_engine::platform::{EvictData, FixedSlots, Platform};
+use tpm2_engine::platform::{FixedSlots, Platform};
 use tpm2_engine::state::{OrderlyState, Session, State};
 use tpm2_engine::{Engine, MAX_RESPONSE_SIZE, ResponseBufferTooSmall};
 
@@ -199,11 +199,6 @@ impl tpm2_engine::nv::NvStorage for TestIndexData {
     }
 }
 
-#[derive(Default)]
-pub struct TestEvictData;
-
-impl EvictData for TestEvictData {}
-
 /// Fake [`Platform`] with runtime fault-injection flags copied into [`TestRng`]
 /// on [`Platform::reseed`] and a controllable virtual millisecond clock.
 #[derive(Default)]
@@ -220,7 +215,6 @@ pub struct TestPlatform {
 impl Platform for TestPlatform {
     type Crypto = TestCrypto;
     type IndexData = TestIndexData;
-    type EvictData = TestEvictData;
     type ObjectSlots = FixedSlots<LoadedObject<Self::Crypto>, 4>;
     type SessionSlots = FixedSlots<Session, 4>;
     type PcrState = ();
@@ -241,6 +235,10 @@ impl Platform for TestPlatform {
 
     fn time_ms(&self) -> u64 {
         self.now_ms
+    }
+
+    fn self_test(&mut self, _full_test: bool) -> Result<(), CryptoError> {
+        Ok(())
     }
 }
 

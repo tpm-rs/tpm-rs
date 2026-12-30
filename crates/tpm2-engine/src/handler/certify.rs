@@ -9,7 +9,7 @@ use tpm2::{
 };
 
 use crate::Engine;
-use crate::attest::{check_in_scheme_hash, resolve_attest_scheme};
+use crate::attest::{resolve_attest_scheme, validate_in_scheme};
 use crate::dispatch::MAX_RESPONSE_BODY;
 use crate::handler::{marshal_response, to_entity_handles, unmarshal_command};
 use crate::platform::Platform;
@@ -28,6 +28,11 @@ pub(crate) fn certify<P: Platform>(
 
     // Handle area load-status checks in wire order (Part 3 §5.4) before
     // authorization checks and parameter unmarshaling.
+    engine.ensure_object_loaded(object_handle, Position::handle(1), false)?;
+    let _ = engine.resolve_object(object_handle, Position::handle(1))?;
+    if let Some(h) = sign_handle {
+        engine.ensure_object_loaded(h, Position::handle(2), false)?;
+    }
     let certified = engine.resolve_object(object_handle, Position::handle(1))?;
     let signer = match sign_handle {
         None => None,
@@ -42,7 +47,7 @@ pub(crate) fn certify<P: Platform>(
 
     let handles = to_entity_handles(raw_handles);
     let cmd: Certify<'_> = unmarshal_command(&handles, body)?;
-    check_in_scheme_hash::<P::Crypto>(cmd.in_scheme, Position::parameter(2))?;
+    validate_in_scheme::<P::Crypto>(cmd.in_scheme, Position::parameter(2))?;
 
     // 1. Validate signer key and scheme first (matching TCG reference order).
     let actual_scheme = resolve_attest_scheme(

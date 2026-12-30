@@ -9,7 +9,7 @@ use tpm2::{
 };
 
 use crate::Engine;
-use crate::attest::{check_in_scheme_hash, resolve_attest_scheme};
+use crate::attest::{resolve_attest_scheme, validate_in_scheme};
 use crate::dispatch::MAX_RESPONSE_BODY;
 use crate::handler::{marshal_response, to_entity_handles, unmarshal_command};
 use crate::platform::Platform;
@@ -28,6 +28,11 @@ pub(crate) fn certify_creation<P: Platform>(
 
     // Handle area load-status checks in wire order (Part 3 §5.4) before
     // authorization checks and parameter unmarshaling.
+    if let Some(h) = sign_handle {
+        engine.ensure_object_loaded(h, Position::handle(1), false)?;
+        let _ = engine.resolve_object(h, Position::handle(1))?;
+    }
+    engine.ensure_object_loaded(object_handle, Position::handle(2), false)?;
     let signer = match sign_handle {
         None => None,
         Some(h) => Some(engine.resolve_object(h, Position::handle(1))?),
@@ -41,7 +46,7 @@ pub(crate) fn certify_creation<P: Platform>(
 
     let handles = to_entity_handles(raw_handles);
     let cmd: CertifyCreation<'_> = unmarshal_command(&handles, body)?;
-    check_in_scheme_hash::<P::Crypto>(cmd.in_scheme, Position::parameter(3))?;
+    validate_in_scheme::<P::Crypto>(cmd.in_scheme, Position::parameter(3))?;
 
     // 1. Reject sequence objects as `objectHandle`.
     if certified.sequence.is_some() {
@@ -57,10 +62,19 @@ pub(crate) fn certify_creation<P: Platform>(
     )?;
 
     // 3. Verify the creation ticket.
+    let ticket_hierarchy = cmd.creation_ticket.hierarchy();
+    // Part 1 §11.5 ("Hierarchy Proofs"): a ticket cannot be used when its
+    // associated hierarchy is disabled. Checked after `resolve_hierarchy_proof`
+    // so unsupported FW/SVN-limited hierarchies still fail consistently with
+    // `FW_LIMITED`/`SVN_LIMITED` even when the base hierarchy is disabled.
+    let _ = engine.resolve_hierarchy_proof(ticket_hierarchy)?;
+    if !engine.state.is_hierarchy_enabled(ticket_hierarchy) {
+        return Err(TpmRc::TICKET.with(Position::parameter(4)));
+    }
     let mut obj_name_buf = [0u8; Name::MAX_BYTES];
     let obj_name_bytes = certified.name.as_name().to_bytes(&mut obj_name_buf);
     let (expected_digest, expected_len) = engine.compute_creation_ticket(
-        cmd.creation_ticket.hierarchy(),
+        ticket_hierarchy,
         obj_name_bytes,
         cmd.creation_hash.as_slice(),
     )?;

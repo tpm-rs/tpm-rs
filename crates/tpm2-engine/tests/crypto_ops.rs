@@ -13,30 +13,24 @@ use tpm2::{
     Tpm2bKemCiphertext, Tpm2bMaxBuffer, TpmCc, TpmSu, TpmaObject, TpmiAlgHash, TpmiMlkemParms,
     TpmiStCommandTag, TpmsMlkemParms, TpmtKeyedHashScheme, Unmarshal,
 };
+use tpm2_boringssl::BoringSsl as CryptoBackend;
 use tpm2_client::sessions::PasswordSession;
 use tpm2_client::{ClientError, run_command, run_command_with_sessions};
 use tpm2_engine::nv::nv_capacity::NV_MEMORY_SIZE;
 use tpm2_engine::nv::ram_storage_mock::RamStorageMock;
 use tpm2_engine::object::{AuthBuf, KeyedHashSecret, LoadedObject, ObjectKey, SequenceType};
-use tpm2_engine::platform::{EvictData, FixedSlots, Platform};
+use tpm2_engine::platform::{FixedSlots, Platform};
 use tpm2_engine::state::{Session, State};
 use tpm2_engine::{Engine, MAX_RESPONSE_SIZE, ResponseBufferTooSmall};
-use tpm2_rustcrypto::RustCrypto;
 
 type TestClientError = ClientError<ResponseBufferTooSmall>;
 
 #[derive(Default)]
 struct CryptoPlatform;
 
-#[derive(Default)]
-struct DummyNv;
-
-impl EvictData for DummyNv {}
-
 impl Platform for CryptoPlatform {
-    type Crypto = RustCrypto;
+    type Crypto = CryptoBackend;
     type IndexData = RamStorageMock<{ NV_MEMORY_SIZE as usize }>;
-    type EvictData = DummyNv;
     type ObjectSlots = FixedSlots<LoadedObject<Self::Crypto>, 8>;
     type SessionSlots = FixedSlots<Session, 0>;
     type PcrState = ();
@@ -47,6 +41,10 @@ impl Platform for CryptoPlatform {
 
     fn time_ms(&self) -> u64 {
         0
+    }
+
+    fn self_test(&mut self, _full_test: bool) -> Result<(), CryptoError> {
+        Ok(())
     }
 }
 
@@ -76,7 +74,7 @@ fn make_keyed_hash(
     auth: &[u8],
     scheme: Option<TpmtKeyedHashScheme>,
     secret: Option<&[u8]>,
-) -> LoadedObject<RustCrypto> {
+) -> LoadedObject<CryptoBackend> {
     LoadedObject {
         handle,
         hierarchy,
@@ -85,9 +83,15 @@ fn make_keyed_hash(
         name: NameBuf::default(),
         qualified_name: NameBuf::default(),
         auth_value: AuthBuf::from_slice(auth).unwrap(),
+        auth_policy: Default::default(),
+        seed_value: Default::default(),
+        st_clear: false,
+        is_external: false,
+        is_evict_copy: false,
         sequence: None,
         key: ObjectKey::KeyedHash {
             scheme,
+            unique: Default::default(),
             secret: secret.map(|s| KeyedHashSecret::new(s).unwrap()),
         },
     }
@@ -101,29 +105,29 @@ fn make_mlkem(
     parameter_set: TpmiMlkemParms,
     include_private: bool,
 ) -> (
-    LoadedObject<RustCrypto>,
-    MlkemPrivateKey<RustCrypto>,
-    MlkemPublicKey<RustCrypto>,
+    LoadedObject<CryptoBackend>,
+    MlkemPrivateKey<CryptoBackend>,
+    MlkemPublicKey<CryptoBackend>,
 ) {
-    let mut rng = <RustCrypto as tpm2::crypto::backend::Random>::Rng::default();
-    let priv_key = MlkemPrivateKey::<RustCrypto>::generate(&mut rng, parameter_set).unwrap();
+    let mut rng = <CryptoBackend as tpm2::crypto::backend::Random>::Rng::default();
+    let priv_key = MlkemPrivateKey::<CryptoBackend>::generate(&mut rng, parameter_set).unwrap();
     let mut pk_buf: MlkemPubKeyBuffer = [0u8; TpmiMlkemParms::MAX_PUB_KEY_BYTES];
     let pk_2b = priv_key.public(&mut pk_buf).unwrap();
-    let pub_key = MlkemPublicKey::<RustCrypto>::load(parameter_set, pk_2b)
+    let pub_key = MlkemPublicKey::<CryptoBackend>::load(parameter_set, pk_2b)
         .unwrap()
         .unwrap();
-    let pub_key_copy = MlkemPublicKey::<RustCrypto>::load(parameter_set, pk_2b)
+    let pub_key_copy = MlkemPublicKey::<CryptoBackend>::load(parameter_set, pk_2b)
         .unwrap()
         .unwrap();
 
     let private = if include_private {
         let mut seed_buf = [0u8; 64];
         let seed_2b = priv_key.seed(&mut seed_buf).unwrap();
-        let pk_for_priv = MlkemPublicKey::<RustCrypto>::load(parameter_set, pk_2b)
+        let pk_for_priv = MlkemPublicKey::<CryptoBackend>::load(parameter_set, pk_2b)
             .unwrap()
             .unwrap();
         Some(
-            MlkemPrivateKey::<RustCrypto>::load(pk_for_priv, seed_2b)
+            MlkemPrivateKey::<CryptoBackend>::load(pk_for_priv, seed_2b)
                 .unwrap()
                 .unwrap(),
         )
@@ -139,6 +143,11 @@ fn make_mlkem(
         name: NameBuf::default(),
         qualified_name: NameBuf::default(),
         auth_value: AuthBuf::from_slice(auth).unwrap(),
+        auth_policy: Default::default(),
+        seed_value: Default::default(),
+        st_clear: false,
+        is_external: false,
+        is_evict_copy: false,
         sequence: None,
         key: ObjectKey::Mlkem {
             parms: TpmsMlkemParms {
@@ -585,8 +594,20 @@ fn hmac_rejects_invalid_objects_and_handles() {
             name: NameBuf::default(),
             qualified_name: NameBuf::default(),
             auth_value: AuthBuf::default(),
+            auth_policy: Default::default(),
+            seed_value: Default::default(),
+            st_clear: false,
+            is_external: false,
+            is_evict_copy: false,
             sequence: None,
-            key: ObjectKey::Sym { has_private: true },
+            key: ObjectKey::Sym {
+                parms: tpm2::TpmtSymDefObject {
+                    alg: tpm2::AlgSym::Aes128,
+                    mode: Some(tpm2::TpmiAlgSymMode::Cipher(tpm2::TpmiAlgCipherMode::Cfb)),
+                },
+                unique: Default::default(),
+                key: Some(tpm2_engine::object::SymKeySecret::new(&[0x11; 16]).unwrap()),
+            },
         })
         .unwrap();
     assert_eq!(
@@ -812,8 +833,20 @@ fn unseal_round_trip_and_validations() {
             name: NameBuf::default(),
             qualified_name: NameBuf::default(),
             auth_value: AuthBuf::default(),
+            auth_policy: Default::default(),
+            seed_value: Default::default(),
+            st_clear: false,
+            is_external: false,
+            is_evict_copy: false,
             sequence: None,
-            key: ObjectKey::Sym { has_private: true },
+            key: ObjectKey::Sym {
+                parms: tpm2::TpmtSymDefObject {
+                    alg: tpm2::AlgSym::Aes128,
+                    mode: Some(tpm2::TpmiAlgSymMode::Cipher(tpm2::TpmiAlgCipherMode::Cfb)),
+                },
+                unique: Default::default(),
+                key: Some(tpm2_engine::object::SymKeySecret::new(&[0x11; 16]).unwrap()),
+            },
         })
         .unwrap();
     assert_eq!(
@@ -842,13 +875,9 @@ fn encapsulate_and_decapsulate_all_mlkem_parameter_sets() {
     let mut engine = Engine::init(&mut platform, &mut state);
     startup(&mut engine);
 
-    for (idx, param_set) in [
-        TpmiMlkemParms::Mlkem512,
-        TpmiMlkemParms::Mlkem768,
-        TpmiMlkemParms::Mlkem1024,
-    ]
-    .into_iter()
-    .enumerate()
+    for (idx, param_set) in [TpmiMlkemParms::Mlkem768, TpmiMlkemParms::Mlkem1024]
+        .into_iter()
+        .enumerate()
     {
         let h_pair = Handle(0x8000_0000 + idx as u32);
         let (obj, priv_key, pub_key) = make_mlkem(
@@ -881,7 +910,7 @@ fn encapsulate_and_decapsulate_all_mlkem_parameter_sets() {
         );
 
         // 3. Direct client encapsulation -> TPM2_Decapsulate.
-        let mut rng = <RustCrypto as tpm2::crypto::backend::Random>::Rng::default();
+        let mut rng = <CryptoBackend as tpm2::crypto::backend::Random>::Rng::default();
         let mut ct_buf: MlkemCiphertextBuffer = [0u8; TpmiMlkemParms::MAX_CT_BYTES];
         let mut ss_buf: MlkemSharedSecretBuffer = [0u8; TpmiMlkemParms::SHARED_SECRET_BYTES];
         let (client_ct, client_ss) = pub_key
@@ -994,13 +1023,13 @@ fn encapsulate_and_decapsulate_error_cases() {
         Handle::RH_OWNER,
         TpmaObject::RESTRICTED | TpmaObject::DECRYPT | TpmaObject::USER_WITH_AUTH,
         b"",
-        TpmiMlkemParms::Mlkem512,
+        TpmiMlkemParms::Mlkem768,
         true,
     );
     engine.state_mut().objects.insert(restricted_obj).unwrap();
-    let (_, ct_512) = exec_encapsulate(&mut engine, h_restricted).unwrap();
+    let (_, ct_768) = exec_encapsulate(&mut engine, h_restricted).unwrap();
     assert_eq!(
-        exec_decapsulate(&mut engine, h_restricted, b"", &ct_512),
+        exec_decapsulate(&mut engine, h_restricted, b"", &ct_768),
         Err(ClientError::Tpm(
             TpmRc::ATTRIBUTES.with(Position::handle(1))
         ))
@@ -1013,12 +1042,12 @@ fn encapsulate_and_decapsulate_error_cases() {
         Handle::RH_OWNER,
         TpmaObject::USER_WITH_AUTH,
         b"",
-        TpmiMlkemParms::Mlkem512,
+        TpmiMlkemParms::Mlkem768,
         true,
     );
     engine.state_mut().objects.insert(no_dec_obj).unwrap();
     assert_eq!(
-        exec_decapsulate(&mut engine, h_no_dec, b"", &ct_512),
+        exec_decapsulate(&mut engine, h_no_dec, b"", &ct_768),
         Err(ClientError::Tpm(
             TpmRc::ATTRIBUTES.with(Position::handle(1))
         ))
@@ -1032,7 +1061,7 @@ fn encapsulate_and_decapsulate_error_cases() {
             Handle::RH_OWNER,
             TpmaObject::DECRYPT | TpmaObject::USER_WITH_AUTH | bad_attr,
             b"",
-            TpmiMlkemParms::Mlkem512,
+            TpmiMlkemParms::Mlkem768,
             true,
         );
         engine.state_mut().objects.insert(bad_obj).unwrap();
@@ -1064,7 +1093,7 @@ fn encapsulate_and_decapsulate_error_cases() {
         Err(ClientError::Tpm(TpmRc::KEY.with(Position::handle(1))))
     );
     assert_eq!(
-        exec_decapsulate(&mut engine, h_kh, b"", &ct_512),
+        exec_decapsulate(&mut engine, h_kh, b"", &ct_768),
         Err(ClientError::Tpm(TpmRc::KEY.with(Position::handle(1))))
     );
 
@@ -1104,8 +1133,20 @@ fn hmac_validates_cmd_hash_alg_before_object_checks() {
             name: NameBuf::default(),
             qualified_name: NameBuf::default(),
             auth_value: AuthBuf::default(),
+            auth_policy: Default::default(),
+            seed_value: Default::default(),
+            st_clear: false,
+            is_external: false,
+            is_evict_copy: false,
             sequence: None,
-            key: ObjectKey::Sym { has_private: true },
+            key: ObjectKey::Sym {
+                parms: tpm2::TpmtSymDefObject {
+                    alg: tpm2::AlgSym::Aes128,
+                    mode: Some(tpm2::TpmiAlgSymMode::Cipher(tpm2::TpmiAlgCipherMode::Cfb)),
+                },
+                unique: Default::default(),
+                key: Some(tpm2_engine::object::SymKeySecret::new(&[0x11; 16]).unwrap()),
+            },
         })
         .unwrap();
 
@@ -1122,9 +1163,15 @@ fn hmac_validates_cmd_hash_alg_before_object_checks() {
             name: NameBuf::default(),
             qualified_name: NameBuf::default(),
             auth_value: AuthBuf::default(),
+            auth_policy: Default::default(),
+            seed_value: Default::default(),
+            st_clear: false,
+            is_external: false,
+            is_evict_copy: false,
             sequence: None,
             key: ObjectKey::KeyedHash {
                 scheme: None,
+                unique: Default::default(),
                 secret: Some(KeyedHashSecret::new(b"secret").unwrap()),
             },
         })
@@ -1144,9 +1191,15 @@ fn hmac_validates_cmd_hash_alg_before_object_checks() {
             name: NameBuf::default(),
             qualified_name: NameBuf::default(),
             auth_value: AuthBuf::default(),
+            auth_policy: Default::default(),
+            seed_value: Default::default(),
+            st_clear: false,
+            is_external: false,
+            is_evict_copy: false,
             sequence: None,
             key: ObjectKey::KeyedHash {
                 scheme: Some(TpmtKeyedHashScheme::Hmac(TpmiAlgHash::Sha384)),
+                unique: Default::default(),
                 secret: Some(KeyedHashSecret::new(b"secret").unwrap()),
             },
         })
@@ -1275,7 +1328,7 @@ fn hmac_rejects_hash_without_hmac_backend_with_hash_p2() {
     }
     impl Hash for HashOnlyCrypto {
         type Sha1 = !;
-        type Sha256 = <RustCrypto as Hash>::Sha256;
+        type Sha256 = <CryptoBackend as Hash>::Sha256;
         type Sha384 = !;
         type Sha512 = !;
         type Sm3_256 = !;
@@ -1355,7 +1408,6 @@ fn hmac_rejects_hash_without_hmac_backend_with_hash_p2() {
     impl Platform for HashOnlyPlatform {
         type Crypto = HashOnlyCrypto;
         type IndexData = RamStorageMock<{ NV_MEMORY_SIZE as usize }>;
-        type EvictData = DummyNv;
         type ObjectSlots = FixedSlots<LoadedObject<Self::Crypto>, 2>;
         type SessionSlots = FixedSlots<Session, 0>;
         type PcrState = ();
@@ -1365,6 +1417,10 @@ fn hmac_rejects_hash_without_hmac_backend_with_hash_p2() {
         }
         fn time_ms(&self) -> u64 {
             0
+        }
+
+        fn self_test(&mut self, _full_test: bool) -> Result<(), CryptoError> {
+            Ok(())
         }
     }
 
@@ -1395,9 +1451,15 @@ fn hmac_rejects_hash_without_hmac_backend_with_hash_p2() {
             name: NameBuf::default(),
             qualified_name: NameBuf::default(),
             auth_value: AuthBuf::default(),
+            auth_policy: Default::default(),
+            seed_value: Default::default(),
+            st_clear: false,
+            is_external: false,
+            is_evict_copy: false,
             sequence: None,
             key: ObjectKey::KeyedHash {
                 scheme: Some(TpmtKeyedHashScheme::Hmac(TpmiAlgHash::Sha384)),
+                unique: Default::default(),
                 secret: Some(KeyedHashSecret::new(b"secret").unwrap()),
             },
         })

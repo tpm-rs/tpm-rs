@@ -522,3 +522,175 @@ impl<'a> Unmarshal<'a> for TpmaMlParameterSet {
         Unmarshal::unmarshal(src).map(Self)
     }
 }
+
+/// `TPMA_PERMANENT` attribute structure defined in TPM 2.0 Part 2: Structures, Section 8.6.
+///
+/// Returned by `TPM2_GetCapability(TPM_CAP_TPM_PROPERTIES)` for [`TpmPt::Permanent`].
+#[doc(alias = "TPMA_PERMANENT")]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[repr(transparent)]
+pub struct TpmaPermanent(pub u32);
+bitflags! {
+    impl TpmaPermanent : u32 {
+        /// `TPM2_HierarchyChangeAuth()` with `ownerAuth` has been executed since the last `TPM2_Clear()`.
+        const OWNER_AUTH_SET = 1 << 0;
+        /// `TPM2_HierarchyChangeAuth()` with `endorsementAuth` has been executed since the last `TPM2_Clear()`.
+        const ENDORSEMENT_AUTH_SET = 1 << 1;
+        /// `TPM2_HierarchyChangeAuth()` with `lockoutAuth` has been executed since the last `TPM2_Clear()`.
+        const LOCKOUT_AUTH_SET = 1 << 2;
+        /// `TPM2_Clear()` is disabled.
+        const DISABLE_CLEAR = 1 << 8;
+        /// The TPM is in lockout and commands that require authorization with other than Platform Authorization or Lockout Authorization will not succeed.
+        const IN_LOCKOUT = 1 << 9;
+        /// The EPS was created by the TPM.
+        const TPM_GENERATED_EPS = 1 << 10;
+    }
+}
+
+impl Marshal for TpmaPermanent {
+    const MAX_SIZE: usize = u32::MAX_SIZE;
+    type MaxBuffer = [u8; Self::MAX_SIZE];
+
+    fn marshal(&self, dst: &mut Self::MaxBuffer) -> usize {
+        self.0.marshal(dst)
+    }
+}
+
+impl<'a> Unmarshal<'a> for TpmaPermanent {
+    fn unmarshal(src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+        Unmarshal::unmarshal(src).map(Self)
+    }
+}
+
+/// `TPMA_STARTUP_CLEAR` attribute structure defined in TPM 2.0 Part 2: Structures, Section 8.7.
+///
+/// Returned by `TPM2_GetCapability(TPM_CAP_TPM_PROPERTIES)` for [`TpmPt::StartupClear`].
+#[doc(alias = "TPMA_STARTUP_CLEAR")]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[repr(transparent)]
+pub struct TpmaStartupClear(pub u32);
+bitflags! {
+    impl TpmaStartupClear : u32 {
+        /// The platform hierarchy is enabled (`phEnable`).
+        const PH_ENABLE = 1 << 0;
+        /// The storage hierarchy is enabled (`shEnable`).
+        const SH_ENABLE = 1 << 1;
+        /// The endorsement hierarchy is enabled (`ehEnable`).
+        const EH_ENABLE = 1 << 2;
+        /// NV indices that have `TPMA_NV_PLATFORMCREATE` SET may be read or written (`phEnableNV`).
+        const PH_ENABLE_NV = 1 << 3;
+        /// All enabled hierarchies, including the NULL hierarchy, are read-only (`readOnly`).
+        const READ_ONLY = 1 << 4;
+        /// The TPM received a `TPM2_Shutdown()` and a matching `TPM2_Startup()`.
+        const ORDERLY = 1 << 31;
+    }
+}
+
+impl Marshal for TpmaStartupClear {
+    const MAX_SIZE: usize = u32::MAX_SIZE;
+    type MaxBuffer = [u8; Self::MAX_SIZE];
+
+    fn marshal(&self, dst: &mut Self::MaxBuffer) -> usize {
+        self.0.marshal(dst)
+    }
+}
+
+impl<'a> Unmarshal<'a> for TpmaStartupClear {
+    fn unmarshal(src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+        Unmarshal::unmarshal(src).map(Self)
+    }
+}
+
+/// `TPMA_MEMORY` attribute structure defined in TPM 2.0 Part 2: Structures, Section 8.8.
+///
+/// Returned by `TPM2_GetCapability(TPM_CAP_TPM_PROPERTIES)` for [`TpmPt::Memory`].
+#[doc(alias = "TPMA_MEMORY")]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[repr(transparent)]
+pub struct TpmaMemory(pub u32);
+bitflags! {
+    impl TpmaMemory : u32 {
+        /// RAM memory used for keeping track of the object contexts is shared with the RAM used for session contexts.
+        const SHARED_RAM = 1 << 0;
+        /// NV memory used for persistent objects is shared with the NV memory used for NV Index values.
+        const SHARED_NV = 1 << 1;
+        /// Indicates that the TPM copies persistent objects to a transient-object slot in RAM when the persistent object is referenced in a command.
+        const OBJECT_COPIED_TO_RAM = 1 << 2;
+    }
+}
+
+impl Marshal for TpmaMemory {
+    const MAX_SIZE: usize = u32::MAX_SIZE;
+    type MaxBuffer = [u8; Self::MAX_SIZE];
+
+    fn marshal(&self, dst: &mut Self::MaxBuffer) -> usize {
+        self.0.marshal(dst)
+    }
+}
+
+impl<'a> Unmarshal<'a> for TpmaMemory {
+    fn unmarshal(src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+        Unmarshal::unmarshal(src).map(Self)
+    }
+}
+
+/// `TPMA_MODES` attribute structure defined in TPM 2.0 Part 2: Structures, Section 8.10.
+///
+/// Returned by `TPM2_GetCapability(TPM_CAP_TPM_PROPERTIES)` for [`TpmPt::Modes`].
+#[doc(alias = "TPMA_MODES")]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[repr(transparent)]
+pub struct TpmaModes(pub u32);
+bitflags! {
+    impl TpmaModes : u32 {
+        /// Indicates that the TPM is designed to comply with all of the FIPS 140-2 requirements at Level 1 or higher.
+        const FIPS_140_2 = 1 << 0;
+        /// Indicates that the TPM is designed to comply with all of the FIPS 140-3 requirements at Level 1 or higher.
+        const FIPS_140_3 = 1 << 1;
+        // Mark the 2-bit `FIPS_140_3_INDICATOR` field (bits 3:2) as known to bitflags without including reserved bits.
+        const _ = Self::FIPS_140_3_INDICATOR_MASK;
+    }
+}
+
+impl TpmaModes {
+    /// Mask for `FIPS_140_3_INDICATOR` (bits 3:2).
+    const FIPS_140_3_INDICATOR_MASK: u32 = 0b11 << 2;
+    /// Shift for `FIPS_140_3_INDICATOR`.
+    const FIPS_140_3_INDICATOR_SHIFT: u32 = 2;
+
+    /// Returns the 2-bit `FIPS_140_3_INDICATOR` value (bits 3:2), indicating the
+    /// FIPS 140-3 service category of the last command successfully executed
+    /// before `TPM2_GetCapability`.
+    pub const fn get_fips_140_3_indicator(self) -> u8 {
+        get_attribute_field(
+            self.0,
+            Self::FIPS_140_3_INDICATOR_MASK,
+            Self::FIPS_140_3_INDICATOR_SHIFT,
+        ) as u8
+    }
+
+    /// Sets the 2-bit `FIPS_140_3_INDICATOR` value (bits 3:2).
+    pub fn set_fips_140_3_indicator(&mut self, indicator: u8) {
+        self.0 = set_attribute_field(
+            self.0,
+            u32::from(indicator),
+            Self::FIPS_140_3_INDICATOR_MASK,
+            Self::FIPS_140_3_INDICATOR_SHIFT,
+        );
+    }
+}
+
+impl Marshal for TpmaModes {
+    const MAX_SIZE: usize = u32::MAX_SIZE;
+    type MaxBuffer = [u8; Self::MAX_SIZE];
+
+    fn marshal(&self, dst: &mut Self::MaxBuffer) -> usize {
+        self.0.marshal(dst)
+    }
+}
+
+impl<'a> Unmarshal<'a> for TpmaModes {
+    fn unmarshal(src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+        Unmarshal::unmarshal(src).map(Self)
+    }
+}

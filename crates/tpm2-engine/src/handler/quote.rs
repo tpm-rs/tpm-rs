@@ -9,7 +9,7 @@ use tpm2::{
 };
 
 use crate::Engine;
-use crate::attest::{attest_hash_alg, check_in_scheme_hash, resolve_attest_scheme};
+use crate::attest::{attest_hash_alg, resolve_attest_scheme, validate_in_scheme};
 use crate::dispatch::MAX_RESPONSE_BODY;
 use crate::handler::{marshal_response, to_entity_handles, unmarshal_command};
 use crate::platform::Platform;
@@ -28,6 +28,9 @@ pub(crate) fn quote<P: Platform>(
 
     // Handle area load-status check (Part 3 §5.4) before authorization checks
     // and parameter unmarshaling.
+    if let Some(h) = sign_handle {
+        engine.ensure_object_loaded(h, Position::handle(1), false)?;
+    }
     let signer = match sign_handle {
         None => None,
         Some(h) => Some(engine.resolve_object(h, Position::handle(1))?),
@@ -42,7 +45,7 @@ pub(crate) fn quote<P: Platform>(
     let cmd: Quote<'_> = unmarshal_command(&handles, body)?;
 
     // Parameter validation: check `inScheme` and `PCRselect` hashes before command checks.
-    check_in_scheme_hash::<P::Crypto>(cmd.in_scheme, Position::parameter(2))?;
+    validate_in_scheme::<P::Crypto>(cmd.in_scheme, Position::parameter(2))?;
     for in_sel in cmd.pcr_select.as_slice() {
         check_hash_supported::<P::Crypto>(in_sel.hash)
             .map_err(|e| e.map_unsupported(TpmRc::HASH.with(Position::parameter(3))))?;

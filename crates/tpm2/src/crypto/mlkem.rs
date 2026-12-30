@@ -10,6 +10,26 @@ use crate::{
     TpmiMlkemParms,
 };
 
+/// Returns whether ML-KEM parameter set `parms` is supported by `M` at compile
+/// time (`false` when the backend binds its associated type to [`!`]).
+pub const fn mlkem_supported<M: Mlkem>(parms: TpmiMlkemParms) -> bool {
+    match_mlkem_parms!(match parms {
+        TpmiMlkemParms::$Alg => { M::$Alg::IS_SUPPORTED },
+    })
+}
+
+/// Returns whether any ML-KEM parameter set is supported by `M`.
+pub const fn any_mlkem_supported<M: Mlkem>() -> bool {
+    let mut i = 0;
+    while i < TpmiMlkemParms::ALL.len() {
+        if mlkem_supported::<M>(TpmiMlkemParms::ALL[i]) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
 /// Scratch buffer large enough to hold the encoded encapsulation (public) key
 /// of any enabled ML-KEM parameter set ([`TpmiMlkemParms::MAX_PUB_KEY_BYTES`]).
 pub type MlkemPubKeyBuffer = [u8; TpmiMlkemParms::MAX_PUB_KEY_BYTES];
