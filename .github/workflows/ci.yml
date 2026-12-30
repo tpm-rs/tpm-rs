@@ -26,7 +26,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y clang cmake libclang-dev
-      - run: cargo install --locked bindgen-cli@0.72.1
+      - run: cargo +stable install --locked bindgen-cli@0.72.1
       - run: crates/tpm2-boringssl/boringssl.py build
       - name: Install MSRV toolchain
         run: |
@@ -46,7 +46,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y clang cmake libclang-dev
-      - run: cargo install --locked bindgen-cli@0.72.1
+      - run: cargo +stable install --locked bindgen-cli@0.72.1
       - run: crates/tpm2-boringssl/boringssl.py build
       - run: rustc --version
       - run: cargo test
@@ -107,7 +107,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y clang cmake libclang-dev
-      - run: cargo install --locked bindgen-cli@0.72.1
+      - run: cargo +stable install --locked bindgen-cli@0.72.1
       - run: crates/tpm2-boringssl/boringssl.py build
       - run: rustc --version
       # tpm2-boringssl (and the `boringssl` tests) are checked by the BoringSSL job.
@@ -127,7 +127,7 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y clang cmake libclang-dev
       - run: rustc --version
       # A fixed version, so `src/docsrs_bindings.rs` is reproducible.
-      - run: cargo install --locked bindgen-cli@0.72.1
+      - run: cargo +stable install --locked bindgen-cli@0.72.1
       - run: crates/tpm2-boringssl/boringssl.py build
       # Also builds the docs as docs.rs does (without BoringSSL).
       - name: Check src/docsrs_bindings.rs is up to date
@@ -157,7 +157,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y clang cmake libclang-dev
-      - run: cargo install --locked bindgen-cli@0.72.1
+      - run: cargo +stable install --locked bindgen-cli@0.72.1
       - run: crates/tpm2-boringssl/boringssl.py build-miri
       - run: rustup component add miri rust-src --toolchain nightly
       - run: rustc +nightly --version
