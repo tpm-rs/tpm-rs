@@ -90,4 +90,10 @@ impl<const DIGEST_SIZE: usize> HmacState<DIGEST_SIZE> for ! {
     fn finalize(&mut self, _: &mut [u8; DIGEST_SIZE]) -> Result<(), CryptoError> {
         match *self {}
     }
+    fn kdfa(_: &[u8], _: &CStr, _: (&[u8], &[u8]), _: &mut [u8]) -> Result<(), CryptoError> {
+        Err(CryptoError::Unsupported)
+    }
+    fn kdfa_xor(_: &[u8], _: &CStr, _: (&[u8], &[u8]), _: &mut [u8]) -> Result<(), CryptoError> {
+        Err(CryptoError::Unsupported)
+    }
 }

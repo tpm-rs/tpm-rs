@@ -26,8 +26,17 @@ pub fn default_kdfa<S: HmacState<N>, const N: usize>(
     context: (&[u8], &[u8]),
     out: &mut [u8],
 ) -> Result<(), CryptoError> {
+    if !S::IS_SUPPORTED {
+        return Err(CryptoError::Unsupported);
+    }
     let mut counter = 0u32;
     let bits = bytes_to_bits(out.len()).ok_or(CryptoError::Internal)?;
+    if out.is_empty() {
+        // Probe runtime support (e.g. providers that disable a hash at runtime)
+        // even when no output blocks are produced.
+        let _ = S::init(key)?;
+        return Ok(());
+    }
     let (chunks, tail) = out.as_chunks_mut();
     for chunk in chunks {
         counter += 1;
@@ -50,7 +59,14 @@ pub fn default_kdfa_xor<S: HmacState<N>, const N: usize>(
     context: (&[u8], &[u8]),
     data: &mut [u8],
 ) -> Result<(), CryptoError> {
+    if !S::IS_SUPPORTED {
+        return Err(CryptoError::Unsupported);
+    }
     let bits = bytes_to_bits(data.len()).ok_or(CryptoError::Internal)?;
+    if data.is_empty() {
+        let _ = S::init(key)?;
+        return Ok(());
+    }
     let mut mask = [0u8; N];
     // `bytes_to_bits` ensures the counter can't overflow.
     for (chunk, counter) in data.chunks_mut(N).zip(1u32..) {
@@ -94,8 +110,15 @@ pub fn default_kdfe<S: HashState<N>, const N: usize>(
     party_info: (&[u8], &[u8]),
     out: &mut [u8],
 ) -> Result<(), CryptoError> {
+    if !S::IS_SUPPORTED {
+        return Err(CryptoError::Unsupported);
+    }
     // KDFe doesn't hash the output size, but has the same length limit.
     bytes_to_bits(out.len()).ok_or(CryptoError::Internal)?;
+    if out.is_empty() {
+        let _ = S::init()?;
+        return Ok(());
+    }
     let mut counter = 0u32;
     let (chunks, tail) = out.as_chunks_mut();
     for chunk in chunks {
