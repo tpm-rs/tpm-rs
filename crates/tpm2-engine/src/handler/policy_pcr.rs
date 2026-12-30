@@ -7,8 +7,10 @@ use tpm2::{
     Locality, Marshal, TpmCc, TpmiAlgHash, TpmiStCommandTag, TpmlPcrSelection, UnmarshalCommand,
 };
 
+use zeroize::Zeroizing;
+
 use crate::Engine;
-use crate::dispatch::MAX_RESPONSE_BODY;
+use crate::dispatch::{MAX_COMMAND_SIZE, MAX_RESPONSE_BODY};
 use crate::handler::{to_entity_handles, unmarshal_command};
 use crate::platform::Platform;
 use crate::policy::extend_policy_digest;
@@ -28,7 +30,16 @@ pub(crate) fn policy_pcr<P: Platform>(
     let is_trial = session.is_trial();
     let session_pcr_counter = session.policy().ok_or(TpmRc::FAILURE)?.pcr_counter;
 
-    let sessions = parse_sessions(tag, &mut body, 0, &engine.state.sessions)?;
+    let mut sessions = parse_sessions(
+        TpmCc::PolicyPCR,
+        tag,
+        &mut body,
+        &raw_handles,
+        0,
+        &engine.state.sessions,
+    )?;
+    let mut decrypt_buf = Zeroizing::new([0u8; MAX_COMMAND_SIZE]);
+    let body = engine.finish_command_sessions(&mut sessions, body, &mut decrypt_buf)?;
     let handles = to_entity_handles(raw_handles);
     let cmd: PolicyPCR<'_> = unmarshal_command(&handles, body)?;
 
@@ -85,5 +96,5 @@ pub(crate) fn policy_pcr<P: Platform>(
         policy.pcr_counter = Some(current_pcr_counter);
     }
 
-    marshal_empty_response_with_sessions(&sessions, rsp_body)
+    marshal_empty_response_with_sessions(engine, &sessions, rsp_body)
 }

@@ -14,7 +14,7 @@ use crate::Engine;
 use crate::nv::record::{NV_INDEX_HEADER_BUF_SIZE, NvIndexRecord, encode_nv_index_header};
 use crate::nv::{IndexState, StorageError, map_nv_storage_err, orderly_ram};
 use crate::platform::Platform;
-use crate::session::{ParsedSessions, strip_trailing_zeros, verify_password_auth};
+use crate::session::{ParsedSessions, strip_trailing_zeros};
 use crate::state::OrderlyState;
 
 /// Maximum data size of a single NV Index (`MAX_NV_INDEX_SIZE`, matching `tcgtpm`).
@@ -205,16 +205,16 @@ impl<P: Platform> Engine<'_, P> {
     /// accessible header.
     pub(crate) fn authorize_nv_handle(
         &mut self,
-        sessions: &ParsedSessions<'_>,
+        sessions: &mut ParsedSessions<'_>,
         session_idx: usize,
         auth_handle: Handle,
         auth_pos: Position,
         auth_header: Option<&NvIndexHeader>,
         write: bool,
     ) -> Result<(), TpmRc> {
-        let Some(auth_cmd) = sessions.as_slice().get(session_idx) else {
+        if sessions.as_slice().get(session_idx).is_none() {
             return Err(TpmRc::AUTH_MISSING);
-        };
+        }
         let session_pos = Position::session((session_idx + 1) as u8);
         let mut pin_state: Option<(TpmNt, &NvIndexHeader, u32, u32)> = None;
         let (expected, da_exempt): (&[u8], bool) = if auth_handle == Handle::RH_OWNER {
@@ -263,9 +263,19 @@ impl<P: Platform> Engine<'_, P> {
             return Err(TpmRc::VALUE.with(auth_pos));
         };
 
-        let auth_ok = verify_password_auth::<P::Crypto>(auth_cmd, expected);
+        let auth_res = self.verify_auth_session(sessions, session_idx, expected, da_exempt);
 
         if let Some((pin_type, hdr, pin_count, pin_limit)) = pin_state {
+            let auth_ok = match auth_res {
+                Ok(()) => true,
+                Err(rc)
+                    if rc == TpmRc::BAD_AUTH.with(session_pos)
+                        || rc == TpmRc::AUTH_FAIL.with(session_pos) =>
+                {
+                    false
+                }
+                Err(other) => return Err(other),
+            };
             // Per Part 1 §31.3.2 & `SessionProcess.c:1556-1584`:
             // - `PinFail`: reset `pinCount` to 0 on success; increment on failure.
             // - `PinPass`: increment `pinCount` on success; unchanged on failure.
@@ -296,18 +306,7 @@ impl<P: Platform> Engine<'_, P> {
             }
         }
 
-        if !auth_ok {
-            let rc = if da_exempt {
-                TpmRc::BAD_AUTH
-            } else {
-                // TODO(Part 3 §5.6 item 3; Part 1 "Dictionary Attack Protection"):
-                // pre-check `TPM_RC_LOCKOUT` before verifying passwords and
-                // increment/persist `failedTries` here once DA lockout lands.
-                TpmRc::AUTH_FAIL
-            };
-            return Err(rc.with(session_pos));
-        }
-        Ok(())
+        auth_res
     }
 
     pub(crate) fn nv_read_index_header(

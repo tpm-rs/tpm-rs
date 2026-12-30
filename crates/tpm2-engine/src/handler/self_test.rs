@@ -1,6 +1,6 @@
 use tpm2::commands::SelfTest;
 use tpm2::errors::TpmRc;
-use tpm2::{Locality, TpmiStCommandTag};
+use tpm2::{Locality, TpmCc, TpmiStCommandTag};
 
 use crate::Engine;
 use crate::dispatch::MAX_RESPONSE_BODY;
@@ -21,7 +21,15 @@ pub(crate) fn self_test<P: Platform>(
     mut body: &[u8],
     rsp_body: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {
-    let sessions = parse_sessions(tag, &mut body, 0, &engine.state.sessions)?;
+    let mut sessions = parse_sessions(
+        TpmCc::SelfTest,
+        tag,
+        &mut body,
+        &[],
+        0,
+        &engine.state.sessions,
+    )?;
+    engine.verify_non_auth_sessions(&mut sessions)?;
     let cmd: SelfTest = unmarshal_command(&[], body)?;
 
     if cmd.full_test || !engine.state.self_test_done {
@@ -32,5 +40,5 @@ pub(crate) fn self_test<P: Platform>(
         engine.state.self_test_done = true;
     }
 
-    marshal_empty_response_with_sessions(&sessions, rsp_body)
+    marshal_empty_response_with_sessions(engine, &sessions, rsp_body)
 }

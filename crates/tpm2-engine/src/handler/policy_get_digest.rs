@@ -2,7 +2,7 @@
 
 use tpm2::commands::{PolicyGetDigest, responses};
 use tpm2::errors::{Position, TpmRc};
-use tpm2::{Locality, Tpm2bDigest, TpmiStCommandTag, UnmarshalCommand};
+use tpm2::{Locality, Tpm2bDigest, TpmCc, TpmiStCommandTag, UnmarshalCommand};
 
 use crate::Engine;
 use crate::dispatch::MAX_RESPONSE_BODY;
@@ -20,14 +20,23 @@ pub(crate) fn policy_get_digest<P: Platform>(
 ) -> Result<usize, TpmRc> {
     let raw_handles = PolicyGetDigest::unmarshal_handles(&mut body)?;
     let session = engine.resolve_policy_session(raw_handles[0], Position::handle(1))?;
-    let sessions = parse_sessions(tag, &mut body, 0, &engine.state.sessions)?;
+    let mut sessions = parse_sessions(
+        TpmCc::PolicyGetDigest,
+        tag,
+        &mut body,
+        &raw_handles,
+        0,
+        &engine.state.sessions,
+    )?;
+    engine.verify_non_auth_sessions(&mut sessions)?;
     let handles = to_entity_handles(raw_handles);
     let _cmd: PolicyGetDigest = unmarshal_command(&handles, body)?;
 
-    let policy = session.policy().ok_or(TpmRc::FAILURE)?;
-    let policy_digest = Tpm2bDigest::new(policy.digest.digest()).ok_or(TpmRc::FAILURE)?;
+    let digest = session.policy().ok_or(TpmRc::FAILURE)?.digest.clone();
+    let policy_digest = Tpm2bDigest::new(digest.digest()).ok_or(TpmRc::FAILURE)?;
 
     marshal_response_with_sessions(
+        engine,
         &responses::PolicyGetDigest { policy_digest },
         &sessions,
         rsp_body,

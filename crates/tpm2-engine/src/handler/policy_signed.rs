@@ -15,8 +15,10 @@ use tpm2::{
     TpmtTkAuth, UnmarshalCommand,
 };
 
+use zeroize::Zeroizing;
+
 use crate::Engine;
-use crate::dispatch::MAX_RESPONSE_BODY;
+use crate::dispatch::{MAX_COMMAND_SIZE, MAX_RESPONSE_BODY};
 use crate::handler::{to_entity_handles, unmarshal_command};
 use crate::object::{LoadedObject, ObjectKey};
 use crate::platform::Platform;
@@ -379,7 +381,16 @@ pub(crate) fn policy_signed<P: Platform>(
     let auth_hash = session.auth_hash();
     let is_trial = session.is_trial();
 
-    let sessions = parse_sessions(tag, &mut body, 0, &engine.state.sessions)?;
+    let mut sessions = parse_sessions(
+        TpmCc::PolicySigned,
+        tag,
+        &mut body,
+        &raw_handles,
+        0,
+        &engine.state.sessions,
+    )?;
+    let mut decrypt_buf = Zeroizing::new([0u8; MAX_COMMAND_SIZE]);
+    let body = engine.finish_command_sessions(&mut sessions, body, &mut decrypt_buf)?;
     let handles = to_entity_handles(raw_handles);
     let cmd: PolicySigned<'_> = unmarshal_command(&handles, body)?;
 
@@ -492,6 +503,7 @@ pub(crate) fn policy_signed<P: Platform>(
     }
 
     marshal_response_with_sessions(
+        engine,
         &responses::PolicySigned {
             timeout,
             policy_ticket,

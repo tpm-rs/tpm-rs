@@ -12,7 +12,7 @@ use tpm2::{
 use zeroize::Zeroizing;
 
 use crate::Engine;
-use crate::dispatch::MAX_RESPONSE_BODY;
+use crate::dispatch::{MAX_COMMAND_SIZE, MAX_RESPONSE_BODY};
 use crate::handler::{to_entity_handles, unmarshal_command};
 use crate::nv::index::nv_read_auth_check;
 use crate::nv::{IndexState, map_nv_storage_err};
@@ -96,7 +96,14 @@ pub(crate) fn policy_nv<P: Platform>(
     let is_trial = session.is_trial();
 
     // Session parsing and USER-role authorization on `authHandle`.
-    let sessions = parse_sessions(tag, &mut body, 1, &engine.state.sessions)?;
+    let mut sessions = parse_sessions(
+        TpmCc::PolicyNV,
+        tag,
+        &mut body,
+        &raw_handles,
+        1,
+        &engine.state.sessions,
+    )?;
     // Part 3 §31.1: on non-trial self-authorized reads, check `TPMA_NV_WRITTEN`
     // before verifying the NV Index `authValue` so unwritten indices return
     // `TPM_RC_NV_UNINITIALIZED` without triggering DA.
@@ -112,13 +119,15 @@ pub(crate) fn policy_nv<P: Platform>(
         return Err(TpmRc::NV_UNINITIALIZED);
     }
     engine.authorize_nv_handle(
-        &sessions,
+        &mut sessions,
         0,
         auth_handle,
         Position::handle(1),
         Some(auth_header.as_ref().unwrap_or(&header)),
         false,
     )?;
+    let mut decrypt_buf = Zeroizing::new([0u8; MAX_COMMAND_SIZE]);
+    let body = engine.finish_command_sessions(&mut sessions, body, &mut decrypt_buf)?;
 
     let handles = to_entity_handles(raw_handles);
     let cmd: PolicyNV<'_> = unmarshal_command(&handles, body)?;
@@ -181,5 +190,5 @@ pub(crate) fn policy_nv<P: Platform>(
         &[args.digest(), nv_name_bytes],
     )?;
 
-    marshal_empty_response_with_sessions(&sessions, rsp_body)
+    marshal_empty_response_with_sessions(engine, &sessions, rsp_body)
 }

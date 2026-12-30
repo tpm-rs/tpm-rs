@@ -4,12 +4,13 @@ use tpm2::commands::{CreatePrimary, responses};
 use tpm2::crypto::{Drbg, Rng, backend::Random, check_hash_supported};
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{
-    Handle, Locality, Marshal, Name, Tpm2b, Tpm2bDigest, TpmaObject, TpmiAlgHash, TpmiStCommandTag,
-    TpmsCreationData, TpmtTkCreation, Unmarshal, UnmarshalCommand,
+    Handle, Locality, Marshal, Name, Tpm2b, Tpm2bDigest, TpmCc, TpmaObject, TpmiAlgHash,
+    TpmiStCommandTag, TpmsCreationData, TpmtTkCreation, Unmarshal, UnmarshalCommand,
 };
+use zeroize::Zeroizing;
 
 use crate::Engine;
-use crate::dispatch::MAX_RESPONSE_BODY;
+use crate::dispatch::{MAX_COMMAND_SIZE, MAX_RESPONSE_BODY};
 use crate::handler::{to_entity_handles, unmarshal_command};
 use crate::object::{AuthBuf, DigestBuf, LoadedObject, PublicKeyExportBuf};
 use crate::object_protection::{
@@ -20,10 +21,7 @@ use crate::object_validation::{
     validate_public_backend_support,
 };
 use crate::platform::Platform;
-use crate::session::{
-    marshal_handle_response_with_sessions, parse_sessions, require_single_auth,
-    strip_trailing_zeros, verify_password_auth,
-};
+use crate::session::{parse_sessions, strip_trailing_zeros, write_response_bytes};
 
 /// Validates `primary_handle` and returns its authorization slice.
 fn primary_hierarchy_auth<'a, P: Platform>(
@@ -75,11 +73,17 @@ pub(crate) fn create_primary<P: Platform>(
     let primary_handle = raw_handles[0];
     let expected_auth = primary_hierarchy_auth(engine, primary_handle)?;
 
-    let sessions = parse_sessions(tag, &mut body, 1, &engine.state.sessions)?;
-    let auth = require_single_auth(&sessions)?;
-    if !verify_password_auth::<P::Crypto>(auth, expected_auth) {
-        return Err(TpmRc::BAD_AUTH.with(Position::session(1)));
-    }
+    let mut sessions = parse_sessions(
+        TpmCc::CreatePrimary,
+        tag,
+        &mut body,
+        &raw_handles,
+        1,
+        &engine.state.sessions,
+    )?;
+    engine.verify_auth_session(&mut sessions, 0, expected_auth, true)?;
+    let mut decrypt_buf = Zeroizing::new([0u8; MAX_COMMAND_SIZE]);
+    let body = engine.finish_command_sessions(&mut sessions, body, &mut decrypt_buf)?;
     let handles = to_entity_handles(raw_handles);
     let cmd: CreatePrimary<'_> = unmarshal_command(&handles, body)?;
 
@@ -208,28 +212,36 @@ pub(crate) fn create_primary<P: Platform>(
 
     engine.state.objects.insert(loaded)?;
 
-    let stored = engine
-        .state
-        .objects
-        .get(object_handle)
-        .ok_or(TpmRc::FAILURE)?;
-    let mut pub_buf = PublicKeyExportBuf::default();
-    let out_public = stored.export_public(&mut pub_buf)?;
-    let mut cd_slice = &cd_buf[..cd_len];
-    let creation_data = TpmsCreationData::unmarshal(&mut cd_slice).map_err(|_| TpmRc::FAILURE)?;
-    let creation_hash = Tpm2bDigest::new(&ch_buf[..ch_len]).ok_or(TpmRc::FAILURE)?;
-    let ticket_digest = Tpm2bDigest::new(&ticket_buf[..ticket_len]).ok_or(TpmRc::FAILURE)?;
-    let creation_ticket = TpmtTkCreation::Creation(primary_handle, ticket_digest);
+    let mut param_buf = Zeroizing::new([0u8; responses::CreatePrimary::MAX_SIZE]);
+    let param_len = {
+        let stored = engine
+            .state
+            .objects
+            .get(object_handle)
+            .ok_or(TpmRc::FAILURE)?;
+        let mut pub_buf = PublicKeyExportBuf::default();
+        let out_public = stored.export_public(&mut pub_buf)?;
+        let mut cd_slice = &cd_buf[..cd_len];
+        let creation_data =
+            TpmsCreationData::unmarshal(&mut cd_slice).map_err(|_| TpmRc::FAILURE)?;
+        let creation_hash = Tpm2bDigest::new(&ch_buf[..ch_len]).ok_or(TpmRc::FAILURE)?;
+        let ticket_digest = Tpm2bDigest::new(&ticket_buf[..ticket_len]).ok_or(TpmRc::FAILURE)?;
+        let creation_ticket = TpmtTkCreation::Creation(primary_handle, ticket_digest);
 
-    marshal_handle_response_with_sessions(
-        &responses::CreatePrimary {
+        responses::CreatePrimary {
             object_handle,
             out_public: Tpm2b(out_public),
             creation_data: Tpm2b(creation_data),
             creation_hash,
             creation_ticket,
             name: stored.name.as_name(),
-        },
+        }
+        .marshal(&mut param_buf)
+    };
+    write_response_bytes(
+        engine,
+        Some(object_handle),
+        &mut param_buf[..param_len],
         &sessions,
         rsp_body,
     )

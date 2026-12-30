@@ -2,15 +2,14 @@
 
 use tpm2::commands::EvictControl;
 use tpm2::errors::{Position, TpmRc};
-use tpm2::{Handle, Locality, TpmHt, TpmiStCommandTag, UnmarshalCommand};
+use tpm2::{Handle, Locality, TpmCc, TpmHt, TpmiStCommandTag, UnmarshalCommand};
+use zeroize::Zeroizing;
 
 use crate::Engine;
 use crate::dispatch::MAX_RESPONSE_BODY;
 use crate::handler::{to_entity_handles, unmarshal_command};
 use crate::platform::Platform;
-use crate::session::{
-    marshal_empty_response_with_sessions, parse_sessions, require_single_auth, verify_password_auth,
-};
+use crate::session::{marshal_empty_response_with_sessions, parse_sessions};
 
 /// Returns `true` if `handle` is in the Owner persistent range
 /// (`0x8100_0000..=0x817F_FFFF`).
@@ -64,7 +63,7 @@ pub(crate) fn evict_control<P: Platform>(
         }
         _ => return Err(TpmRc::VALUE.with(Position::handle(1))),
     };
-    let mut auth_copy = [0u8; tpm2::TpmiAlgHash::MAX_DIGEST_BYTES];
+    let mut auth_copy = Zeroizing::new([0u8; tpm2::TpmiAlgHash::MAX_DIGEST_BYTES]);
     let auth_len = expected_auth.len();
     auth_copy[..auth_len].copy_from_slice(expected_auth);
 
@@ -83,11 +82,16 @@ pub(crate) fn evict_control<P: Platform>(
     };
 
     // 2. Session parsing and `auth` authorization (Part 3 §5.5–§5.6).
-    let sessions = parse_sessions(tag, &mut body, 1, &engine.state.sessions)?;
-    let auth = require_single_auth(&sessions)?;
-    if !verify_password_auth::<P::Crypto>(auth, &auth_copy[..auth_len]) {
-        return Err(TpmRc::BAD_AUTH.with(Position::session(1)));
-    }
+    let mut sessions = parse_sessions(
+        TpmCc::EvictControl,
+        tag,
+        &mut body,
+        &raw_handles,
+        1,
+        &engine.state.sessions,
+    )?;
+    engine.verify_auth_session(&mut sessions, 0, &auth_copy[..auth_len], true)?;
+    engine.verify_non_auth_sessions(&mut sessions)?;
 
     // 3. Unmarshal command parameters (`persistentHandle` validated in `0x81xx_xxxx`).
     let handles = to_entity_handles(raw_handles);
@@ -153,5 +157,5 @@ pub(crate) fn evict_control<P: Platform>(
         engine.nv_evict_object(object_handle, Position::handle(2))?;
     }
 
-    marshal_empty_response_with_sessions(&sessions, rsp_body)
+    marshal_empty_response_with_sessions(engine, &sessions, rsp_body)
 }

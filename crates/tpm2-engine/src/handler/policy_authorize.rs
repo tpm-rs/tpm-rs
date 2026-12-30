@@ -10,7 +10,7 @@ use tpm2::{
 use zeroize::Zeroizing;
 
 use crate::Engine;
-use crate::dispatch::MAX_RESPONSE_BODY;
+use crate::dispatch::{MAX_COMMAND_SIZE, MAX_RESPONSE_BODY};
 use crate::platform::Platform;
 use crate::policy::extend_policy_digest_two_step;
 use crate::session::{marshal_empty_response_with_sessions, parse_sessions};
@@ -44,7 +44,16 @@ pub(crate) fn policy_authorize<P: Platform>(
     let auth_hash = session.auth_hash();
     let is_trial = session.is_trial();
 
-    let sessions = parse_sessions(tag, &mut body, 0, &engine.state.sessions)?;
+    let mut sessions = parse_sessions(
+        TpmCc::PolicyAuthorize,
+        tag,
+        &mut body,
+        &raw_handles,
+        0,
+        &engine.state.sessions,
+    )?;
+    let mut decrypt_buf = Zeroizing::new([0u8; MAX_COMMAND_SIZE]);
+    let mut body = engine.finish_command_sessions(&mut sessions, body, &mut decrypt_buf)?;
 
     // Unmarshal parameters in wire order (Part 3 §5.8.2 & Table 170):
     // P1 `approvedPolicy`, P2 `policyRef`, P3 `keySign` (raw TPM2B_NAME),
@@ -197,5 +206,5 @@ pub(crate) fn policy_authorize<P: Platform>(
     let session = engine.resolve_policy_session_mut(raw_handles[0], Position::handle(1))?;
     session.policy_mut().ok_or(TpmRc::FAILURE)?.digest = new_digest;
 
-    marshal_empty_response_with_sessions(&sessions, rsp_body)
+    marshal_empty_response_with_sessions(engine, &sessions, rsp_body)
 }

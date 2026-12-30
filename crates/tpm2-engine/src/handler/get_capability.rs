@@ -9,13 +9,15 @@ use tpm2::crypto::{
 use tpm2::errors::{Position, TpmRc};
 use tpm2::limits::{MAX_CAP_BUFFER, MaxBuffer, MaxNvBuffer, Tag};
 use tpm2::{
-    Alg, AlgSym, Handle, Locality, TpmCap, TpmEccCurve, TpmHt, TpmPt, TpmPtPcr, TpmaAlgorithm,
-    TpmaCc, TpmaMemory, TpmaMlParameterSet, TpmaModes, TpmaPermanent, TpmaStartupClear,
-    TpmiAlgHash, TpmiMldsaParms, TpmiMlkemParms, TpmiStCommandTag, TpmlAlgProperty, TpmlCc,
-    TpmlCca, TpmlEccCurve, TpmlHandle, TpmlPcrSelection, TpmlTaggedPcrProperty, TpmlTaggedPolicy,
-    TpmlTaggedTpmProperty, TpmsAlgProperty, TpmsCapabilityData, TpmsPcrSelect, TpmsPcrSelection,
-    TpmsTaggedPcrSelect, TpmsTaggedPolicy, TpmsTaggedProperty, TpmtHaBuf,
+    Alg, AlgSym, Handle, Locality, Marshal, TpmCap, TpmCc, TpmEccCurve, TpmHt, TpmPt, TpmPtPcr,
+    TpmaAlgorithm, TpmaCc, TpmaMemory, TpmaMlParameterSet, TpmaModes, TpmaPermanent,
+    TpmaStartupClear, TpmiAlgHash, TpmiMldsaParms, TpmiMlkemParms, TpmiStCommandTag,
+    TpmlAlgProperty, TpmlCc, TpmlCca, TpmlEccCurve, TpmlHandle, TpmlPcrSelection,
+    TpmlTaggedPcrProperty, TpmlTaggedPolicy, TpmlTaggedTpmProperty, TpmsAlgProperty,
+    TpmsCapabilityData, TpmsPcrSelect, TpmsPcrSelection, TpmsTaggedPcrSelect, TpmsTaggedPolicy,
+    TpmsTaggedProperty, TpmtHaBuf,
 };
+use zeroize::Zeroizing;
 
 use crate::Engine;
 use crate::context::{max_object_context_size, max_session_context_size};
@@ -26,7 +28,7 @@ use crate::handler::{marshal_response, unmarshal_command};
 use crate::nv::{IndexState, StorageError, nv_capacity};
 use crate::pcr::PcrState;
 use crate::platform::Platform;
-use crate::session::{marshal_response_with_sessions, parse_sessions};
+use crate::session::{parse_sessions, write_response_bytes};
 use crate::state::{MAX_ACTIVE_SESSIONS, NV_CLOCK_UPDATE_INTERVAL, SESSION_INDEX_MASK};
 
 const P1: Position = Position::parameter(1);
@@ -48,15 +50,30 @@ pub(crate) fn get_capability<P: Platform>(
     mut body: &[u8],
     rsp_body: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {
-    let sessions = parse_sessions(tag, &mut body, 0, &engine.state.sessions)?;
+    let mut sessions = parse_sessions(
+        TpmCc::GetCapability,
+        tag,
+        &mut body,
+        &[],
+        0,
+        &engine.state.sessions,
+    )?;
+    engine.verify_non_auth_sessions(&mut sessions)?;
     let cmd: GetCapability = unmarshal_command(&[], body)?;
 
-    let (more_data, capability_data) = build_capability_data(engine, &cmd)?;
-    marshal_response_with_sessions(
-        &responses::GetCapability {
+    let mut param_buf = Zeroizing::new([0u8; responses::GetCapability::MAX_SIZE]);
+    let param_len = {
+        let (more_data, capability_data) = build_capability_data(engine, &cmd)?;
+        responses::GetCapability {
             more_data,
             capability_data,
-        },
+        }
+        .marshal(&mut param_buf)
+    };
+    write_response_bytes(
+        engine,
+        None,
+        &mut param_buf[..param_len],
         &sessions,
         rsp_body,
     )

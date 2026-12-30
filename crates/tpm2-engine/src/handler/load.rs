@@ -4,13 +4,13 @@ use tpm2::commands::{Load, responses};
 use tpm2::crypto::check_hash_supported;
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{
-    Locality, Marshal, Name, TpmaObject, TpmiStCommandTag, TpmtSensitive, Unmarshal,
+    Locality, Marshal, Name, TpmCc, TpmaObject, TpmiStCommandTag, TpmtSensitive, Unmarshal,
     UnmarshalCommand,
 };
 use zeroize::Zeroizing;
 
 use crate::Engine;
-use crate::dispatch::MAX_RESPONSE_BODY;
+use crate::dispatch::{MAX_COMMAND_SIZE, MAX_RESPONSE_BODY};
 use crate::handler::crypto_ops::authorize_object_user;
 use crate::handler::{to_entity_handles, unmarshal_command};
 use crate::object::{AuthBuf, DigestBuf, LoadedObject, SeedBuf};
@@ -21,10 +21,7 @@ use crate::object_validation::{
     attach_position, load_object_key, validate_public_attributes, validate_public_backend_support,
 };
 use crate::platform::Platform;
-use crate::session::{
-    marshal_handle_response_with_sessions, parse_sessions, require_single_auth,
-    strip_trailing_zeros,
-};
+use crate::session::{marshal_handle_response_with_sessions, parse_sessions, strip_trailing_zeros};
 
 /// Handles `TPM2_Load` (Part 3, Section 12.2).
 pub(crate) fn load<P: Platform>(
@@ -39,9 +36,17 @@ pub(crate) fn load<P: Platform>(
     engine.ensure_object_loaded(parent_handle, Position::handle(1), false)?;
     let parent = engine.resolve_object(parent_handle, Position::handle(1))?;
 
-    let sessions = parse_sessions(tag, &mut body, 1, &engine.state.sessions)?;
-    let auth = require_single_auth(&sessions)?;
-    authorize_object_user::<P>(parent, auth)?;
+    let mut sessions = parse_sessions(
+        TpmCc::Load,
+        tag,
+        &mut body,
+        &raw_handles,
+        1,
+        &engine.state.sessions,
+    )?;
+    authorize_object_user(engine, &mut sessions, 0, parent)?;
+    let mut decrypt_buf = Zeroizing::new([0u8; MAX_COMMAND_SIZE]);
+    let body = engine.finish_command_sessions(&mut sessions, body, &mut decrypt_buf)?;
     let handles = to_entity_handles(raw_handles);
     let cmd: Load<'_> = unmarshal_command(&handles, body)?;
 
@@ -139,6 +144,7 @@ pub(crate) fn load<P: Platform>(
     engine.state.objects.insert(loaded)?;
 
     marshal_handle_response_with_sessions(
+        engine,
         &responses::Load {
             object_handle,
             name: obj_name.as_name(),

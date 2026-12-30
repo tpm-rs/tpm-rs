@@ -1,7 +1,7 @@
 use tpm2::commands::{Shutdown, Startup};
 use tpm2::crypto::Rng;
 use tpm2::errors::{Position, TpmRc};
-use tpm2::{Locality, TpmSu, TpmiStCommandTag, TpmsPcrSelect};
+use tpm2::{Locality, TpmCc, TpmSu, TpmiStCommandTag, TpmsPcrSelect};
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::Engine;
@@ -168,7 +168,15 @@ pub(crate) fn shutdown<P: Platform>(
     mut body: &[u8],
     rsp_body: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {
-    let sessions = parse_sessions(tag, &mut body, 0, &engine.state.sessions)?;
+    let mut sessions = parse_sessions(
+        TpmCc::Shutdown,
+        tag,
+        &mut body,
+        &[],
+        0,
+        &engine.state.sessions,
+    )?;
+    engine.verify_non_auth_sessions(&mut sessions)?;
     let cmd: Shutdown = unmarshal_command(&[], body)?;
     let startup_locality = engine.state.startup_locality.ok_or(TpmRc::INITIALIZE)?;
     crate::nv::orderly_ram::save(&mut engine.state.nv.index)
@@ -185,5 +193,5 @@ pub(crate) fn shutdown<P: Platform>(
         TpmSu::Clear => OrderlyState::Clear,
         TpmSu::State => OrderlyState::State { startup_locality },
     });
-    marshal_empty_response_with_sessions(&sessions, rsp_body)
+    marshal_empty_response_with_sessions(engine, &sessions, rsp_body)
 }

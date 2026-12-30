@@ -3,10 +3,11 @@
 use tpm2::commands::{LoadExternal, responses};
 use tpm2::crypto::check_hash_supported;
 use tpm2::errors::{Position, TpmRc};
-use tpm2::{Handle, Locality, TpmaObject, TpmiStCommandTag};
+use tpm2::{Handle, Locality, TpmCc, TpmaObject, TpmiStCommandTag};
+use zeroize::Zeroizing;
 
 use crate::Engine;
-use crate::dispatch::MAX_RESPONSE_BODY;
+use crate::dispatch::{MAX_COMMAND_SIZE, MAX_RESPONSE_BODY};
 use crate::handler::unmarshal_command;
 use crate::object::{AuthBuf, DigestBuf, LoadedObject, SeedBuf};
 use crate::object_protection::compute_public_name;
@@ -53,7 +54,16 @@ pub(crate) fn load_external<P: Platform>(
     mut body: &[u8],
     rsp_body: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {
-    let sessions = parse_sessions(tag, &mut body, 0, &engine.state.sessions)?;
+    let mut sessions = parse_sessions(
+        TpmCc::LoadExternal,
+        tag,
+        &mut body,
+        &[],
+        0,
+        &engine.state.sessions,
+    )?;
+    let mut decrypt_buf = Zeroizing::new([0u8; MAX_COMMAND_SIZE]);
+    let body = engine.finish_command_sessions(&mut sessions, body, &mut decrypt_buf)?;
     let cmd: LoadExternal<'_> = unmarshal_command(&[], body)?;
 
     // Part 3 §5.8.2: validate backend support for `inPrivate.sensitiveType` (P1)
@@ -149,6 +159,7 @@ pub(crate) fn load_external<P: Platform>(
     engine.state.objects.insert(loaded)?;
 
     marshal_handle_response_with_sessions(
+        engine,
         &responses::LoadExternal {
             object_handle,
             name: name.as_name(),
