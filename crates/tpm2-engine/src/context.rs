@@ -140,25 +140,35 @@ fn position_limited_hierarchy(rc: TpmRc, pos: Position) -> TpmRc {
     }
 }
 
-/// Derives the context symmetric key and IV via `KDFa` (Part 1 §27.3.1):
+/// Derives the context symmetric key and IV via `KDFa` (Part 1 §27.3.1,
+/// hardened per `docs/specs/SpecBugs.md` Spec Bug 9):
 ///
 /// `(symKey, symIv) = KDFa(CONTEXT_INTEGRITY_HASH_ALG, hProof, "CONTEXT_ENCRYPT",
-///                         sequence_be8, savedHandle_be4, (key_bytes + 16) * 8)`.
+///                         totalResetCount_be8 || sequence_be8, savedHandle_be4,
+///                         (key_bytes + 16) * 8)`.
+///
+/// Binding `total_reset_count` into `contextU` prevents AES-CFB key+IV reuse
+/// across `TPM2_Startup(TPM_SU_CLEAR)` resets where `object_context_id`
+/// restarts at 0 while persistent hierarchy proofs (`shProof`, `ehProof`,
+/// `phProof`) remain unchanged.
 fn derive_context_key_and_iv<P: Platform>(
     proof: &[u8],
+    total_reset_count: u64,
     sequence: u64,
     saved_handle: Handle,
 ) -> Result<(Zeroizing<[u8; AlgSym::MAX_KEY_BYTES]>, Zeroizing<Block>), TpmRc> {
     let key_bytes = P::CONTEXT_ENCRYPT_ALG.key_bytes();
     let total_bytes = key_bytes + AlgSym::BLOCK_SIZE;
     let mut kdf_out = Zeroizing::new([0u8; AlgSym::MAX_KEY_BYTES + AlgSym::BLOCK_SIZE]);
-    let seq_bytes = sequence.to_be_bytes();
+    let mut context_u = [0u8; 16];
+    context_u[..8].copy_from_slice(&total_reset_count.to_be_bytes());
+    context_u[8..].copy_from_slice(&sequence.to_be_bytes());
     let handle_bytes = saved_handle.0.to_be_bytes();
     kdfa::<P::Crypto>(
         P::CONTEXT_INTEGRITY_HASH_ALG,
         proof,
         c"CONTEXT_ENCRYPT",
-        (&seq_bytes[..], &handle_bytes[..]),
+        (&context_u[..], &handle_bytes[..]),
         &mut kdf_out[..total_bytes],
     )
     .map_err(|_| TpmRc::FAILURE)?;
@@ -251,8 +261,12 @@ impl<P: Platform> Engine<'_, P> {
             .copy_from_slice(&sequence.to_be_bytes());
         out_blob[integrity_2b_len + FINGERPRINT_LEN..total_len].copy_from_slice(payload);
 
-        let (sym_key_bytes, mut iv) =
-            derive_context_key_and_iv::<P>(proof, sequence, saved_handle)?;
+        let (sym_key_bytes, mut iv) = derive_context_key_and_iv::<P>(
+            proof,
+            self.state.nv.persistent.total_reset_count,
+            sequence,
+            saved_handle,
+        )?;
         let key_len = P::CONTEXT_ENCRYPT_ALG.key_bytes();
         let sym_key = SymmetricKey::new(P::CONTEXT_ENCRYPT_ALG, &sym_key_bytes[..key_len])
             .ok_or(TpmRc::FAILURE)?;
@@ -343,8 +357,12 @@ impl<P: Platform> Engine<'_, P> {
         let enc_len = cursor.len();
         decrypted[..enc_len].copy_from_slice(cursor);
 
-        let (sym_key_bytes, mut iv) =
-            derive_context_key_and_iv::<P>(proof, sequence, saved_handle)?;
+        let (sym_key_bytes, mut iv) = derive_context_key_and_iv::<P>(
+            proof,
+            self.state.nv.persistent.total_reset_count,
+            sequence,
+            saved_handle,
+        )?;
         let key_len = P::CONTEXT_ENCRYPT_ALG.key_bytes();
         let sym_key = SymmetricKey::new(P::CONTEXT_ENCRYPT_ALG, &sym_key_bytes[..key_len])
             .ok_or(TpmRc::FAILURE)?;
@@ -989,11 +1007,14 @@ mod tests {
             let mut forged = Zeroizing::new([0u8; MAX_CONTEXT_BLOB_SIZE]);
             let key_bytes = TestPlatform::CONTEXT_ENCRYPT_ALG.key_bytes();
             let mut kdf_out = [0u8; AlgSym::MAX_KEY_BYTES + AlgSym::BLOCK_SIZE];
+            let mut context_u = [0u8; 16];
+            context_u[..8].copy_from_slice(&reset_b);
+            context_u[8..].copy_from_slice(&seq_b);
             kdfa::<CryptoBackend>(
                 TestPlatform::CONTEXT_INTEGRITY_HASH_ALG,
                 proof,
                 c"CONTEXT_ENCRYPT",
-                (&seq_b[..], &h_b[..]),
+                (&context_u[..], &h_b[..]),
                 &mut kdf_out[..key_bytes + AlgSym::BLOCK_SIZE],
             )
             .unwrap();
@@ -1040,6 +1061,222 @@ mod tests {
                     saved_handle,
                     &forged[..blob_len],
                     &mut out_plain
+                ),
+                Err(TpmRc::FAILURE)
+            );
+        }
+    }
+
+    #[test]
+    fn context_encryption_key_and_iv_bind_total_reset_count() {
+        let mut platform = TestPlatform;
+        let mut state = make_provisioned_state();
+        let digest_len = TestPlatform::CONTEXT_INTEGRITY_HASH_ALG.digest_size();
+        let key_bytes = TestPlatform::CONTEXT_ENCRYPT_ALG.key_bytes();
+        let enc_offset = 2 + digest_len;
+
+        let seq = 1u64;
+        let saved_handle = SAVED_HANDLE_OBJECT;
+        let payload_a = [
+            PAYLOAD_TAG_OBJECT,
+            0x11,
+            0x22,
+            0x33,
+            0x44,
+            0x55,
+            0x66,
+            0x77,
+            0x88,
+            0x99,
+            0xAA,
+            0xBB,
+            0xCC,
+            0xDD,
+            0xEE,
+            0xFF,
+            0x01,
+            0x02,
+            0x03,
+            0x04,
+            0x05,
+            0x06,
+            0x07,
+            0x08,
+        ];
+        let payload_b = [
+            PAYLOAD_TAG_OBJECT,
+            0xF0,
+            0xE1,
+            0xD2,
+            0xC3,
+            0xB4,
+            0xA5,
+            0x96,
+            0x87,
+            0x78,
+            0x69,
+            0x5A,
+            0x4B,
+            0x3C,
+            0x2D,
+            0x1E,
+            0x0F,
+            0x10,
+            0x20,
+            0x30,
+            0x40,
+            0x50,
+            0x60,
+            0x70,
+        ];
+
+        for hierarchy in [
+            Handle::RH_OWNER,
+            Handle::RH_ENDORSEMENT,
+            Handle::RH_PLATFORM,
+        ] {
+            let mut blob_reset_n = Zeroizing::new([0u8; MAX_CONTEXT_BLOB_SIZE]);
+            let mut blob_reset_n1_same = Zeroizing::new([0u8; MAX_CONTEXT_BLOB_SIZE]);
+            let mut blob_reset_n1_diff = Zeroizing::new([0u8; MAX_CONTEXT_BLOB_SIZE]);
+            let mut out_plain = Zeroizing::new([0u8; MAX_CONTEXT_PAYLOAD_SIZE]);
+
+            let reset_n = state.nv.persistent.total_reset_count;
+            let len_n = {
+                let engine = Engine::init(&mut platform, &mut state);
+                let len = engine
+                    .wrap_context_blob(
+                        hierarchy,
+                        Position::handle(1),
+                        seq,
+                        saved_handle,
+                        &payload_a,
+                        &mut blob_reset_n,
+                    )
+                    .unwrap();
+                let plain_len = engine
+                    .unwrap_context_blob(
+                        hierarchy,
+                        seq,
+                        saved_handle,
+                        &blob_reset_n[..len],
+                        &mut out_plain,
+                    )
+                    .unwrap();
+                assert_eq!(&out_plain[..plain_len], &payload_a);
+                len
+            };
+
+            // Simulate a `Startup(CLEAR)` reset: `total_reset_count` advances
+            // while persistent hierarchy proofs remain unchanged and
+            // `object_context_id` restarts at 0 (reusing `seq == 1`).
+            state.nv.persistent.total_reset_count = reset_n + 1;
+            let engine = Engine::init(&mut platform, &mut state);
+
+            // Derived key and IV must both differ across reset counts.
+            let proof = engine.resolve_hierarchy_proof(hierarchy).unwrap();
+            let (key_n, iv_n) =
+                derive_context_key_and_iv::<TestPlatform>(proof, reset_n, seq, saved_handle)
+                    .unwrap();
+            let (key_n1, iv_n1) =
+                derive_context_key_and_iv::<TestPlatform>(proof, reset_n + 1, seq, saved_handle)
+                    .unwrap();
+            assert_ne!(&key_n[..key_bytes], &key_n1[..key_bytes]);
+            assert_ne!(&iv_n[..], &iv_n1[..]);
+
+            let len_n1_same = engine
+                .wrap_context_blob(
+                    hierarchy,
+                    Position::handle(1),
+                    seq,
+                    saved_handle,
+                    &payload_a,
+                    &mut blob_reset_n1_same,
+                )
+                .unwrap();
+            let len_n1_diff = engine
+                .wrap_context_blob(
+                    hierarchy,
+                    Position::handle(1),
+                    seq,
+                    saved_handle,
+                    &payload_b,
+                    &mut blob_reset_n1_diff,
+                )
+                .unwrap();
+            assert_eq!(len_n, len_n1_same);
+            assert_eq!(len_n, len_n1_diff);
+
+            let enc_n = &blob_reset_n[enc_offset..len_n];
+            let enc_n1_same = &blob_reset_n1_same[enc_offset..len_n1_same];
+            let enc_n1_diff = &blob_reset_n1_diff[enc_offset..len_n1_diff];
+            assert!(enc_n.len() >= AlgSym::BLOCK_SIZE);
+
+            // Identical `(hierarchy, sequence, saved_handle, payload)` across
+            // different reset counts must produce distinct ciphertexts even on
+            // the leading 16-byte AES-CFB block (no keystream reuse).
+            assert_ne!(
+                &enc_n[..AlgSym::BLOCK_SIZE],
+                &enc_n1_same[..AlgSym::BLOCK_SIZE]
+            );
+
+            // Distinct payloads across different reset counts must not leak
+            // plaintext XOR on the leading 16-byte CFB block.
+            assert_ne!(
+                &enc_n[..AlgSym::BLOCK_SIZE],
+                &enc_n1_diff[..AlgSym::BLOCK_SIZE]
+            );
+            let mut plain_a_block0 = [0u8; AlgSym::BLOCK_SIZE];
+            plain_a_block0[..FINGERPRINT_LEN].copy_from_slice(&seq.to_be_bytes());
+            plain_a_block0[FINGERPRINT_LEN..]
+                .copy_from_slice(&payload_a[..AlgSym::BLOCK_SIZE - FINGERPRINT_LEN]);
+            let mut plain_b_block0 = [0u8; AlgSym::BLOCK_SIZE];
+            plain_b_block0[..FINGERPRINT_LEN].copy_from_slice(&seq.to_be_bytes());
+            plain_b_block0[FINGERPRINT_LEN..]
+                .copy_from_slice(&payload_b[..AlgSym::BLOCK_SIZE - FINGERPRINT_LEN]);
+            let ct_xor: [u8; AlgSym::BLOCK_SIZE] =
+                core::array::from_fn(|i| enc_n[i] ^ enc_n1_diff[i]);
+            let pt_xor: [u8; AlgSym::BLOCK_SIZE] =
+                core::array::from_fn(|i| plain_a_block0[i] ^ plain_b_block0[i]);
+            assert_ne!(ct_xor, pt_xor);
+
+            // A blob wrapped under reset count N must fail to unwrap under N+1.
+            assert_eq!(
+                engine.unwrap_context_blob(
+                    hierarchy,
+                    seq,
+                    saved_handle,
+                    &blob_reset_n[..len_n],
+                    &mut out_plain,
+                ),
+                Err(TpmRc::INTEGRITY.with(Position::parameter(1)))
+            );
+
+            // Even with a recomputed HMAC for reset count N+1 around reset N's
+            // ciphertext, decryption derives the reset-(N+1) key/IV and fails
+            // the sequence fingerprint check with `TPM_RC_FAILURE`.
+            let mut retagged = Zeroizing::new([0u8; MAX_CONTEXT_BLOB_SIZE]);
+            retagged[enc_offset..len_n].copy_from_slice(enc_n);
+            let mut mac_out = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
+            let mac_len = compute_context_integrity::<TestPlatform>(
+                proof,
+                reset_n + 1,
+                engine.state.nv.reset.clear_count,
+                seq,
+                saved_handle,
+                enc_n,
+                &mut mac_out,
+            )
+            .unwrap();
+            assert_eq!(mac_len, digest_len);
+            retagged[..2].copy_from_slice(&(mac_len as u16).to_be_bytes());
+            retagged[2..2 + mac_len].copy_from_slice(&mac_out[..mac_len]);
+            assert_eq!(
+                engine.unwrap_context_blob(
+                    hierarchy,
+                    seq,
+                    saved_handle,
+                    &retagged[..len_n],
+                    &mut out_plain,
                 ),
                 Err(TpmRc::FAILURE)
             );

@@ -1770,11 +1770,14 @@ fn context_wire_errors_tampering_and_failure_mode() {
 
         let key_bytes = ContextPlatform::CONTEXT_ENCRYPT_ALG.key_bytes();
         let mut kdf_out = [0u8; AlgSym::MAX_KEY_BYTES + AlgSym::BLOCK_SIZE];
+        let mut context_u = [0u8; 16];
+        context_u[..8].copy_from_slice(&total_reset);
+        context_u[8..].copy_from_slice(&seq_b);
         kdfa::<CryptoBackend>(
             ContextPlatform::CONTEXT_INTEGRITY_HASH_ALG,
             &proof,
             c"CONTEXT_ENCRYPT",
-            (&seq_b[..], &sh_b[..]),
+            (&context_u[..], &sh_b[..]),
             &mut kdf_out[..key_bytes + AlgSym::BLOCK_SIZE],
         )
         .unwrap();

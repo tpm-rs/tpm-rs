@@ -147,3 +147,28 @@ entry template.
   audit exclusivity when executed without an audit session, while
   `TPM2_Startup`, `TPM2_ContextSave`, `TPM2_ContextLoad`, and
   `TPM2_FlushContext` preserve it.
+
+### Spec Bug 9: Context encryption key and IV reuse across TPM Reset
+
+- **Spec:** Part 1 §27.3.1 derives the CFB encryption key and IV for
+  `TPM2_ContextSave` as `KDFa(CONTEXT_INTEGRITY_HASH_ALG, hProof,
+  "CONTEXT_ENCRYPT", sequence, savedHandle, keyBits + blockBits)`, without
+  including `totalResetCount` (which Part 1 §27.3.2 does include in the
+  context integrity HMAC). For transient objects in persistent hierarchies
+  (`TPM_RH_OWNER`, `TPM_RH_ENDORSEMENT`, and `TPM_RH_PLATFORM`), `hProof`
+  (`shProof`, `ehProof`, or `phProof`) persists across TPM Reset
+  (`TPM2_Startup(TPM_SU_CLEAR)`), whereas `objectContextID` (`sequence`)
+  resets to 0 on every TPM Reset. Saving objects after a reset therefore
+  reuses the same `(symKey, symIv)` pair in CFB mode, leaking the plaintext
+  XOR of saved object blobs (including private key material) across boots.
+- **Fix:** Bind `totalResetCount` into the Part 1 §27.3.1 `KDFa` derivation
+  for `(symKey, symIv)` (matching Part 1 §27.3.2), so the CFB key and IV
+  cannot repeat across TPM Resets while a hierarchy proof persists.
+- **Reference implementation:** Follows the specification as written in
+  `ContextSave.c` and `ContextLoad.c`, passing only `sequence` and
+  `savedHandle` to `KDFa("CONTEXT_ENCRYPT")` without `totalResetCount`.
+- **tpm-rs:** Follows the fix: `derive_context_key_and_iv` packs
+  `totalResetCount_be8 || sequence_be8` into `contextU` when calling
+  `KDFa("CONTEXT_ENCRYPT")`. This preserves the `TPMS_CONTEXT` wire format
+  (`contextBlob` is vendor-opaque per Part 1 §27.3) while ensuring distinct
+  CFB keys and IVs across every TPM Reset.
