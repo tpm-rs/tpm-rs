@@ -179,7 +179,7 @@ pub fn run_command_with_sessions<
     tpm: &mut T,
     resp_buffer: &'a mut [u8],
 ) -> Result<C::Response<'a>, ClientError<T::Error>> {
-    let mut cmd_buffer = [0u8; CMD_BUFFER_SIZE];
+    let mut cmd_buffer = zeroize::Zeroizing::new([0u8; CMD_BUFFER_SIZE]);
     let written = marshal_command(cmd, &cmd_sessions, &mut cmd_buffer);
 
     let resp_buffer = tpm

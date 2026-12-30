@@ -535,7 +535,7 @@ pub(crate) fn nv_read<P: Platform>(
         return Err(TpmRc::NV_RANGE);
     }
 
-    let mut read_data = [0u8; MAX_NV_BUFFER_SIZE];
+    let mut read_data = Zeroizing::new([0u8; MAX_NV_BUFFER_SIZE]);
     let len = usize::from(cmd.size);
     let read_off = header
         .metadata_size

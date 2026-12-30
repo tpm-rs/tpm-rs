@@ -118,12 +118,12 @@ pub(crate) fn activate_credential<P: Platform>(
     let encrypted_enc_identity = blob_slice;
 
     // 6. Verify integrity HMAC.
-    let mut hmac_buf = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
+    let mut hmac_buf = Zeroizing::new([0u8; TpmiAlgHash::MAX_DIGEST_BYTES]);
     let expected_hmac = hmac::<P::Crypto>(
         name_alg,
         &integrity_key[..digest_size],
         &[encrypted_enc_identity, activate_name],
-        &mut hmac_buf,
+        hmac_buf.as_mut(),
     )
     .map_err(|e| e.map_unsupported(TpmRc::HASH.to_rc()))?;
     if !P::Crypto::ct_eq(integrity_hmac.as_slice(), expected_hmac.digest()) {

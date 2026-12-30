@@ -64,7 +64,7 @@ pub(crate) fn evict_control<P: Platform>(
         }
         _ => return Err(TpmRc::VALUE.with(Position::handle(1))),
     };
-    let mut auth_copy = [0u8; tpm2::TpmiAlgHash::MAX_DIGEST_BYTES];
+    let mut auth_copy = zeroize::Zeroizing::new([0u8; tpm2::TpmiAlgHash::MAX_DIGEST_BYTES]);
     let auth_len = expected_auth.len();
     auth_copy[..auth_len].copy_from_slice(expected_auth);
 
