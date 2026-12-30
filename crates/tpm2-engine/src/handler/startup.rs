@@ -171,7 +171,8 @@ pub(crate) fn shutdown<P: Platform>(
     let sessions = parse_sessions(tag, &mut body, 0, &engine.state.sessions)?;
     let cmd: Shutdown = unmarshal_command(&[], body)?;
     let startup_locality = engine.state.startup_locality.ok_or(TpmRc::INITIALIZE)?;
-    crate::nv::orderly_ram::save(&mut engine.state.nv.index).map_err(|_| TpmRc::FAILURE)?;
+    crate::nv::orderly_ram::save(&mut engine.state.nv.index)
+        .map_err(crate::nv::map_nv_storage_err)?;
     if cmd.shutdown_type == TpmSu::State {
         engine.state.pcrs.save(&mut engine.state.nv.clear.pcr_save);
     }

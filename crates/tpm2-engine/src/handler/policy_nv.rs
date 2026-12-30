@@ -14,8 +14,8 @@ use zeroize::Zeroizing;
 use crate::Engine;
 use crate::dispatch::MAX_RESPONSE_BODY;
 use crate::handler::{to_entity_handles, unmarshal_command};
-use crate::nv::IndexState;
 use crate::nv::index::nv_read_auth_check;
+use crate::nv::{IndexState, map_nv_storage_err};
 use crate::platform::Platform;
 use crate::policy::extend_policy_digest;
 use crate::session::{marshal_empty_response_with_sessions, parse_sessions};
@@ -151,7 +151,7 @@ pub(crate) fn policy_nv<P: Platform>(
                 header.metadata_size + cmd.offset,
                 &mut operand_a[..operand_b.len()],
             )
-            .map_err(|_| TpmRc::FAILURE)?;
+            .map_err(map_nv_storage_err)?;
 
         if !evaluate_comparison(cmd.operation, &operand_a[..operand_b.len()], operand_b) {
             return Err(TpmRc::POLICY);

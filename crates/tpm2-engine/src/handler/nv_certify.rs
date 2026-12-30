@@ -15,8 +15,8 @@ use crate::Engine;
 use crate::attest::{attest_hash_alg, resolve_attest_scheme, unmarshal_and_validate_in_scheme};
 use crate::dispatch::MAX_RESPONSE_BODY;
 use crate::handler::crypto_ops::authorize_object_user;
-use crate::nv::IndexState;
 use crate::nv::index::nv_read_access_checks;
+use crate::nv::{IndexState, map_nv_storage_err};
 use crate::platform::Platform;
 use crate::session::{marshal_response_with_sessions, parse_sessions, verify_password_auth};
 
@@ -141,7 +141,7 @@ pub(crate) fn nv_certify<P: Platform>(
                 .nv
                 .index
                 .read_item(nv_index.0, read_off, &mut nv_data[..len])
-                .map_err(|_| TpmRc::FAILURE)?;
+                .map_err(map_nv_storage_err)?;
         }
         TpmuAttest::Nv(TpmsNvCertifyInfo {
             index_name: nv_name.as_name(),
@@ -175,7 +175,7 @@ pub(crate) fn nv_certify<P: Platform>(
                 .nv
                 .index
                 .read_item(nv_index.0, read_off, &mut nv_data[..chunk_len])
-                .map_err(|_| TpmRc::FAILURE)?;
+                .map_err(map_nv_storage_err)?;
             ctx.update(&nv_data[..chunk_len])
                 .map_err(|e| e.map_unsupported(TpmRc::HASH.with(Position::parameter(2))))?;
             pos += chunk_len;

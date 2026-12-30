@@ -12,7 +12,7 @@ use zeroize::{Zeroize, Zeroizing};
 
 use crate::Engine;
 use crate::nv::record::{NV_INDEX_HEADER_BUF_SIZE, NvIndexRecord, encode_nv_index_header};
-use crate::nv::{IndexState, StorageError, orderly_ram};
+use crate::nv::{IndexState, StorageError, map_nv_storage_err, orderly_ram};
 use crate::platform::Platform;
 use crate::session::{ParsedSessions, strip_trailing_zeros, verify_password_auth};
 use crate::state::OrderlyState;
@@ -271,15 +271,13 @@ impl<P: Platform> Engine<'_, P> {
         let storage = &self.state.nv.index;
         let meta = storage.get_metadata(nv_index.0).map_err(|err| match err {
             StorageError::AccessDenied => missing,
-            StorageError::Unavailable => TpmRc::NV_UNAVAILABLE,
-            StorageError::RateLimited => TpmRc::NV_RATE,
-            StorageError::HardwareError | StorageError::OutOfBounds => TpmRc::FAILURE,
+            other => map_nv_storage_err(other),
         })?;
         let read_len = usize::from(meta.data_size).min(NV_INDEX_HEADER_BUF_SIZE);
         let mut read_buf = Zeroizing::new([0u8; NV_INDEX_HEADER_BUF_SIZE]);
         storage
             .read_item(nv_index.0, 0, &mut read_buf[..read_len])
-            .map_err(|_| TpmRc::FAILURE)?;
+            .map_err(map_nv_storage_err)?;
         let record = NvIndexRecord::decode(&read_buf[..read_len])?;
         if record
             .metadata_size
@@ -320,6 +318,15 @@ impl<P: Platform> Engine<'_, P> {
         header: &NvIndexHeader,
         attributes: TpmaNv,
     ) -> Result<(), TpmRc> {
+        let auth = header.as_auth()?;
+        let updated_public = header.as_public_with_attrs(attributes)?;
+        let mut write_buf = Zeroizing::new([0u8; NV_INDEX_HEADER_BUF_SIZE]);
+        let len = encode_nv_index_header(&auth, &updated_public, &mut *write_buf)?;
+        self.state
+            .nv
+            .index
+            .write_item(nv_index.0, 0, &write_buf[..len])
+            .map_err(map_nv_storage_err)?;
         let changed = header.attributes ^ attributes;
         let stclear_lock_changed = (attributes.contains(TpmaNv::WRITE_STCLEAR)
             && changed.contains(TpmaNv::WRITELOCKED))
@@ -332,25 +339,7 @@ impl<P: Platform> Engine<'_, P> {
         {
             self.state.nv.persistent.orderly_state = None;
         }
-        let auth = header.as_auth()?;
-        let updated_public = header.as_public_with_attrs(attributes)?;
-        let mut write_buf = Zeroizing::new([0u8; NV_INDEX_HEADER_BUF_SIZE]);
-        let len = encode_nv_index_header(&auth, &updated_public, &mut *write_buf)?;
-        self.state
-            .nv
-            .index
-            .write_item(nv_index.0, 0, &write_buf[..len])
-            .map_err(|_| TpmRc::FAILURE)
-    }
-
-    /// Invalidates any pending orderly shutdown state before mutating a
-    /// `TPMA_NV_ORDERLY` NV Index (`NV_ClearOrderly`). Lock changes on
-    /// `WRITE_STCLEAR`/`READ_STCLEAR` indices are also invalidated in
-    /// [`Self::nv_write_index_attributes`].
-    pub(crate) fn nv_prepare_index_update(&mut self, attributes: TpmaNv) {
-        if attributes.contains(TpmaNv::ORDERLY) {
-            self.state.nv.persistent.orderly_state = None;
-        }
+        Ok(())
     }
 
     pub(crate) fn nv_write_index_data(
@@ -379,21 +368,16 @@ impl<P: Platform> Engine<'_, P> {
             let mut chunk = [0u8; CHUNK_SIZE];
             let mut matches = true;
             for (chunk_idx, expected) in data.chunks(CHUNK_SIZE).enumerate() {
-                let Some(rel_off) = u16::try_from(chunk_idx * CHUNK_SIZE)
+                let rel_off = u16::try_from(chunk_idx * CHUNK_SIZE)
                     .ok()
                     .and_then(|o| data_offset.checked_add(o))
-                else {
-                    matches = false;
-                    break;
-                };
-                if self
-                    .state
+                    .ok_or(TpmRc::FAILURE)?;
+                self.state
                     .nv
                     .index
                     .read_item(nv_index.0, rel_off, &mut chunk[..expected.len()])
-                    .is_err()
-                    || &chunk[..expected.len()] != expected
-                {
+                    .map_err(map_nv_storage_err)?;
+                if &chunk[..expected.len()] != expected {
                     matches = false;
                     break;
                 }
@@ -402,7 +386,12 @@ impl<P: Platform> Engine<'_, P> {
                 return Ok(());
             }
         }
-        self.nv_prepare_index_update(attributes);
+
+        // Track whether any NV write has already committed during a multi-step
+        // `first_write`: a failure before the first write leaves NV and
+        // `orderly_state` untouched and can return `NV_UNAVAILABLE` / `NV_RATE`,
+        // whereas any later failure must latch `TPM_RC_FAILURE` for atomicity.
+        let mut mutated = false;
         let first_write = !attributes.contains(TpmaNv::WRITTEN);
         if first_write
             && attributes.get_index_type() == Some(TpmNt::Ordinary)
@@ -425,7 +414,14 @@ impl<P: Platform> Engine<'_, P> {
                     .nv
                     .index
                     .write_item(nv_index.0, write_off, &cleared[..chunk_len])
-                    .map_err(|_| TpmRc::FAILURE)?;
+                    .map_err(|err| {
+                        if mutated {
+                            TpmRc::FAILURE
+                        } else {
+                            map_nv_storage_err(err)
+                        }
+                    })?;
+                mutated = true;
                 pos += chunk_len;
             }
         }
@@ -433,16 +429,31 @@ impl<P: Platform> Engine<'_, P> {
             .nv
             .index
             .write_item(nv_index.0, data_offset, data)
-            .map_err(|_| TpmRc::FAILURE)?;
+            .map_err(|err| {
+                if mutated {
+                    TpmRc::FAILURE
+                } else {
+                    map_nv_storage_err(err)
+                }
+            })?;
+        if !data.is_empty() {
+            mutated = true;
+        }
         if first_write {
             let mut written = attributes;
             written.insert(TpmaNv::WRITTEN);
-            self.nv_write_index_attributes(nv_index, header, written)?;
+            self.nv_write_index_attributes(nv_index, header, written)
+                .map_err(|err| if mutated { TpmRc::FAILURE } else { err })?;
             if attributes.contains(TpmaNv::ORDERLY)
                 && attributes.get_index_type() == Some(TpmNt::Counter)
             {
+                // Post-mutation: counter data and `TPMA_NV_WRITTEN` are already
+                // committed in NV, so failing to persist orderly RAM must latch
+                // Failure Mode rather than reporting a recoverable error.
                 orderly_ram::save(&mut self.state.nv.index).map_err(|_| TpmRc::FAILURE)?;
             }
+        } else if attributes.contains(TpmaNv::ORDERLY) {
+            self.state.nv.persistent.orderly_state = None;
         }
         Ok(())
     }
@@ -457,7 +468,7 @@ impl<P: Platform> Engine<'_, P> {
             .nv
             .index
             .read_item(nv_index.0, header.metadata_size, &mut val_bytes)
-            .map_err(|_| TpmRc::FAILURE)?;
+            .map_err(map_nv_storage_err)?;
         Ok(u64::from_be_bytes(val_bytes))
     }
 
@@ -467,11 +478,13 @@ impl<P: Platform> Engine<'_, P> {
         header: &NvIndexHeader,
     ) -> Result<(), TpmRc> {
         let attributes = header.attributes;
+        let prev_max_counter = self.state.nv.persistent.max_counter;
+        let mut bumped_max_counter = false;
         if attributes.get_index_type() == Some(TpmNt::Counter)
             && attributes.contains(TpmaNv::WRITTEN)
         {
             let val = self.nv_read_u64_data(nv_index, header)?;
-            if val > self.state.nv.persistent.max_counter {
+            if val > prev_max_counter {
                 // Persist `max_counter` before removing the counter index from
                 // NV storage so power loss or a subsequent `orderly_ram::save`
                 // failure can never roll monotonic counters backward
@@ -480,14 +493,25 @@ impl<P: Platform> Engine<'_, P> {
                 self.platform
                     .store_nv(&self.state.nv)
                     .map_err(|_| TpmRc::FAILURE)?;
+                bumped_max_counter = true;
             }
         }
-        self.state
-            .nv
-            .index
-            .undefine_space(nv_index.0)
-            .map_err(|_| TpmRc::FAILURE)?;
+        if let Err(err) = self.state.nv.index.undefine_space(nv_index.0) {
+            if bumped_max_counter
+                && matches!(err, StorageError::Unavailable | StorageError::RateLimited)
+            {
+                // `undefine_space` failed recoverably without removing the counter
+                // index, so roll back the pre-persisted `max_counter` bump.
+                self.state.nv.persistent.max_counter = prev_max_counter;
+                self.platform
+                    .store_nv(&self.state.nv)
+                    .map_err(|_| TpmRc::FAILURE)?;
+            }
+            return Err(map_nv_storage_err(err));
+        }
         if attributes.contains(TpmaNv::ORDERLY) {
+            // Post-mutation: the index has already been undefined in NV, so
+            // failing to update orderly RAM must latch Failure Mode.
             orderly_ram::save(&mut self.state.nv.index).map_err(|_| TpmRc::FAILURE)?;
         }
         Ok(())
@@ -497,13 +521,7 @@ impl<P: Platform> Engine<'_, P> {
     /// NV so `NV_UNAVAILABLE` / `NV_RATE` / corrupt-header errors leave storage
     /// completely untouched.
     pub(crate) fn nv_precheck_owner_indices(&self) -> Result<(), TpmRc> {
-        let toc = self.state.nv.index.items().map_err(|err| match err {
-            StorageError::Unavailable => TpmRc::NV_UNAVAILABLE,
-            StorageError::RateLimited => TpmRc::NV_RATE,
-            StorageError::AccessDenied
-            | StorageError::HardwareError
-            | StorageError::OutOfBounds => TpmRc::FAILURE,
-        })?;
+        let toc = self.state.nv.index.items().map_err(map_nv_storage_err)?;
         for item in toc.iter().filter(|item| item.in_use != 0) {
             let handle = Handle(item.handle);
             if handle.handle_type() != Some(TpmHt::NVIndex) {
@@ -551,7 +569,9 @@ impl<P: Platform> Engine<'_, P> {
             if Handle(item.handle).handle_type() != Some(TpmHt::NVIndex) {
                 continue;
             }
-            let header = self.nv_read_index_header(Handle(item.handle), TpmRc::FAILURE)?;
+            let header = self
+                .nv_read_index_header(Handle(item.handle), TpmRc::FAILURE)
+                .map_err(|_| TpmRc::FAILURE)?;
             let original = header.attributes;
             let mut attributes = original;
             attributes.remove(TpmaNv::READLOCKED);
@@ -570,8 +590,10 @@ impl<P: Platform> Engine<'_, P> {
                 && attributes.contains(TpmaNv::ORDERLY)
                 && attributes.contains(TpmaNv::WRITTEN)
             {
-                let value =
-                    self.nv_read_u64_data(Handle(item.handle), &header)? | MAX_ORDERLY_COUNT;
+                let value = self
+                    .nv_read_u64_data(Handle(item.handle), &header)
+                    .map_err(|_| TpmRc::FAILURE)?
+                    | MAX_ORDERLY_COUNT;
                 self.state
                     .nv
                     .index
@@ -579,7 +601,8 @@ impl<P: Platform> Engine<'_, P> {
                     .map_err(|_| TpmRc::FAILURE)?;
             }
             if attributes != original {
-                self.nv_write_index_attributes(Handle(item.handle), &header, attributes)?;
+                self.nv_write_index_attributes(Handle(item.handle), &header, attributes)
+                    .map_err(|_| TpmRc::FAILURE)?;
             }
         }
         Ok(())

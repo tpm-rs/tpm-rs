@@ -34,7 +34,7 @@ use crate::nv::index::{
     validate_nv_public_attributes,
 };
 use crate::nv::record::{NV_INDEX_HEADER_BUF_SIZE, NvIndexRecord, encode_nv_index_header};
-use crate::nv::{IndexState, StorageError, nv_capacity, orderly_ram};
+use crate::nv::{IndexState, StorageError, map_nv_storage_err, nv_capacity, orderly_ram};
 use crate::platform::Platform;
 use crate::session::{
     ParsedSessions, marshal_empty_response_with_sessions, marshal_response_with_sessions,
@@ -123,13 +123,9 @@ pub(crate) fn nv_define_space<P: Platform>(
         match storage.get_metadata(nv_index.0) {
             Ok(_) => return Err(TpmRc::NV_DEFINED),
             Err(StorageError::AccessDenied) => {}
-            Err(StorageError::Unavailable) => return Err(TpmRc::NV_UNAVAILABLE),
-            Err(StorageError::RateLimited) => return Err(TpmRc::NV_RATE),
-            Err(StorageError::HardwareError | StorageError::OutOfBounds) => {
-                return Err(TpmRc::FAILURE);
-            }
+            Err(other) => return Err(map_nv_storage_err(other)),
         }
-        let usage = nv_capacity::scan(storage).map_err(|_| TpmRc::FAILURE)?;
+        let usage = nv_capacity::scan(storage).map_err(map_nv_storage_err)?;
         if !usage.can_define_index(nv_public.attributes.bits(), nv_public.data_size) {
             return Err(TpmRc::NV_SPACE);
         }
@@ -147,17 +143,14 @@ pub(crate) fn nv_define_space<P: Platform>(
         return Err(match err {
             StorageError::OutOfBounds => TpmRc::NV_SPACE,
             StorageError::AccessDenied => TpmRc::NV_DEFINED,
-            StorageError::Unavailable => TpmRc::NV_UNAVAILABLE,
-            StorageError::RateLimited => TpmRc::NV_RATE,
-            StorageError::HardwareError => TpmRc::FAILURE,
+            other => map_nv_storage_err(other),
         });
     }
-    if storage
-        .write_item(nv_index.0, 0, &header_buf[..header_len])
-        .is_err()
-    {
-        let _ = storage.undefine_space(nv_index.0);
-        return Err(TpmRc::FAILURE);
+    if let Err(err) = storage.write_item(nv_index.0, 0, &header_buf[..header_len]) {
+        if storage.undefine_space(nv_index.0).is_err() {
+            return Err(TpmRc::FAILURE);
+        }
+        return Err(map_nv_storage_err(err));
     }
     // `define_space` already zeroes the payload; only non-orderly indices need
     // their initial payload set to `0xFF`.
@@ -171,12 +164,11 @@ pub(crate) fn nv_define_space<P: Platform>(
             let write_off = (header_len as u16)
                 .checked_add(pos as u16)
                 .ok_or(TpmRc::FAILURE)?;
-            if storage
-                .write_item(nv_index.0, write_off, &init[..chunk_len])
-                .is_err()
-            {
-                let _ = storage.undefine_space(nv_index.0);
-                return Err(TpmRc::FAILURE);
+            if let Err(err) = storage.write_item(nv_index.0, write_off, &init[..chunk_len]) {
+                if storage.undefine_space(nv_index.0).is_err() {
+                    return Err(TpmRc::FAILURE);
+                }
+                return Err(map_nv_storage_err(err));
             }
             pos += chunk_len;
         }
@@ -190,9 +182,7 @@ pub(crate) fn nv_define_space<P: Platform>(
         }
         return Err(match err {
             StorageError::OutOfBounds => TpmRc::NV_SPACE,
-            StorageError::Unavailable => TpmRc::NV_UNAVAILABLE,
-            StorageError::RateLimited => TpmRc::NV_RATE,
-            StorageError::AccessDenied | StorageError::HardwareError => TpmRc::FAILURE,
+            other => map_nv_storage_err(other),
         });
     }
 
@@ -241,15 +231,13 @@ pub(crate) fn nv_read_public<P: Platform>(
     let storage = &engine.state.nv.index;
     let meta = storage.get_metadata(nv_index.0).map_err(|err| match err {
         StorageError::AccessDenied => TpmRc::HANDLE.with(Position::handle(1)),
-        StorageError::Unavailable => TpmRc::NV_UNAVAILABLE,
-        StorageError::RateLimited => TpmRc::NV_RATE,
-        StorageError::HardwareError | StorageError::OutOfBounds => TpmRc::FAILURE,
+        other => map_nv_storage_err(other),
     })?;
     let read_len = usize::from(meta.data_size).min(NV_INDEX_HEADER_BUF_SIZE);
     let mut read_buf = Zeroizing::new([0u8; NV_INDEX_HEADER_BUF_SIZE]);
     storage
         .read_item(nv_index.0, 0, &mut read_buf[..read_len])
-        .map_err(|_| TpmRc::FAILURE)?;
+        .map_err(map_nv_storage_err)?;
     let record = NvIndexRecord::decode(&read_buf[..read_len])?;
     let enabled = if record.public.attributes.contains(TpmaNv::PLATFORMCREATE) {
         engine.state.nv.clear.ph_enable_nv
@@ -353,6 +341,9 @@ pub(crate) fn nv_increment<P: Platform>(
 
     // Spec Bug 7 / Part 1 §34.2.6.3: persist orderly RAM when low bits roll over to 0
     // (initial writes on `!WRITTEN` are already saved by `nv_write_index_data`).
+    // Post-mutation: the counter item and `orderly_state` have already been updated,
+    // so a save failure here must latch Failure Mode rather than returning a
+    // recoverable error.
     if header.attributes.contains(TpmaNv::WRITTEN)
         && header.attributes.contains(TpmaNv::ORDERLY)
         && (counter_val & MAX_ORDERLY_COUNT) == 0
@@ -399,7 +390,7 @@ pub(crate) fn nv_extend<P: Platform>(
                 header.metadata_size,
                 &mut old_bytes[..data_size],
             )
-            .map_err(|_| TpmRc::FAILURE)?;
+            .map_err(map_nv_storage_err)?;
     }
 
     let mut new_buf = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
@@ -470,7 +461,6 @@ pub(crate) fn nv_write_lock<P: Platform>(
             if !attributes.intersects(TpmaNv::WRITEDEFINE | TpmaNv::WRITE_STCLEAR) {
                 return Err(TpmRc::ATTRIBUTES.with(Position::handle(2)));
             }
-            engine.nv_prepare_index_update(attributes);
             let mut locked = attributes;
             locked.insert(TpmaNv::WRITELOCKED);
             engine.nv_write_index_attributes(nv_index, &header, locked)?;
@@ -546,7 +536,7 @@ pub(crate) fn nv_read<P: Platform>(
         .nv
         .index
         .read_item(nv_index.0, read_off, &mut read_data[..len])
-        .map_err(|_| TpmRc::FAILURE)?;
+        .map_err(map_nv_storage_err)?;
 
     let data = Tpm2bMaxNvBuffer::new(&read_data[..len]).ok_or(TpmRc::FAILURE)?;
     marshal_response_with_sessions(&responses::NVRead { data }, &sessions, rsp_body)
@@ -576,7 +566,6 @@ pub(crate) fn nv_read_lock<P: Platform>(
             if !attributes.contains(TpmaNv::READ_STCLEAR) {
                 return Err(TpmRc::ATTRIBUTES.with(Position::handle(2)));
             }
-            engine.nv_prepare_index_update(attributes);
             let mut locked = attributes;
             locked.insert(TpmaNv::READLOCKED);
             engine.nv_write_index_attributes(nv_index, &header, locked)?;

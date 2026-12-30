@@ -162,13 +162,12 @@ pub fn write_saved_image(
 /// Saves the orderly-Index RAM area to its NV copy (`NvUpdateIndexOrderlyData`).
 pub fn save(storage: &mut (impl IndexState + ?Sized)) -> Result<(), StorageError> {
     let image = ram_image(storage)?;
-    if entries(&image).next().is_none()
-        && matches!(
-            storage.get_metadata(ORDERLY_RAM_HANDLE),
-            Err(StorageError::AccessDenied)
-        )
-    {
-        return Ok(());
+    if entries(&image).next().is_none() {
+        match storage.get_metadata(ORDERLY_RAM_HANDLE) {
+            Err(StorageError::AccessDenied) => return Ok(()),
+            Err(err) => return Err(err),
+            Ok(_) => {}
+        }
     }
     write_saved_image(storage, &image)
 }
