@@ -880,7 +880,11 @@ fn cap_tpm_properties<'a, P: Platform>(
             nv_capacity::MAX_NV_INDEX_SIZE as u32,
             true,
         ),
-        (TpmPt::Memory, TpmaMemory::SHARED_NV.bits(), true),
+        (
+            TpmPt::Memory,
+            (TpmaMemory::SHARED_NV | TpmaMemory::OBJECT_COPIED_TO_RAM).bits(),
+            true,
+        ),
         (TpmPt::ClockUpdate, NV_CLOCK_UPDATE_INTERVAL as u32, true),
         (
             TpmPt::ContextHash,
