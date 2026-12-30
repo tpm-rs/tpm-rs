@@ -57,10 +57,19 @@ pub(crate) fn certify_creation<P: Platform>(
     )?;
 
     // 3. Verify the creation ticket.
+    let ticket_hierarchy = cmd.creation_ticket.hierarchy();
+    // Part 1 §11.5 ("Hierarchy Proofs"): a ticket cannot be used when its
+    // associated hierarchy is disabled. Checked after `resolve_hierarchy_proof`
+    // so unsupported FW/SVN-limited hierarchies still fail consistently with
+    // `FW_LIMITED`/`SVN_LIMITED` even when the base hierarchy is disabled.
+    let _ = engine.resolve_hierarchy_proof(ticket_hierarchy)?;
+    if !engine.state.is_hierarchy_enabled(ticket_hierarchy) {
+        return Err(TpmRc::TICKET.with(Position::parameter(4)));
+    }
     let mut obj_name_buf = [0u8; Name::MAX_BYTES];
     let obj_name_bytes = certified.name.as_name().to_bytes(&mut obj_name_buf);
     let (expected_digest, expected_len) = engine.compute_creation_ticket(
-        cmd.creation_ticket.hierarchy(),
+        ticket_hierarchy,
         obj_name_bytes,
         cmd.creation_hash.as_slice(),
     )?;

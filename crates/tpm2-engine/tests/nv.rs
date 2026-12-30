@@ -2605,3 +2605,221 @@ fn nv_review_spec_order_fixes() {
         TpmRc::VALUE.with(Position::parameter(2))
     );
 }
+
+#[test]
+fn ph_enable_false_rejects_platform_auth_on_all_nine_nv_commands() {
+    let mut platform = CryptoPlatform::default();
+    let mut state = State::default();
+    let mut engine = start_engine(&mut platform, &mut state, TpmSu::Clear);
+    let mut rsp_buf = [0u8; MAX_RESPONSE_SIZE];
+
+    // Define platform-created NV indices while `phEnable == true`.
+    let idx_ord = Handle(0x0180_0101);
+    let idx_ctr = Handle(0x0180_0102);
+    let idx_ext = Handle(0x0180_0103);
+    let idx_bits = Handle(0x0180_0104);
+
+    define_index(
+        &mut engine,
+        Handle::RH_PLATFORM,
+        idx_ord,
+        TpmNt::Ordinary,
+        TpmaNv::PPWRITE
+            | TpmaNv::PPREAD
+            | TpmaNv::OWNERREAD
+            | TpmaNv::WRITEDEFINE
+            | TpmaNv::READ_STCLEAR,
+        8,
+    )
+    .unwrap();
+    define_index(
+        &mut engine,
+        Handle::RH_PLATFORM,
+        idx_ctr,
+        TpmNt::Counter,
+        TpmaNv::PPWRITE | TpmaNv::PPREAD,
+        8,
+    )
+    .unwrap();
+    define_index(
+        &mut engine,
+        Handle::RH_PLATFORM,
+        idx_ext,
+        TpmNt::Extend,
+        TpmaNv::PPWRITE | TpmaNv::PPREAD,
+        32,
+    )
+    .unwrap();
+    define_index(
+        &mut engine,
+        Handle::RH_PLATFORM,
+        idx_bits,
+        TpmNt::Bits,
+        TpmaNv::PPWRITE | TpmaNv::PPREAD,
+        8,
+    )
+    .unwrap();
+
+    // Seed `idx_ord` so `NVRead`, `NVWriteLock`, and `NVReadLock` would succeed
+    // if `phEnable` were not checked.
+    run_command_with_sessions(
+        &NVWrite {
+            auth_handle: EntityHandle::PLATFORM,
+            nv_index: nv_handle(idx_ord),
+            data: Tpm2bMaxNvBuffer::new(b"12345678").unwrap(),
+            offset: 0,
+        },
+        PasswordSession::default(),
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap();
+
+    // Simulate firmware disabling `phEnable` before OS handoff while keeping
+    // `phEnableNV == true` so platform indices remain readable via OWNERREAD.
+    engine.state_mut().ph_enable = false;
+    assert!(engine.state().nv.clear.ph_enable_nv);
+
+    let expected = ClientError::Tpm(TpmRc::HIERARCHY.with(Position::handle(1)));
+
+    // All nine authorized NV commands must reject `TPM_RH_PLATFORM` with
+    // `TPM_RC_HIERARCHY + H1` (Part 1 §10.2, Part 3 §5.4 item 2.5).
+    assert_eq!(
+        define_index(
+            &mut engine,
+            Handle::RH_PLATFORM,
+            Handle(0x0180_0105),
+            TpmNt::Ordinary,
+            TpmaNv::PPWRITE | TpmaNv::PPREAD,
+            8,
+        )
+        .unwrap_err(),
+        expected
+    );
+    assert_eq!(
+        run_command_with_sessions(
+            &NVWrite {
+                auth_handle: EntityHandle::PLATFORM,
+                nv_index: nv_handle(idx_ord),
+                data: Tpm2bMaxNvBuffer::new(b"ABCDEFGH").unwrap(),
+                offset: 0,
+            },
+            PasswordSession::default(),
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap_err(),
+        expected
+    );
+    assert_eq!(
+        run_command_with_sessions(
+            &NVIncrement {
+                auth_handle: EntityHandle::PLATFORM,
+                nv_index: nv_handle(idx_ctr),
+            },
+            PasswordSession::default(),
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap_err(),
+        expected
+    );
+    assert_eq!(
+        run_command_with_sessions(
+            &NVExtend {
+                auth_handle: EntityHandle::PLATFORM,
+                nv_index: nv_handle(idx_ext),
+                data: Tpm2bMaxNvBuffer::new(b"extend-data").unwrap(),
+            },
+            PasswordSession::default(),
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap_err(),
+        expected
+    );
+    assert_eq!(
+        run_command_with_sessions(
+            &NVSetBits {
+                auth_handle: EntityHandle::PLATFORM,
+                nv_index: nv_handle(idx_bits),
+                bits: 0x01,
+            },
+            PasswordSession::default(),
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap_err(),
+        expected
+    );
+    assert_eq!(
+        run_command_with_sessions(
+            &NVWriteLock {
+                auth_handle: EntityHandle::PLATFORM,
+                nv_index: nv_handle(idx_ord),
+            },
+            PasswordSession::default(),
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap_err(),
+        expected
+    );
+    assert_eq!(
+        run_command_with_sessions(
+            &NVRead {
+                auth_handle: EntityHandle::PLATFORM,
+                nv_index: nv_handle(idx_ord),
+                size: 8,
+                offset: 0,
+            },
+            PasswordSession::default(),
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap_err(),
+        expected
+    );
+    assert_eq!(
+        run_command_with_sessions(
+            &NVReadLock {
+                auth_handle: EntityHandle::PLATFORM,
+                nv_index: nv_handle(idx_ord),
+            },
+            PasswordSession::default(),
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap_err(),
+        expected
+    );
+    assert_eq!(
+        run_command_with_sessions(
+            &NVUndefineSpace {
+                auth_handle: Handle::RH_PLATFORM,
+                nv_index: nv_handle(idx_ord),
+            },
+            PasswordSession::default(),
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap_err(),
+        expected
+    );
+
+    // `phEnableNV` remains independent: Owner-authorized reads and `NVReadPublic`
+    // continue to work while `phEnable == false` and `phEnableNV == true`.
+    let read_rsp = run_command_with_sessions(
+        &NVRead {
+            auth_handle: EntityHandle::OWNER,
+            nv_index: nv_handle(idx_ord),
+            size: 8,
+            offset: 0,
+        },
+        PasswordSession::default(),
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap();
+    assert_eq!(read_rsp.data.as_slice(), b"12345678");
+}

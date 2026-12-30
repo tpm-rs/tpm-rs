@@ -173,7 +173,7 @@ pub(crate) fn nv_read_access_checks(
 
 impl<P: Platform> Engine<'_, P> {
     /// Checks whether `auth_handle`'s hierarchy is enabled (`shEnable` for
-    /// `RH_OWNER`, and `phEnable` once `HierarchyControl` is implemented).
+    /// `RH_OWNER`, `phEnable` for `RH_PLATFORM`).
     ///
     /// Per Part 2 `TPMA_STARTUP_CLEAR`, `phEnableNV` is independent of
     /// `phEnable` and is enforced per-index in [`Self::nv_accessible_index_header`]
@@ -185,6 +185,7 @@ impl<P: Platform> Engine<'_, P> {
     ) -> Result<(), TpmRc> {
         let enabled = match auth_handle {
             Handle::RH_OWNER => self.state.nv.clear.sh_enable,
+            Handle::RH_PLATFORM => self.state.ph_enable,
             _ => true,
         };
         if !enabled {

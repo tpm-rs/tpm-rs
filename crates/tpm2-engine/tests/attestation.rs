@@ -4266,3 +4266,184 @@ fn resolve_object_rejects_owner_objects_when_sh_enable_clear() {
     );
     certify_null(&mut engine, transient_platform).unwrap();
 }
+
+#[test]
+fn certify_creation_rejects_disabled_hierarchy_tickets() {
+    let mut platform = CryptoPlatform::default();
+    let mut state = State::default();
+    let mut engine = start_engine(&mut platform, &mut state);
+
+    let sh_proof = [0x11; PROOF_SIZE];
+    let eh_proof = [0x22; PROOF_SIZE];
+    let ph_proof = [0x33; PROOF_SIZE];
+    let null_proof = [0x44; PROOF_SIZE];
+    engine.state_mut().nv.persistent.sh_proof = sh_proof;
+    engine.state_mut().nv.persistent.eh_proof = eh_proof;
+    engine.state_mut().nv.persistent.ph_proof = ph_proof;
+    engine.state_mut().nv.reset.null_proof = null_proof;
+
+    // Load the certified object in `TPM_RH_NULL` so object handle resolution
+    // stays enabled while each named hierarchy is individually disabled.
+    let obj_handle = Handle(0x8000_0060);
+    let obj_name = sha256_name(b"disabled-hierarchy-ticket-obj");
+    engine
+        .state_mut()
+        .objects
+        .insert(LoadedObject {
+            handle: obj_handle,
+            hierarchy: Handle::RH_NULL,
+            object_attributes: TpmaObject::DECRYPT,
+            name_alg: TpmiAlgHash::Sha256,
+            name: obj_name.clone(),
+            qualified_name: sha256_name(b"disabled-hierarchy-ticket-qname"),
+            auth_value: Default::default(),
+            sequence: None,
+            key: ObjectKey::Sym { has_private: true },
+        })
+        .unwrap();
+
+    let creation_hash = [0x66u8; 32];
+    let mut obj_name_buf = [0u8; Name::MAX_BYTES];
+    let obj_name_bytes = obj_name.as_name().to_bytes(&mut obj_name_buf);
+    let mut rsp_buf = [0u8; MAX_RESPONSE_SIZE];
+
+    let make_ticket = |hierarchy: Handle, proof: &[u8; PROOF_SIZE]| {
+        let mut mac_buf = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
+        let mac = hmac::<MockCrypto>(
+            TpmiAlgHash::Sha256,
+            proof,
+            &[&0x8021u16.to_be_bytes(), obj_name_bytes, &creation_hash],
+            &mut mac_buf,
+        )
+        .unwrap();
+        let mut out = [0u8; 32];
+        out.copy_from_slice(mac.digest());
+        (hierarchy, out)
+    };
+
+    let cases = [
+        (
+            make_ticket(Handle::RH_OWNER, &sh_proof),
+            Handle::RH_FW_OWNER,
+            Handle::RH_SVN_OWNER_BASE,
+        ),
+        (
+            make_ticket(Handle::RH_ENDORSEMENT, &eh_proof),
+            Handle::RH_FW_ENDORSEMENT,
+            Handle::RH_SVN_ENDORSEMENT_BASE,
+        ),
+        (
+            make_ticket(Handle::RH_PLATFORM, &ph_proof),
+            Handle::RH_FW_PLATFORM,
+            Handle::RH_SVN_PLATFORM_BASE,
+        ),
+    ];
+
+    for ((hierarchy, digest_bytes), fw_handle, svn_handle) in cases {
+        let digest = Tpm2bDigest::new(&digest_bytes).unwrap();
+
+        // Baseline: valid ticket succeeds while its hierarchy is enabled.
+        run_command(
+            &CertifyCreation {
+                sign_handle: None,
+                object_handle: make_obj_handle(obj_handle),
+                qualifying_data: Tpm2bData::new(b"").unwrap(),
+                creation_hash: Tpm2bDigest::new(&creation_hash).unwrap(),
+                in_scheme: None,
+                creation_ticket: TpmtTkCreation::Creation(hierarchy, digest),
+            },
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap();
+
+        // Disable the hierarchy and verify Part 1 §11.5 rejection (`TICKET + P4`).
+        match hierarchy {
+            Handle::RH_OWNER => engine.state_mut().nv.clear.sh_enable = false,
+            Handle::RH_ENDORSEMENT => engine.state_mut().nv.clear.eh_enable = false,
+            Handle::RH_PLATFORM => engine.state_mut().ph_enable = false,
+            _ => unreachable!(),
+        }
+
+        let err = run_command(
+            &CertifyCreation {
+                sign_handle: None,
+                object_handle: make_obj_handle(obj_handle),
+                qualifying_data: Tpm2bData::new(b"").unwrap(),
+                creation_hash: Tpm2bDigest::new(&creation_hash).unwrap(),
+                in_scheme: None,
+                creation_ticket: TpmtTkCreation::Creation(hierarchy, digest),
+            },
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap_err();
+        assert_eq!(
+            err,
+            ClientError::Tpm(TpmRc::TICKET.with(Position::parameter(4)))
+        );
+
+        // Unsupported FW/SVN-limited hierarchies must still report `FW_LIMITED` /
+        // `SVN_LIMITED` even when the base hierarchy is disabled.
+        let fw_err = run_command(
+            &CertifyCreation {
+                sign_handle: None,
+                object_handle: make_obj_handle(obj_handle),
+                qualifying_data: Tpm2bData::new(b"").unwrap(),
+                creation_hash: Tpm2bDigest::new(&creation_hash).unwrap(),
+                in_scheme: None,
+                creation_ticket: TpmtTkCreation::Creation(fw_handle, digest),
+            },
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap_err();
+        assert_eq!(fw_err, ClientError::Tpm(TpmRc::FW_LIMITED.to_rc()));
+
+        let svn_err = run_command(
+            &CertifyCreation {
+                sign_handle: None,
+                object_handle: make_obj_handle(obj_handle),
+                qualifying_data: Tpm2bData::new(b"").unwrap(),
+                creation_hash: Tpm2bDigest::new(&creation_hash).unwrap(),
+                in_scheme: None,
+                creation_ticket: TpmtTkCreation::Creation(svn_handle, digest),
+            },
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap_err();
+        assert_eq!(svn_err, ClientError::Tpm(TpmRc::SVN_LIMITED.to_rc()));
+
+        // Re-enable the hierarchy before the next iteration.
+        match hierarchy {
+            Handle::RH_OWNER => engine.state_mut().nv.clear.sh_enable = true,
+            Handle::RH_ENDORSEMENT => engine.state_mut().nv.clear.eh_enable = true,
+            Handle::RH_PLATFORM => engine.state_mut().ph_enable = true,
+            _ => unreachable!(),
+        }
+    }
+
+    // `TPM_RH_NULL` tickets remain valid even when all three named hierarchies
+    // are disabled.
+    engine.state_mut().nv.clear.sh_enable = false;
+    engine.state_mut().nv.clear.eh_enable = false;
+    engine.state_mut().ph_enable = false;
+    let (null_h, null_bytes) = make_ticket(Handle::RH_NULL, &null_proof);
+    run_command(
+        &CertifyCreation {
+            sign_handle: None,
+            object_handle: make_obj_handle(obj_handle),
+            qualifying_data: Tpm2bData::new(b"").unwrap(),
+            creation_hash: Tpm2bDigest::new(&creation_hash).unwrap(),
+            in_scheme: None,
+            creation_ticket: TpmtTkCreation::Creation(
+                null_h,
+                Tpm2bDigest::new(&null_bytes).unwrap(),
+            ),
+        },
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap();
+}
