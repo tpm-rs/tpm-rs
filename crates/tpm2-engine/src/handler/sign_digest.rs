@@ -298,9 +298,8 @@ pub(crate) fn sign_digest<P: Platform>(
     let signature = match (&obj.key, plan) {
         (ObjectKey::Mldsa { private, .. }, SignPlan::Mldsa) => {
             let private = private.as_ref().ok_or(TpmRc::AUTH_UNAVAILABLE)?;
-            // Errata v1 calls for `TPM_RC_NO_RESULT` if ML-DSA rejection
-            // sampling exceeds its iteration limit; `CryptoError` does not
-            // currently carry a distinct variant for that case.
+            // `map_unsupported` maps `CryptoError::NoResult` to `TPM_RC_NO_RESULT`
+            // per TPM 2.0 Errata v1 if ML-DSA rejection sampling is exhausted.
             private
                 .sign_mu(&mut state.rng, digest, &mut sig_buf)
                 .map_err(|e| e.map_unsupported(TpmRc::EXT_MU.with(Position::parameter(2))))?

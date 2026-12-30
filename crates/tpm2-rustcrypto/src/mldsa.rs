@@ -1,6 +1,7 @@
 //! ML-DSA (FIPS 204) keys, generic over the `ml-dsa` parameter set.
 
 use ml_dsa::{EncodedVerifyingKey, MlDsaParams, Signature, SigningKey, VerifyingKey};
+use rand_core::{TryCryptoRng, TryRng};
 use shake::{ExtendableOutput, Shake256, Update, XofReader};
 
 use tpm2::crypto::{
@@ -10,6 +11,39 @@ use tpm2::crypto::{
 use tpm2::{Alg, TpmiAlgHash, TpmtHa};
 
 use crate::RustCrypto;
+
+/// `TryCryptoRng` adapter that records whether the underlying RNG returned an
+/// error, allowing [`MldsaKeyPair::sign_mu_inner`] to distinguish an RNG
+/// failure (`CryptoError::Internal`) from ML-DSA rejection-sampling exhaustion
+/// (`CryptoError::NoResult`).
+struct RecordingRng<'a, R: TryRng> {
+    inner: &'a mut R,
+    failed: bool,
+}
+
+impl<R: TryRng> TryRng for RecordingRng<'_, R> {
+    type Error = R::Error;
+
+    fn try_next_u32(&mut self) -> Result<u32, Self::Error> {
+        self.inner.try_next_u32().inspect_err(|_| {
+            self.failed = true;
+        })
+    }
+
+    fn try_next_u64(&mut self) -> Result<u64, Self::Error> {
+        self.inner.try_next_u64().inspect_err(|_| {
+            self.failed = true;
+        })
+    }
+
+    fn try_fill_bytes(&mut self, dst: &mut [u8]) -> Result<(), Self::Error> {
+        self.inner.try_fill_bytes(dst).inspect_err(|_| {
+            self.failed = true;
+        })
+    }
+}
+
+impl<R: TryCryptoRng> TryCryptoRng for RecordingRng<'_, R> {}
 
 /// Returns the ASN.1 DER `OBJECT IDENTIFIER` TLV for a FIPS 204 §5.4 approved
 /// `HashML-DSA` pre-hash algorithm (`SHA-256/384/512`, `SHA3-256/384/512`), or
@@ -95,10 +129,20 @@ impl<P: MlDsaParams> MldsaKeyPair<P> {
         out_sig: &mut [u8],
     ) -> Result<(), CryptoError> {
         let sk = SigningKey::<P>::from_seed(seed.into());
+        let mut rec = RecordingRng {
+            inner: &mut rng.0,
+            failed: false,
+        };
         let sig = sk
             .expanded_key()
-            .sign_mu_randomized(mu.into(), &mut rng.0)
-            .map_err(|_| CryptoError::Internal)?;
+            .sign_mu_randomized(mu.into(), &mut rec)
+            .map_err(|_| {
+                if rec.failed {
+                    CryptoError::Internal
+                } else {
+                    CryptoError::NoResult
+                }
+            })?;
         out_sig.copy_from_slice(&sig.encode());
         Ok(())
     }

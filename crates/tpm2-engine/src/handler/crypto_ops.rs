@@ -3,8 +3,7 @@
 
 use tpm2::commands::{Decapsulate, Encapsulate, HMAC, Unseal, responses};
 use tpm2::crypto::{
-    CryptoError, HmacContext, MlkemCiphertextBuffer, MlkemSharedSecretBuffer, check_hash_supported,
-    hmac,
+    HmacContext, MlkemCiphertextBuffer, MlkemSharedSecretBuffer, check_hash_supported, hmac,
 };
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{
@@ -216,10 +215,7 @@ pub(crate) fn encapsulate<P: Platform>(
         Zeroizing::new([0u8; TpmiMlkemParms::SHARED_SECRET_BYTES]);
     let (ciphertext, shared_secret) = public
         .encapsulate(&mut engine.state.rng, &mut ct_buf, &mut *ss_buf)
-        .map_err(|e| match e {
-            CryptoError::Unsupported => TpmRc::PARMS.to_rc(),
-            CryptoError::Internal => TpmRc::FAILURE,
-        })?;
+        .map_err(|e| e.map_unsupported(TpmRc::PARMS.to_rc()))?;
 
     marshal_response_with_sessions(
         &responses::Encapsulate {
@@ -273,10 +269,7 @@ pub(crate) fn decapsulate<P: Platform>(
         Zeroizing::new([0u8; TpmiMlkemParms::SHARED_SECRET_BYTES]);
     let shared_secret = private
         .decapsulate(cmd.ciphertext, &mut *ss_buf)
-        .map_err(|e| match e {
-            CryptoError::Unsupported => TpmRc::PARMS.to_rc(),
-            CryptoError::Internal => TpmRc::FAILURE,
-        })?
+        .map_err(|e| e.map_unsupported(TpmRc::PARMS.to_rc()))?
         .ok_or_else(|| TpmRc::PARMS.to_rc())?;
 
     marshal_response_with_sessions(

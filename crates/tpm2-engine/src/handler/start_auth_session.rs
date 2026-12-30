@@ -34,7 +34,7 @@ fn sym_family_supported<C: Crypto>(alg: Alg) -> Result<bool, CryptoError> {
             match SymmetricContext::<C>::new(key) {
                 Ok(_) => return Ok(true),
                 Err(CryptoError::Unsupported) => {}
-                Err(CryptoError::Internal) => return Err(CryptoError::Internal),
+                Err(e) => return Err(e),
             }
         }
     }
@@ -95,7 +95,9 @@ pub(crate) fn start_auth_session<P: Platform>(
                         };
                         return Err(rc.with(Position::parameter(4)));
                     }
-                    Err(CryptoError::Internal) => return Err(TpmRc::FAILURE),
+                    Err(CryptoError::Internal | CryptoError::NoResult) => {
+                        return Err(TpmRc::FAILURE);
+                    }
                 }
                 if matches!(sym_obj.mode, Some(TpmiAlgSymMode::Cmac)) {
                     return Err(TpmRc::MODE.with(Position::parameter(4)));

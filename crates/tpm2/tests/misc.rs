@@ -34,6 +34,10 @@ fn test_sig_scheme_hash_and_crypto_error_map() {
         TpmRc::HASH.to_rc()
     );
     assert_eq!(
+        CryptoError::NoResult.map_unsupported(TpmRc::HASH.to_rc()),
+        TpmRc::NO_RESULT
+    );
+    assert_eq!(
         CryptoError::Internal.map_unsupported(TpmRc::HASH.to_rc()),
         TpmRc::FAILURE
     );
