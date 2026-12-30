@@ -163,7 +163,10 @@ pub(crate) fn pcr_extend<P: Platform>(
         return Err(TpmRc::LOCALITY);
     }
 
-    if attrs.save_state {
+    // Part 3 §9.4: `TPM2_Shutdown(STATE)` saves both `save_state` PCRs and
+    // `pcrUpdateCounter`, so extending any PCR that either saves state or
+    // increments `pcrUpdateCounter` (such as PCR 17–20) invalidates orderly state.
+    if attrs.save_state || !attrs.no_increment {
         engine.state.nv.persistent.orderly_state = None;
     }
 
@@ -225,7 +228,7 @@ pub(crate) fn pcr_event<P: Platform>(
     }
 
     if let Some((pcr_idx, attrs)) = pcr {
-        if attrs.save_state {
+        if attrs.save_state || !attrs.no_increment {
             engine.state.nv.persistent.orderly_state = None;
         }
         for i in 0..count {

@@ -510,7 +510,8 @@ fn pcr_locality_and_tcb_group_rules() {
     .unwrap();
     assert_eq!(read_pcr_sha256(&mut engine, 17).0, 21);
 
-    // PCR 20 requires locality 1–3, increments the counter, and does NOT clear orderly_state.
+    // PCR 20 requires locality 1–3, increments `pcrUpdateCounter` (saved by
+    // `TPM2_Shutdown(STATE)` per Part 3 §9.3), and therefore clears `orderly_state`.
     run_command(
         &Shutdown {
             shutdown_type: TpmSu::Clear,
@@ -544,10 +545,17 @@ fn pcr_locality_and_tcb_group_rules() {
     )
     .unwrap();
     assert_eq!(read_pcr_sha256(&mut engine, 20).0, 22);
-    assert_eq!(
-        engine.state().nv.persistent.orderly_state,
-        Some(OrderlyState::Clear)
-    );
+    assert_eq!(engine.state().nv.persistent.orderly_state, None);
+
+    // Re-enter orderly shutdown so the `no_increment` PCRs below verify they do NOT clear it.
+    run_command(
+        &Shutdown {
+            shutdown_type: TpmSu::Clear,
+        },
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap();
 
     // PCRs 16, 21, 22, and 23 have `no_increment` set and are not state-saved.
     // PCR 21–22 only allow extend from locality 2.
