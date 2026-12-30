@@ -537,15 +537,15 @@ pub(crate) fn nv_read<P: Platform>(
 
     let mut read_data = [0u8; MAX_NV_BUFFER_SIZE];
     let len = usize::from(cmd.size);
+    let read_off = header
+        .metadata_size
+        .checked_add(cmd.offset)
+        .ok_or(TpmRc::FAILURE)?;
     engine
         .state
         .nv
         .index
-        .read_item(
-            nv_index.0,
-            header.metadata_size + cmd.offset,
-            &mut read_data[..len],
-        )
+        .read_item(nv_index.0, read_off, &mut read_data[..len])
         .map_err(|_| TpmRc::FAILURE)?;
 
     let data = Tpm2bMaxNvBuffer::new(&read_data[..len]).ok_or(TpmRc::FAILURE)?;
@@ -592,28 +592,23 @@ mod tests {
     use tpm2::crypto::{CryptoError, backend::Random};
     use tpm2::errors::{Position, TpmRc};
     use tpm2::{Handle, Tpm2b, Tpm2bAuth, Tpm2bDigest, TpmSu, TpmaNv, TpmiAlgHash, TpmsNvPublic};
+    use tpm2_boringssl::BoringSsl as CryptoBackend;
     use tpm2_client::run_command;
     use tpm2_client::run_command_with_sessions;
     use tpm2_client::sessions::PasswordSession;
-    use tpm2_rustcrypto::RustCrypto;
 
     use crate::nv::ram_storage_mock::RamStorageMock;
     use crate::object::LoadedObject;
-    use crate::platform::{EvictData, FixedSlots, Platform};
+    use crate::platform::{FixedSlots, Platform};
     use crate::state::{Session, State};
     use crate::{Engine, MAX_RESPONSE_SIZE};
-
-    #[derive(Default)]
-    struct DummyEvictData;
-    impl EvictData for DummyEvictData {}
 
     #[derive(Default)]
     struct CryptoPlatform;
 
     impl Platform for CryptoPlatform {
-        type Crypto = RustCrypto;
+        type Crypto = CryptoBackend;
         type IndexData = RamStorageMock<{ crate::nv::nv_capacity::NV_MEMORY_SIZE as usize }>;
-        type EvictData = DummyEvictData;
         type PcrState = ();
         type ObjectSlots = FixedSlots<LoadedObject<Self::Crypto>, 0>;
         type SessionSlots = FixedSlots<Session, 0>;
@@ -624,6 +619,10 @@ mod tests {
 
         fn time_ms(&self) -> u64 {
             0
+        }
+
+        fn self_test(&mut self, _full_test: bool) -> Result<(), CryptoError> {
+            Ok(())
         }
     }
 

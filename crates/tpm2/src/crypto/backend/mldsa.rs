@@ -1,7 +1,7 @@
 //! [`Mldsa`] and [`MldsaKey`].
 
 use super::{PrivateKey, Random};
-use crate::{TpmtHa, crypto::CryptoError};
+use crate::{TpmiAlgHash, TpmtHa, crypto::CryptoError};
 
 /// Module-Lattice-Based Digital Signature Algorithm (FIPS 204 ML-DSA), with one
 /// associated type per parameter set.
@@ -39,6 +39,26 @@ pub trait Mldsa: Random {
 pub trait MldsaKey<const PUB_SIZE: usize, const SIG_SIZE: usize, R: Random + ?Sized>:
     PrivateKey<PUB_SIZE, 32, R>
 {
+    /// Whether external-`µ` signing and verification
+    /// ([`sign_mu`](Self::sign_mu) / [`verify_mu`](Self::verify_mu)) are
+    /// supported for this parameter set.
+    ///
+    /// Defaults to `true`. Backends that do not implement external-`µ` should
+    /// override this to `false`.
+    const EXT_MU_SUPPORTED: bool = true;
+
+    /// Whether `alg` is a supported `HashML-DSA` prehash algorithm for
+    /// [`sign_prehash`](Self::sign_prehash) and
+    /// [`verify_prehash`](Self::verify_prehash).
+    ///
+    /// Defaults to `true` for all enabled hash algorithms. Backends that
+    /// restrict `HashML-DSA` to a subset (such as FIPS 204 §5.4 approved
+    /// hashes) should override this accordingly.
+    fn prehash_supported(alg: TpmiAlgHash) -> bool {
+        let _ = alg;
+        true
+    }
+
     /// Signs the concatenation of `msg` slices using pure `ML-DSA` (FIPS 204
     /// `ML-DSA.Sign` with context string `context`, `context.len() <= 255`),
     /// writing the signature into `out_sig`.

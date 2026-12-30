@@ -179,6 +179,7 @@ pub(crate) fn sign_digest<P: Platform>(
 ) -> Result<usize, TpmRc> {
     let raw_handles = SignDigest::unmarshal_handles(&mut body)?;
     let handle = raw_handles[0];
+    engine.ensure_object_loaded(handle, Position::handle(1), false)?;
     let obj = engine.resolve_object(handle, Position::handle(1))?;
 
     let sessions = parse_sessions(tag, &mut body, 1, &engine.state.sessions)?;
@@ -351,6 +352,7 @@ pub(crate) fn verify_digest_signature<P: Platform>(
     rsp_body: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {
     let raw_handles = VerifyDigestSignature::unmarshal_handles(&mut body)?;
+    engine.ensure_object_loaded(raw_handles[0], Position::handle(1), false)?;
     let obj = engine.resolve_object(raw_handles[0], Position::handle(1))?;
     let sessions = parse_sessions(tag, &mut body, 0, &engine.state.sessions)?;
     let handles = to_entity_handles(raw_handles);

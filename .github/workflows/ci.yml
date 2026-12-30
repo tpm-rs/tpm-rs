@@ -20,8 +20,14 @@ jobs:
   msrv:
     name: MSRV
     runs-on: ubuntu-latest
+    env:
+      CC: clang
+      CXX: clang++
     steps:
       - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y clang cmake libclang-dev
+      - run: cargo +stable install --locked bindgen-cli@0.72.1
+      - run: crates/tpm2-boringssl/boringssl.py build
       - name: Install MSRV toolchain
         run: |
           MSRV=$(cargo metadata --no-deps --format-version=1 | jq -r '.packages[0].rust_version')
@@ -34,8 +40,14 @@ jobs:
   test:
     name: Test Suite
     runs-on: ubuntu-latest
+    env:
+      CC: clang
+      CXX: clang++
     steps:
       - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y clang cmake libclang-dev
+      - run: cargo +stable install --locked bindgen-cli@0.72.1
+      - run: crates/tpm2-boringssl/boringssl.py build
       - run: rustc --version
       - run: cargo test
       - run: cargo test -p tpm2-tcp --no-default-features
@@ -89,8 +101,14 @@ jobs:
   clippy:
     name: Clippy
     runs-on: ubuntu-latest
+    env:
+      CC: clang
+      CXX: clang++
     steps:
       - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y clang cmake libclang-dev
+      - run: cargo +stable install --locked bindgen-cli@0.72.1
+      - run: crates/tpm2-boringssl/boringssl.py build
       - run: rustc --version
       # tpm2-boringssl (and the `boringssl` tests) are checked by the BoringSSL job.
       - run: cargo clippy --workspace --exclude tpm2-boringssl --exclude testing-crypto --all-targets --all-features -- -D warnings
@@ -109,7 +127,7 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y clang cmake libclang-dev
       - run: rustc --version
       # A fixed version, so `src/docsrs_bindings.rs` is reproducible.
-      - run: cargo install --locked bindgen-cli@0.72.1
+      - run: cargo +stable install --locked bindgen-cli@0.72.1
       - run: crates/tpm2-boringssl/boringssl.py build
       # Also builds the docs as docs.rs does (without BoringSSL).
       - name: Check src/docsrs_bindings.rs is up to date
@@ -133,8 +151,16 @@ jobs:
   miri:
     name: Miri UB Test Suite
     runs-on: ubuntu-latest
+    env:
+      CC: clang
+      CXX: clang++
     steps:
       - uses: actions/checkout@v4
-      - run: rustup component add miri --toolchain nightly
+      - run: sudo apt-get update && sudo apt-get install -y clang cmake libclang-dev
+      - run: cargo +stable install --locked bindgen-cli@0.72.1
+      - run: crates/tpm2-boringssl/boringssl.py build-miri
+      - run: rustup component add miri rust-src --toolchain nightly
       - run: rustc +nightly --version
-      - run: cargo +nightly miri test --workspace --exclude tpm2-boringssl --exclude tpm2-openssl --exclude testing-crypto
+      - run: >-
+          MIRIFLAGS="-Zmiri-disable-isolation -Zmiri-native-lib=$PWD/target/boringssl-miri/libcrypto.so"
+          cargo +nightly miri test --workspace --exclude tpm2-boringssl --exclude tpm2-openssl --exclude testing-crypto

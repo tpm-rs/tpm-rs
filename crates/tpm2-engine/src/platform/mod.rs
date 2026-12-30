@@ -1,14 +1,63 @@
 //! Platform abstractions for [`Engine`](crate::Engine).
 
-use tpm2::TpmiAlgHash;
-use tpm2::crypto::{Crypto, CryptoError, backend::Random};
+use tpm2::crypto::backend::{Random, Symmetric};
+use tpm2::crypto::{Crypto, CryptoError};
+use tpm2::{Alg, AlgSym, TpmiAlgHash};
+
+/// Returns `true` if `candidate` has strictly stronger key size than `current`,
+/// or ties on key size while preferring `Alg::AES` over non-AES families.
+const fn is_stronger_sym(candidate: AlgSym, current: Option<AlgSym>) -> bool {
+    match current {
+        None => true,
+        Some(prev) => {
+            let c_bytes = candidate.key_bytes();
+            let p_bytes = prev.key_bytes();
+            c_bytes > p_bytes
+                || (c_bytes == p_bytes
+                    && matches!(candidate.algorithm(), Alg::AES)
+                    && !matches!(prev.algorithm(), Alg::AES))
+        }
+    }
+}
+
+/// Selects the strongest symmetric block cipher supported by `C` for context
+/// encryption (TPM 2.0 Part 1 §27.3.1), comparing key strength across all
+/// supported block cipher families first and using `Alg::AES` only as a
+/// tie-breaker for equal key sizes. Falls back to the strongest
+/// feature-enabled cipher in `AlgSym::ALL` so cipherless test platforms still
+/// compile.
+const fn default_context_encrypt_alg<C: Symmetric>() -> AlgSym {
+    let mut best_supported: Option<AlgSym> = None;
+    let mut fallback: Option<AlgSym> = None;
+    let mut i = 0;
+    while i < AlgSym::ALL.len() {
+        let alg = AlgSym::ALL[i];
+        if crate::object_validation::sym_alg_supported::<C>(alg)
+            && is_stronger_sym(alg, best_supported)
+        {
+            best_supported = Some(alg);
+        }
+        if is_stronger_sym(alg, fallback) {
+            fallback = Some(alg);
+        }
+        i += 1;
+    }
+    if let Some(alg) = best_supported {
+        alg
+    } else if let Some(alg) = fallback {
+        alg
+    } else {
+        panic!("at least one symmetric block cipher feature must be enabled in tpm2")
+    }
+}
 
 use crate::nv::{IndexState, StorageError};
 use crate::object::LoadedObject;
 use crate::pcr::PcrState;
 use crate::state::{Nv, Session};
 
-/// In-memory NV Index storage backing [`Nv::index`](crate::state::Nv::index).
+/// In-memory NV storage for NV Indices and persistent objects, backing
+/// [`Nv::index`](crate::state::Nv::index).
 ///
 /// Any [`NvStorage`](crate::nv::NvStorage) medium that implements [`Default`]
 /// (such as [`RamStorageMock`](crate::nv::ram_storage_mock::RamStorageMock))
@@ -16,10 +65,6 @@ use crate::state::{Nv, Session};
 pub trait IndexData: Default + IndexState {}
 
 impl<T: Default + IndexState> IndexData for T {}
-
-/// In-memory storage for persistent objects (placeholder until
-/// `TPM2_EvictControl` is added).
-pub trait EvictData: Default {}
 
 /// Backing storage for a fixed-capacity table of optional entries in
 /// [`State`](crate::state::State) (such as loaded objects or active sessions).
@@ -67,11 +112,9 @@ pub trait Platform: Sized {
     /// Cryptography backend implementing [`Crypto`].
     type Crypto: Crypto;
 
-    /// NV Index data, stored in [`Nv::index`](crate::state::Nv::index).
+    /// NV Index and persistent object storage, stored in
+    /// [`Nv::index`](crate::state::Nv::index).
     type IndexData: IndexData;
-
-    /// Persistent object data, stored in [`Nv::evict`](crate::state::Nv::evict).
-    type EvictData: EvictData;
 
     /// Backing storage for simultaneously loaded objects in
     /// [`State::objects`](crate::state::State::objects) (e.g.
@@ -90,6 +133,10 @@ pub trait Platform: Sized {
     /// Hash algorithm used for context/ticket integrity HMACs and attestation
     /// obfuscation (`CONTEXT_INTEGRITY_HASH_ALG`).
     const CONTEXT_INTEGRITY_HASH_ALG: TpmiAlgHash = TpmiAlgHash::Sha256;
+
+    /// Symmetric block cipher used to encrypt saved contexts in CFB mode
+    /// (`CONTEXT_ENCRYPT_ALG`, Part 1 §27.3.1).
+    const CONTEXT_ENCRYPT_ALG: AlgSym = default_context_encrypt_alg::<Self::Crypto>();
 
     /// Reseeds the engine's non-deterministic RNG during `TPM2_Startup`.
     ///
@@ -112,6 +159,34 @@ pub trait Platform: Sized {
         0
     }
 
+    /// Returns the 4-byte vendor ID reported by `TPM_PT_MANUFACTURER`.
+    fn manufacturer(&self) -> u32 {
+        0
+    }
+
+    /// Returns the four 4-byte vendor string words reported by
+    /// `TPM_PT_VENDOR_STRING_1` through `TPM_PT_VENDOR_STRING_4`.
+    fn vendor_strings(&self) -> [u32; 4] {
+        [0; 4]
+    }
+
+    /// Returns the vendor-defined TPM model reported by `TPM_PT_VENDOR_TPM_TYPE`.
+    fn vendor_tpm_type(&self) -> u32 {
+        0
+    }
+
+    /// Returns `(TPM_PT_FIRMWARE_SVN, TPM_PT_FIRMWARE_MAX_SVN)`.
+    fn firmware_svn(&self) -> (u16, u16) {
+        (0, 0)
+    }
+
+    /// Executes platform-specific cryptographic / hardware self-tests for
+    /// `TPM2_SelfTest` and on-demand self-testing before cryptographic
+    /// commands (Part 1 §9.3, Part 3 §10.1).
+    ///
+    /// Returning `Err(_)` puts the TPM into failure mode (`TPM_RC_FAILURE`).
+    fn self_test(&mut self, full_test: bool) -> Result<(), CryptoError>;
+
     /// Reads NV data from external storage into `nv` on `_TPM_Init`.
     ///
     /// Platforms whose [`Self::IndexData`] is the NV medium itself have nothing to do.
@@ -128,5 +203,124 @@ pub trait Platform: Sized {
     fn store_nv(&mut self, nv: &Nv<Self>) -> Result<(), StorageError> {
         let _ = nv;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tpm2::crypto::backend::{Symmetric, SymmetricState};
+    use tpm2::crypto::{Block, CryptoError, Direction};
+
+    use super::*;
+
+    struct StubSym;
+
+    impl<const KEY_SIZE: usize> SymmetricState<KEY_SIZE> for StubSym {
+        fn init(_: &[u8; KEY_SIZE]) -> Result<Self, CryptoError> {
+            Err(CryptoError::Unsupported)
+        }
+        fn ctr(&self, _: &mut Block, _: &mut [u8]) -> Result<(), CryptoError> {
+            Err(CryptoError::Unsupported)
+        }
+        fn ofb(&self, _: &mut Block, _: &mut [u8]) -> Result<(), CryptoError> {
+            Err(CryptoError::Unsupported)
+        }
+        fn cbc(&self, _: Direction, _: &mut Block, _: &mut [Block]) -> Result<(), CryptoError> {
+            Err(CryptoError::Unsupported)
+        }
+        fn cfb(&self, _: Direction, _: &mut Block, _: &mut [u8]) -> Result<(), CryptoError> {
+            Err(CryptoError::Unsupported)
+        }
+        fn ecb(&self, _: Direction, _: &mut [Block]) -> Result<(), CryptoError> {
+            Err(CryptoError::Unsupported)
+        }
+    }
+
+    struct Aes128AndCamellia256;
+    impl Symmetric for Aes128AndCamellia256 {
+        type Aes128 = StubSym;
+        type Aes192 = !;
+        type Aes256 = !;
+        type Sm4_128 = !;
+        type Camellia128 = !;
+        type Camellia192 = !;
+        type Camellia256 = StubSym;
+    }
+
+    struct Aes128AndCamellia192;
+    impl Symmetric for Aes128AndCamellia192 {
+        type Aes128 = StubSym;
+        type Aes192 = !;
+        type Aes256 = !;
+        type Sm4_128 = !;
+        type Camellia128 = !;
+        type Camellia192 = StubSym;
+        type Camellia256 = !;
+    }
+
+    struct Aes256AndCamellia256;
+    impl Symmetric for Aes256AndCamellia256 {
+        type Aes128 = !;
+        type Aes192 = !;
+        type Aes256 = StubSym;
+        type Sm4_128 = !;
+        type Camellia128 = !;
+        type Camellia192 = !;
+        type Camellia256 = StubSym;
+    }
+
+    struct Aes128AndSm4;
+    impl Symmetric for Aes128AndSm4 {
+        type Aes128 = StubSym;
+        type Aes192 = !;
+        type Aes256 = !;
+        type Sm4_128 = StubSym;
+        type Camellia128 = !;
+        type Camellia192 = !;
+        type Camellia256 = !;
+    }
+
+    struct Sm4Only;
+    impl Symmetric for Sm4Only {
+        type Aes128 = !;
+        type Aes192 = !;
+        type Aes256 = !;
+        type Sm4_128 = StubSym;
+        type Camellia128 = !;
+        type Camellia192 = !;
+        type Camellia256 = !;
+    }
+
+    struct NoCiphers;
+    impl Symmetric for NoCiphers {
+        type Aes128 = !;
+        type Aes192 = !;
+        type Aes256 = !;
+        type Sm4_128 = !;
+        type Camellia128 = !;
+        type Camellia192 = !;
+        type Camellia256 = !;
+    }
+
+    #[test]
+    fn default_context_encrypt_alg_picks_strongest_cipher_with_aes_tiebreaker() {
+        assert_eq!(
+            default_context_encrypt_alg::<Aes128AndCamellia256>(),
+            AlgSym::Camellia256
+        );
+        assert_eq!(
+            default_context_encrypt_alg::<Aes128AndCamellia192>(),
+            AlgSym::Camellia192
+        );
+        assert_eq!(
+            default_context_encrypt_alg::<Aes256AndCamellia256>(),
+            AlgSym::Aes256
+        );
+        assert_eq!(
+            default_context_encrypt_alg::<Aes128AndSm4>(),
+            AlgSym::Aes128
+        );
+        assert_eq!(default_context_encrypt_alg::<Sm4Only>(), AlgSym::Sm4_128);
+        assert_eq!(default_context_encrypt_alg::<NoCiphers>(), AlgSym::Aes256);
     }
 }

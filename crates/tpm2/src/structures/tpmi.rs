@@ -188,7 +188,7 @@ pub enum TpmiRsaKeyBits {
 }
 
 impl TpmiRsaKeyBits {
-    const ALL: &[Self] = &[
+    pub const ALL: &[Self] = &[
         #[cfg(feature = "rsa1024")]
         Self::Rsa1024,
         #[cfg(feature = "rsa2048")]
@@ -261,7 +261,7 @@ pub enum TpmiMlkemParms {
 
 #[cfg(feature = "mlkem")]
 impl TpmiMlkemParms {
-    const ALL: &[Self] = &[
+    pub const ALL: &[Self] = &[
         #[cfg(feature = "mlkem_512")]
         Self::Mlkem512,
         #[cfg(feature = "mlkem_768")]
@@ -345,7 +345,7 @@ pub enum TpmiMldsaParms {
 
 #[cfg(feature = "mldsa")]
 impl TpmiMldsaParms {
-    const ALL: &[Self] = &[
+    pub const ALL: &[Self] = &[
         #[cfg(feature = "mldsa_44")]
         Self::Mldsa44,
         #[cfg(feature = "mldsa_65")]

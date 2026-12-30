@@ -59,3 +59,59 @@ TPM 2.0 Library Specification (Version 185 with Errata v1). See
   values do not fit.
 - **tpm-rs:** Follows the fix: the `tpm2` crate uses 57 when the `curve448` and
   `eddsa` features are enabled.
+
+### Spec Conflict 4: `TPMS_CREATION_DATA.pcrDigest` when `pcrSelect` is empty
+
+- **Spec:** Part 2 §15.1 (Table 238, `TPMS_CREATION_DATA`) states that
+  "`pcrDigest.size` shall be zero if the `pcrSelect` list is empty."
+- **Fix:** Set `pcrDigest` to an empty buffer in `FillInCreationData` when no
+  PCR bits remain selected after filtering `creationPCR`.
+- **Reference implementation:** `FillInCreationData()` calls
+  `PCRComputeCurrentDigest()` unconditionally, which hashes zero input bytes
+  and writes a full-length digest (`H_nameAlg("")`) into `pcrDigest` even when
+  `creationPCR` selects no PCRs.
+- **tpm-rs:** Follows the specification: `TPMS_CREATION_DATA.pcrDigest` is
+  zero-length whenever no PCR bits are selected after filtering `creationPCR`.
+
+### Spec Conflict 5: `TPM2_EvictControl` error code when Owner attempts to evict a Platform persistent handle
+
+- **Spec:** Part 3 §28.5 (`TPM2_EvictControl`) item 8 specifies that when
+  *objectHandle* references a persistent object and *auth* is `TPM_RH_OWNER`,
+  *"The TPM shall return `TPM_RC_RANGE` if `objectHandle` is not in the proper
+  range as determined by `auth`"* (`0x8100_0000..=0x817F_FFFF`), followed by
+  item 9 (*"If `objectHandle` is not the same value as `persistentHandle`,
+  return `TPM_RC_HANDLE`"*).
+- **Fix:** Check the persistent handle range against `auth` and return
+  `TPM_RC_RANGE` (`+ H2`) before checking `objectHandle != persistentHandle` in
+  `EvictControl.c`.
+- **Reference implementation:** `EvictControl.c` checks
+  `objectHandle != persistentHandle` (`TPM_RC_HANDLE`) first, and then rejects
+  Owner eviction of a Platform persistent object via its hierarchy attribute
+  (`TPM_RC_HIERARCHY`) rather than `TPM_RC_RANGE`.
+- **tpm-rs:** Follows the specification: Owner eviction of a Platform-range
+  persistent handle returns `TPM_RC_RANGE + H2` before item 9's handle-equality
+  check.
+
+### Spec Conflict 6: `TPM2_ContextLoad` pre-cryptographic range checks on `TPMS_CONTEXT.sequence`
+
+- **Spec:** Part 2 §14.6.1 (*sequence* under *Parameters of `TPMS_CONTEXT`*)
+  states normatively: *"If an input value for `sequence` is larger than the
+  value used in any saved context, the TPM shall return an error
+  (`TPM_RC_VALUE`) and do no additional processing of the context. If the
+  context is a session context and the input value for `sequence` is less than
+  the current value of `contextID` minus the maximum range for sessions, the
+  TPM shall return an error (`TPM_RC_VALUE`) and do no additional processing of
+  the context."*
+- **Fix:** Validate `sequence` bounds for transient objects (`1..=objectContextID`)
+  and sessions (`sequence != 0`, `sequence < contextCounter`, and
+  `contextCounter - sequence <= MAX_CONTEXT_GAP`) in `TPM2_ContextLoad` before
+  evaluating the integrity HMAC or decrypting `contextBlob`.
+- **Reference implementation:** `ContextLoad.c` does not check `sequence`
+  against `gr.objectContextID` or `gr.contextCounter` before running
+  `CryptoCommon_HmacStart2B`, so out-of-range `sequence` values (including
+  pre-reset contexts when `objectContextID == 0` or `contextCounter == 1`)
+  undergo HMAC verification and fail with `TPM_RC_INTEGRITY` instead of
+  `TPM_RC_VALUE`.
+- **tpm-rs:** Follows the specification: `TPM2_ContextLoad` rejects
+  out-of-range `sequence` values with `TPM_RC_VALUE + P1` before any
+  cryptographic processing.

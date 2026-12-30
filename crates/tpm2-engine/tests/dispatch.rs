@@ -234,8 +234,9 @@ fn transact_rejects_too_small_response_buffers() {
         Err(ResponseBufferTooSmall)
     );
 
-    // Rejected calls must not advance RNG state beyond `Startup(Clear)`'s `null_proof` draw.
-    let next = (PROOF_SIZE as u8).wrapping_add(1);
+    // Rejected calls must not advance RNG state beyond `Startup(Clear)`'s
+    // `null_proof` and `null_seed` draws.
+    let next = ((PROOF_SIZE + tpm2_engine::state::PRIMARY_SEED_SIZE) as u8).wrapping_add(1);
     let mut full = [0u8; MAX_RESPONSE_SIZE];
     let out = engine.transact(Locality::ZERO, &req, &mut full).unwrap();
     assert_eq!(

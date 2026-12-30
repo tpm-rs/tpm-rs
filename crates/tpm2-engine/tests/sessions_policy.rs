@@ -30,22 +30,18 @@ use tpm2::{
     TpmtHa, TpmtHaBuf, TpmtKeyedHashScheme, TpmtSigScheme, TpmtSignature, TpmtSymDef,
     TpmtSymDefObject, TpmtTkAuth, TpmtTkVerified, Unmarshal, UnmarshalResponse,
 };
+use tpm2_boringssl::BoringSsl as CryptoBackend;
 use tpm2_client::sessions::PasswordSession;
 use tpm2_client::{ClientError, run_command, run_command_with_sessions};
 use tpm2_engine::nv::nv_capacity::NV_MEMORY_SIZE;
 use tpm2_engine::nv::ram_storage_mock::RamStorageMock;
 use tpm2_engine::object::{AuthBuf, KeyedHashSecret, LoadedObject, ObjectKey, SequenceType};
 use tpm2_engine::pcr::PcClientSha256Pcrs;
-use tpm2_engine::platform::{EvictData, FixedSlots, Platform};
+use tpm2_engine::platform::{FixedSlots, Platform};
 use tpm2_engine::state::{PROOF_SIZE, PersistentData, PolicyState, Session, SessionKind, State};
 use tpm2_engine::{Engine, MAX_RESPONSE_SIZE, ResponseBufferTooSmall};
-use tpm2_rustcrypto::RustCrypto;
 
 type TestClientError = ClientError<ResponseBufferTooSmall>;
-
-#[derive(Default)]
-struct DummyEvict;
-impl EvictData for DummyEvict {}
 
 #[derive(Default)]
 struct PolicyPlatform {
@@ -53,9 +49,8 @@ struct PolicyPlatform {
 }
 
 impl Platform for PolicyPlatform {
-    type Crypto = RustCrypto;
+    type Crypto = CryptoBackend;
     type IndexData = RamStorageMock<{ NV_MEMORY_SIZE as usize }>;
-    type EvictData = DummyEvict;
     type PcrState = PcClientSha256Pcrs;
     type ObjectSlots = FixedSlots<LoadedObject<Self::Crypto>, 16>;
     type SessionSlots = FixedSlots<Session, 4>;
@@ -67,11 +62,15 @@ impl Platform for PolicyPlatform {
     fn time_ms(&self) -> u64 {
         self.now_ms.get()
     }
+
+    fn self_test(&mut self, _full_test: bool) -> Result<(), CryptoError> {
+        Ok(())
+    }
 }
 
 fn new_provisioned_state() -> State<PolicyPlatform> {
     let mut state = State::<PolicyPlatform>::default();
-    let mut rng = <RustCrypto as Random>::Rng::default();
+    let mut rng = <CryptoBackend as Random>::Rng::default();
     state.nv.persistent = PersistentData::provision(&mut rng).unwrap();
     state
 }
@@ -168,7 +167,7 @@ fn make_name(tag_byte: u8, alg: TpmiAlgHash) -> NameBuf {
 
 fn sha256(parts: &[&[u8]]) -> Vec<u8> {
     let mut out = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
-    hash::<RustCrypto>(TpmiAlgHash::Sha256, parts, &mut out)
+    hash::<CryptoBackend>(TpmiAlgHash::Sha256, parts, &mut out)
         .unwrap()
         .digest()
         .to_vec()
@@ -176,7 +175,7 @@ fn sha256(parts: &[&[u8]]) -> Vec<u8> {
 
 fn sha384(parts: &[&[u8]]) -> Vec<u8> {
     let mut out = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
-    hash::<RustCrypto>(TpmiAlgHash::Sha384, parts, &mut out)
+    hash::<CryptoBackend>(TpmiAlgHash::Sha384, parts, &mut out)
         .unwrap()
         .digest()
         .to_vec()
@@ -230,23 +229,23 @@ fn make_ecdsa_key(
     attrs: TpmaObject,
     include_private: bool,
     auth: &[u8],
-) -> (LoadedObject<RustCrypto>, EccPrivateKey<RustCrypto>) {
-    let mut rng = <RustCrypto as Random>::Rng::default();
-    let priv_key = EccPrivateKey::<RustCrypto>::generate(&mut rng, curve_id, scheme).unwrap();
+) -> (LoadedObject<CryptoBackend>, EccPrivateKey<CryptoBackend>) {
+    let mut rng = <CryptoBackend as Random>::Rng::default();
+    let priv_key = EccPrivateKey::<CryptoBackend>::generate(&mut rng, curve_id, scheme).unwrap();
     let mut x = [0u8; tpm2::crypto::MAX_ECC_COORD_BYTES];
     let mut y = [0u8; tpm2::crypto::MAX_ECC_COORD_BYTES];
     let pt = priv_key.point(&mut x, &mut y).unwrap();
-    let pub_key = EccPublicKey::<RustCrypto>::load(curve_id, scheme, pt)
+    let pub_key = EccPublicKey::<CryptoBackend>::load(curve_id, scheme, pt)
         .unwrap()
         .unwrap();
     let priv_clone = if include_private {
         let mut d_buf = [0u8; tpm2::crypto::MAX_ECC_COORD_BYTES];
         let d = priv_key.scalar(&mut d_buf).unwrap();
-        let pub_for_priv = EccPublicKey::<RustCrypto>::load(curve_id, scheme, pt)
+        let pub_for_priv = EccPublicKey::<CryptoBackend>::load(curve_id, scheme, pt)
             .unwrap()
             .unwrap();
         Some(
-            EccPrivateKey::<RustCrypto>::load(pub_for_priv, d)
+            EccPrivateKey::<CryptoBackend>::load(pub_for_priv, d)
                 .unwrap()
                 .unwrap(),
         )
@@ -261,6 +260,11 @@ fn make_ecdsa_key(
         name: make_name(handle.0 as u8, TpmiAlgHash::Sha256),
         qualified_name: make_name((handle.0 as u8).wrapping_add(0x40), TpmiAlgHash::Sha256),
         auth_value: AuthBuf::from_slice(auth).unwrap(),
+        auth_policy: Default::default(),
+        seed_value: Default::default(),
+        st_clear: false,
+        is_external: false,
+        is_evict_copy: false,
         sequence: None,
         key: ObjectKey::Ecc {
             parms: TpmsEccParms {
@@ -282,12 +286,12 @@ fn make_mldsa_key(
     parameter_set: TpmiMldsaParms,
     prehash: Option<TpmiAlgHash>,
     attrs: TpmaObject,
-) -> (LoadedObject<RustCrypto>, MldsaPrivateKey<RustCrypto>) {
-    let mut rng = <RustCrypto as Random>::Rng::default();
-    let priv_key = MldsaPrivateKey::<RustCrypto>::generate(&mut rng, parameter_set).unwrap();
+) -> (LoadedObject<CryptoBackend>, MldsaPrivateKey<CryptoBackend>) {
+    let mut rng = <CryptoBackend as Random>::Rng::default();
+    let priv_key = MldsaPrivateKey::<CryptoBackend>::generate(&mut rng, parameter_set).unwrap();
     let mut pk_buf = [0u8; TpmiMldsaParms::MAX_PUB_KEY_BYTES];
     let pk = priv_key.public(&mut pk_buf).unwrap();
-    let pub_key = MldsaPublicKey::<RustCrypto>::load(parameter_set, pk)
+    let pub_key = MldsaPublicKey::<CryptoBackend>::load(parameter_set, pk)
         .unwrap()
         .unwrap();
     let key = match prehash {
@@ -316,6 +320,11 @@ fn make_mldsa_key(
         name: make_name(handle.0 as u8, TpmiAlgHash::Sha256),
         qualified_name: make_name((handle.0 as u8).wrapping_add(0x60), TpmiAlgHash::Sha256),
         auth_value: AuthBuf::default(),
+        auth_policy: Default::default(),
+        seed_value: Default::default(),
+        st_clear: false,
+        is_external: false,
+        is_evict_copy: false,
         sequence: None,
         key,
     };
@@ -352,7 +361,7 @@ fn expected_auth_ticket_hmac(
         }
     }
     let mut out = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
-    hmac::<RustCrypto>(
+    hmac::<CryptoBackend>(
         PolicyPlatform::CONTEXT_INTEGRITY_HASH_ALG,
         proof,
         &parts,
@@ -458,22 +467,23 @@ fn start_auth_session_unbound_salted_bound_and_errors() {
     engine.state_mut().objects.insert(ecc_obj).unwrap();
 
     // Encrypt salt to `h_ecc_dec` with label `c"SECRET"`.
-    let mut rng = <RustCrypto as Random>::Rng::default();
-    let eph = EccPrivateKey::<RustCrypto>::generate(&mut rng, TpmEccCurve::NistP256, None).unwrap();
+    let mut rng = <CryptoBackend as Random>::Rng::default();
+    let eph =
+        EccPrivateKey::<CryptoBackend>::generate(&mut rng, TpmEccCurve::NistP256, None).unwrap();
     let mut ex = [0u8; tpm2::crypto::MAX_ECC_COORD_BYTES];
     let mut ey = [0u8; tpm2::crypto::MAX_ECC_COORD_BYTES];
     let eph_pt = eph.point(&mut ex, &mut ey).unwrap();
     let mut px = [0u8; tpm2::crypto::MAX_ECC_COORD_BYTES];
     let mut py = [0u8; tpm2::crypto::MAX_ECC_COORD_BYTES];
     let parent_pt = ecc_priv.point(&mut px, &mut py).unwrap();
-    let parent_pub = EccPublicKey::<RustCrypto>::load(TpmEccCurve::NistP256, None, parent_pt)
+    let parent_pub = EccPublicKey::<CryptoBackend>::load(TpmEccCurve::NistP256, None, parent_pt)
         .unwrap()
         .unwrap();
     let mut zx: EccCoordBuffer = [0u8; tpm2::crypto::MAX_ECC_COORD_BYTES];
     let mut zy: EccCoordBuffer = [0u8; tpm2::crypto::MAX_ECC_COORD_BYTES];
     let z = eph.ecdh(&parent_pub, &mut zx, &mut zy).unwrap().unwrap();
     let mut expected_salt = [0u8; 32];
-    kdfe::<RustCrypto>(
+    kdfe::<CryptoBackend>(
         TpmiAlgHash::Sha256,
         z.x.as_slice(),
         c"SECRET",
@@ -499,7 +509,7 @@ fn start_auth_session_unbound_salted_bound_and_errors() {
     secret.extend_from_slice(b"ownerpw"); // trailing zeros stripped
     secret.extend_from_slice(&expected_salt);
     let mut expected_key = [0u8; 32];
-    kdfa::<RustCrypto>(
+    kdfa::<CryptoBackend>(
         TpmiAlgHash::Sha256,
         &secret,
         c"ATH",
@@ -522,7 +532,7 @@ fn start_auth_session_unbound_salted_bound_and_errors() {
         assert!(!sess.is_da_bound);
     }
 
-    // 3. Session table is now full (4/4) -> SESSION_HANDLES (Part 3 §11.1).
+    // 3. Loaded session RAM slots are now full (4/4) -> SESSION_MEMORY (Part 3 §11.1 / §5.16).
     assert_eq!(
         start_session(
             &mut engine,
@@ -534,7 +544,7 @@ fn start_auth_session_unbound_salted_bound_and_errors() {
             None,
             TpmiAlgHash::Sha256,
         ),
-        Err(ClientError::Tpm(TpmRc::SESSION_HANDLES))
+        Err(ClientError::Tpm(TpmRc::SESSION_MEMORY))
     );
 
     // Clear sessions to test policy-lockout bind, ML-KEM salt, and errors.
@@ -560,7 +570,7 @@ fn start_auth_session_unbound_salted_bound_and_errors() {
         assert!(sess.is_da_bound);
         assert!(sess.is_lockout_bound);
         let mut expected_key = [0u8; 32];
-        kdfa::<RustCrypto>(
+        kdfa::<CryptoBackend>(
             TpmiAlgHash::Sha256,
             &expected_salt,
             c"ATH",
@@ -574,10 +584,10 @@ fn start_auth_session_unbound_salted_bound_and_errors() {
     // ML-KEM salted session.
     let h_mlkem = Handle(0x8000_0003);
     let kem_priv =
-        MlkemPrivateKey::<RustCrypto>::generate(&mut rng, TpmiMlkemParms::Mlkem512).unwrap();
+        MlkemPrivateKey::<CryptoBackend>::generate(&mut rng, TpmiMlkemParms::Mlkem768).unwrap();
     let mut pk_buf: MlkemPubKeyBuffer = [0u8; TpmiMlkemParms::MAX_PUB_KEY_BYTES];
     let pk_bytes = kem_priv.public(&mut pk_buf).unwrap();
-    let kem_pub = MlkemPublicKey::<RustCrypto>::load(TpmiMlkemParms::Mlkem512, pk_bytes)
+    let kem_pub = MlkemPublicKey::<CryptoBackend>::load(TpmiMlkemParms::Mlkem768, pk_bytes)
         .unwrap()
         .unwrap();
     let mut ct_buf = [0u8; TpmiMlkemParms::MAX_CT_BYTES];
@@ -586,7 +596,7 @@ fn start_auth_session_unbound_salted_bound_and_errors() {
         .encapsulate(&mut rng, &mut ct_buf, &mut ss_buf)
         .unwrap();
     let mut expected_kem_salt = [0u8; 32];
-    kdfa::<RustCrypto>(
+    kdfa::<CryptoBackend>(
         TpmiAlgHash::Sha256,
         ss.as_slice(),
         c"SECRET",
@@ -594,7 +604,7 @@ fn start_auth_session_unbound_salted_bound_and_errors() {
         &mut expected_kem_salt,
     )
     .unwrap();
-    let kem_pub2 = MlkemPublicKey::<RustCrypto>::load(TpmiMlkemParms::Mlkem512, pk_bytes)
+    let kem_pub2 = MlkemPublicKey::<CryptoBackend>::load(TpmiMlkemParms::Mlkem768, pk_bytes)
         .unwrap()
         .unwrap();
     engine
@@ -608,11 +618,16 @@ fn start_auth_session_unbound_salted_bound_and_errors() {
             name: make_name(3, TpmiAlgHash::Sha256),
             qualified_name: make_name(0x43, TpmiAlgHash::Sha256),
             auth_value: AuthBuf::default(),
+            auth_policy: Default::default(),
+            seed_value: Default::default(),
+            st_clear: false,
+            is_external: false,
+            is_evict_copy: false,
             sequence: None,
             key: ObjectKey::Mlkem {
                 parms: TpmsMlkemParms {
                     symmetric: None,
-                    parameter_set: TpmiMlkemParms::Mlkem512,
+                    parameter_set: TpmiMlkemParms::Mlkem768,
                 },
                 public: kem_pub2,
                 private: Some(kem_priv),
@@ -631,7 +646,7 @@ fn start_auth_session_unbound_salted_bound_and_errors() {
     )
     .unwrap();
     let mut expected_kem_key = [0u8; 32];
-    kdfa::<RustCrypto>(
+    kdfa::<CryptoBackend>(
         TpmiAlgHash::Sha256,
         &expected_kem_salt,
         c"ATH",
@@ -801,9 +816,15 @@ fn start_auth_session_unbound_salted_bound_and_errors() {
             name: make_name(6, TpmiAlgHash::Sha256),
             qualified_name: make_name(0x46, TpmiAlgHash::Sha256),
             auth_value: AuthBuf::default(),
+            auth_policy: Default::default(),
+            seed_value: Default::default(),
+            st_clear: false,
+            is_external: false,
+            is_evict_copy: false,
             sequence: None,
             key: ObjectKey::KeyedHash {
                 scheme: None,
+                unique: Default::default(),
                 secret: KeyedHashSecret::new(b"secret"),
             },
         })
@@ -824,7 +845,7 @@ fn start_auth_session_unbound_salted_bound_and_errors() {
 
     // ML-DSA tpmKey with DECRYPT set -> KEY + H1 (not VALUE + P2).
     let h_mldsa = Handle(0x8000_0008);
-    let dsa_priv = tpm2::crypto::MldsaPrivateKey::<RustCrypto>::generate(
+    let dsa_priv = tpm2::crypto::MldsaPrivateKey::<CryptoBackend>::generate(
         &mut rng,
         tpm2::TpmiMldsaParms::Mldsa44,
     )
@@ -832,7 +853,7 @@ fn start_auth_session_unbound_salted_bound_and_errors() {
     let mut dsa_pk_buf = [0u8; tpm2::TpmiMldsaParms::MAX_PUB_KEY_BYTES];
     let dsa_pk = dsa_priv.public(&mut dsa_pk_buf).unwrap();
     let dsa_pub =
-        tpm2::crypto::MldsaPublicKey::<RustCrypto>::load(tpm2::TpmiMldsaParms::Mldsa44, dsa_pk)
+        tpm2::crypto::MldsaPublicKey::<CryptoBackend>::load(tpm2::TpmiMldsaParms::Mldsa44, dsa_pk)
             .unwrap()
             .unwrap();
     engine
@@ -846,6 +867,11 @@ fn start_auth_session_unbound_salted_bound_and_errors() {
             name: make_name(8, TpmiAlgHash::Sha256),
             qualified_name: make_name(0x48, TpmiAlgHash::Sha256),
             auth_value: AuthBuf::default(),
+            auth_policy: Default::default(),
+            seed_value: Default::default(),
+            st_clear: false,
+            is_external: false,
+            is_evict_copy: false,
             sequence: None,
             key: ObjectKey::Mldsa {
                 parms: tpm2::TpmsMldsaParms {
@@ -877,13 +903,13 @@ fn start_auth_session_unbound_salted_bound_and_errors() {
 /// codes in `TPM2_StartAuthSession`.
 struct PartialCrypto;
 impl tpm2::crypto::backend::Random for PartialCrypto {
-    type Rng = <RustCrypto as Random>::Rng;
-    type Drbg = <RustCrypto as Random>::Drbg;
+    type Rng = <CryptoBackend as Random>::Rng;
+    type Drbg = <CryptoBackend as Random>::Drbg;
 }
 impl tpm2::crypto::backend::Hash for PartialCrypto {
     type Sha1 = !;
-    type Sha256 = <RustCrypto as tpm2::crypto::backend::Hash>::Sha256;
-    type Sha384 = <RustCrypto as tpm2::crypto::backend::Hash>::Sha384;
+    type Sha256 = <CryptoBackend as tpm2::crypto::backend::Hash>::Sha256;
+    type Sha384 = <CryptoBackend as tpm2::crypto::backend::Hash>::Sha384;
     type Sha512 = !;
     type Sm3_256 = !;
     type Sha3_256 = !;
@@ -892,7 +918,7 @@ impl tpm2::crypto::backend::Hash for PartialCrypto {
 }
 impl tpm2::crypto::backend::Hmac for PartialCrypto {
     type Sha1 = !;
-    type Sha256 = <RustCrypto as tpm2::crypto::backend::Hmac>::Sha256;
+    type Sha256 = <CryptoBackend as tpm2::crypto::backend::Hmac>::Sha256;
     type Sha384 = !;
     type Sha512 = !;
     type Sm3_256 = !;
@@ -910,7 +936,7 @@ impl tpm2::crypto::backend::Cmac for PartialCrypto {
     type Camellia256 = !;
 }
 impl tpm2::crypto::backend::Symmetric for PartialCrypto {
-    type Aes128 = <RustCrypto as tpm2::crypto::backend::Symmetric>::Aes128;
+    type Aes128 = <CryptoBackend as tpm2::crypto::backend::Symmetric>::Aes128;
     type Aes192 = !;
     type Aes256 = !;
     type Sm4_128 = !;
@@ -1072,7 +1098,7 @@ impl tpm2::crypto::backend::Mlkem for PartialCrypto {
 }
 impl tpm2::crypto::Crypto for PartialCrypto {
     fn ct_eq(a: &[u8], b: &[u8]) -> bool {
-        <RustCrypto as tpm2::crypto::Crypto>::ct_eq(a, b)
+        <CryptoBackend as tpm2::crypto::Crypto>::ct_eq(a, b)
     }
 }
 
@@ -1081,7 +1107,6 @@ struct PartialPlatform;
 impl Platform for PartialPlatform {
     type Crypto = PartialCrypto;
     type IndexData = RamStorageMock<{ NV_MEMORY_SIZE as usize }>;
-    type EvictData = DummyEvict;
     type PcrState = PcClientSha256Pcrs;
     type ObjectSlots = FixedSlots<LoadedObject<Self::Crypto>, 4>;
     type SessionSlots = FixedSlots<Session, 4>;
@@ -1091,6 +1116,10 @@ impl Platform for PartialPlatform {
     }
     fn time_ms(&self) -> u64 {
         0
+    }
+
+    fn self_test(&mut self, _full_test: bool) -> Result<(), CryptoError> {
+        Ok(())
     }
 }
 
@@ -1220,6 +1249,11 @@ fn start_auth_session_partial_backend_error_codes() {
             name: make_name(1, TpmiAlgHash::Sha256),
             qualified_name: make_name(0x41, TpmiAlgHash::Sha256),
             auth_value: AuthBuf::default(),
+            auth_policy: Default::default(),
+            seed_value: Default::default(),
+            st_clear: false,
+            is_external: false,
+            is_evict_copy: false,
             sequence: None,
             key: ObjectKey::Rsa {
                 parms: tpm2::TpmsRsaParms {
@@ -1279,6 +1313,11 @@ fn start_auth_session_partial_backend_error_codes() {
             name: make_name(2, TpmiAlgHash::Sha256),
             qualified_name: make_name(0x42, TpmiAlgHash::Sha256),
             auth_value: AuthBuf::default(),
+            auth_policy: Default::default(),
+            seed_value: Default::default(),
+            st_clear: false,
+            is_external: false,
+            is_evict_copy: false,
             sequence: None,
             key: ObjectKey::Rsa {
                 parms: tpm2::TpmsRsaParms {
@@ -1570,7 +1609,7 @@ fn policy_basic_commands_or_and_restart() {
         get_policy_digest(&mut engine, unloaded_policy),
         Err(ClientError::Tpm(TpmRc::REFERENCE_H0))
     );
-    let out_of_range_policy = Handle(0x0300_0009);
+    let out_of_range_policy = Handle(0x0300_0040);
     assert_eq!(
         get_policy_digest(&mut engine, out_of_range_policy),
         Err(ClientError::Tpm(TpmRc::VALUE.with(Position::handle(1))))
@@ -1950,8 +1989,8 @@ fn policy_nv_all_operations_auth_and_trial() {
     let pub_len = pub_written.marshal(&mut pub_bytes);
     let mut nv_name_buf = [0u8; Name::MAX_BYTES];
     let mut pub_hash = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
-    let nv_ha =
-        hash::<RustCrypto>(TpmiAlgHash::Sha256, &[&pub_bytes[..pub_len]], &mut pub_hash).unwrap();
+    let nv_ha = hash::<CryptoBackend>(TpmiAlgHash::Sha256, &[&pub_bytes[..pub_len]], &mut pub_hash)
+        .unwrap();
     let nv_name_bytes = Name::Digest(nv_ha).to_bytes(&mut nv_name_buf).to_vec();
 
     // Test all 12 comparison ops against `operandA = [0x80, 0x0F]` at offset 0:
@@ -2125,7 +2164,7 @@ fn policy_authorize_end_to_end_with_verify_digest_signature() {
     // Sign `H_sha384(approvedPolicy || policyRef)` and verify with `TPM2_VerifyDigestSignature`
     // to obtain a live `TPM_ST_DIGEST_VERIFIED` ticket.
     let a_hash = sha384(&[&approved_policy, policy_ref]);
-    let mut rng = <RustCrypto as Random>::Rng::default();
+    let mut rng = <CryptoBackend as Random>::Rng::default();
     let mut sig_buf: SignatureBuffer = [0u8; MAX_SIGNATURE_BYTES];
     let sig = auth_priv
         .sign(
@@ -2266,7 +2305,7 @@ fn policy_authorize_end_to_end_with_verify_digest_signature() {
         ),
         (Handle::RH_PLATFORM, engine.state().nv.persistent.ph_proof),
     ] {
-        let mac = hmac::<RustCrypto>(
+        let mac = hmac::<CryptoBackend>(
             PolicyPlatform::CONTEXT_INTEGRITY_HASH_ALG,
             &proof,
             &[
@@ -2419,7 +2458,7 @@ fn policy_authorize_end_to_end_with_verify_digest_signature() {
     let cur = get_policy_digest(&mut engine, h_policy).unwrap();
     let verified_a_hash = sha256(&[&cur, policy_ref]); // keySign.nameAlg = SHA-256
     let mut mac_buf = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
-    let verified_mac = hmac::<RustCrypto>(
+    let verified_mac = hmac::<CryptoBackend>(
         PolicyPlatform::CONTEXT_INTEGRITY_HASH_ALG,
         &sh_proof,
         &[
@@ -2449,7 +2488,7 @@ fn policy_authorize_end_to_end_with_verify_digest_signature() {
     .unwrap();
 
     let cur2 = get_policy_digest(&mut engine, h_policy).unwrap();
-    let msg_mac = hmac::<RustCrypto>(
+    let msg_mac = hmac::<CryptoBackend>(
         PolicyPlatform::CONTEXT_INTEGRITY_HASH_ALG,
         &sh_proof,
         &[
@@ -2749,8 +2788,20 @@ fn policy_secret_entities_timeouts_tickets_and_epoch() {
             name: NameBuf::Empty,
             qualified_name: NameBuf::Empty,
             auth_value: AuthBuf::from_slice(b"seqpw").unwrap(),
+            auth_policy: Default::default(),
+            seed_value: Default::default(),
+            st_clear: false,
+            is_external: false,
+            is_evict_copy: false,
             sequence: Some(SequenceType::Hash),
-            key: ObjectKey::Sym { has_private: false },
+            key: ObjectKey::Sym {
+                parms: tpm2::TpmtSymDefObject {
+                    alg: tpm2::AlgSym::Aes128,
+                    mode: Some(tpm2::TpmiAlgSymMode::Cipher(tpm2::TpmiAlgCipherMode::Cfb)),
+                },
+                unique: Default::default(),
+                key: None,
+            },
         })
         .unwrap();
     let seq_out = run_command_with_sessions(
@@ -2940,7 +2991,7 @@ fn policy_signed_asymmetric_keys_tickets_and_364_restrictions() {
     let sh_proof = engine.state().nv.persistent.sh_proof;
 
     let mut rsp = [0u8; MAX_RESPONSE_SIZE];
-    let mut rng = <RustCrypto as Random>::Rng::default();
+    let mut rng = <CryptoBackend as Random>::Rng::default();
 
     // Load public-only ECDSA P-256, Ed25519 (EdDSA), pure ML-DSA-44, and HashML-DSA-44 keys.
     let h_ec = Handle(0x8000_0001);
@@ -3229,9 +3280,15 @@ fn policy_signed_asymmetric_keys_tickets_and_364_restrictions() {
             name: kh_name.clone(),
             qualified_name: make_name(0x45, TpmiAlgHash::Sha256),
             auth_value: AuthBuf::default(),
+            auth_policy: Default::default(),
+            seed_value: Default::default(),
+            st_clear: false,
+            is_external: false,
+            is_evict_copy: false,
             sequence: None,
             key: ObjectKey::KeyedHash {
                 scheme: Some(TpmtKeyedHashScheme::Hmac(TpmiAlgHash::Sha256)),
+                unique: Default::default(),
                 secret: KeyedHashSecret::new(b"hmac-key"),
             },
         })
@@ -3330,49 +3387,6 @@ fn policy_signed_asymmetric_keys_tickets_and_364_restrictions() {
         Err(TpmRc::EXPIRED.with(Position::parameter(4)))
     );
     engine.platform().now_ms.set(0);
-
-    //    - SM2 signing key rejected with SCHEME + H1 on non-trial `h_policy`
-    //      (until SM2 `Z_A` curve-parameter hashing is implemented), while
-    //      succeeding on trial `h_trial`.
-    let h_sm2 = Handle(0x8000_000A);
-    let (sm2_obj, _) = make_ecdsa_key(
-        h_sm2,
-        Handle::RH_OWNER,
-        TpmEccCurve::SM2P256,
-        Some(TpmtEccScheme::Sm2(TpmiAlgHash::Sha256)),
-        TpmaObject::SIGN_ENCRYPT,
-        false,
-        b"",
-    );
-    engine.state_mut().objects.insert(sm2_obj).unwrap();
-    assert_eq!(
-        exec_policy_signed(
-            &mut engine,
-            &PolicySigned {
-                auth_object: obj_handle(h_sm2),
-                policy_session: h_policy,
-                nonce_tpm: Tpm2bNonce::default(),
-                cp_hash_a: Tpm2bDigest::default(),
-                policy_ref: Tpm2bNonce::default(),
-                expiration: 0,
-                auth: dummy_sig,
-            },
-        ),
-        Err(TpmRc::SCHEME.with(Position::handle(1)))
-    );
-    exec_policy_signed(
-        &mut engine,
-        &PolicySigned {
-            auth_object: obj_handle(h_sm2),
-            policy_session: h_trial,
-            nonce_tpm: Tpm2bNonce::default(),
-            cp_hash_a: Tpm2bDigest::default(),
-            policy_ref: Tpm2bNonce::default(),
-            expiration: 0,
-            auth: dummy_sig,
-        },
-    )
-    .unwrap();
 
     //    - Unimplemented (`ECDAA`/`ECSchnorr`) and backend-unsupported (`SM2` on
     //      `RustCrypto`) `cmd.auth` signature schemes are rejected with
@@ -3539,13 +3553,13 @@ fn policy_signed_asymmetric_keys_tickets_and_364_restrictions() {
 struct PartialSigCrypto;
 
 impl Random for PartialSigCrypto {
-    type Rng = <RustCrypto as Random>::Rng;
-    type Drbg = <RustCrypto as Random>::Drbg;
+    type Rng = <CryptoBackend as Random>::Rng;
+    type Drbg = <CryptoBackend as Random>::Drbg;
 }
 impl Hash for PartialSigCrypto {
     type Sha1 = !;
-    type Sha256 = <RustCrypto as Hash>::Sha256;
-    type Sha384 = <RustCrypto as Hash>::Sha384;
+    type Sha256 = <CryptoBackend as Hash>::Sha256;
+    type Sha384 = <CryptoBackend as Hash>::Sha384;
     type Sha512 = !;
     type Sm3_256 = !;
     type Sha3_256 = !;
@@ -3554,7 +3568,7 @@ impl Hash for PartialSigCrypto {
 }
 impl Hmac for PartialSigCrypto {
     type Sha1 = !;
-    type Sha256 = <RustCrypto as Hmac>::Sha256;
+    type Sha256 = <CryptoBackend as Hmac>::Sha256;
     type Sha384 = !;
     type Sha512 = !;
     type Sm3_256 = !;
@@ -3740,7 +3754,7 @@ impl Mlkem for PartialSigCrypto {
 }
 impl Crypto for PartialSigCrypto {
     fn ct_eq(a: &[u8], b: &[u8]) -> bool {
-        RustCrypto::ct_eq(a, b)
+        CryptoBackend::ct_eq(a, b)
     }
 }
 
@@ -3750,7 +3764,6 @@ struct PartialSigPlatform;
 impl Platform for PartialSigPlatform {
     type Crypto = PartialSigCrypto;
     type IndexData = RamStorageMock<{ NV_MEMORY_SIZE as usize }>;
-    type EvictData = DummyEvict;
     type PcrState = PcClientSha256Pcrs;
     type ObjectSlots = FixedSlots<LoadedObject<Self::Crypto>, 4>;
     type SessionSlots = FixedSlots<Session, 4>;
@@ -3761,6 +3774,10 @@ impl Platform for PartialSigPlatform {
 
     fn time_ms(&self) -> u64 {
         0
+    }
+
+    fn self_test(&mut self, _full_test: bool) -> Result<(), CryptoError> {
+        Ok(())
     }
 }
 
@@ -3817,8 +3834,20 @@ fn policy_signed_validates_signature_scheme_and_hash_at_unmarshal() {
             name: make_name(1, TpmiAlgHash::Sha256),
             qualified_name: make_name(0x41, TpmiAlgHash::Sha256),
             auth_value: AuthBuf::default(),
+            auth_policy: Default::default(),
+            seed_value: Default::default(),
+            st_clear: false,
+            is_external: false,
+            is_evict_copy: false,
             sequence: None,
-            key: ObjectKey::Sym { has_private: false },
+            key: ObjectKey::Sym {
+                parms: tpm2::TpmtSymDefObject {
+                    alg: tpm2::AlgSym::Aes128,
+                    mode: Some(tpm2::TpmiAlgSymMode::Cipher(tpm2::TpmiAlgCipherMode::Cfb)),
+                },
+                unique: Default::default(),
+                key: None,
+            },
         })
         .unwrap();
 
@@ -3941,8 +3970,20 @@ fn policy_signed_validates_signature_scheme_and_hash_at_unmarshal() {
             name: make_name(1, TpmiAlgHash::Sha256),
             qualified_name: make_name(0x41, TpmiAlgHash::Sha256),
             auth_value: AuthBuf::default(),
+            auth_policy: Default::default(),
+            seed_value: Default::default(),
+            st_clear: false,
+            is_external: false,
+            is_evict_copy: false,
             sequence: None,
-            key: ObjectKey::Sym { has_private: false },
+            key: ObjectKey::Sym {
+                parms: tpm2::TpmtSymDefObject {
+                    alg: tpm2::AlgSym::Aes128,
+                    mode: Some(tpm2::TpmiAlgSymMode::Cipher(tpm2::TpmiAlgCipherMode::Cfb)),
+                },
+                unique: Default::default(),
+                key: None,
+            },
         })
         .unwrap();
     test_engine

@@ -14,7 +14,7 @@ use crate::nv::index::NvIndexHeader;
 use crate::object::reference_handle_rc;
 use crate::pcr::PcrState;
 use crate::platform::Platform;
-use crate::state::Session;
+use crate::state::{MAX_ACTIVE_SESSIONS, SESSION_INDEX_MASK, Session};
 
 /// Byte length of the TPM-specific `timeout` buffer returned by
 /// `TPM2_PolicySigned` and `TPM2_PolicySecret`.
@@ -164,7 +164,7 @@ impl<P: Platform> Engine<'_, P> {
         pos: Position,
     ) -> Result<&Session, TpmRc> {
         if handle.handle_type() != Some(TpmHt::PolicySession)
-            || (handle.0 & 0x00FF_FFFF) as usize >= self.state.sessions.capacity()
+            || (handle.0 & SESSION_INDEX_MASK) as usize >= MAX_ACTIVE_SESSIONS
         {
             return Err(TpmRc::VALUE.with(pos));
         }
@@ -186,7 +186,7 @@ impl<P: Platform> Engine<'_, P> {
         pos: Position,
     ) -> Result<&mut Session, TpmRc> {
         if handle.handle_type() != Some(TpmHt::PolicySession)
-            || (handle.0 & 0x00FF_FFFF) as usize >= self.state.sessions.capacity()
+            || (handle.0 & SESSION_INDEX_MASK) as usize >= MAX_ACTIVE_SESSIONS
         {
             return Err(TpmRc::VALUE.with(pos));
         }
@@ -204,12 +204,13 @@ impl<P: Platform> Engine<'_, P> {
     /// Resolves load status and hierarchy enablement for a non-null
     /// `TPMI_DH_ENTITY` handle (Part 3 §5.4 `EntityGetLoadStatus`).
     pub(crate) fn resolve_entity(
-        &self,
+        &mut self,
         handle: Handle,
         pos: Position,
     ) -> Result<ResolvedEntity, TpmRc> {
         match handle.handle_type() {
             Some(TpmHt::Transient | TpmHt::Persistent) => {
+                self.ensure_object_loaded(handle, pos, false)?;
                 let _ = self.resolve_object(handle, pos)?;
                 Ok(ResolvedEntity::Object(handle))
             }

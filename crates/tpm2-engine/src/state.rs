@@ -32,6 +32,25 @@ const _: () = assert!(
 
 pub(crate) const SESSION_INDEX_MASK: u32 = 0x00FF_FFFF;
 
+/// Maximum number of concurrently active sessions (loaded in RAM plus saved off-chip).
+///
+/// Matches `DEFAULT_MAX_ACTIVE_SESSIONS` in the TCG reference implementation;
+/// session handle indices fall in `0..MAX_ACTIVE_SESSIONS` (Part 1 §27.2.3).
+pub const MAX_ACTIVE_SESSIONS: usize = 64;
+
+/// Maximum allowed difference between [`ResetData::context_counter`] and a
+/// saved session's `sequence` (`2^16`, matching the 16-bit tracking entries in
+/// [`ResetData::context_array`]).
+pub(crate) const MAX_CONTEXT_GAP: u64 = 1u64 << 16;
+
+/// Distinguishes whether [`SessionStore::flush_session`] flushed an active
+/// in-RAM session or an off-chip saved session.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FlushedSession {
+    Loaded,
+    Saved,
+}
+
 /// Non-volatile clock update granularity in milliseconds (`TPM_PT_CLOCK_UPDATE`,
 /// `2^22` ms ≈ 69.9 minutes).
 ///
@@ -230,29 +249,156 @@ impl Drop for Session {
     }
 }
 
-/// Platform-sized table of active TPM sessions.
+/// Platform-sized table of loaded TPM sessions plus saved-session gap tracking.
 pub struct SessionStore<S> {
     slots: S,
+    /// Index into [`ResetData::context_array`] of the oldest currently saved
+    /// session, or `None` when no session contexts are saved off-chip.
+    oldest_saved_session: Option<usize>,
+    /// Handle of the current exclusive audit session (`g_exclusiveAuditSession`,
+    /// Part 1 §17.2), or `None` if no session is currently exclusive.
+    ///
+    /// Tracked as volatile TPM-level state so `TPM2_ContextSave`,
+    /// `TPM2_ContextLoad`, and unrelated `TPM2_FlushContext` calls preserve
+    /// audit exclusivity across off-chip saves and reloads.
+    exclusive_audit: Option<Handle>,
 }
 
 impl<S: SlotStorage> Default for SessionStore<S> {
     fn default() -> Self {
-        Self { slots: S::empty() }
+        Self {
+            slots: S::empty(),
+            oldest_saved_session: None,
+            exclusive_audit: None,
+        }
     }
 }
 
 impl<S: SlotStorage<Item = Session>> SessionStore<S> {
-    /// Returns the maximum number of active session slots (`MAX_ACTIVE_SESSIONS`).
+    /// Returns the maximum number of simultaneously loaded session slots in RAM.
     pub fn capacity(&self) -> usize {
         self.slots.as_slice().len()
     }
 
-    /// Clears all active sessions, dropping every slot in place so sensitive
-    /// session material is zeroized.
+    /// Returns the number of currently loaded RAM sessions.
+    pub fn len(&self) -> usize {
+        self.slots.as_slice().iter().flatten().count()
+    }
+
+    /// Returns `true` if no sessions are currently loaded in RAM.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Iterates over all currently loaded RAM sessions.
+    pub fn iter(&self) -> impl Iterator<Item = &Session> {
+        self.slots.as_slice().iter().flatten()
+    }
+
+    /// Returns the number of currently unoccupied RAM session slots.
+    pub fn free_slots(&self) -> usize {
+        self.slots
+            .as_slice()
+            .iter()
+            .filter(|slot| slot.is_none())
+            .count()
+    }
+
+    /// Clears all loaded RAM sessions, dropping every slot in place so sensitive
+    /// session material is zeroized, and clears the volatile exclusive audit
+    /// session handle.
     pub fn clear(&mut self) {
         for slot in self.slots.as_mut_slice() {
             *slot = None;
         }
+        self.exclusive_audit = None;
+    }
+
+    /// Returns the handle of the current exclusive audit session, if any.
+    pub const fn exclusive_audit(&self) -> Option<Handle> {
+        self.exclusive_audit
+    }
+
+    fn clear_exclusive_if_slot(&mut self, handle: Handle) {
+        if let Some(excl) = self.exclusive_audit
+            && (excl.0 & SESSION_INDEX_MASK) == (handle.0 & SESSION_INDEX_MASK)
+        {
+            self.exclusive_audit = None;
+        }
+    }
+
+    fn take_loaded_slot(&mut self, handle: Handle) -> Option<Session> {
+        if !matches!(
+            handle.handle_type(),
+            Some(TpmHt::HMACSession | TpmHt::PolicySession)
+        ) {
+            return None;
+        }
+        let target_index = handle.0 & SESSION_INDEX_MASK;
+        for slot in self.slots.as_mut_slice() {
+            if let Some(existing) = slot
+                && (existing.handle.0 & SESSION_INDEX_MASK) == target_index
+            {
+                return slot.take();
+            }
+        }
+        None
+    }
+
+    /// Reinitializes session tracking on TPM Reset (`Startup(CLEAR)` from non-STATE).
+    pub(crate) fn startup_reset(&mut self, reset: &mut ResetData) {
+        self.clear();
+        reset.object_context_id = 0;
+        reset.context_counter = 1;
+        reset.context_array = [0u16; MAX_ACTIVE_SESSIONS];
+        self.oldest_saved_session = None;
+    }
+
+    /// Reinitializes volatile session slots on TPM Restart or TPM Resume while
+    /// preserving saved session tracking entries in `reset.context_array`.
+    pub(crate) fn startup_preserve_saved(&mut self, reset: &ResetData) {
+        self.clear();
+        self.recompute_oldest_saved(reset);
+    }
+
+    /// Recomputes [`Self::oldest_saved_session`] from `reset.context_array` and
+    /// `reset.context_counter` (`ContextIdSetOldest`, `Session.c:110-137`).
+    pub(crate) fn recompute_oldest_saved(&mut self, reset: &ResetData) {
+        let low = reset.context_counter as u16;
+        let mut smallest = u16::MAX;
+        let mut oldest = None;
+        for (idx, &entry) in reset.context_array.iter().enumerate() {
+            if entry != 0 {
+                let dist = entry.wrapping_sub(low);
+                if dist <= smallest {
+                    smallest = dist;
+                    oldest = Some(idx);
+                }
+            }
+        }
+        self.oldest_saved_session = oldest;
+    }
+
+    /// Returns `true` when the saved-session context gap is maxed out, i.e. the
+    /// next `context_counter` low 16 bits would collide with the oldest saved
+    /// session's tracking entry.
+    pub(crate) fn is_gap_maxed(&self, reset: &ResetData) -> bool {
+        self.oldest_saved_session
+            .is_some_and(|idx| reset.context_array[idx] == reset.context_counter as u16)
+    }
+
+    /// Returns the index (`0..MAX_ACTIVE_SESSIONS`) of the oldest saved session, if any.
+    #[cfg(test)]
+    pub(crate) const fn oldest_saved_index(&self) -> Option<usize> {
+        self.oldest_saved_session
+    }
+
+    fn is_loaded_index(&self, idx: usize) -> bool {
+        self.slots
+            .as_slice()
+            .iter()
+            .flatten()
+            .any(|s| (s.handle.0 & SESSION_INDEX_MASK) as usize == idx)
     }
 
     /// Inserts or replaces the session entry matching `session.handle`'s 24-bit
@@ -292,6 +438,7 @@ impl<S: SlotStorage<Item = Session>> SessionStore<S> {
         *target.ok_or(TpmRc::SESSION_MEMORY)? = Some(session);
 
         if is_exclusive {
+            self.exclusive_audit = Some(inserted_handle);
             for existing in self.slots.as_mut_slice().iter_mut().flatten() {
                 if (existing.handle.0 & SESSION_INDEX_MASK) != inserted_index
                     && let SessionKind::Audit { exclusive, .. } = &mut existing.kind
@@ -299,6 +446,8 @@ impl<S: SlotStorage<Item = Session>> SessionStore<S> {
                     *exclusive = false;
                 }
             }
+        } else {
+            self.clear_exclusive_if_slot(inserted_handle);
         }
 
         Ok(())
@@ -343,27 +492,187 @@ impl<S: SlotStorage<Item = Session>> SessionStore<S> {
             .find(|s| (s.handle.0 & SESSION_INDEX_MASK) == target_index)
     }
 
-    /// Allocates a free session handle for `session_type`, returning
-    /// [`TpmRc::SESSION_HANDLES`] if no session slot is available.
-    pub fn allocate_handle(&self, session_type: TpmSe) -> Result<Handle, TpmRc> {
-        let slots = self.slots.as_slice();
-        if slots.iter().all(Option::is_some) {
-            return Err(TpmRc::SESSION_HANDLES);
+    /// Removes and returns the loaded session matching `handle`'s 24-bit
+    /// session index (`handle.0 & 0x00FF_FFFF`), ignoring the upper MSO byte
+    /// (`TPM_HT_HMAC_SESSION` vs `TPM_HT_POLICY_SESSION`, Part 3 §28.4).
+    pub fn remove_by_slot(&mut self, handle: Handle) -> Option<Session> {
+        let removed = self.take_loaded_slot(handle)?;
+        self.clear_exclusive_if_slot(removed.handle);
+        Some(removed)
+    }
+
+    /// Allocates a free session handle for `session_type` respecting loaded RAM
+    /// capacity, saved-session gap recycling, and [`MAX_ACTIVE_SESSIONS`]
+    /// (`SessionCreate` / `ContextIdSessionCreate`, Part 1 §27.5 & Part 3 §11.1).
+    pub(crate) fn allocate_active_handle(
+        &self,
+        session_type: TpmSe,
+        reset: &ResetData,
+    ) -> Result<Handle, TpmRc> {
+        let free = self.free_slots();
+        if free == 0 {
+            return Err(TpmRc::SESSION_MEMORY);
+        }
+        if free == 1 && self.is_gap_maxed(reset) {
+            return Err(TpmRc::CONTEXT_GAP);
         }
         let prefix = match session_type {
             TpmSe::HMAC => u32::from(u8::from(TpmHt::HMACSession)) << 24,
             TpmSe::Policy | TpmSe::Trial => u32::from(u8::from(TpmHt::PolicySession)) << 24,
         };
-        for idx in 0..=SESSION_INDEX_MASK {
-            let in_use = slots
-                .iter()
-                .flatten()
-                .any(|s| (s.handle.0 & SESSION_INDEX_MASK) == idx);
-            if !in_use {
-                return Ok(Handle(prefix | idx));
+        for (idx, &entry) in reset.context_array.iter().enumerate() {
+            if entry == 0 && !self.is_loaded_index(idx) {
+                return Ok(Handle(prefix | idx as u32));
             }
         }
         Err(TpmRc::SESSION_HANDLES)
+    }
+
+    /// Validates that loaded session `handle` can be saved without mutating
+    /// state, returning `(assigned_sequence, next_context_counter)`.
+    pub(crate) fn prepare_save_session(
+        &self,
+        handle: Handle,
+        reset: &ResetData,
+    ) -> Result<(u64, u64), TpmRc> {
+        let idx = (handle.0 & SESSION_INDEX_MASK) as usize;
+        if idx >= MAX_ACTIVE_SESSIONS || reset.context_array[idx] != 0 {
+            return Err(TpmRc::FAILURE);
+        }
+        if !self.get(handle).is_some_and(|s| s.handle == handle) {
+            return Err(TpmRc::FAILURE);
+        }
+        if self.is_gap_maxed(reset) {
+            return Err(TpmRc::CONTEXT_GAP);
+        }
+        let sequence = reset.context_counter;
+        if sequence == 0 || (sequence as u16) == 0 {
+            return Err(TpmRc::FAILURE);
+        }
+        let mut next_counter = sequence.checked_add(1).ok_or(TpmRc::TOO_MANY_CONTEXTS)?;
+        // Skip low-16-bit `0` because `0` marks an unsaved entry in `context_array`.
+        if (next_counter as u16) == 0 {
+            next_counter = next_counter
+                .checked_add(1)
+                .ok_or(TpmRc::TOO_MANY_CONTEXTS)?;
+        }
+        Ok((sequence, next_counter))
+    }
+
+    /// Commits a prepared session save: records `(sequence as u16)` in
+    /// `reset.context_array`, advances `reset.context_counter`, updates
+    /// [`Self::oldest_saved_session`], and drops the RAM copy.
+    pub(crate) fn commit_save_session(
+        &mut self,
+        handle: Handle,
+        sequence: u64,
+        next_counter: u64,
+        reset: &mut ResetData,
+    ) -> Result<(), TpmRc> {
+        let idx = (handle.0 & SESSION_INDEX_MASK) as usize;
+        if idx >= MAX_ACTIVE_SESSIONS {
+            return Err(TpmRc::FAILURE);
+        }
+        if self.take_loaded_slot(handle).is_none() {
+            return Err(TpmRc::FAILURE);
+        }
+        reset.context_array[idx] = sequence as u16;
+        reset.context_counter = next_counter;
+        if self.oldest_saved_session.is_none() {
+            self.oldest_saved_session = Some(idx);
+        }
+        Ok(())
+    }
+
+    /// Validates whether `(handle, sequence)` references a currently saved
+    /// session whose sequence number is consistent with `reset.context_array`
+    /// and `reset.context_counter` (`SequenceNumberForSavedContextIsValid`).
+    pub(crate) fn is_saved_sequence_valid(
+        &self,
+        handle: Handle,
+        sequence: u64,
+        reset: &ResetData,
+    ) -> bool {
+        if !matches!(
+            handle.handle_type(),
+            Some(TpmHt::HMACSession | TpmHt::PolicySession)
+        ) {
+            return false;
+        }
+        let idx = (handle.0 & SESSION_INDEX_MASK) as usize;
+        if idx >= MAX_ACTIVE_SESSIONS || self.is_loaded_index(idx) {
+            return false;
+        }
+        let stored = reset.context_array[idx];
+        stored != 0
+            && stored == (sequence as u16)
+            && sequence < reset.context_counter
+            && (reset.context_counter - sequence) <= MAX_CONTEXT_GAP
+    }
+
+    /// Loads a previously saved `session` back into a RAM slot, enforcing
+    /// [`TpmRc::SESSION_MEMORY`] and [`TpmRc::CONTEXT_GAP`] (`SessionContextLoad`).
+    pub(crate) fn load_saved_session(
+        &mut self,
+        mut session: Session,
+        reset: &mut ResetData,
+    ) -> Result<(), TpmRc> {
+        let idx = (session.handle.0 & SESSION_INDEX_MASK) as usize;
+        if idx >= MAX_ACTIVE_SESSIONS || reset.context_array[idx] == 0 {
+            return Err(TpmRc::FAILURE);
+        }
+        let free = self.free_slots();
+        if free == 0 {
+            return Err(TpmRc::SESSION_MEMORY);
+        }
+        if free == 1 && self.is_gap_maxed(reset) && self.oldest_saved_session != Some(idx) {
+            return Err(TpmRc::CONTEXT_GAP);
+        }
+        if let SessionKind::Audit { exclusive, .. } = &mut session.kind {
+            *exclusive = self.exclusive_audit == Some(session.handle);
+        }
+        self.insert(session)?;
+        reset.context_array[idx] = 0;
+        if self.oldest_saved_session == Some(idx) {
+            self.recompute_oldest_saved(reset);
+        }
+        Ok(())
+    }
+
+    /// Flushes either a loaded or a saved session matching `handle`'s 24-bit
+    /// index, ignoring the upper MSO byte (`0x02` vs `0x03`, Part 3 §28.4).
+    ///
+    /// Returns [`FlushedSession::Loaded`] if an in-RAM session was flushed,
+    /// [`FlushedSession::Saved`] if a saved session slot in `reset.context_array`
+    /// was cleared, or `None` if no active session existed at that index.
+    pub(crate) fn flush_session(
+        &mut self,
+        handle: Handle,
+        reset: &mut ResetData,
+    ) -> Option<FlushedSession> {
+        if !matches!(
+            handle.handle_type(),
+            Some(TpmHt::HMACSession | TpmHt::PolicySession)
+        ) {
+            return None;
+        }
+        let idx = (handle.0 & SESSION_INDEX_MASK) as usize;
+        if idx >= MAX_ACTIVE_SESSIONS {
+            return None;
+        }
+        if self.take_loaded_slot(handle).is_some() {
+            self.clear_exclusive_if_slot(handle);
+            return Some(FlushedSession::Loaded);
+        }
+        if reset.context_array[idx] != 0 {
+            self.clear_exclusive_if_slot(handle);
+            reset.context_array[idx] = 0;
+            if self.oldest_saved_session == Some(idx) {
+                self.recompute_oldest_saved(reset);
+            }
+            return Some(FlushedSession::Saved);
+        }
+        None
     }
 
     /// Marks the audit session with `handle` as the sole exclusive audit
@@ -381,6 +690,7 @@ impl<S: SlotStorage<Item = Session>> SessionStore<S> {
             }
             Some(_) => {}
         }
+        self.exclusive_audit = Some(handle);
         for session in self.slots.as_mut_slice().iter_mut().flatten() {
             if let SessionKind::Audit { exclusive, .. } = &mut session.kind {
                 *exclusive = session.handle == handle;
@@ -389,8 +699,10 @@ impl<S: SlotStorage<Item = Session>> SessionStore<S> {
         Ok(())
     }
 
-    /// Clears the exclusive audit flag on any active audit session.
+    /// Clears the exclusive audit session handle and the exclusive flag on any
+    /// active audit session.
     pub fn clear_exclusive_audit(&mut self) {
+        self.exclusive_audit = None;
         for session in self.slots.as_mut_slice().iter_mut().flatten() {
             if let SessionKind::Audit { exclusive, .. } = &mut session.kind {
                 *exclusive = false;
@@ -410,6 +722,11 @@ pub struct State<P: Platform> {
     pub failure: Option<FailureData>,
     /// Startup locality of the current boot cycle, or `None` before `TPM2_Startup`.
     pub(crate) startup_locality: Option<Locality>,
+    /// Previous shutdown's orderly state captured by `TPM2_Startup`
+    /// (`g_prevOrderlyState`), used for `TPMA_STARTUP_CLEAR::ORDERLY`.
+    pub(crate) prev_orderly_state: Option<OrderlyState>,
+    /// Whether `TPM2_SelfTest` has completed without failure since `_TPM_Init`.
+    pub(crate) self_test_done: bool,
     /// Platform hierarchy enable (`phEnable`, volatile, SET on every `TPM2_Startup`).
     pub ph_enable: bool,
     /// Non-deterministic TPM RNG (not the deterministic `TPM2_CreatePrimary`
@@ -442,6 +759,8 @@ impl<P: Platform> State<P> {
             nv,
             failure: None,
             startup_locality: None,
+            prev_orderly_state: None,
+            self_test_done: false,
             ph_enable: false,
             rng: Default::default(),
             objects: ObjectStore::default(),
@@ -477,10 +796,8 @@ impl<P: Platform> Default for State<P> {
 ///
 /// Platforms are free to serialize and store this state in any on-flash format.
 pub struct Nv<P: Platform> {
-    /// NV Index values.
+    /// NV Indices and persistent objects (`0x01xx_xxxx` and `0x81xx_xxxx`).
     pub index: P::IndexData,
-    /// Objects made persistent by `TPM2_EvictControl`.
-    pub evict: P::EvictData,
     /// State saved on any `TPM2_Shutdown`.
     pub orderly: OrderlyData,
     /// State saved by `TPM2_Shutdown(STATE)` and cleared on TPM Reset or TPM Restart.
@@ -495,7 +812,6 @@ impl<P: Platform> Default for Nv<P> {
     fn default() -> Self {
         Self {
             index: P::IndexData::default(),
-            evict: P::EvictData::default(),
             orderly: OrderlyData::default(),
             clear: ClearData::default(),
             reset: ResetData::default(),
@@ -598,6 +914,20 @@ pub struct ResetData {
     /// Hierarchy proof for `TPM_RH_NULL` (`nullProof`), regenerated from the RNG on TPM Reset.
     #[doc(alias = "nullProof")]
     pub null_proof: [u8; PROOF_SIZE],
+    /// Primary seed for `TPM_RH_NULL` (`nullSeed`), regenerated from the RNG on TPM Reset.
+    #[doc(alias = "nullSeed")]
+    pub null_seed: [u8; PRIMARY_SEED_SIZE],
+    /// Monotonic counter incremented on each transient/sequence object `TPM2_ContextSave`.
+    #[doc(alias = "objectContextID")]
+    pub object_context_id: u64,
+    /// Monotonic version counter for saved session contexts (starts at `1` on
+    /// TPM Reset and skips values whose low 16 bits are `0`).
+    #[doc(alias = "contextCounter")]
+    pub context_counter: u64,
+    /// Truncated 16-bit tracking table for saved session contexts (`0` = not
+    /// saved, non-zero = low 16 bits of the saved session's `sequence`).
+    #[doc(alias = "contextArray")]
+    pub context_array: [u16; MAX_ACTIVE_SESSIONS],
 }
 
 impl Default for ResetData {
@@ -607,6 +937,10 @@ impl Default for ResetData {
             clear_count: 0,
             pcr_update_counter: 0,
             null_proof: [0u8; PROOF_SIZE],
+            null_seed: [0u8; PRIMARY_SEED_SIZE],
+            object_context_id: 0,
+            context_counter: 1,
+            context_array: [0u16; MAX_ACTIVE_SESSIONS],
         }
     }
 }
@@ -614,6 +948,7 @@ impl Default for ResetData {
 impl Drop for ResetData {
     fn drop(&mut self) {
         self.null_proof.zeroize();
+        self.null_seed.zeroize();
     }
 }
 
@@ -654,6 +989,12 @@ pub struct PersistentData {
     /// Storage Primary Seed (`SPSeed`), replaced on `TPM2_Clear`.
     #[doc(alias = "SPSeed")]
     pub sp_seed: [u8; PRIMARY_SEED_SIZE],
+    /// Endorsement Primary Seed (`EPSeed`), replaced on `TPM2_ChangeEPS`.
+    #[doc(alias = "EPSeed")]
+    pub ep_seed: [u8; PRIMARY_SEED_SIZE],
+    /// Platform Primary Seed (`PPSeed`), replaced on `TPM2_ChangePPS`.
+    #[doc(alias = "PPSeed")]
+    pub pp_seed: [u8; PRIMARY_SEED_SIZE],
     /// Storage (Owner) hierarchy proof (`shProof`).
     #[doc(alias = "shProof")]
     pub sh_proof: [u8; PROOF_SIZE],
@@ -690,15 +1031,19 @@ pub struct PersistentData {
 }
 
 impl PersistentData {
-    /// Provisions persistent primary seeds (`sp_seed`) and hierarchy proofs
-    /// (`sh_proof`, `eh_proof`, `ph_proof`) from `rng` (analogous to
-    /// `HierarchyPreInstall_Init`).
+    /// Provisions persistent primary seeds (`sp_seed`, `ep_seed`, `pp_seed`)
+    /// and hierarchy proofs (`sh_proof`, `eh_proof`, `ph_proof`) from `rng`
+    /// (analogous to `HierarchyPreInstall_Init`).
     pub fn provision(rng: &mut impl Rng) -> Result<Self, CryptoError> {
         let mut sp = Zeroizing::new([0u8; PRIMARY_SEED_SIZE]);
+        let mut ep = Zeroizing::new([0u8; PRIMARY_SEED_SIZE]);
+        let mut pp = Zeroizing::new([0u8; PRIMARY_SEED_SIZE]);
         let mut sh = Zeroizing::new([0u8; PROOF_SIZE]);
         let mut eh = Zeroizing::new([0u8; PROOF_SIZE]);
         let mut ph = Zeroizing::new([0u8; PROOF_SIZE]);
         rng.fill_bytes(&mut *sp)?;
+        rng.fill_bytes(&mut *ep)?;
+        rng.fill_bytes(&mut *pp)?;
         rng.fill_bytes(&mut *sh)?;
         rng.fill_bytes(&mut *eh)?;
         rng.fill_bytes(&mut *ph)?;
@@ -710,6 +1055,8 @@ impl PersistentData {
             max_counter: 0,
             disable_clear: false,
             sp_seed: *sp,
+            ep_seed: *ep,
+            pp_seed: *pp,
             sh_proof: *sh,
             eh_proof: *eh,
             ph_proof: *ph,
@@ -742,6 +1089,8 @@ impl Default for PersistentData {
             max_counter: 0,
             disable_clear: false,
             sp_seed: [0u8; PRIMARY_SEED_SIZE],
+            ep_seed: [0u8; PRIMARY_SEED_SIZE],
+            pp_seed: [0u8; PRIMARY_SEED_SIZE],
             sh_proof: [0u8; PROOF_SIZE],
             eh_proof: [0u8; PROOF_SIZE],
             ph_proof: [0u8; PROOF_SIZE],
@@ -814,6 +1163,8 @@ impl PersistentData {
 impl Drop for PersistentData {
     fn drop(&mut self) {
         self.sp_seed.zeroize();
+        self.ep_seed.zeroize();
+        self.pp_seed.zeroize();
         self.sh_proof.zeroize();
         self.eh_proof.zeroize();
         self.ph_proof.zeroize();

@@ -7,6 +7,14 @@ use super::{
 };
 use crate::{AlgSym, TpmiAlgCipherMode};
 
+/// Returns whether `alg` is supported by `S` at compile time (`false` when the
+/// backend binds its associated type to [`!`]).
+pub const fn sym_supported<S: Symmetric>(alg: AlgSym) -> bool {
+    match_sym_alg!(match alg {
+        AlgSym::$Alg => { S::$Alg::IS_SUPPORTED },
+    })
+}
+
 /// A single cipher block.
 ///
 /// All symmetric ciphers supported by the TPM have a block size of

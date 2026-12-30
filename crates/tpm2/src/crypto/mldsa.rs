@@ -1,14 +1,81 @@
 //! ML-DSA (FIPS 204) public and private keys.
 
 use super::{
-    CryptoError, SignatureBuffer,
+    Crypto, CryptoError, SignatureBuffer,
     backend::{Mldsa, MldsaKey, PrivateKey},
-    match_mldsa_parms,
+    hash_supported, match_mldsa_parms,
 };
 use crate::{
-    Tpm2b, Tpm2bPrivateKeyMldsa, Tpm2bPublicKeyMldsa, Tpm2bSignatureMldsa, TpmiMldsaParms,
-    TpmtSignature,
+    Tpm2b, Tpm2bPrivateKeyMldsa, Tpm2bPublicKeyMldsa, Tpm2bSignatureMldsa, TpmiAlgHash,
+    TpmiMldsaParms, TpmtSignature,
 };
+
+/// Returns whether ML-DSA parameter set `parms` is supported by `M` at compile
+/// time (`false` when the backend binds its associated type to [`!`]).
+pub const fn mldsa_supported<M: Mldsa>(parms: TpmiMldsaParms) -> bool {
+    match_mldsa_parms!(match parms {
+        TpmiMldsaParms::$Alg => { M::$Alg::IS_SUPPORTED },
+    })
+}
+
+/// Returns whether any ML-DSA parameter set is supported by `M`.
+pub const fn any_mldsa_supported<M: Mldsa>() -> bool {
+    let mut i = 0;
+    while i < TpmiMldsaParms::ALL.len() {
+        if mldsa_supported::<M>(TpmiMldsaParms::ALL[i]) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Returns whether external-`µ` signing/verification is supported for `parms`
+/// by `M`.
+pub const fn mldsa_ext_mu_supported<M: Mldsa>(parms: TpmiMldsaParms) -> bool {
+    match_mldsa_parms!(match parms {
+        TpmiMldsaParms::$Alg => { M::$Alg::IS_SUPPORTED && M::$Alg::EXT_MU_SUPPORTED },
+    })
+}
+
+/// Returns whether external-`µ` signing/verification is supported for any ML-DSA
+/// parameter set by `M`.
+pub const fn any_mldsa_ext_mu_supported<M: Mldsa>() -> bool {
+    let mut i = 0;
+    while i < TpmiMldsaParms::ALL.len() {
+        if mldsa_ext_mu_supported::<M>(TpmiMldsaParms::ALL[i]) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Returns whether `HashML-DSA` with parameter set `parms` and prehash
+/// algorithm `hash` is supported by `M`.
+pub fn mldsa_prehash_supported<M: Mldsa>(parms: TpmiMldsaParms, hash: TpmiAlgHash) -> bool {
+    cfg!(feature = "hash_mldsa")
+        && match_mldsa_parms!(match parms {
+            TpmiMldsaParms::$Alg => {
+                M::$Alg::IS_SUPPORTED && M::$Alg::prehash_supported(hash)
+            },
+        })
+}
+
+/// Returns whether `HashML-DSA` is supported for at least one `(parameter_set,
+/// hash_alg)` pair where both the prehash algorithm and standalone hash are
+/// supported by `C`.
+pub fn any_hash_mldsa_supported<C: Crypto>() -> bool {
+    if !cfg!(feature = "hash_mldsa") {
+        return false;
+    }
+    TpmiMldsaParms::ALL.iter().copied().any(|parms| {
+        TpmiAlgHash::ALL
+            .iter()
+            .copied()
+            .any(|hash| hash_supported::<C>(hash) && mldsa_prehash_supported::<C>(parms, hash))
+    })
+}
 
 /// Scratch buffer large enough to hold the encoded public key of any enabled
 /// ML-DSA parameter set ([`TpmiMldsaParms::MAX_PUB_KEY_BYTES`]).

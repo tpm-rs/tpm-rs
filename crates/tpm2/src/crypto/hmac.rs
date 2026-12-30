@@ -76,6 +76,14 @@ impl<H: Hmac> HmacContext<H> {
     }
 }
 
+/// Returns whether `alg` is supported by `H` at compile time (`false` when the
+/// backend binds its associated type to [`!`]).
+pub const fn hmac_supported<H: Hmac>(alg: TpmiAlgHash) -> bool {
+    match_hash_alg!(match alg {
+        TpmiAlgHash::$Alg => { H::$Alg::IS_SUPPORTED },
+    })
+}
+
 /// Writes the MAC of the concatenation of `data` into the start of a
 /// caller-provided buffer.
 ///

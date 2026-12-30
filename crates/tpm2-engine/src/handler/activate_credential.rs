@@ -28,6 +28,9 @@ pub(crate) fn activate_credential<P: Platform>(
 
     // Handle area load-status checks in wire order (Part 3 §5.4) before
     // authorization checks and parameter unmarshaling.
+    engine.ensure_object_loaded(activate_handle, Position::handle(1), false)?;
+    let _ = engine.resolve_object(activate_handle, Position::handle(1))?;
+    engine.ensure_object_loaded(key_handle, Position::handle(2), false)?;
     let activate_obj = engine.resolve_object(activate_handle, Position::handle(1))?;
     let key_obj = engine.resolve_object(key_handle, Position::handle(2))?;
 

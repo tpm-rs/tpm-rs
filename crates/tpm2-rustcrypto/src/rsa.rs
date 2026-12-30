@@ -173,32 +173,80 @@ fn pkcs1v15_sign(digest: TpmtHa<'_>) -> Result<Pkcs1v15Sign, CryptoError> {
     })
 }
 
+/// Verifies that `prime` satisfies TPM 2.0 Part 1 §43.1: odd, full `PRIME_SIZE`
+/// bit width, and `bits(prime^2) == MOD_SIZE * 8`.
+fn prime_satisfies_part1_43_1<const MOD_SIZE: usize, const PRIME_SIZE: usize>(
+    prime: &BoxedUint,
+) -> bool {
+    let mut p_bytes = [0u8; PRIME_SIZE];
+    if write_be(prime, &mut p_bytes).is_err() {
+        return false;
+    }
+    if p_bytes[0] & 0x80 == 0 || p_bytes[PRIME_SIZE - 1] & 1 == 0 {
+        return false;
+    }
+    let n_bits = (MOD_SIZE * 8) as u32;
+    let mut p_padded = [0u8; MOD_SIZE];
+    p_padded[MOD_SIZE - PRIME_SIZE..].copy_from_slice(&p_bytes);
+    let Ok(p_wide) = BoxedUint::from_be_slice(&p_padded, n_bits) else {
+        return false;
+    };
+    p_wide
+        .checked_mul(&p_wide)
+        .into_option()
+        .is_some_and(|sq| sq.bit_width() == n_bits)
+}
+
+/// Generates an RSA key pair whose primes both satisfy TPM 2.0 Part 1 §43.1
+/// (`bits(p^2) == bits(q^2) == bits(n)`), retrying if the underlying `rsa`
+/// crate draws a prime smaller than `sqrt(2) * 2^(k/2 - 1)`.
+fn generate_tpm_rsa<const MOD_SIZE: usize, const PRIME_SIZE: usize>(
+    mut gen_once: impl FnMut() -> rsa::Result<RsaPrivateKey>,
+) -> Result<RsaPrivateKey, CryptoError> {
+    const MAX_ATTEMPTS: usize = 64;
+    for _ in 0..MAX_ATTEMPTS {
+        let key = gen_once().map_err(|_| CryptoError::Internal)?;
+        let primes = key.primes();
+        if primes.len() == 2
+            && prime_satisfies_part1_43_1::<MOD_SIZE, PRIME_SIZE>(&primes[0])
+            && prime_satisfies_part1_43_1::<MOD_SIZE, PRIME_SIZE>(&primes[1])
+        {
+            return Ok(key);
+        }
+    }
+    Err(CryptoError::Internal)
+}
+
 impl<const MOD_SIZE: usize, const PRIME_SIZE: usize>
     PrivateKey<MOD_SIZE, PRIME_SIZE, RustCrypto, u32> for RsaKeyPair<MOD_SIZE, PRIME_SIZE>
 {
     type PublicKey = RsaPublicKey;
 
     fn generate(rng: &mut <RustCrypto as Random>::Rng, exponent: u32) -> Result<Self, CryptoError> {
-        match RsaPrivateKey::new_with_exp(&mut rng.0, MOD_SIZE * 8, BoxedUint::from(exponent)) {
-            Ok(key) => Ok(Self(key)),
-            Err(_) => Err(CryptoError::Internal),
-        }
+        generate_tpm_rsa::<MOD_SIZE, PRIME_SIZE>(|| {
+            RsaPrivateKey::new_with_exp(&mut rng.0, MOD_SIZE * 8, BoxedUint::from(exponent))
+        })
+        .map(Self)
     }
 
     fn generate_deterministic(
         drbg: &mut <RustCrypto as Random>::Drbg,
         exponent: u32,
     ) -> Result<Self, CryptoError> {
-        match RsaPrivateKey::new_with_exp(&mut drbg.0, MOD_SIZE * 8, BoxedUint::from(exponent)) {
-            Ok(key) => Ok(Self(key)),
-            Err(_) => Err(CryptoError::Internal),
-        }
+        generate_tpm_rsa::<MOD_SIZE, PRIME_SIZE>(|| {
+            RsaPrivateKey::new_with_exp(&mut drbg.0, MOD_SIZE * 8, BoxedUint::from(exponent))
+        })
+        .map(Self)
     }
 
     fn load_public(
         exponent: u32,
         modulus: &[u8; MOD_SIZE],
     ) -> Result<Option<Self::PublicKey>, CryptoError> {
+        // Per TPM 2.0 Part 1, the modulus has its top bit set and is odd.
+        if modulus[0] & 0x80 == 0 || modulus[MOD_SIZE - 1] & 1 == 0 {
+            return Ok(None);
+        }
         let n = BoxedUint::from_be_slice_vartime(modulus);
         let e = BoxedUint::from(exponent);
         Ok(RsaPublicKey::new(n, e).ok())
@@ -212,6 +260,24 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize>
         public: Self::PublicKey,
         prime_p: &[u8; PRIME_SIZE],
     ) -> Result<Option<Self>, CryptoError> {
+        // Per TPM 2.0 Part 1 §43.1, both primes must be odd, have full half-key
+        // bit width, and satisfy `bits(P^2) == bits(N)` and `bits(Q^2) == bits(N)`.
+        if prime_p[0] & 0x80 == 0 || prime_p[PRIME_SIZE - 1] & 1 == 0 {
+            return Ok(None);
+        }
+        let n_bits = (MOD_SIZE * 8) as u32;
+        let mut p_padded = [0u8; MOD_SIZE];
+        p_padded[MOD_SIZE - PRIME_SIZE..].copy_from_slice(prime_p);
+        let Ok(p_wide) = BoxedUint::from_be_slice(&p_padded, n_bits) else {
+            return Ok(None);
+        };
+        let Some(p_sq) = p_wide.checked_mul(&p_wide).into_option() else {
+            return Ok(None);
+        };
+        if p_sq.bit_width() != n_bits {
+            return Ok(None);
+        }
+
         let p = BoxedUint::from_be_slice_vartime(prime_p);
         if p <= BoxedUint::one() {
             return Ok(None);
@@ -222,6 +288,12 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize>
         if q <= BoxedUint::one()
             || q.checked_mul(&p).into_option().as_ref() != Some(public.n().as_ref())
         {
+            return Ok(None);
+        }
+        let Some(q_sq) = q.checked_mul(&q).into_option() else {
+            return Ok(None);
+        };
+        if q_sq.bit_width() != n_bits {
             return Ok(None);
         }
         let e = public.e().clone();
