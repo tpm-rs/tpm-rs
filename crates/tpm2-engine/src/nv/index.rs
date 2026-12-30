@@ -467,13 +467,21 @@ impl<P: Platform> Engine<'_, P> {
         header: &NvIndexHeader,
     ) -> Result<(), TpmRc> {
         let attributes = header.attributes;
-        let counter_val = if attributes.get_index_type() == Some(TpmNt::Counter)
+        if attributes.get_index_type() == Some(TpmNt::Counter)
             && attributes.contains(TpmaNv::WRITTEN)
         {
-            Some(self.nv_read_u64_data(nv_index, header)?)
-        } else {
-            None
-        };
+            let val = self.nv_read_u64_data(nv_index, header)?;
+            if val > self.state.nv.persistent.max_counter {
+                // Persist `max_counter` before removing the counter index from
+                // NV storage so power loss or a subsequent `orderly_ram::save`
+                // failure can never roll monotonic counters backward
+                // (Part 1 §34.2.5; `tcgtpm` `NvDynamic.c:1259-1269`).
+                self.state.nv.persistent.max_counter = val;
+                self.platform
+                    .store_nv(&self.state.nv)
+                    .map_err(|_| TpmRc::FAILURE)?;
+            }
+        }
         self.state
             .nv
             .index
@@ -481,11 +489,6 @@ impl<P: Platform> Engine<'_, P> {
             .map_err(|_| TpmRc::FAILURE)?;
         if attributes.contains(TpmaNv::ORDERLY) {
             orderly_ram::save(&mut self.state.nv.index).map_err(|_| TpmRc::FAILURE)?;
-        }
-        if let Some(val) = counter_val
-            && val > self.state.nv.persistent.max_counter
-        {
-            self.state.nv.persistent.max_counter = val;
         }
         Ok(())
     }

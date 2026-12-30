@@ -175,65 +175,129 @@ pub fn save(storage: &mut (impl IndexState + ?Sized)) -> Result<(), StorageError
 
 /// Reloads all orderly NV Indices from the saved NV copy at `TPM2_Startup`
 /// (`NvEntityStartup`).
+///
+/// Reconciles the two crash windows inherent in two-step TOC vs.
+/// [`ORDERLY_RAM_HANDLE`] updates:
+/// - An entry in [`ORDERLY_RAM_HANDLE`] whose handle no longer exists in the
+///   TOC (power loss between `undefine_space` and `orderly_ram::save`) is
+///   pruned.
+/// - A defined orderly NV Index absent from [`ORDERLY_RAM_HANDLE`] whose
+///   mutable bits (`WRITTEN`, `WRITELOCKED`, `READLOCKED`) are all clear
+///   (power loss between `NV_DefineSpace`'s header write and
+///   `orderly_ram::save`) is kept in its initial unwritten zeroed state and
+///   recorded into [`ORDERLY_RAM_HANDLE`].
+///
+/// Genuine corruption (missing snapshot for a written or locked orderly index,
+/// wrong `ORDERLY_RAM_HANDLE` size, bad entry length, duplicate or non-NVIndex
+/// handles, immutable attribute changes, or data-size mismatches) returns
+/// [`StorageError::HardwareError`] without mutating any NV Index.
 pub fn restore(storage: &mut (impl IndexState + ?Sized)) -> Result<(), StorageError> {
     const MUTABLE_BITS: u32 =
         TpmaNv::WRITTEN.bits() | TpmaNv::WRITELOCKED.bits() | TpmaNv::READLOCKED.bits();
+    const MAX_ENTRIES: usize = RAM_INDEX_SPACE / RAM_HEADER;
+    const ZERO_CHUNK: [u8; 64] = [0u8; 64];
 
-    let mut defined_orderly_count = 0usize;
+    let maybe_image = saved_image(storage)?;
+    let mut needs_resave = false;
+
+    let mut image_handles = [0u32; MAX_ENTRIES];
+    let mut image_handle_count = 0usize;
+    let mut matched = [(0u32, 0usize, 0usize); MAX_ENTRIES];
+    let mut matched_count = 0usize;
+
+    if let Some(ref image) = maybe_image {
+        for entry in checked_entries(image) {
+            let (handle, attributes, data) = entry?;
+            if handle >> 24 != tpm2::TpmHt::NVIndex as u32 {
+                return Err(StorageError::HardwareError);
+            }
+            if image_handles[..image_handle_count].contains(&handle) {
+                return Err(StorageError::HardwareError);
+            }
+            if image_handle_count >= MAX_ENTRIES {
+                return Err(StorageError::HardwareError);
+            }
+            image_handles[image_handle_count] = handle;
+            image_handle_count += 1;
+
+            let layout = match index_layout(storage, handle) {
+                Ok(layout) => layout,
+                Err(StorageError::AccessDenied) => {
+                    // Crash-interrupted `NV_UndefineSpace` / `TPM2_Clear` after
+                    // TOC removal and before `orderly_ram::save`.
+                    needs_resave = true;
+                    continue;
+                }
+                Err(err) => return Err(err),
+            };
+            if layout.attributes & TpmaNv::ORDERLY.bits() == 0
+                || (attributes ^ layout.attributes) & !MUTABLE_BITS != 0
+                || usize::from(layout.data_size) != data.len()
+            {
+                return Err(StorageError::HardwareError);
+            }
+            matched[matched_count] = (handle, layout.attributes_at, layout.data_at);
+            matched_count += 1;
+        }
+    }
+
+    // Verify every defined orderly NV Index in the TOC: any index absent from
+    // `ORDERLY_RAM_HANDLE` is only admissible if it is still in its initial
+    // unwritten, unlocked state from a crash-interrupted `NV_DefineSpace`.
+    let mut unwritten_missing = [(0u32, 0usize, 0usize); MAX_ENTRIES];
+    let mut unwritten_missing_count = 0usize;
     for item in storage.items()?.iter().take_while(|item| item.in_use != 0) {
         if item.handle >> 24 != tpm2::TpmHt::NVIndex as u32 {
             continue;
         }
         let layout = index_layout(storage, item.handle)?;
-        if layout.attributes & TpmaNv::ORDERLY.bits() != 0 {
-            defined_orderly_count += 1;
+        if layout.attributes & TpmaNv::ORDERLY.bits() == 0 {
+            continue;
         }
-    }
-
-    let Some(image) = saved_image(storage)? else {
-        return if defined_orderly_count > 0 {
-            Err(StorageError::HardwareError)
-        } else {
-            Ok(())
-        };
-    };
-
-    let mut seen = [0u32; RAM_INDEX_SPACE / RAM_HEADER];
-    let mut layouts = [(0usize, 0usize); RAM_INDEX_SPACE / RAM_HEADER];
-    let mut seen_count = 0usize;
-
-    for entry in checked_entries(&image) {
-        let (handle, attributes, data) = entry?;
-        if handle >> 24 != tpm2::TpmHt::NVIndex as u32 {
-            return Err(StorageError::HardwareError);
-        }
-        if seen[..seen_count].contains(&handle) {
-            return Err(StorageError::HardwareError);
-        }
-        if seen_count >= seen.len() {
-            return Err(StorageError::HardwareError);
-        }
-
-        let layout = index_layout(storage, handle)?;
-        if layout.attributes & TpmaNv::ORDERLY.bits() == 0
-            || (attributes ^ layout.attributes) & !MUTABLE_BITS != 0
-            || usize::from(layout.data_size) != data.len()
+        if matched[..matched_count]
+            .iter()
+            .any(|&(h, _, _)| h == item.handle)
         {
+            continue;
+        }
+        if layout.attributes & MUTABLE_BITS != 0 || unwritten_missing_count >= MAX_ENTRIES {
             return Err(StorageError::HardwareError);
         }
-        seen[seen_count] = handle;
-        layouts[seen_count] = (layout.attributes_at, layout.data_at);
-        seen_count += 1;
+        unwritten_missing[unwritten_missing_count] =
+            (item.handle, layout.data_at, usize::from(layout.data_size));
+        unwritten_missing_count += 1;
+        needs_resave = true;
     }
 
-    if seen_count != defined_orderly_count {
-        return Err(StorageError::HardwareError);
+    if let Some(ref image) = maybe_image {
+        let mut match_idx = 0usize;
+        for entry in checked_entries(image) {
+            let (handle, attributes, data) = entry?;
+            let Some(&(matched_handle, attributes_at, data_at)) =
+                matched[..matched_count].get(match_idx)
+            else {
+                break;
+            };
+            if handle != matched_handle {
+                continue;
+            }
+            storage.write_item(handle, attributes_at as u16, &attributes.to_be_bytes())?;
+            storage.write_item(handle, data_at as u16, data)?;
+            match_idx += 1;
+        }
     }
 
-    for (entry, &(attributes_at, data_at)) in checked_entries(&image).zip(&layouts[..seen_count]) {
-        let (handle, attributes, data) = entry?;
-        storage.write_item(handle, attributes_at as u16, &attributes.to_be_bytes())?;
-        storage.write_item(handle, data_at as u16, data)?;
+    for &(handle, data_at, data_size) in &unwritten_missing[..unwritten_missing_count] {
+        let mut pos = 0usize;
+        while pos < data_size {
+            let chunk_len = (data_size - pos).min(ZERO_CHUNK.len());
+            storage.write_item(handle, (data_at + pos) as u16, &ZERO_CHUNK[..chunk_len])?;
+            pos += chunk_len;
+        }
+    }
+
+    if needs_resave {
+        save(storage)?;
     }
     Ok(())
 }
@@ -343,9 +407,26 @@ mod tests {
         );
         assert!(saved_image(&storage).unwrap().is_none());
 
-        // Missing ORDERLY_RAM_HANDLE while an orderly index exists must fail.
-        define(&mut storage, 0x0100_0002, TpmaNv::ORDERLY.bits(), &[2; 4]);
+        // Missing ORDERLY_RAM_HANDLE while a WRITTEN orderly index exists must fail.
+        define(
+            &mut storage,
+            0x0100_0002,
+            (TpmaNv::ORDERLY | TpmaNv::WRITTEN).bits(),
+            &[2; 4],
+        );
         assert_eq!(restore(&mut storage), Err(StorageError::HardwareError));
+
+        // Missing ORDERLY_RAM_HANDLE with only an unwritten orderly index
+        // (crash-interrupted first NV_DefineSpace) reconciles cleanly and zeroes payload.
+        storage.undefine_space(0x0100_0002).unwrap();
+        define(&mut storage, 0x0100_0002, TpmaNv::ORDERLY.bits(), &[2; 4]);
+        restore(&mut storage).unwrap();
+        assert_eq!(
+            data_of(&storage, 0x0100_0002),
+            ([0; 8], TpmaNv::ORDERLY.bits())
+        );
+        let img = saved_image(&storage).unwrap().unwrap();
+        assert_eq!(entries(&img).count(), 1);
     }
 
     #[test]
@@ -357,21 +438,51 @@ mod tests {
     }
 
     #[test]
+    fn restore_reconciles_crash_interrupted_define_and_undefine() {
+        let orderly = (TpmaNv::ORDERLY | TpmaNv::AUTHWRITE | TpmaNv::AUTHREAD).bits();
+
+        // Crash between NV_UndefineSpace (undefine_space) and orderly_ram::save:
+        // stale entry in ORDERLY_RAM_HANDLE is pruned cleanly without bricking startup.
+        let mut storage = TestRam::new();
+        define(&mut storage, 0x0100_0001, orderly, &[1; 8]);
+        define(&mut storage, 0x0100_0002, orderly, &[2; 4]);
+        save(&mut storage).unwrap();
+        storage.undefine_space(0x0100_0001).unwrap();
+        restore(&mut storage).unwrap();
+        assert_eq!(
+            storage.get_metadata(0x0100_0001).unwrap_err(),
+            StorageError::AccessDenied
+        );
+        assert_eq!(
+            data_of(&storage, 0x0100_0002),
+            ([2, 2, 2, 2, 0, 0, 0, 0], orderly)
+        );
+        let img = saved_image(&storage).unwrap().unwrap();
+        assert_eq!(entries(&img).count(), 1);
+        assert_eq!(entries(&img).next().unwrap().0, 0x0100_0002);
+
+        // Crash between NV_DefineSpace (header write) and orderly_ram::save:
+        // unwritten orderly index is zeroed and added to ORDERLY_RAM_HANDLE.
+        define(&mut storage, 0x0100_0003, orderly, &[5; 4]);
+        restore(&mut storage).unwrap();
+        assert_eq!(data_of(&storage, 0x0100_0003), ([0; 8], orderly));
+        let img = saved_image(&storage).unwrap().unwrap();
+        assert_eq!(entries(&img).count(), 2);
+    }
+
+    #[test]
     fn restore_propagates_corrupt_orderly_image_and_missing_entry() {
         // Wrong-sized ORDERLY_RAM_HANDLE record must return Err rather than None.
         let mut storage = TestRam::new();
         storage.define_space(ORDERLY_RAM_HANDLE, 16, 0).unwrap();
         assert_eq!(restore(&mut storage), Err(StorageError::HardwareError));
 
-        // Saved orderly entry missing from live NV storage must fail restore.
+        // Mismatched index data size must fail restore.
         let mut storage = TestRam::new();
         let orderly = (TpmaNv::ORDERLY | TpmaNv::AUTHWRITE | TpmaNv::AUTHREAD).bits();
         define(&mut storage, 0x0100_0001, orderly, &[1; 8]);
         save(&mut storage).unwrap();
         storage.undefine_space(0x0100_0001).unwrap();
-        assert_eq!(restore(&mut storage), Err(StorageError::AccessDenied));
-
-        // Mismatched index data size must fail restore.
         define(&mut storage, 0x0100_0001, orderly, &[1; 4]);
         assert_eq!(restore(&mut storage), Err(StorageError::HardwareError));
 
@@ -386,11 +497,16 @@ mod tests {
             assert_eq!(restore(&mut storage), Err(StorageError::HardwareError));
         }
 
-        // Truncated snapshot missing a defined orderly index must fail restore.
+        // Truncated snapshot missing a WRITTEN orderly index must fail restore.
         let mut storage = TestRam::new();
         define(&mut storage, 0x0100_0001, orderly, &[1; 8]);
         save(&mut storage).unwrap();
-        define(&mut storage, 0x0100_0002, orderly, &[2; 4]);
+        define(
+            &mut storage,
+            0x0100_0002,
+            orderly | TpmaNv::WRITTEN.bits(),
+            &[2; 4],
+        );
         assert_eq!(restore(&mut storage), Err(StorageError::HardwareError));
 
         // Duplicate handle in snapshot must fail restore.
