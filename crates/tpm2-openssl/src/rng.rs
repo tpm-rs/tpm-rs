@@ -2,6 +2,8 @@
 //! and a self-contained SP 800-90A AES-256 `CTR_DRBG` built on OpenSSL's
 //! AES-256-ECB cipher.
 
+use core::ffi::{c_int, c_void};
+
 use openssl::hash::{Hasher, MessageDigest};
 use openssl::symm::{Cipher, Crypter, Mode};
 use tpm2::crypto::{CryptoError, Drbg, Rng, backend::Random};
@@ -53,7 +55,10 @@ fn encrypt_block(
 
 /// OpenSSL non-deterministic system RNG (`RAND_bytes`).
 ///
-/// Zero-sized; [`Rng::stir_bytes`] is a no-op.
+/// Zero-sized; [`Rng::stir_bytes`] mixes caller-supplied bytes into OpenSSL's
+/// CSPRNG via `RAND_add` with zero entropy estimate (`0.0`), so untrusted
+/// input (e.g. from `TPM2_StirRandom`) cannot inflate OpenSSL's entropy
+/// accounting.
 #[derive(Debug, Default)]
 pub struct OpensslRng;
 
@@ -62,7 +67,16 @@ impl Rng for OpensslRng {
         openssl::rand::rand_bytes(out).map_err(|_| CryptoError::Internal)
     }
 
-    fn stir_bytes(&mut self, _data: &[u8]) -> Result<(), CryptoError> {
+    fn stir_bytes(&mut self, data: &[u8]) -> Result<(), CryptoError> {
+        for chunk in data.chunks(c_int::MAX as usize) {
+            // SAFETY: `chunk` is a valid readable slice whose length fits in
+            // `c_int`. Passing `0.0` mixes the bytes into the pool without
+            // crediting untrusted entropy.
+            unsafe {
+                openssl_sys::RAND_add(chunk.as_ptr().cast::<c_void>(), chunk.len() as c_int, 0.0);
+                openssl_sys::ERR_clear_error();
+            }
+        }
         Ok(())
     }
 }
@@ -269,5 +283,17 @@ mod tests {
         assert_eq!(key, [0u8; KEY_LEN]);
         assert_eq!(v, [0u8; BLOCK_LEN]);
         assert_eq!(counter, 0);
+    }
+
+    #[test]
+    fn openssl_rng_stir_bytes_and_fill() {
+        let mut rng = OpensslRng;
+        rng.stir_bytes(b"").unwrap();
+        rng.stir_bytes(b"tpm2-stir-random-entropy-input").unwrap();
+
+        let (mut a, mut b) = ([0u8; 32], [0u8; 32]);
+        rng.fill_bytes(&mut a).unwrap();
+        rng.fill_bytes(&mut b).unwrap();
+        assert_ne!(a, b);
     }
 }

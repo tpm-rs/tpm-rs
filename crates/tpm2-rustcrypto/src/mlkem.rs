@@ -159,9 +159,8 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::DrbgWrapper;
+    use crate::CtrDrbg;
     use ml_kem::MlKem512;
-    use rand_chacha::ChaCha20Rng;
     use tpm2::crypto::Drbg;
 
     struct FailingRng;
@@ -178,14 +177,14 @@ mod tests {
 
     #[test]
     fn encapsulate_uses_passed_rng_and_propagates_errors() {
-        let mut key_drbg = DrbgWrapper::<ChaCha20Rng>::from_seed(b"mlkem-rng-test-key").unwrap();
+        let mut key_drbg = CtrDrbg::from_seed(b"mlkem-rng-test-key").unwrap();
         let key = MlkemKeyWrapper::<MlKem512>::generate_deterministic(&mut key_drbg, ()).unwrap();
 
         // Two encapsulations driven by identically seeded RNGs must produce the
         // exact same ciphertext and shared secret, proving that the passed RNG
         // is used rather than ambient OS `getrandom`.
-        let mut rng1 = DrbgWrapper::<ChaCha20Rng>::from_seed(b"mlkem-encap-seed").unwrap();
-        let mut rng2 = DrbgWrapper::<ChaCha20Rng>::from_seed(b"mlkem-encap-seed").unwrap();
+        let mut rng1 = CtrDrbg::from_seed(b"mlkem-encap-seed").unwrap();
+        let mut rng2 = CtrDrbg::from_seed(b"mlkem-encap-seed").unwrap();
         let (mut ct1, mut ss1) = ([0u8; 768], [0u8; 32]);
         let (mut ct2, mut ss2) = ([0u8; 768], [0u8; 32]);
         encapsulate_with::<MlKem512, _, 768>(key.as_public(), &mut rng1, &mut ct1, &mut ss1)

@@ -98,20 +98,10 @@ pub(crate) fn activate_credential<P: Platform>(
             None => e,
         })?;
 
-    // 4. Derive symmetric key (always CFB mode per Part 1 "Credential Protection")
-    //    and integrity HMAC key via KDFa.
-    let sym_key_len = key_sym.alg.key_bytes();
-    let mut sym_key_buf = Zeroizing::new([0u8; AlgSym::MAX_KEY_BYTES]);
+    // 4. Derive integrity HMAC key via KDFa (Encrypt-then-MAC: symmetric key
+    //    derivation is deferred until after the integrity HMAC is verified,
+    //    matching `CredentialToSecret` in the TPM 2.0 reference implementation).
     let mut integrity_key = Zeroizing::new([0u8; TpmiAlgHash::MAX_DIGEST_BYTES]);
-
-    kdfa::<P::Crypto>(
-        name_alg,
-        &seed[..seed_len],
-        c"STORAGE",
-        (activate_name, &[]),
-        &mut sym_key_buf[..sym_key_len],
-    )
-    .map_err(|e| e.map_unsupported(TpmRc::HASH.to_rc()))?;
     kdfa::<P::Crypto>(
         name_alg,
         &seed[..seed_len],
@@ -140,7 +130,19 @@ pub(crate) fn activate_credential<P: Platform>(
         return Err(TpmRc::INTEGRITY.with(Position::parameter(1)));
     }
 
-    // 7. Decrypt credential in CFB mode with zero IV.
+    // 7. Derive symmetric key (always CFB mode per Part 1 "Credential Protection")
+    //    via KDFa and decrypt credential with zero IV.
+    let sym_key_len = key_sym.alg.key_bytes();
+    let mut sym_key_buf = Zeroizing::new([0u8; AlgSym::MAX_KEY_BYTES]);
+    kdfa::<P::Crypto>(
+        name_alg,
+        &seed[..seed_len],
+        c"STORAGE",
+        (activate_name, &[]),
+        &mut sym_key_buf[..sym_key_len],
+    )
+    .map_err(|e| e.map_unsupported(TpmRc::HASH.to_rc()))?;
+
     let mut decrypted = Zeroizing::new([0u8; Tpm2bIdObject::CAP]);
     let enc_len = encrypted_enc_identity.len();
     if enc_len > decrypted.len() {
