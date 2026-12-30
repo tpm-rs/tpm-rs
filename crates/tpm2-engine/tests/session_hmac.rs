@@ -1904,7 +1904,7 @@ fn session_area_validation_errors() {
         );
     }
 
-    // AUDIT session execution deferred to follow-up PR -> ATTRIBUTES + S1.
+    // AUDIT session execution promotes `hmac_sym` to an exclusive audit session.
     let audit_cmd = build_session_cmd(
         TpmCc::GetRandom,
         &[],
@@ -1916,9 +1916,10 @@ fn session_area_validation_errors() {
         }],
         &4u16.to_be_bytes(),
     );
+    let audit_rsp = exec_session_cmd(&mut engine, &audit_cmd, false).unwrap();
     assert_eq!(
-        exec_session_cmd(&mut engine, &audit_cmd, false).err(),
-        Some(TpmRc::ATTRIBUTES.with(Position::session(1)))
+        audit_rsp.auths[0].1,
+        TpmaSession::CONTINUE_SESSION | TpmaSession::AUDIT | TpmaSession::AUDIT_EXCLUSIVE
     );
 
     // Truncated parameter under DECRYPT -> INSUFFICIENT + S1; oversized cipher_size -> SIZE + S1.

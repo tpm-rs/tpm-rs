@@ -42,6 +42,7 @@ pub use dispatch::{MAX_COMMAND_SIZE, MAX_RESPONSE_SIZE};
 pub struct Engine<'a, P: Platform> {
     pub(crate) platform: &'a mut P,
     pub(crate) state: &'a mut State<P>,
+    pub(crate) command_had_audit_session: bool,
 }
 
 impl<'a, P: Platform> Engine<'a, P> {
@@ -68,7 +69,11 @@ impl<'a, P: Platform> Engine<'a, P> {
         state.clock_ms = state.nv.orderly.clock;
         state.last_timer_ms = platform.time_ms();
         state.timer_stopped = true;
-        Self { platform, state }
+        Self {
+            platform,
+            state,
+            command_had_audit_session: false,
+        }
     }
 
     /// Returns a shared reference to the engine's [`Platform`].
@@ -274,15 +279,22 @@ impl<'a, P: Platform> Engine<'a, P> {
             self.update_time();
         }
 
+        self.command_had_audit_session = false;
         let body_len = handler(self, locality, hdr.tag, cmd, rsp_body)?;
         // Part 1 §17.2 (see also `docs/specs/SpecBugs.md` Spec Bug 8): commands
         // that forbid sessions (`NO_SESSIONS`: Startup, ContextSave,
         // ContextLoad, FlushContext) do not clear the current exclusive audit
         // session (`FlushContext` clears it only when flushing that session).
-        if !matches!(
-            hdr.code,
-            TpmCc::Startup | TpmCc::ContextSave | TpmCc::ContextLoad | TpmCc::FlushContext
-        ) {
+        // Commands that executed with an audit session updated exclusivity in
+        // `write_response_bytes` (`UpdateAuditSessionStatus`), so only clear
+        // exclusivity here when a session-allowing command completed without an
+        // audit session.
+        if !self.command_had_audit_session
+            && !matches!(
+                hdr.code,
+                TpmCc::Startup | TpmCc::ContextSave | TpmCc::ContextLoad | TpmCc::FlushContext
+            )
+        {
             self.state.sessions.clear_exclusive_audit();
         }
         Ok((hdr.tag, body_len))

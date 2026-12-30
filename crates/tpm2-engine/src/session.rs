@@ -124,6 +124,7 @@ pub(crate) struct ParsedSessions<'a> {
     raw_params: &'a [u8],
     decrypt_idx: Option<usize>,
     encrypt_idx: Option<usize>,
+    audit_idx: Option<usize>,
     include_auth: [bool; MAX_SESSIONS],
     cp_hashes: [Option<TpmtHaBuf>; MAX_SESSIONS],
 }
@@ -170,6 +171,7 @@ pub(crate) fn parse_sessions<'a, S: SlotStorage<Item = Session>>(
         raw_params: body,
         decrypt_idx: None,
         encrypt_idx: None,
+        audit_idx: None,
         include_auth: [false; MAX_SESSIONS],
         cp_hashes: [None, None, None],
     };
@@ -190,8 +192,6 @@ pub(crate) fn parse_sessions<'a, S: SlotStorage<Item = Session>>(
     let (mut auth_slice, rest) = body.split_at_checked(auth_size).ok_or(TpmRc::AUTHSIZE)?;
     *body = rest;
     parsed.raw_params = rest;
-
-    let mut audit_idx: Option<usize> = None;
 
     while !auth_slice.is_empty() {
         // Part 3 §5.5 item 4.3: more than `MAX_SESSION_NUM` (3) sessions in
@@ -308,11 +308,21 @@ pub(crate) fn parse_sessions<'a, S: SlotStorage<Item = Session>>(
             }
             // `AUDIT` attribute checks (`SessionProcess.c:1324-1345`).
             if auth.session_attributes.contains(TpmaSession::AUDIT) {
-                if audit_idx.is_some() || session_handle.handle_type() == Some(TpmHt::PolicySession)
+                if parsed.audit_idx.is_some()
+                    || session_handle.handle_type() == Some(TpmHt::PolicySession)
                 {
                     return Err(TpmRc::ATTRIBUTES.with(session_pos));
                 }
-                audit_idx = Some(idx);
+                if !auth.session_attributes.contains(TpmaSession::AUDIT_RESET)
+                    && matches!(loaded.kind, SessionKind::Audit { .. })
+                    && auth
+                        .session_attributes
+                        .contains(TpmaSession::AUDIT_EXCLUSIVE)
+                    && sessions.exclusive_audit() != Some(session_handle)
+                {
+                    return Err(TpmRc::EXCLUSIVE);
+                }
+                parsed.audit_idx = Some(idx);
             }
         }
 
@@ -349,12 +359,6 @@ pub(crate) fn parse_sessions<'a, S: SlotStorage<Item = Session>>(
         {
             return Err(TpmRc::ATTRIBUTES.with(session_pos));
         }
-    }
-
-    // Audit session execution (promotion, digest extension, and
-    // exclusive-audit tracking) is wired in the follow-up audit PR.
-    if let Some(idx) = audit_idx {
-        return Err(TpmRc::ATTRIBUTES.with(Position::session((idx + 1) as u8)));
     }
 
     Ok(parsed)
@@ -548,6 +552,13 @@ impl<P: Platform> Engine<'_, P> {
             key[key_len..key_len + stripped_entity_auth.len()]
                 .copy_from_slice(stripped_entity_auth);
             key_len += stripped_entity_auth.len();
+        }
+
+        // Eagerly compute and cache `cpHash` for audit sessions before the
+        // command executes (and before decryption), even when the session has
+        // an empty HMAC key and empty command HMAC (`UpdateAuditDigest`).
+        if sessions.audit_idx == Some(session_idx) {
+            let _ = self.get_or_compute_cp_hash(sessions, auth_hash)?;
         }
 
         // Part 1 §19.6.4 / `SessionProcess.c:940`: if the HMAC key is empty, an
@@ -947,10 +958,88 @@ pub(crate) fn write_response_bytes<P: Platform>(
     dst[offset..offset + params.len()].copy_from_slice(params);
     offset += params.len();
 
-    // 4. Build each `TPMS_AUTH_RESPONSE` and flush non-continuing sessions
-    //    (`BuildResponseSession`, `SessionProcess.c:2259-2300`).
-    //    (Follow-up audit PR hooks audit-digest extension right before this loop.)
     let mut rp_hashes: [Option<TpmtHaBuf>; MAX_SESSIONS] = [None, None, None];
+
+    // 4. Update audit session status and extend audit digest AFTER `nonceTPM`
+    //    rotation and response parameter encryption, and BEFORE computing
+    //    response session HMACs (`UpdateAuditSessionStatus`, `SessionProcess.c:1946-2008`).
+    let mut audit_response_exclusive: Option<(usize, bool)> = None;
+    if let Some(audit_i) = sessions.audit_idx {
+        let audit_auth = sessions.auths[audit_i];
+        let audit_handle = audit_auth.session_handle;
+        let audit_reset = audit_auth
+            .session_attributes
+            .contains(TpmaSession::AUDIT_RESET);
+
+        let (auth_hash, already_audit) = {
+            let session = engine
+                .state
+                .sessions
+                .get(audit_handle)
+                .ok_or(TpmRc::FAILURE)?;
+            (
+                session.auth_hash(),
+                matches!(session.kind, SessionKind::Audit { .. }),
+            )
+        };
+
+        if !already_audit || audit_reset {
+            // `InitAuditSession` (`SessionProcess.c:1852-1868`): promote/reset
+            // to `SessionKind::Audit` with zero digest, clear `bound_entity`,
+            // and make this session the sole exclusive audit session.
+            let session = engine
+                .state
+                .sessions
+                .get_mut(audit_handle)
+                .ok_or(TpmRc::FAILURE)?;
+            session.kind = SessionKind::Audit {
+                digest: TpmtHaBuf::zeroed(auth_hash),
+                exclusive: true,
+            };
+            session.bound_entity = None;
+            engine.state.sessions.set_exclusive_audit(audit_handle)?;
+        } else if engine.state.sessions.exclusive_audit() != Some(audit_handle) {
+            // A non-exclusive audit session running without `auditReset` clears
+            // any other session's exclusivity (`SessionProcess.c:1984-1985`).
+            engine.state.sessions.clear_exclusive_audit();
+        }
+
+        let is_exclusive = engine.state.sessions.exclusive_audit() == Some(audit_handle);
+
+        let cp_hash = sessions
+            .cp_hashes
+            .iter()
+            .flatten()
+            .find(|h| h.hash_alg() == auth_hash)
+            .ok_or(TpmRc::FAILURE)?;
+        let rp_hash =
+            get_or_compute_rp_hash::<P::Crypto>(&mut rp_hashes, sessions.cc, params, auth_hash)?;
+
+        // `UpdateAuditDigest`: `digest_new = H(authHash, digest_old || cpHash || rpHash)`.
+        let session = engine
+            .state
+            .sessions
+            .get_mut(audit_handle)
+            .ok_or(TpmRc::FAILURE)?;
+        let SessionKind::Audit { digest, .. } = &mut session.kind else {
+            return Err(TpmRc::FAILURE);
+        };
+        let mut hctx = HashContext::<P::Crypto>::new(auth_hash).map_err(|_| TpmRc::FAILURE)?;
+        hctx.update(digest.digest()).map_err(|_| TpmRc::FAILURE)?;
+        hctx.update(cp_hash.digest()).map_err(|_| TpmRc::FAILURE)?;
+        hctx.update(rp_hash.digest()).map_err(|_| TpmRc::FAILURE)?;
+        let mut new_digest = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
+        *digest = hctx
+            .finalize(&mut new_digest)
+            .map_err(|_| TpmRc::FAILURE)?
+            .to_buf();
+
+        audit_response_exclusive = Some((audit_i, is_exclusive));
+        engine.command_had_audit_session = true;
+    }
+
+    // 5. Build each `TPMS_AUTH_RESPONSE` and flush non-continuing sessions
+    //    (`BuildResponseSession`, `SessionProcess.c:2259-2300`).
     for (idx, auth) in sessions.as_slice().iter().enumerate() {
         let s_len = if auth.session_handle == Handle::RS_PW {
             // Password sessions always report `continueSession = 1` in responses.
@@ -983,8 +1072,19 @@ pub(crate) fn write_response_bytes<P: Platform>(
                 .get(auth.session_handle)
                 .ok_or(TpmRc::FAILURE)?;
             let auth_hash = session.auth_hash();
-            // Part 2 §8.4: `auditReset` is always cleared in responses.
-            let rsp_attrs = auth.session_attributes.difference(TpmaSession::AUDIT_RESET);
+            // Part 2 §8.4: `auditReset` is always cleared in responses, and
+            // `auditExclusive` reflects post-command exclusivity on the audit
+            // session (`SessionProcess.c:1988-1995`).
+            let mut rsp_attrs = auth.session_attributes.difference(TpmaSession::AUDIT_RESET);
+            if let Some((audit_i, is_exclusive)) = audit_response_exclusive
+                && idx == audit_i
+            {
+                if is_exclusive {
+                    rsp_attrs.insert(TpmaSession::AUDIT_EXCLUSIVE);
+                } else {
+                    rsp_attrs.remove(TpmaSession::AUDIT_EXCLUSIVE);
+                }
+            }
 
             let mut key = Zeroizing::new([0u8; 2 * TpmiAlgHash::MAX_DIGEST_BYTES]);
             let sk = session.session_key.as_slice();
@@ -1601,6 +1701,7 @@ mod tests {
             raw_params: &[],
             decrypt_idx: None,
             encrypt_idx: None,
+            audit_idx: None,
             include_auth: [false; super::MAX_SESSIONS],
             cp_hashes: [None, None, None],
         };
@@ -1615,6 +1716,7 @@ mod tests {
             raw_params: &[],
             decrypt_idx: None,
             encrypt_idx: None,
+            audit_idx: None,
             include_auth: [false; super::MAX_SESSIONS],
             cp_hashes: [None, None, None],
         };
