@@ -1738,3 +1738,87 @@ fn mldsa_sign_verify() {
         }
     }
 }
+
+/// NIST FIPS 204 §5.4 forbids `SHA-1` (and non-FIPS `SM3-256`) for `HashML-DSA`
+/// and requires pre-hash collision strength matching the ML-DSA security
+/// category (`>= 32B` for ML-DSA-44, `>= 48B` for ML-DSA-65, `>= 64B` for
+/// ML-DSA-87).
+#[test]
+fn hash_mldsa_enforces_fips204_prehash_strength() {
+    let mut rng = CRng::default();
+    let cases: &[(TpmiMldsaParms, &[TpmiAlgHash], TpmiAlgHash)] = &[
+        (
+            TpmiMldsaParms::Mldsa44,
+            &[TpmiAlgHash::Sha1, TpmiAlgHash::Sm3_256],
+            TpmiAlgHash::Sha256,
+        ),
+        (
+            TpmiMldsaParms::Mldsa65,
+            &[
+                TpmiAlgHash::Sha1,
+                TpmiAlgHash::Sm3_256,
+                TpmiAlgHash::Sha256,
+                TpmiAlgHash::Sha3_256,
+            ],
+            TpmiAlgHash::Sha384,
+        ),
+        (
+            TpmiMldsaParms::Mldsa87,
+            &[
+                TpmiAlgHash::Sha1,
+                TpmiAlgHash::Sm3_256,
+                TpmiAlgHash::Sha256,
+                TpmiAlgHash::Sha3_256,
+                TpmiAlgHash::Sha384,
+                TpmiAlgHash::Sha3_384,
+            ],
+            TpmiAlgHash::Sha512,
+        ),
+    ];
+
+    for &(parms, disallowed, valid_hash) in cases {
+        let Some(key) = supported(MldsaPrivateKey::<C>::generate(&mut rng, parms)) else {
+            continue;
+        };
+        let mut pk_buf = [0; TpmiMldsaParms::MAX_PUB_KEY_BYTES];
+        let pk = key.public(&mut pk_buf).unwrap();
+        let public = MldsaPublicKey::<C>::load(parms, pk).unwrap().unwrap();
+        let mut sig_buf = [0; MAX_SIGNATURE_BYTES];
+
+        // Baseline: valid minimum-strength hash is reported supported, signs, and verifies.
+        assert!(
+            tpm2::crypto::mldsa_prehash_supported::<C>(parms, valid_hash),
+            "mldsa_prehash_supported must accept {valid_hash:?} for {parms:?}"
+        );
+        let ok_digest = &[0x42; 64][..valid_hash.digest_size()];
+        let ok_sig = key
+            .sign_prehash(&mut rng, valid_hash, b"", ok_digest, &mut sig_buf)
+            .unwrap();
+        assert!(public.verify(b"", ok_digest, ok_sig).unwrap());
+
+        let dummy_sig_bytes = vec![0u8; parms.sig_bytes()];
+        let dummy_sig_2b = tpm2::Tpm2bSignatureMldsa::new(&dummy_sig_bytes).unwrap();
+
+        for &bad_hash in disallowed {
+            assert!(
+                !tpm2::crypto::mldsa_prehash_supported::<C>(parms, bad_hash),
+                "mldsa_prehash_supported must reject {bad_hash:?} for {parms:?}"
+            );
+            let bad_digest = &[0x42; 64][..bad_hash.digest_size()];
+            assert_eq!(
+                key.sign_prehash(&mut rng, bad_hash, b"", bad_digest, &mut sig_buf),
+                Err(CryptoError::Unsupported),
+                "HashML-DSA sign must reject {bad_hash:?} for {parms:?}"
+            );
+            let bad_sig = TpmtSignature::HashMldsa(tpm2::TpmsSignatureHashMldsa {
+                hash: bad_hash,
+                signature: dummy_sig_2b,
+            });
+            assert_eq!(
+                public.verify(b"", bad_digest, bad_sig),
+                Err(CryptoError::Unsupported),
+                "HashML-DSA verify must reject {bad_hash:?} for {parms:?}"
+            );
+        }
+    }
+}
