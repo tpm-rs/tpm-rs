@@ -1358,7 +1358,7 @@ fn persistent_data_provision_draws_sp_seed_and_propagates_rng_error() {
         &pd.ph_proof,
     ];
     for (i, a) in secrets.iter().enumerate() {
-        assert_ne!(*a, &[0u8; PRIMARY_SEED_SIZE][..]);
+        assert!(a.iter().any(|&byte| byte != 0));
         for b in &secrets[i + 1..] {
             assert_ne!(a, b);
         }

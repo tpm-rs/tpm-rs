@@ -214,6 +214,21 @@ impl TpmiRsaKeyBits {
     pub const fn as_u16(self) -> u16 {
         self as u16
     }
+
+    /// Classical security strength (in bits) of this RSA modulus size per
+    /// NIST SP 800-57 Part 1 Table 2 and `tcgtpm` `TpmCalculatedAttributes.h`.
+    pub(crate) const fn security_strength_bits(self) -> usize {
+        match self {
+            #[cfg(feature = "rsa1024")]
+            Self::Rsa1024 => 80,
+            #[cfg(feature = "rsa2048")]
+            Self::Rsa2048 => 112,
+            #[cfg(feature = "rsa3072")]
+            Self::Rsa3072 => 128,
+            #[cfg(feature = "rsa4096")]
+            Self::Rsa4096 => 128,
+        }
+    }
 }
 
 impl TryFrom<u16> for TpmiRsaKeyBits {
@@ -276,14 +291,14 @@ impl TpmiMlkemParms {
     pub const MAX_CT_BYTES: usize = max_by!(Self::ALL, Self::ct_bytes);
     pub const SHARED_SECRET_BYTES: usize = 32;
 
-    const fn info(self) -> (usize, usize) {
+    const fn info(self) -> (usize, usize, usize) {
         match self {
             #[cfg(feature = "mlkem_512")]
-            Self::Mlkem512 => (800, 768),
+            Self::Mlkem512 => (800, 768, 128),
             #[cfg(feature = "mlkem_768")]
-            Self::Mlkem768 => (1184, 1088),
+            Self::Mlkem768 => (1184, 1088, 192),
             #[cfg(feature = "mlkem_1024")]
-            Self::Mlkem1024 => (1568, 1568),
+            Self::Mlkem1024 => (1568, 1568, 256),
         }
     }
 
@@ -293,6 +308,12 @@ impl TpmiMlkemParms {
 
     pub const fn ct_bytes(self) -> usize {
         self.info().1
+    }
+
+    /// Post-quantum security strength (in bits) of this ML-KEM parameter set
+    /// per FIPS 203 (Categories 1, 3, and 5).
+    pub(crate) const fn security_strength_bits(self) -> usize {
+        self.info().2
     }
 }
 
@@ -360,14 +381,14 @@ impl TpmiMldsaParms {
     pub const MAX_SIG_BYTES: usize = max_by!(Self::ALL, Self::sig_bytes);
     pub const MU_BYTES: usize = 64;
 
-    const fn info(self) -> (usize, usize) {
+    const fn info(self) -> (usize, usize, usize) {
         match self {
             #[cfg(feature = "mldsa_44")]
-            Self::Mldsa44 => (1312, 2420),
+            Self::Mldsa44 => (1312, 2420, 128),
             #[cfg(feature = "mldsa_65")]
-            Self::Mldsa65 => (1952, 3309),
+            Self::Mldsa65 => (1952, 3309, 192),
             #[cfg(feature = "mldsa_87")]
-            Self::Mldsa87 => (2592, 4627),
+            Self::Mldsa87 => (2592, 4627, 256),
         }
     }
 
@@ -377,6 +398,12 @@ impl TpmiMldsaParms {
 
     pub const fn sig_bytes(self) -> usize {
         self.info().1
+    }
+
+    /// Post-quantum security strength (in bits) of this ML-DSA parameter set
+    /// per FIPS 204 (Categories 2, 3, and 5).
+    pub(crate) const fn security_strength_bits(self) -> usize {
+        self.info().2
     }
 }
 
