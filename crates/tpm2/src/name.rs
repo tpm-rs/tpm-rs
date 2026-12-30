@@ -1,5 +1,5 @@
 //! TPM entity Names (`TPM2B_NAME`).
-use crate::{Handle, Marshal, TpmtHa, TpmtHaBuf, Unmarshal, errors::UnmarshalError};
+use crate::{Handle, Marshal, TpmHt, TpmtHa, TpmtHaBuf, Unmarshal, errors::UnmarshalError};
 
 /// The Name of a TPM entity, defined in TPM 2.0 Part 1, Section 13 and
 /// Part 2: Structures, Section 10.4.3 (Table 99, `TPM2B_NAME`).
@@ -87,8 +87,18 @@ impl<'a> Unmarshal<'a> for Name<'a> {
         // A digest Name is always longer than a handle.
         let name = match len {
             0 => Self::Empty,
-            // TODO: reject handle types whose Name is a digest (NV, transient, persistent).
-            Handle::MAX_SIZE => Self::Handle(Handle::unmarshal(&mut buf)?),
+            Handle::MAX_SIZE => {
+                let handle = Handle::unmarshal(&mut buf)?;
+                // TPM 2.0 Part 1 §13: only PCRs, sessions, and permanent handles
+                // have a 4-byte handle Name; NV indices and objects use a digest Name.
+                if !matches!(
+                    handle.handle_type(),
+                    Some(TpmHt::PCR | TpmHt::HMACSession | TpmHt::PolicySession | TpmHt::Permanent)
+                ) {
+                    return Err(UnmarshalError::Value);
+                }
+                Self::Handle(handle)
+            }
             _ => Self::Digest(TpmtHa::unmarshal(&mut buf).map_err(|e| match e {
                 UnmarshalError::Insufficient => UnmarshalError::Size,
                 other => other,

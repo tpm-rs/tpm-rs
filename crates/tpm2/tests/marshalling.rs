@@ -3,7 +3,7 @@ use tpm2::*;
 
 #[test]
 fn test_marshal_struct_derive() {
-    let name_buffer: [u8; 4] = [1, 2, 3, 4];
+    let name_buffer: [u8; 4] = [0x40, 0x00, 0x00, 0x01];
     let index_name = Name::Handle(Handle(u32::from_be_bytes(name_buffer)));
     let nv_buffer = [24u8; 10];
     let nv_contents = Tpm2bMaxNvBuffer::new(&nv_buffer).unwrap();

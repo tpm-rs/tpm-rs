@@ -28,7 +28,10 @@ fn assert_round_trip(name: Name<'_>, bare: &[u8]) {
 #[test]
 fn name_encoding() {
     assert_round_trip(Name::Empty, &[]);
-    assert_round_trip(Name::Handle(Handle::RH_OWNER), &[0x40, 0, 0, 1]);
+    assert_round_trip(Name::Handle(Handle(0x0000_0000)), &[0x00, 0, 0, 0]); // PCR
+    assert_round_trip(Name::Handle(Handle(0x0200_0000)), &[0x02, 0, 0, 0]); // HMAC session
+    assert_round_trip(Name::Handle(Handle(0x0300_0000)), &[0x03, 0, 0, 0]); // Policy session
+    assert_round_trip(Name::Handle(Handle::RH_OWNER), &[0x40, 0, 0, 1]); // Permanent
     let mut bare = [7u8; 34];
     bare[..2].copy_from_slice(&[0x00, 0x0b]);
     assert_round_trip(Name::Digest(TpmtHa::Sha256(&DIGEST)), &bare);
@@ -54,13 +57,20 @@ fn name_rejects_malformed() {
     oversized[2..4].copy_from_slice(&[0xff, 0xff]);
     let oversized_truncated = ((Name::MAX_BYTES as u16) + 1).to_be_bytes();
 
-    let bad: [(&[u8], UnmarshalError); 12] = [
+    let bad: [(&[u8], UnmarshalError); 19] = [
         (&[], UnmarshalError::Insufficient),
         (&[0, 1], UnmarshalError::Insufficient),
         (&[0, 1, 0xAA], UnmarshalError::Size),
         (&[0, 2, 0x00, 0x10], UnmarshalError::Hash), // TPM_ALG_NULL
         (&[0, 3, 1, 2, 3], UnmarshalError::Hash),
         (&[0, 4, 0x40, 0, 0], UnmarshalError::Insufficient),
+        (&[0, 4, 0x01, 0, 0, 1], UnmarshalError::Value), // NVIndex (digest-named)
+        (&[0, 4, 0x11, 0, 0, 1], UnmarshalError::Value), // ExternalNV (digest-named)
+        (&[0, 4, 0x12, 0, 0, 1], UnmarshalError::Value), // PermanentNV (digest-named)
+        (&[0, 4, 0x80, 0, 0, 0], UnmarshalError::Value), // Transient (digest-named)
+        (&[0, 4, 0x81, 0, 0, 0], UnmarshalError::Value), // Persistent (digest-named)
+        (&[0, 4, 0x90, 0, 0, 0], UnmarshalError::Value), // AC (not handle-named)
+        (&[0, 4, 0xff, 0, 0, 0], UnmarshalError::Value), // Undefined MSO
         (&[0, 6, 0x00, 0x0b, 1, 2, 3, 4], UnmarshalError::Size),
         (&unknown_alg, UnmarshalError::Hash),
         (&wrong_len, wrong_len_err),
