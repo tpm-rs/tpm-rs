@@ -11,24 +11,28 @@ use zeroize::Zeroizing;
 
 use crate::Engine;
 use crate::dispatch::MAX_RESPONSE_BODY;
-use crate::handler::{marshal_response, to_entity_handles, unmarshal_command};
+use crate::handler::{to_entity_handles, unmarshal_command};
 use crate::object::ObjectKey;
 use crate::platform::Platform;
+use crate::session::{marshal_response_with_sessions, parse_sessions};
 
 /// Handles `TPM2_MakeCredential` (Part 3, Section 12.6).
 pub(crate) fn make_credential<P: Platform>(
     engine: &mut Engine<'_, P>,
     _locality: Locality,
-    _tag: TpmiStCommandTag,
+    tag: TpmiStCommandTag,
     mut body: &[u8],
     rsp_body: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {
     let raw_handles = MakeCredential::unmarshal_handles(&mut body)?;
     let [handle] = raw_handles;
 
-    // Handle area load-status check (Part 3 §5.4) before parameter unmarshaling.
+    // Handle area load-status check (Part 3 §5.4) before session parsing and
+    // parameter unmarshaling.
     engine.ensure_object_loaded(handle, Position::handle(1), false)?;
     let protector = engine.resolve_object(handle, Position::handle(1))?;
+
+    let sessions = parse_sessions(tag, &mut body, 0, &engine.state.sessions)?;
 
     let handles = to_entity_handles(raw_handles);
     let cmd: MakeCredential<'_> = unmarshal_command(&handles, body)?;
@@ -134,11 +138,12 @@ pub(crate) fn make_credential<P: Platform>(
     id_obj_buf[hmac_wire_len..total_len].copy_from_slice(&cred_to_encrypt[..encrypt_len]);
     let credential_blob = Tpm2bIdObject::new(&id_obj_buf[..total_len]).ok_or(TpmRc::FAILURE)?;
 
-    Ok(marshal_response(
+    marshal_response_with_sessions(
         &responses::MakeCredential {
             credential_blob,
             secret,
         },
+        &sessions,
         rsp_body,
-    ))
+    )
 }

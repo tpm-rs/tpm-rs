@@ -11,15 +11,19 @@ use zeroize::Zeroizing;
 
 use crate::Engine;
 use crate::dispatch::MAX_RESPONSE_BODY;
-use crate::handler::{marshal_response, to_entity_handles, unmarshal_command};
+use crate::handler::{to_entity_handles, unmarshal_command};
 use crate::object::ObjectKey;
 use crate::platform::Platform;
+use crate::session::{
+    authorize_object_admin_at, authorize_object_user_at, marshal_response_with_sessions,
+    parse_sessions, require_two_auths,
+};
 
 /// Handles `TPM2_ActivateCredential` (Part 3, Section 12.5).
 pub(crate) fn activate_credential<P: Platform>(
     engine: &mut Engine<'_, P>,
     _locality: Locality,
-    _tag: TpmiStCommandTag,
+    tag: TpmiStCommandTag,
     mut body: &[u8],
     rsp_body: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {
@@ -34,11 +38,12 @@ pub(crate) fn activate_credential<P: Platform>(
     let activate_obj = engine.resolve_object(activate_handle, Position::handle(1))?;
     let key_obj = engine.resolve_object(key_handle, Position::handle(2))?;
 
-    // Authorization check (Part 3 §5.6): both handles require authorization,
-    // which is unavailable for non-sequence public-only objects.
-    if !activate_obj.has_auth_available() || !key_obj.has_auth_available() {
-        return Err(TpmRc::AUTH_UNAVAILABLE);
-    }
+    // Authorization checks (Part 3 §5.5 & §5.6): `@activateHandle` requires
+    // ADMIN role (session 1) and `@keyHandle` requires USER role (session 2).
+    let sessions = parse_sessions(tag, &mut body, 2, &engine.state.sessions)?;
+    let (activate_auth, key_auth) = require_two_auths(&sessions)?;
+    authorize_object_admin_at::<P::Crypto>(activate_obj, activate_auth, 1)?;
+    authorize_object_user_at::<P::Crypto>(key_obj, key_auth, 2)?;
 
     let handles = to_entity_handles(raw_handles);
     let cmd: ActivateCredential<'_> = unmarshal_command(&handles, body)?;
@@ -166,8 +171,9 @@ pub(crate) fn activate_credential<P: Platform>(
         return Err(TpmRc::SIZE.with(Position::parameter(1)));
     }
 
-    Ok(marshal_response(
+    marshal_response_with_sessions(
         &responses::ActivateCredential { cert_info },
+        &sessions,
         rsp_body,
-    ))
+    )
 }

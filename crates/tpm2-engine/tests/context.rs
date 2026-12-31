@@ -1118,7 +1118,7 @@ fn context_save_and_load_sessions_policy_replay_flush_and_gap() {
                 .unwrap()
                 .is_exclusive_audit()
         );
-        let audit_rsp = run_command(
+        let audit_rsp = run_command_with_sessions(
             &GetSessionAuditDigest {
                 privacy_admin_handle: Handle::RH_ENDORSEMENT,
                 sign_handle: None,
@@ -1126,6 +1126,7 @@ fn context_save_and_load_sessions_policy_replay_flush_and_gap() {
                 qualifying_data: Tpm2bData::default(),
                 in_scheme: None,
             },
+            (PasswordSession::default(), PasswordSession::default()),
             &mut engine,
             &mut rsp,
         )
@@ -1159,7 +1160,7 @@ fn context_save_and_load_sessions_policy_replay_flush_and_gap() {
                 .unwrap()
                 .is_exclusive_audit()
         );
-        let audit_rsp2 = run_command(
+        let audit_rsp2 = run_command_with_sessions(
             &GetSessionAuditDigest {
                 privacy_admin_handle: Handle::RH_ENDORSEMENT,
                 sign_handle: None,
@@ -1167,6 +1168,7 @@ fn context_save_and_load_sessions_policy_replay_flush_and_gap() {
                 qualifying_data: Tpm2bData::default(),
                 in_scheme: None,
             },
+            (PasswordSession::default(), PasswordSession::default()),
             &mut engine,
             &mut rsp,
         )
@@ -1567,7 +1569,7 @@ fn context_wire_errors_tampering_and_failure_mode() {
     {
         let mut rsp_aud = [0u8; MAX_RESPONSE_SIZE];
         assert_eq!(
-            run_command(
+            run_command_with_sessions(
                 &GetSessionAuditDigest {
                     privacy_admin_handle: Handle::RH_ENDORSEMENT,
                     sign_handle: None,
@@ -1575,6 +1577,7 @@ fn context_wire_errors_tampering_and_failure_mode() {
                     qualifying_data: Tpm2bData::default(),
                     in_scheme: None,
                 },
+                (PasswordSession::default(), PasswordSession::default()),
                 &mut engine,
                 &mut rsp_aud,
             )
@@ -2333,7 +2336,7 @@ fn context_management_and_read_clock_audit_exclusivity() {
             load_context(&mut engine, &ctx_saved_across_resume).unwrap(),
             audit_handle
         );
-        let audit_rsp = run_command(
+        let audit_rsp = run_command_with_sessions(
             &GetSessionAuditDigest {
                 privacy_admin_handle: Handle::RH_ENDORSEMENT,
                 sign_handle: None,
@@ -2341,6 +2344,7 @@ fn context_management_and_read_clock_audit_exclusivity() {
                 qualifying_data: Tpm2bData::default(),
                 in_scheme: None,
             },
+            (PasswordSession::default(), PasswordSession::default()),
             &mut engine,
             &mut rsp,
         )

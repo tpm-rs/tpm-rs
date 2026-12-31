@@ -11,14 +11,18 @@ use tpm2::{
 use crate::Engine;
 use crate::attest::{resolve_attest_scheme, validate_in_scheme};
 use crate::dispatch::MAX_RESPONSE_BODY;
-use crate::handler::{marshal_response, to_entity_handles, unmarshal_command};
+use crate::handler::{to_entity_handles, unmarshal_command};
 use crate::platform::Platform;
+use crate::session::{
+    authorize_optional_signer_at, marshal_response_with_sessions, parse_sessions,
+    require_single_auth,
+};
 
 /// Handles `TPM2_CertifyCreation` (Part 3, Section 18.3).
 pub(crate) fn certify_creation<P: Platform>(
     engine: &mut Engine<'_, P>,
     _locality: Locality,
-    _tag: TpmiStCommandTag,
+    tag: TpmiStCommandTag,
     mut body: &[u8],
     rsp_body: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {
@@ -39,10 +43,10 @@ pub(crate) fn certify_creation<P: Platform>(
     };
     let certified = engine.resolve_object(object_handle, Position::handle(2))?;
 
-    // Authorization check (Part 3 §5.6) for `@signHandle`.
-    if signer.is_some_and(|s| !s.has_auth_available()) {
-        return Err(TpmRc::AUTH_UNAVAILABLE);
-    }
+    // Authorization check (Part 3 §5.5 & §5.6) for `@signHandle` (USER role).
+    let sessions = parse_sessions(tag, &mut body, 1, &engine.state.sessions)?;
+    let sign_auth = require_single_auth(&sessions)?;
+    authorize_optional_signer_at::<P::Crypto>(signer, sign_auth, 1)?;
 
     let handles = to_entity_handles(raw_handles);
     let cmd: CertifyCreation<'_> = unmarshal_command(&handles, body)?;
@@ -107,11 +111,12 @@ pub(crate) fn certify_creation<P: Platform>(
 
     let attest =
         tpm2::Unmarshal::unmarshal(&mut &attest_buf[..attest_len]).map_err(|_| TpmRc::FAILURE)?;
-    Ok(marshal_response(
+    marshal_response_with_sessions(
         &responses::CertifyCreation {
             certify_info: Tpm2b(attest),
             signature,
         },
+        &sessions,
         rsp_body,
-    ))
+    )
 }

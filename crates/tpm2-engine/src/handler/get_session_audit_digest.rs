@@ -11,15 +11,19 @@ use tpm2::{
 use crate::Engine;
 use crate::attest::{resolve_attest_scheme, validate_in_scheme};
 use crate::dispatch::MAX_RESPONSE_BODY;
-use crate::handler::{marshal_response, to_entity_handles, unmarshal_command};
+use crate::handler::{to_entity_handles, unmarshal_command};
 use crate::platform::Platform;
+use crate::session::{
+    authorize_optional_signer_at, marshal_response_with_sessions, parse_sessions,
+    require_two_auths, verify_password_auth,
+};
 use crate::state::{MAX_ACTIVE_SESSIONS, SESSION_INDEX_MASK, SessionKind};
 
 /// Handles `TPM2_GetSessionAuditDigest` (Part 3, Section 18.5).
 pub(crate) fn get_session_audit_digest<P: Platform>(
     engine: &mut Engine<'_, P>,
     _locality: Locality,
-    _tag: TpmiStCommandTag,
+    tag: TpmiStCommandTag,
     mut body: &[u8],
     rsp_body: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {
@@ -56,10 +60,15 @@ pub(crate) fn get_session_audit_digest<P: Platform>(
         return Err(TpmRc::HANDLE.with(Position::handle(3)));
     }
 
-    // Authorization check (Part 3 §5.6) for `@signHandle`.
-    if signer.is_some_and(|s| !s.has_auth_available()) {
-        return Err(TpmRc::AUTH_UNAVAILABLE);
+    // Authorization checks (Part 3 §5.5 & §5.6): `@privacyAdminHandle`
+    // (`TPM_RH_ENDORSEMENT`, session 1) and `@signHandle` (USER role, session 2).
+    let sessions = parse_sessions(tag, &mut body, 2, &engine.state.sessions)?;
+    let (admin_auth, sign_auth) = require_two_auths(&sessions)?;
+    if !verify_password_auth::<P::Crypto>(admin_auth, engine.state.nv.persistent.endorsement_auth())
+    {
+        return Err(TpmRc::BAD_AUTH.with(Position::session(1)));
     }
+    authorize_optional_signer_at::<P::Crypto>(signer, sign_auth, 2)?;
 
     let handles = to_entity_handles(raw_handles);
     let cmd: GetSessionAuditDigest<'_> = unmarshal_command(&handles, body)?;
@@ -103,11 +112,12 @@ pub(crate) fn get_session_audit_digest<P: Platform>(
 
     let attest =
         TpmsAttest::unmarshal(&mut &attest_buf[..attest_len]).map_err(|_| TpmRc::FAILURE)?;
-    Ok(marshal_response(
+    marshal_response_with_sessions(
         &responses::GetSessionAuditDigest {
             audit_info: Tpm2b(attest),
             signature,
         },
+        &sessions,
         rsp_body,
-    ))
+    )
 }

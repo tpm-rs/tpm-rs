@@ -18,8 +18,9 @@ use tpm2::{
     TpmsPcrSelection, TpmsRsaParms, TpmtEccScheme, TpmtHaBuf, TpmtKeyedHashScheme, TpmtRsaScheme,
     TpmtSigScheme, TpmtSignature, TpmtSymDefObject, TpmtTkCreation, TpmuAttest,
 };
-use tpm2_client::{ClientError, run_command};
-use tpm2_engine::object::{KeyedHashSecret, LoadedObject, ObjectKey, SequenceType};
+use tpm2_client::sessions::PasswordSession;
+use tpm2_client::{ClientError, run_command, run_command_with_sessions};
+use tpm2_engine::object::{AuthBuf, KeyedHashSecret, LoadedObject, ObjectKey, SequenceType};
 use tpm2_engine::pcr::PcClientSha256Pcrs;
 use tpm2_engine::platform::{FixedSlots, Platform};
 use tpm2_engine::state::{OrderlyState, PROOF_SIZE, PolicyState, Session, SessionKind, State};
@@ -1088,6 +1089,14 @@ fn make_obj_handle(handle: Handle) -> ObjectHandle<'static> {
     }
 }
 
+fn pw() -> PasswordSession<'static> {
+    PasswordSession::default()
+}
+
+fn pw2() -> (PasswordSession<'static>, PasswordSession<'static>) {
+    (PasswordSession::default(), PasswordSession::default())
+}
+
 fn make_hmac_signer(
     handle: Handle,
     hierarchy: Handle,
@@ -1137,7 +1146,9 @@ fn make_ecc_signer(
     let obj = LoadedObject {
         handle,
         hierarchy,
-        object_attributes: TpmaObject::SIGN_ENCRYPT | TpmaObject::RESTRICTED,
+        object_attributes: TpmaObject::SIGN_ENCRYPT
+            | TpmaObject::RESTRICTED
+            | TpmaObject::USER_WITH_AUTH,
         name_alg: TpmiAlgHash::Sha256,
         name: sha256_name(b"ecc-signer-name"),
         qualified_name: sha256_name(b"ecc-signer-qname"),
@@ -1182,7 +1193,9 @@ fn make_mldsa_signer(
     let obj = LoadedObject {
         handle,
         hierarchy,
-        object_attributes: TpmaObject::SIGN_ENCRYPT | TpmaObject::RESTRICTED,
+        object_attributes: TpmaObject::SIGN_ENCRYPT
+            | TpmaObject::RESTRICTED
+            | TpmaObject::USER_WITH_AUTH,
         name_alg: TpmiAlgHash::Sha256,
         name: sha256_name(b"mldsa-signer-name"),
         qualified_name: sha256_name(b"mldsa-signer-qname"),
@@ -1218,7 +1231,9 @@ fn make_rsa_protector(handle: Handle) -> LoadedObject<MockCrypto> {
     LoadedObject {
         handle,
         hierarchy: Handle::RH_ENDORSEMENT,
-        object_attributes: TpmaObject::DECRYPT | TpmaObject::RESTRICTED,
+        object_attributes: TpmaObject::DECRYPT
+            | TpmaObject::RESTRICTED
+            | TpmaObject::USER_WITH_AUTH,
         name_alg: TpmiAlgHash::Sha256,
         name: sha256_name(b"rsa-ek-name"),
         qualified_name: sha256_name(b"rsa-ek-qname"),
@@ -1258,7 +1273,9 @@ fn make_mlkem_protector(handle: Handle) -> LoadedObject<MockCrypto> {
     LoadedObject {
         handle,
         hierarchy: Handle::RH_ENDORSEMENT,
-        object_attributes: TpmaObject::DECRYPT | TpmaObject::RESTRICTED,
+        object_attributes: TpmaObject::DECRYPT
+            | TpmaObject::RESTRICTED
+            | TpmaObject::USER_WITH_AUTH,
         name_alg: TpmiAlgHash::Sha256,
         name: sha256_name(b"mlkem-ek-name"),
         qualified_name: sha256_name(b"mlkem-ek-qname"),
@@ -1297,7 +1314,9 @@ fn make_ecc_protector(handle: Handle) -> LoadedObject<MockCrypto> {
     LoadedObject {
         handle,
         hierarchy: Handle::RH_ENDORSEMENT,
-        object_attributes: TpmaObject::DECRYPT | TpmaObject::RESTRICTED,
+        object_attributes: TpmaObject::DECRYPT
+            | TpmaObject::RESTRICTED
+            | TpmaObject::USER_WITH_AUTH,
         name_alg: TpmiAlgHash::Sha256,
         name: sha256_name(b"ecc-ek-name"),
         qualified_name: sha256_name(b"ecc-ek-qname"),
@@ -1486,13 +1505,14 @@ fn make_and_activate_credential_rsa_mlkem_and_ecc() {
 
         // Successful activation recovers exact credential.
         let mut act_rsp_buf = [0u8; MAX_RESPONSE_SIZE];
-        let act_rsp = run_command(
+        let act_rsp = run_command_with_sessions(
             &ActivateCredential {
                 activate_handle: make_obj_handle(target),
                 key_handle: make_obj_handle(ek_handle),
                 credential_blob: Tpm2bIdObject::new(&blob_bytes).unwrap(),
                 secret: Tpm2bEncryptedSecret::new(&secret_bytes).unwrap(),
             },
+            pw2(),
             &mut engine,
             &mut act_rsp_buf,
         )
@@ -1501,13 +1521,14 @@ fn make_and_activate_credential_rsa_mlkem_and_ecc() {
 
         // Wrong activate_handle fails with INTEGRITY on parameter 1.
         let mut err_buf = [0u8; MAX_RESPONSE_SIZE];
-        let err = run_command(
+        let err = run_command_with_sessions(
             &ActivateCredential {
                 activate_handle: make_obj_handle(other_target),
                 key_handle: make_obj_handle(ek_handle),
                 credential_blob: Tpm2bIdObject::new(&blob_bytes).unwrap(),
                 secret: Tpm2bEncryptedSecret::new(&secret_bytes).unwrap(),
             },
+            pw2(),
             &mut engine,
             &mut err_buf,
         )
@@ -1521,13 +1542,14 @@ fn make_and_activate_credential_rsa_mlkem_and_ecc() {
         let mut tampered_blob = blob_bytes.clone();
         let last = tampered_blob.len() - 1;
         tampered_blob[last] ^= 0x01;
-        let err = run_command(
+        let err = run_command_with_sessions(
             &ActivateCredential {
                 activate_handle: make_obj_handle(target),
                 key_handle: make_obj_handle(ek_handle),
                 credential_blob: Tpm2bIdObject::new(&tampered_blob).unwrap(),
                 secret: Tpm2bEncryptedSecret::new(&secret_bytes).unwrap(),
             },
+            pw2(),
             &mut engine,
             &mut err_buf,
         )
@@ -1540,13 +1562,14 @@ fn make_and_activate_credential_rsa_mlkem_and_ecc() {
 
     // Sequence object rejected as activateHandle with TYPE + handle 1.
     let mut err_buf = [0u8; MAX_RESPONSE_SIZE];
-    let err = run_command(
+    let err = run_command_with_sessions(
         &ActivateCredential {
             activate_handle: make_obj_handle(seq_obj),
             key_handle: make_obj_handle(rsa_ek),
             credential_blob: Tpm2bIdObject::new(&[0u8; 4]).unwrap(),
             secret: Tpm2bEncryptedSecret::new(&[0u8; 4]).unwrap(),
         },
+        pw2(),
         &mut engine,
         &mut err_buf,
     )
@@ -1554,13 +1577,14 @@ fn make_and_activate_credential_rsa_mlkem_and_ecc() {
     assert_eq!(err, ClientError::Tpm(TpmRc::TYPE.with(Position::handle(1))));
 
     // Wrong RSA secret length fails with SIZE + parameter 2.
-    let err = run_command(
+    let err = run_command_with_sessions(
         &ActivateCredential {
             activate_handle: make_obj_handle(target),
             key_handle: make_obj_handle(rsa_ek),
             credential_blob: Tpm2bIdObject::new(&[0u8; 4]).unwrap(),
             secret: Tpm2bEncryptedSecret::new(&[0u8; 16]).unwrap(),
         },
+        pw2(),
         &mut engine,
         &mut err_buf,
     )
@@ -1635,7 +1659,7 @@ fn certify_signatures_obfuscation_and_orderly_clear() {
         .insert(LoadedObject {
             handle: cert_obj_handle,
             hierarchy: Handle::RH_OWNER,
-            object_attributes: TpmaObject::DECRYPT,
+            object_attributes: TpmaObject::DECRYPT | TpmaObject::USER_WITH_AUTH,
             name_alg: TpmiAlgHash::Sha256,
             name: cert_name.clone(),
             qualified_name: cert_qname.clone(),
@@ -1673,13 +1697,14 @@ fn certify_signatures_obfuscation_and_orderly_clear() {
     );
 
     let qual = b"nonce-1234";
-    let rsp = run_command(
+    let rsp = run_command_with_sessions(
         &Certify {
             object_handle: make_obj_handle(cert_obj_handle),
             sign_handle: Some(make_obj_handle(ecc_handle)),
             qualifying_data: Tpm2bData::new(qual).unwrap(),
             in_scheme: None,
         },
+        pw2(),
         &mut engine,
         &mut rsp_buf,
     )
@@ -1717,13 +1742,14 @@ fn certify_signatures_obfuscation_and_orderly_clear() {
 
     // 2. Certify with ML-DSA-44 (Platform hierarchy -> no obfuscation).
     let mut rsp_buf = [0u8; MAX_RESPONSE_SIZE];
-    let rsp = run_command(
+    let rsp = run_command_with_sessions(
         &Certify {
             object_handle: make_obj_handle(cert_obj_handle),
             sign_handle: Some(make_obj_handle(mldsa_handle)),
             qualifying_data: Tpm2bData::new(qual).unwrap(),
             in_scheme: Some(TpmtSigScheme::Mldsa),
         },
+        pw2(),
         &mut engine,
         &mut rsp_buf,
     )
@@ -1738,13 +1764,14 @@ fn certify_signatures_obfuscation_and_orderly_clear() {
 
     // 3. Certify with HMAC signer in Owner hierarchy -> firmware_version/counts obfuscated.
     let mut rsp_buf = [0u8; MAX_RESPONSE_SIZE];
-    let rsp = run_command(
+    let rsp = run_command_with_sessions(
         &Certify {
             object_handle: make_obj_handle(cert_obj_handle),
             sign_handle: Some(make_obj_handle(hmac_handle)),
             qualifying_data: Tpm2bData::new(qual).unwrap(),
             in_scheme: None,
         },
+        pw2(),
         &mut engine,
         &mut rsp_buf,
     )
@@ -1799,13 +1826,14 @@ fn certify_signatures_obfuscation_and_orderly_clear() {
         &mut rsp_buf,
     )
     .unwrap();
-    let rsp = run_command(
+    let rsp = run_command_with_sessions(
         &Certify {
             object_handle: make_obj_handle(cert_obj_handle),
             sign_handle: None,
             qualifying_data: Tpm2bData::new(qual).unwrap(),
             in_scheme: None,
         },
+        pw2(),
         &mut engine,
         &mut rsp_buf,
     )
@@ -1818,26 +1846,28 @@ fn certify_signatures_obfuscation_and_orderly_clear() {
     assert_eq!(engine.state().nv.persistent.orderly_state, None);
 
     // 5. Non-signing key rejected with KEY + handle 2; conflicting scheme rejected with SCHEME + param 2.
-    let err = run_command(
+    let err = run_command_with_sessions(
         &Certify {
             object_handle: make_obj_handle(cert_obj_handle),
             sign_handle: Some(make_obj_handle(cert_obj_handle)),
             qualifying_data: Tpm2bData::new(qual).unwrap(),
             in_scheme: None,
         },
+        pw2(),
         &mut engine,
         &mut rsp_buf,
     )
     .unwrap_err();
     assert_eq!(err, ClientError::Tpm(TpmRc::KEY.with(Position::handle(2))));
 
-    let err = run_command(
+    let err = run_command_with_sessions(
         &Certify {
             object_handle: make_obj_handle(cert_obj_handle),
             sign_handle: Some(make_obj_handle(ecc_handle)),
             qualifying_data: Tpm2bData::new(qual).unwrap(),
             in_scheme: Some(TpmtSigScheme::Ecdsa(TpmiAlgHash::Sha384)),
         },
+        pw2(),
         &mut engine,
         &mut rsp_buf,
     )
@@ -1906,7 +1936,7 @@ fn certify_creation_valid_and_invalid_tickets() {
     );
 
     let mut rsp_buf = [0u8; MAX_RESPONSE_SIZE];
-    let rsp = run_command(
+    let rsp = run_command_with_sessions(
         &CertifyCreation {
             sign_handle: Some(make_obj_handle(signer_handle)),
             object_handle: make_obj_handle(obj_handle),
@@ -1915,6 +1945,7 @@ fn certify_creation_valid_and_invalid_tickets() {
             in_scheme: None,
             creation_ticket: ticket,
         },
+        pw(),
         &mut engine,
         &mut rsp_buf,
     )
@@ -1946,7 +1977,7 @@ fn certify_creation_valid_and_invalid_tickets() {
         Handle::RH_ENDORSEMENT,
         Tpm2bDigest::new(&bad_digest).unwrap(),
     );
-    let err = run_command(
+    let err = run_command_with_sessions(
         &CertifyCreation {
             sign_handle: Some(make_obj_handle(signer_handle)),
             object_handle: make_obj_handle(obj_handle),
@@ -1955,6 +1986,7 @@ fn certify_creation_valid_and_invalid_tickets() {
             in_scheme: None,
             creation_ticket: bad_ticket,
         },
+        pw(),
         &mut engine,
         &mut rsp_buf,
     )
@@ -1979,7 +2011,7 @@ fn certify_creation_valid_and_invalid_tickets() {
         Handle::RH_NULL,
         Tpm2bDigest::new(forged_zero_mac.digest()).unwrap(),
     );
-    let err = run_command(
+    let err = run_command_with_sessions(
         &CertifyCreation {
             sign_handle: Some(make_obj_handle(signer_handle)),
             object_handle: make_obj_handle(obj_handle),
@@ -1988,6 +2020,7 @@ fn certify_creation_valid_and_invalid_tickets() {
             in_scheme: None,
             creation_ticket: forged_zero_ticket,
         },
+        pw(),
         &mut engine,
         &mut rsp_buf,
     )
@@ -2009,7 +2042,7 @@ fn certify_creation_valid_and_invalid_tickets() {
         Handle::RH_NULL,
         Tpm2bDigest::new(mac_null.digest()).unwrap(),
     );
-    run_command(
+    run_command_with_sessions(
         &CertifyCreation {
             sign_handle: None,
             object_handle: make_obj_handle(obj_handle),
@@ -2018,6 +2051,7 @@ fn certify_creation_valid_and_invalid_tickets() {
             in_scheme: None,
             creation_ticket: null_ticket,
         },
+        pw(),
         &mut engine,
         &mut rsp_buf,
     )
@@ -2087,7 +2121,7 @@ fn certify_creation_null_ticket_invalidated_by_tpm_reset() {
             Tpm2bDigest::new(&boot1_mac_buf[..len]).unwrap(),
         );
         let mut rsp_buf = [0u8; MAX_RESPONSE_SIZE];
-        run_command(
+        run_command_with_sessions(
             &CertifyCreation {
                 sign_handle: None,
                 object_handle: make_obj_handle(obj_handle),
@@ -2096,6 +2130,7 @@ fn certify_creation_null_ticket_invalidated_by_tpm_reset() {
                 in_scheme: None,
                 creation_ticket: ticket,
             },
+            pw(),
             &mut engine,
             &mut rsp_buf,
         )
@@ -2120,7 +2155,7 @@ fn certify_creation_null_ticket_invalidated_by_tpm_reset() {
             Tpm2bDigest::new(&boot1_mac_buf[..boot1_mac_len]).unwrap(),
         );
         let mut rsp_buf = [0u8; MAX_RESPONSE_SIZE];
-        run_command(
+        run_command_with_sessions(
             &CertifyCreation {
                 sign_handle: None,
                 object_handle: make_obj_handle(obj_handle),
@@ -2129,6 +2164,7 @@ fn certify_creation_null_ticket_invalidated_by_tpm_reset() {
                 in_scheme: None,
                 creation_ticket: ticket,
             },
+            pw(),
             &mut engine,
             &mut rsp_buf,
         )
@@ -2152,7 +2188,7 @@ fn certify_creation_null_ticket_invalidated_by_tpm_reset() {
             Tpm2bDigest::new(&boot1_mac_buf[..boot1_mac_len]).unwrap(),
         );
         let mut rsp_buf = [0u8; MAX_RESPONSE_SIZE];
-        let err = run_command(
+        let err = run_command_with_sessions(
             &CertifyCreation {
                 sign_handle: None,
                 object_handle: make_obj_handle(obj_handle),
@@ -2161,6 +2197,7 @@ fn certify_creation_null_ticket_invalidated_by_tpm_reset() {
                 in_scheme: None,
                 creation_ticket: stale_ticket,
             },
+            pw(),
             &mut engine,
             &mut rsp_buf,
         )
@@ -2193,7 +2230,7 @@ fn get_session_audit_digest_exclusive_non_exclusive_and_errors() {
         .insert(LoadedObject {
             handle: non_signer_handle,
             hierarchy: Handle::RH_OWNER,
-            object_attributes: TpmaObject::DECRYPT,
+            object_attributes: TpmaObject::DECRYPT | TpmaObject::USER_WITH_AUTH,
             name_alg: TpmiAlgHash::Sha256,
             name: sha256_name(b"non-signer"),
             qualified_name: sha256_name(b"non-signer-q"),
@@ -2268,7 +2305,7 @@ fn get_session_audit_digest_exclusive_non_exclusive_and_errors() {
 
     // 1. Exclusive audit session.
     let mut rsp_buf = [0u8; MAX_RESPONSE_SIZE];
-    let rsp = run_command(
+    let rsp = run_command_with_sessions(
         &GetSessionAuditDigest {
             privacy_admin_handle: Handle::RH_ENDORSEMENT,
             sign_handle: Some(make_obj_handle(signer_handle)),
@@ -2276,6 +2313,7 @@ fn get_session_audit_digest_exclusive_non_exclusive_and_errors() {
             qualifying_data: Tpm2bData::new(b"audit-q").unwrap(),
             in_scheme: None,
         },
+        pw2(),
         &mut engine,
         &mut rsp_buf,
     )
@@ -2331,7 +2369,7 @@ fn get_session_audit_digest_exclusive_non_exclusive_and_errors() {
 
     // 2. Non-exclusive audit session.
     engine.state_mut().sessions.clear_exclusive_audit();
-    let rsp = run_command(
+    let rsp = run_command_with_sessions(
         &GetSessionAuditDigest {
             privacy_admin_handle: Handle::RH_ENDORSEMENT,
             sign_handle: None,
@@ -2339,6 +2377,7 @@ fn get_session_audit_digest_exclusive_non_exclusive_and_errors() {
             qualifying_data: Tpm2bData::new(b"").unwrap(),
             in_scheme: None,
         },
+        pw2(),
         &mut engine,
         &mut rsp_buf,
     )
@@ -2349,7 +2388,7 @@ fn get_session_audit_digest_exclusive_non_exclusive_and_errors() {
     }
 
     // 3. Wrong privacy_admin_handle -> VALUE + handle 1.
-    let err = run_command(
+    let err = run_command_with_sessions(
         &GetSessionAuditDigest {
             privacy_admin_handle: Handle::RH_OWNER,
             sign_handle: None,
@@ -2357,6 +2396,7 @@ fn get_session_audit_digest_exclusive_non_exclusive_and_errors() {
             qualifying_data: Tpm2bData::new(b"").unwrap(),
             in_scheme: None,
         },
+        pw2(),
         &mut engine,
         &mut rsp_buf,
     )
@@ -2368,7 +2408,7 @@ fn get_session_audit_digest_exclusive_non_exclusive_and_errors() {
 
     // 4. Non-HMAC session handle -> VALUE + handle 3; HMAC handle colliding on
     //    24-bit index with a loaded policy session -> HANDLE + handle 3.
-    let err = run_command(
+    let err = run_command_with_sessions(
         &GetSessionAuditDigest {
             privacy_admin_handle: Handle::RH_ENDORSEMENT,
             sign_handle: None,
@@ -2376,6 +2416,7 @@ fn get_session_audit_digest_exclusive_non_exclusive_and_errors() {
             qualifying_data: Tpm2bData::new(b"").unwrap(),
             in_scheme: None,
         },
+        pw2(),
         &mut engine,
         &mut rsp_buf,
     )
@@ -2384,7 +2425,7 @@ fn get_session_audit_digest_exclusive_non_exclusive_and_errors() {
         err,
         ClientError::Tpm(TpmRc::VALUE.with(Position::handle(3)))
     );
-    let err = run_command(
+    let err = run_command_with_sessions(
         &GetSessionAuditDigest {
             privacy_admin_handle: Handle::RH_ENDORSEMENT,
             sign_handle: None,
@@ -2392,6 +2433,7 @@ fn get_session_audit_digest_exclusive_non_exclusive_and_errors() {
             qualifying_data: Tpm2bData::new(b"").unwrap(),
             in_scheme: None,
         },
+        pw2(),
         &mut engine,
         &mut rsp_buf,
     )
@@ -2402,7 +2444,7 @@ fn get_session_audit_digest_exclusive_non_exclusive_and_errors() {
     );
 
     // 5. Non-audit HMAC session -> TYPE + handle 3.
-    let err = run_command(
+    let err = run_command_with_sessions(
         &GetSessionAuditDigest {
             privacy_admin_handle: Handle::RH_ENDORSEMENT,
             sign_handle: None,
@@ -2410,6 +2452,7 @@ fn get_session_audit_digest_exclusive_non_exclusive_and_errors() {
             qualifying_data: Tpm2bData::new(b"").unwrap(),
             in_scheme: None,
         },
+        pw2(),
         &mut engine,
         &mut rsp_buf,
     )
@@ -2417,7 +2460,7 @@ fn get_session_audit_digest_exclusive_non_exclusive_and_errors() {
     assert_eq!(err, ClientError::Tpm(TpmRc::TYPE.with(Position::handle(3))));
 
     // 6. Signer check runs before non-audit session check -> KEY + handle 2.
-    let err = run_command(
+    let err = run_command_with_sessions(
         &GetSessionAuditDigest {
             privacy_admin_handle: Handle::RH_ENDORSEMENT,
             sign_handle: Some(make_obj_handle(non_signer_handle)),
@@ -2425,6 +2468,7 @@ fn get_session_audit_digest_exclusive_non_exclusive_and_errors() {
             qualifying_data: Tpm2bData::new(b"").unwrap(),
             in_scheme: None,
         },
+        pw2(),
         &mut engine,
         &mut rsp_buf,
     )
@@ -2479,13 +2523,14 @@ fn quote_pcr_filtering_digest_and_pqc_signing() {
 
     // 1. Quote with ECDSA P-256.
     let mut rsp_buf = [0u8; MAX_RESPONSE_SIZE];
-    let rsp = run_command(
+    let rsp = run_command_with_sessions(
         &Quote {
             sign_handle: Some(make_obj_handle(ecc_handle)),
             qualifying_data: Tpm2bData::new(b"quote-nonce").unwrap(),
             in_scheme: None,
             pcr_select,
         },
+        pw(),
         &mut engine,
         &mut rsp_buf,
     )
@@ -2517,13 +2562,14 @@ fn quote_pcr_filtering_digest_and_pqc_signing() {
     assert!(ecc_pub.verify(ha.digest(), rsp.signature.unwrap()).unwrap());
 
     // 2. Quote with pure ML-DSA-44 (uses signer's nameAlg = SHA-256 for PCR digest).
-    let rsp = run_command(
+    let rsp = run_command_with_sessions(
         &Quote {
             sign_handle: Some(make_obj_handle(mldsa_handle)),
             qualifying_data: Tpm2bData::new(b"pqc-quote").unwrap(),
             in_scheme: None,
             pcr_select,
         },
+        pw(),
         &mut engine,
         &mut rsp_buf,
     )
@@ -2544,13 +2590,14 @@ fn quote_pcr_filtering_digest_and_pqc_signing() {
 
     // 3. Quote with TPM_RH_NULL and a hashed inScheme succeeds with NULL signature
     //    (Part 3 §18.4 v185).
-    let rsp = run_command(
+    let rsp = run_command_with_sessions(
         &Quote {
             sign_handle: None,
             qualifying_data: Tpm2bData::new(b"unsigned-quote").unwrap(),
             in_scheme: Some(TpmtSigScheme::Ecdsa(TpmiAlgHash::Sha256)),
             pcr_select,
         },
+        pw(),
         &mut engine,
         &mut rsp_buf,
     )
@@ -2566,13 +2613,14 @@ fn quote_pcr_filtering_digest_and_pqc_signing() {
 
     // 4. Quote with TPM_RH_NULL and no hash in inScheme -> SCHEME + parameter 2.
     for scheme in [None, Some(TpmtSigScheme::Eddsa)] {
-        let err = run_command(
+        let err = run_command_with_sessions(
             &Quote {
                 sign_handle: None,
                 qualifying_data: Tpm2bData::new(b"").unwrap(),
                 in_scheme: scheme,
                 pcr_select,
             },
+            pw(),
             &mut engine,
             &mut rsp_buf,
         )
@@ -2615,7 +2663,9 @@ fn certify_hash_eddsa_and_unsupported_scheme_does_not_enter_failure_mode() {
         .insert(LoadedObject {
             handle: eddsa_handle,
             hierarchy: Handle::RH_ENDORSEMENT,
-            object_attributes: TpmaObject::SIGN_ENCRYPT | TpmaObject::RESTRICTED,
+            object_attributes: TpmaObject::SIGN_ENCRYPT
+                | TpmaObject::RESTRICTED
+                | TpmaObject::USER_WITH_AUTH,
             name_alg: TpmiAlgHash::Sha256,
             name: sha256_name(b"ed25519ph-signer"),
             qualified_name: sha256_name(b"ed25519ph-signer-q"),
@@ -2653,7 +2703,9 @@ fn certify_hash_eddsa_and_unsupported_scheme_does_not_enter_failure_mode() {
         .insert(LoadedObject {
             handle: sm2_handle,
             hierarchy: Handle::RH_ENDORSEMENT,
-            object_attributes: TpmaObject::SIGN_ENCRYPT | TpmaObject::RESTRICTED,
+            object_attributes: TpmaObject::SIGN_ENCRYPT
+                | TpmaObject::RESTRICTED
+                | TpmaObject::USER_WITH_AUTH,
             name_alg: TpmiAlgHash::Sha256,
             name: sha256_name(b"sm2-signer"),
             qualified_name: sha256_name(b"sm2-signer-q"),
@@ -2707,13 +2759,14 @@ fn certify_hash_eddsa_and_unsupported_scheme_does_not_enter_failure_mode() {
 
     // Certify with HashEddsa succeeds and verifies with SHA-512 prehash.
     let mut rsp_buf = [0u8; MAX_RESPONSE_SIZE];
-    let rsp = run_command(
+    let rsp = run_command_with_sessions(
         &Certify {
             object_handle: make_obj_handle(target_handle),
             sign_handle: Some(make_obj_handle(eddsa_handle)),
             qualifying_data: Tpm2bData::new(b"eddsa-nonce").unwrap(),
             in_scheme: Some(TpmtSigScheme::HashEddsa),
         },
+        pw2(),
         &mut engine,
         &mut rsp_buf,
     )
@@ -2734,13 +2787,14 @@ fn certify_hash_eddsa_and_unsupported_scheme_does_not_enter_failure_mode() {
     );
 
     // Unsupported SM2 signing returns non-fatal TPM_RC_SCHEME and does NOT enter failure mode.
-    let err = run_command(
+    let err = run_command_with_sessions(
         &Certify {
             object_handle: make_obj_handle(target_handle),
             sign_handle: Some(make_obj_handle(sm2_handle)),
             qualifying_data: Tpm2bData::new(b"").unwrap(),
             in_scheme: None,
         },
+        pw2(),
         &mut engine,
         &mut rsp_buf,
     )
@@ -2799,13 +2853,14 @@ fn attest_and_quote_reject_unsupported_hashes_with_position() {
 
     // Unsupported scheme in `in_scheme` (P2) is rejected with SCHEME + P2 even
     // when `sign_handle` is `TPM_RH_NULL` (`TestPlatform` has no ECDSA support).
-    let err = run_command(
+    let err = run_command_with_sessions(
         &Certify {
             object_handle: make_obj_handle(target_handle),
             sign_handle: None,
             qualifying_data: Tpm2bData::new(b"").unwrap(),
             in_scheme: Some(TpmtSigScheme::Ecdsa(TpmiAlgHash::Sha256)),
         },
+        pw2(),
         &mut engine,
         &mut rsp_buf,
     )
@@ -2821,13 +2876,14 @@ fn attest_and_quote_reject_unsupported_hashes_with_position() {
         selection: TpmsPcrSelect::new(&[0x01, 0x00, 0x00]).unwrap(),
     }])
     .unwrap();
-    let err = run_command(
+    let err = run_command_with_sessions(
         &Quote {
             sign_handle: None,
             qualifying_data: Tpm2bData::new(b"").unwrap(),
             in_scheme: None,
             pcr_select,
         },
+        pw(),
         &mut engine,
         &mut rsp_buf,
     )
@@ -2909,13 +2965,14 @@ fn unloaded_handles_return_reference_h_or_handle_in_wire_order() {
 
     // 1. ActivateCredential: H1 = activateHandle, H2 = keyHandle.
     assert_eq!(
-        run_command(
+        run_command_with_sessions(
             &ActivateCredential {
                 activate_handle: make_obj_handle(unloaded_transient_1),
                 key_handle: make_obj_handle(loaded_obj),
                 credential_blob: empty_id_obj,
                 secret: empty_secret,
             },
+            pw2(),
             &mut engine,
             &mut rsp_buf,
         )
@@ -2923,13 +2980,14 @@ fn unloaded_handles_return_reference_h_or_handle_in_wire_order() {
         ClientError::Tpm(TpmRc::REFERENCE_H0)
     );
     assert_eq!(
-        run_command(
+        run_command_with_sessions(
             &ActivateCredential {
                 activate_handle: make_obj_handle(unloaded_persistent_1),
                 key_handle: make_obj_handle(loaded_obj),
                 credential_blob: empty_id_obj,
                 secret: empty_secret,
             },
+            pw2(),
             &mut engine,
             &mut rsp_buf,
         )
@@ -2937,13 +2995,14 @@ fn unloaded_handles_return_reference_h_or_handle_in_wire_order() {
         ClientError::Tpm(TpmRc::HANDLE.with(Position::handle(1)))
     );
     assert_eq!(
-        run_command(
+        run_command_with_sessions(
             &ActivateCredential {
                 activate_handle: make_obj_handle(loaded_obj),
                 key_handle: make_obj_handle(unloaded_transient_2),
                 credential_blob: empty_id_obj,
                 secret: empty_secret,
             },
+            pw2(),
             &mut engine,
             &mut rsp_buf,
         )
@@ -2951,13 +3010,14 @@ fn unloaded_handles_return_reference_h_or_handle_in_wire_order() {
         ClientError::Tpm(TpmRc::REFERENCE_H1)
     );
     assert_eq!(
-        run_command(
+        run_command_with_sessions(
             &ActivateCredential {
                 activate_handle: make_obj_handle(loaded_obj),
                 key_handle: make_obj_handle(unloaded_persistent_2),
                 credential_blob: empty_id_obj,
                 secret: empty_secret,
             },
+            pw2(),
             &mut engine,
             &mut rsp_buf,
         )
@@ -2966,13 +3026,14 @@ fn unloaded_handles_return_reference_h_or_handle_in_wire_order() {
     );
     // Wire order: H1 load check precedes H2 load check and H2 command-body `TYPE + H2`.
     assert_eq!(
-        run_command(
+        run_command_with_sessions(
             &ActivateCredential {
                 activate_handle: make_obj_handle(unloaded_transient_1),
                 key_handle: make_obj_handle(unloaded_persistent_2),
                 credential_blob: empty_id_obj,
                 secret: empty_secret,
             },
+            pw2(),
             &mut engine,
             &mut rsp_buf,
         )
@@ -2980,13 +3041,14 @@ fn unloaded_handles_return_reference_h_or_handle_in_wire_order() {
         ClientError::Tpm(TpmRc::REFERENCE_H0)
     );
     assert_eq!(
-        run_command(
+        run_command_with_sessions(
             &ActivateCredential {
                 activate_handle: make_obj_handle(unloaded_transient_1),
                 key_handle: make_obj_handle(loaded_non_signer_non_protector),
                 credential_blob: empty_id_obj,
                 secret: empty_secret,
             },
+            pw2(),
             &mut engine,
             &mut rsp_buf,
         )
@@ -2996,13 +3058,14 @@ fn unloaded_handles_return_reference_h_or_handle_in_wire_order() {
 
     // 2. Certify: H1 = objectHandle, H2 = signHandle.
     assert_eq!(
-        run_command(
+        run_command_with_sessions(
             &Certify {
                 object_handle: make_obj_handle(unloaded_transient_1),
                 sign_handle: None,
                 qualifying_data: empty_data,
                 in_scheme: None,
             },
+            pw2(),
             &mut engine,
             &mut rsp_buf,
         )
@@ -3010,13 +3073,14 @@ fn unloaded_handles_return_reference_h_or_handle_in_wire_order() {
         ClientError::Tpm(TpmRc::REFERENCE_H0)
     );
     assert_eq!(
-        run_command(
+        run_command_with_sessions(
             &Certify {
                 object_handle: make_obj_handle(unloaded_persistent_1),
                 sign_handle: None,
                 qualifying_data: empty_data,
                 in_scheme: None,
             },
+            pw2(),
             &mut engine,
             &mut rsp_buf,
         )
@@ -3024,13 +3088,14 @@ fn unloaded_handles_return_reference_h_or_handle_in_wire_order() {
         ClientError::Tpm(TpmRc::HANDLE.with(Position::handle(1)))
     );
     assert_eq!(
-        run_command(
+        run_command_with_sessions(
             &Certify {
                 object_handle: make_obj_handle(loaded_obj),
                 sign_handle: Some(make_obj_handle(unloaded_transient_2)),
                 qualifying_data: empty_data,
                 in_scheme: None,
             },
+            pw2(),
             &mut engine,
             &mut rsp_buf,
         )
@@ -3038,13 +3103,14 @@ fn unloaded_handles_return_reference_h_or_handle_in_wire_order() {
         ClientError::Tpm(TpmRc::REFERENCE_H1)
     );
     assert_eq!(
-        run_command(
+        run_command_with_sessions(
             &Certify {
                 object_handle: make_obj_handle(loaded_obj),
                 sign_handle: Some(make_obj_handle(unloaded_persistent_2)),
                 qualifying_data: empty_data,
                 in_scheme: None,
             },
+            pw2(),
             &mut engine,
             &mut rsp_buf,
         )
@@ -3053,13 +3119,14 @@ fn unloaded_handles_return_reference_h_or_handle_in_wire_order() {
     );
     // Wire order: H1 load check precedes H2 load check, `KEY + H2`, and `SCHEME + P2`.
     assert_eq!(
-        run_command(
+        run_command_with_sessions(
             &Certify {
                 object_handle: make_obj_handle(unloaded_transient_1),
                 sign_handle: Some(make_obj_handle(unloaded_persistent_2)),
                 qualifying_data: empty_data,
                 in_scheme: None,
             },
+            pw2(),
             &mut engine,
             &mut rsp_buf,
         )
@@ -3067,13 +3134,14 @@ fn unloaded_handles_return_reference_h_or_handle_in_wire_order() {
         ClientError::Tpm(TpmRc::REFERENCE_H0)
     );
     assert_eq!(
-        run_command(
+        run_command_with_sessions(
             &Certify {
                 object_handle: make_obj_handle(unloaded_transient_1),
                 sign_handle: Some(make_obj_handle(loaded_non_signer_non_protector)),
                 qualifying_data: empty_data,
                 in_scheme: Some(TpmtSigScheme::Ecdsa(TpmiAlgHash::Sha256)),
             },
+            pw2(),
             &mut engine,
             &mut rsp_buf,
         )
@@ -3083,7 +3151,7 @@ fn unloaded_handles_return_reference_h_or_handle_in_wire_order() {
 
     // 3. CertifyCreation: H1 = signHandle, H2 = objectHandle.
     assert_eq!(
-        run_command(
+        run_command_with_sessions(
             &CertifyCreation {
                 sign_handle: Some(make_obj_handle(unloaded_transient_1)),
                 object_handle: make_obj_handle(loaded_obj),
@@ -3092,6 +3160,7 @@ fn unloaded_handles_return_reference_h_or_handle_in_wire_order() {
                 in_scheme: None,
                 creation_ticket: dummy_ticket,
             },
+            pw(),
             &mut engine,
             &mut rsp_buf,
         )
@@ -3099,7 +3168,7 @@ fn unloaded_handles_return_reference_h_or_handle_in_wire_order() {
         ClientError::Tpm(TpmRc::REFERENCE_H0)
     );
     assert_eq!(
-        run_command(
+        run_command_with_sessions(
             &CertifyCreation {
                 sign_handle: Some(make_obj_handle(unloaded_persistent_1)),
                 object_handle: make_obj_handle(loaded_obj),
@@ -3108,6 +3177,7 @@ fn unloaded_handles_return_reference_h_or_handle_in_wire_order() {
                 in_scheme: None,
                 creation_ticket: dummy_ticket,
             },
+            pw(),
             &mut engine,
             &mut rsp_buf,
         )
@@ -3115,7 +3185,7 @@ fn unloaded_handles_return_reference_h_or_handle_in_wire_order() {
         ClientError::Tpm(TpmRc::HANDLE.with(Position::handle(1)))
     );
     assert_eq!(
-        run_command(
+        run_command_with_sessions(
             &CertifyCreation {
                 sign_handle: None,
                 object_handle: make_obj_handle(unloaded_transient_2),
@@ -3124,6 +3194,7 @@ fn unloaded_handles_return_reference_h_or_handle_in_wire_order() {
                 in_scheme: None,
                 creation_ticket: dummy_ticket,
             },
+            pw(),
             &mut engine,
             &mut rsp_buf,
         )
@@ -3131,7 +3202,7 @@ fn unloaded_handles_return_reference_h_or_handle_in_wire_order() {
         ClientError::Tpm(TpmRc::REFERENCE_H1)
     );
     assert_eq!(
-        run_command(
+        run_command_with_sessions(
             &CertifyCreation {
                 sign_handle: None,
                 object_handle: make_obj_handle(unloaded_persistent_2),
@@ -3140,6 +3211,7 @@ fn unloaded_handles_return_reference_h_or_handle_in_wire_order() {
                 in_scheme: None,
                 creation_ticket: dummy_ticket,
             },
+            pw(),
             &mut engine,
             &mut rsp_buf,
         )
@@ -3147,7 +3219,7 @@ fn unloaded_handles_return_reference_h_or_handle_in_wire_order() {
         ClientError::Tpm(TpmRc::HANDLE.with(Position::handle(2)))
     );
     assert_eq!(
-        run_command(
+        run_command_with_sessions(
             &CertifyCreation {
                 sign_handle: Some(make_obj_handle(unloaded_transient_1)),
                 object_handle: make_obj_handle(unloaded_persistent_2),
@@ -3156,6 +3228,7 @@ fn unloaded_handles_return_reference_h_or_handle_in_wire_order() {
                 in_scheme: None,
                 creation_ticket: dummy_ticket,
             },
+            pw(),
             &mut engine,
             &mut rsp_buf,
         )
@@ -3165,7 +3238,7 @@ fn unloaded_handles_return_reference_h_or_handle_in_wire_order() {
 
     // 4. GetSessionAuditDigest: H1 = privacyAdminHandle, H2 = signHandle, H3 = sessionHandle.
     assert_eq!(
-        run_command(
+        run_command_with_sessions(
             &GetSessionAuditDigest {
                 privacy_admin_handle: Handle::RH_ENDORSEMENT,
                 sign_handle: Some(make_obj_handle(unloaded_transient_1)),
@@ -3173,6 +3246,7 @@ fn unloaded_handles_return_reference_h_or_handle_in_wire_order() {
                 qualifying_data: empty_data,
                 in_scheme: None,
             },
+            pw2(),
             &mut engine,
             &mut rsp_buf,
         )
@@ -3180,7 +3254,7 @@ fn unloaded_handles_return_reference_h_or_handle_in_wire_order() {
         ClientError::Tpm(TpmRc::REFERENCE_H1)
     );
     assert_eq!(
-        run_command(
+        run_command_with_sessions(
             &GetSessionAuditDigest {
                 privacy_admin_handle: Handle::RH_ENDORSEMENT,
                 sign_handle: Some(make_obj_handle(unloaded_persistent_1)),
@@ -3188,6 +3262,7 @@ fn unloaded_handles_return_reference_h_or_handle_in_wire_order() {
                 qualifying_data: empty_data,
                 in_scheme: None,
             },
+            pw2(),
             &mut engine,
             &mut rsp_buf,
         )
@@ -3195,7 +3270,7 @@ fn unloaded_handles_return_reference_h_or_handle_in_wire_order() {
         ClientError::Tpm(TpmRc::HANDLE.with(Position::handle(2)))
     );
     assert_eq!(
-        run_command(
+        run_command_with_sessions(
             &GetSessionAuditDigest {
                 privacy_admin_handle: Handle::RH_ENDORSEMENT,
                 sign_handle: None,
@@ -3203,6 +3278,7 @@ fn unloaded_handles_return_reference_h_or_handle_in_wire_order() {
                 qualifying_data: empty_data,
                 in_scheme: None,
             },
+            pw2(),
             &mut engine,
             &mut rsp_buf,
         )
@@ -3211,7 +3287,7 @@ fn unloaded_handles_return_reference_h_or_handle_in_wire_order() {
     );
     // Wire order: unloaded H2 wins over unloaded H3; unloaded H3 wins over H2 `KEY + H2`.
     assert_eq!(
-        run_command(
+        run_command_with_sessions(
             &GetSessionAuditDigest {
                 privacy_admin_handle: Handle::RH_ENDORSEMENT,
                 sign_handle: Some(make_obj_handle(unloaded_transient_1)),
@@ -3219,6 +3295,7 @@ fn unloaded_handles_return_reference_h_or_handle_in_wire_order() {
                 qualifying_data: empty_data,
                 in_scheme: None,
             },
+            pw2(),
             &mut engine,
             &mut rsp_buf,
         )
@@ -3226,7 +3303,7 @@ fn unloaded_handles_return_reference_h_or_handle_in_wire_order() {
         ClientError::Tpm(TpmRc::REFERENCE_H1)
     );
     assert_eq!(
-        run_command(
+        run_command_with_sessions(
             &GetSessionAuditDigest {
                 privacy_admin_handle: Handle::RH_ENDORSEMENT,
                 sign_handle: Some(make_obj_handle(loaded_non_signer_non_protector)),
@@ -3234,6 +3311,7 @@ fn unloaded_handles_return_reference_h_or_handle_in_wire_order() {
                 qualifying_data: empty_data,
                 in_scheme: None,
             },
+            pw2(),
             &mut engine,
             &mut rsp_buf,
         )
@@ -3243,13 +3321,14 @@ fn unloaded_handles_return_reference_h_or_handle_in_wire_order() {
 
     // 5. Quote: H1 = signHandle.
     assert_eq!(
-        run_command(
+        run_command_with_sessions(
             &Quote {
                 sign_handle: Some(make_obj_handle(unloaded_transient_1)),
                 qualifying_data: empty_data,
                 in_scheme: None,
                 pcr_select: TpmlPcrSelection::default(),
             },
+            pw(),
             &mut engine,
             &mut rsp_buf,
         )
@@ -3257,13 +3336,14 @@ fn unloaded_handles_return_reference_h_or_handle_in_wire_order() {
         ClientError::Tpm(TpmRc::REFERENCE_H0)
     );
     assert_eq!(
-        run_command(
+        run_command_with_sessions(
             &Quote {
                 sign_handle: Some(make_obj_handle(unloaded_persistent_1)),
                 qualifying_data: empty_data,
                 in_scheme: None,
                 pcr_select: TpmlPcrSelection::default(),
             },
+            pw(),
             &mut engine,
             &mut rsp_buf,
         )
@@ -3585,7 +3665,7 @@ fn certify_creation_rejects_fw_and_svn_limited_hierarchies() {
         let valid_digest = Tpm2bDigest::new(mac.digest()).unwrap();
 
         // Baseline: the base-hierarchy creation ticket succeeds.
-        run_command(
+        run_command_with_sessions(
             &CertifyCreation {
                 sign_handle: None,
                 object_handle: make_obj_handle(obj_handle),
@@ -3594,6 +3674,7 @@ fn certify_creation_rejects_fw_and_svn_limited_hierarchies() {
                 in_scheme: None,
                 creation_ticket: TpmtTkCreation::Creation(base, valid_digest),
             },
+            pw(),
             &mut engine,
             &mut rsp_buf,
         )
@@ -3601,7 +3682,7 @@ fn certify_creation_rejects_fw_and_svn_limited_hierarchies() {
 
         // Mutating the ticket hierarchy to the corresponding FW-limited handle
         // must fail with unpositioned `TPM_RC_FW_LIMITED`.
-        let err = run_command(
+        let err = run_command_with_sessions(
             &CertifyCreation {
                 sign_handle: None,
                 object_handle: make_obj_handle(obj_handle),
@@ -3610,6 +3691,7 @@ fn certify_creation_rejects_fw_and_svn_limited_hierarchies() {
                 in_scheme: None,
                 creation_ticket: TpmtTkCreation::Creation(fw_handle, valid_digest),
             },
+            pw(),
             &mut engine,
             &mut rsp_buf,
         )
@@ -3620,7 +3702,7 @@ fn certify_creation_rejects_fw_and_svn_limited_hierarchies() {
         // range (min, +1, max) must fail with unpositioned `TPM_RC_SVN_LIMITED`.
         for svn in [0u32, 1, Handle::SVN_MAX] {
             let svn_handle = Handle(svn_base.0 + svn);
-            let err = run_command(
+            let err = run_command_with_sessions(
                 &CertifyCreation {
                     sign_handle: None,
                     object_handle: make_obj_handle(obj_handle),
@@ -3629,6 +3711,7 @@ fn certify_creation_rejects_fw_and_svn_limited_hierarchies() {
                     in_scheme: None,
                     creation_ticket: TpmtTkCreation::Creation(svn_handle, valid_digest),
                 },
+                pw(),
                 &mut engine,
                 &mut rsp_buf,
             )
@@ -3648,7 +3731,7 @@ fn certify_creation_rejects_fw_and_svn_limited_hierarchies() {
             TpmRc::SVN_LIMITED.to_rc(),
         ),
     ] {
-        let err = run_command(
+        let err = run_command_with_sessions(
             &CertifyCreation {
                 sign_handle: None,
                 object_handle: make_obj_handle(obj_handle),
@@ -3657,6 +3740,7 @@ fn certify_creation_rejects_fw_and_svn_limited_hierarchies() {
                 in_scheme: None,
                 creation_ticket: TpmtTkCreation::Creation(handle, wrong_digest),
             },
+            pw(),
             &mut engine,
             &mut rsp_buf,
         )
@@ -3751,13 +3835,14 @@ fn public_only_keys_return_auth_unavailable_without_latching_failure() {
         )
         .unwrap();
 
-        let err = run_command(
+        let err = run_command_with_sessions(
             &ActivateCredential {
                 activate_handle: make_obj_handle(priv_obj_handle),
                 key_handle: make_obj_handle(pub_ek_handle),
                 credential_blob: mk.credential_blob,
                 secret: mk.secret,
             },
+            pw2(),
             &mut engine,
             &mut rsp_buf,
         )
@@ -3776,13 +3861,14 @@ fn public_only_keys_return_auth_unavailable_without_latching_failure() {
     strip_private(&mut pub_ecc_signer);
     engine.state_mut().objects.insert(pub_ecc_signer).unwrap();
 
-    let err = run_command(
+    let err = run_command_with_sessions(
         &ActivateCredential {
             activate_handle: make_obj_handle(Handle(0x8000_0005)),
             key_handle: make_obj_handle(Handle(0x8000_0004)),
             credential_blob: Tpm2bIdObject::new(&[0u8; 4]).unwrap(),
             secret: Tpm2bEncryptedSecret::new(&[0u8; 4]).unwrap(),
         },
+        pw2(),
         &mut engine,
         &mut rsp_buf,
     )
@@ -3791,13 +3877,14 @@ fn public_only_keys_return_auth_unavailable_without_latching_failure() {
     assert!(engine.state().failure.is_none());
 
     // 3. `TPM2_Certify` rejects public-only `objectHandle` even when `signHandle` is `RH_NULL`.
-    let err = run_command(
+    let err = run_command_with_sessions(
         &Certify {
             object_handle: make_obj_handle(Handle(0x8000_0005)),
             sign_handle: None,
             qualifying_data: Tpm2bData::new(b"").unwrap(),
             in_scheme: None,
         },
+        pw2(),
         &mut engine,
         &mut rsp_buf,
     )
@@ -3811,20 +3898,21 @@ fn public_only_keys_return_auth_unavailable_without_latching_failure() {
     engine.state_mut().objects.insert(pub_mldsa_signer).unwrap();
 
     for pub_signer in [Handle(0x8000_0005), Handle(0x8000_0006)] {
-        let err = run_command(
+        let err = run_command_with_sessions(
             &Certify {
                 object_handle: make_obj_handle(priv_obj_handle),
                 sign_handle: Some(make_obj_handle(pub_signer)),
                 qualifying_data: Tpm2bData::new(b"").unwrap(),
                 in_scheme: None,
             },
+            pw2(),
             &mut engine,
             &mut rsp_buf,
         )
         .unwrap_err();
         assert_eq!(err, ClientError::Tpm(TpmRc::AUTH_UNAVAILABLE));
 
-        let err = run_command(
+        let err = run_command_with_sessions(
             &CertifyCreation {
                 sign_handle: Some(make_obj_handle(pub_signer)),
                 object_handle: make_obj_handle(priv_obj_handle),
@@ -3836,26 +3924,28 @@ fn public_only_keys_return_auth_unavailable_without_latching_failure() {
                     Tpm2bDigest::new(&[0u8; 32]).unwrap(),
                 ),
             },
+            pw(),
             &mut engine,
             &mut rsp_buf,
         )
         .unwrap_err();
         assert_eq!(err, ClientError::Tpm(TpmRc::AUTH_UNAVAILABLE));
 
-        let err = run_command(
+        let err = run_command_with_sessions(
             &Quote {
                 sign_handle: Some(make_obj_handle(pub_signer)),
                 qualifying_data: Tpm2bData::new(b"").unwrap(),
                 in_scheme: None,
                 pcr_select: TpmlPcrSelection::default(),
             },
+            pw(),
             &mut engine,
             &mut rsp_buf,
         )
         .unwrap_err();
         assert_eq!(err, ClientError::Tpm(TpmRc::AUTH_UNAVAILABLE));
 
-        let err = run_command(
+        let err = run_command_with_sessions(
             &GetSessionAuditDigest {
                 privacy_admin_handle: Handle::RH_ENDORSEMENT,
                 sign_handle: Some(make_obj_handle(pub_signer)),
@@ -3863,6 +3953,7 @@ fn public_only_keys_return_auth_unavailable_without_latching_failure() {
                 qualifying_data: Tpm2bData::new(b"").unwrap(),
                 in_scheme: None,
             },
+            pw2(),
             &mut engine,
             &mut rsp_buf,
         )
@@ -3872,13 +3963,14 @@ fn public_only_keys_return_auth_unavailable_without_latching_failure() {
 
     // 5. Engine remains healthy (not in sticky failure mode): a valid command succeeds.
     assert!(engine.state().failure.is_none());
-    run_command(
+    run_command_with_sessions(
         &Certify {
             object_handle: make_obj_handle(priv_obj_handle),
             sign_handle: None,
             qualifying_data: Tpm2bData::new(b"still-alive").unwrap(),
             in_scheme: None,
         },
+        pw2(),
         &mut engine,
         &mut rsp_buf,
     )
@@ -3913,7 +4005,9 @@ fn quote_curve25519_eddsa_and_hasheddsa() {
             .insert(LoadedObject {
                 handle,
                 hierarchy: Handle::RH_ENDORSEMENT,
-                object_attributes: TpmaObject::SIGN_ENCRYPT | TpmaObject::RESTRICTED,
+                object_attributes: TpmaObject::SIGN_ENCRYPT
+                    | TpmaObject::RESTRICTED
+                    | TpmaObject::USER_WITH_AUTH,
                 name_alg: TpmiAlgHash::Sha256,
                 name: sha256_name(b"ed25519-quote-signer"),
                 qualified_name: sha256_name(b"ed25519-quote-signer-q"),
@@ -3962,13 +4056,14 @@ fn quote_curve25519_eddsa_and_hasheddsa() {
     let mut attest_wire = [0u8; TpmsAttest::MAX_SIZE];
 
     // 1. Pure EdDSA uses signer's nameAlg (SHA-256) for pcr_digest.
-    let rsp = run_command(
+    let rsp = run_command_with_sessions(
         &Quote {
             sign_handle: Some(make_obj_handle(eddsa_handle)),
             qualifying_data: Tpm2bData::new(b"quote-eddsa").unwrap(),
             in_scheme: None,
             pcr_select,
         },
+        pw(),
         &mut engine,
         &mut rsp_buf,
     )
@@ -3987,13 +4082,14 @@ fn quote_curve25519_eddsa_and_hasheddsa() {
 
     // 2. Curve25519 HashEddsa uses implicit SHA-512 for pcr_digest (even when in_scheme is None).
     for in_scheme in [None, Some(TpmtSigScheme::HashEddsa)] {
-        let rsp = run_command(
+        let rsp = run_command_with_sessions(
             &Quote {
                 sign_handle: Some(make_obj_handle(hasheddsa_handle)),
                 qualifying_data: Tpm2bData::new(b"quote-hasheddsa").unwrap(),
                 in_scheme,
                 pcr_select,
             },
+            pw(),
             &mut engine,
             &mut rsp_buf,
         )
@@ -4053,7 +4149,7 @@ fn review_fixes_audit_hierarchy_obfuscation_and_validation_order() {
         ))
         .unwrap();
     // Failing command leaves exclusivity intact.
-    let _ = run_command(
+    let _ = run_command_with_sessions(
         &GetSessionAuditDigest {
             privacy_admin_handle: Handle::RH_OWNER,
             sign_handle: None,
@@ -4061,6 +4157,7 @@ fn review_fixes_audit_hierarchy_obfuscation_and_validation_order() {
             qualifying_data: Tpm2bData::new(b"").unwrap(),
             in_scheme: None,
         },
+        pw2(),
         &mut engine,
         &mut rsp_buf,
     )
@@ -4116,7 +4213,7 @@ fn review_fixes_audit_hierarchy_obfuscation_and_validation_order() {
     let eh_obj = LoadedObject {
         handle: Handle(0x8000_0002),
         hierarchy: Handle::RH_ENDORSEMENT,
-        object_attributes: TpmaObject::DECRYPT,
+        object_attributes: TpmaObject::DECRYPT | TpmaObject::USER_WITH_AUTH,
         name_alg: TpmiAlgHash::Sha256,
         name: sha256_name(b"eh-obj"),
         qualified_name: sha256_name(b"eh-obj-q"),
@@ -4145,7 +4242,7 @@ fn review_fixes_audit_hierarchy_obfuscation_and_validation_order() {
 
     engine.state_mut().nv.clear.eh_enable = false;
     assert_eq!(
-        run_command(
+        run_command_with_sessions(
             &GetSessionAuditDigest {
                 privacy_admin_handle: Handle::RH_ENDORSEMENT,
                 sign_handle: None,
@@ -4153,6 +4250,7 @@ fn review_fixes_audit_hierarchy_obfuscation_and_validation_order() {
                 qualifying_data: Tpm2bData::new(b"").unwrap(),
                 in_scheme: None,
             },
+            pw2(),
             &mut engine,
             &mut rsp_buf,
         )
@@ -4160,13 +4258,14 @@ fn review_fixes_audit_hierarchy_obfuscation_and_validation_order() {
         ClientError::Tpm(TpmRc::HIERARCHY.with(Position::handle(1)))
     );
     assert_eq!(
-        run_command(
+        run_command_with_sessions(
             &Certify {
                 object_handle: make_obj_handle(Handle(0x8000_0002)),
                 sign_handle: None,
                 qualifying_data: Tpm2bData::new(b"").unwrap(),
                 in_scheme: None,
             },
+            pw2(),
             &mut engine,
             &mut rsp_buf,
         )
@@ -4177,13 +4276,14 @@ fn review_fixes_audit_hierarchy_obfuscation_and_validation_order() {
 
     // 4. fill_in_attest_info obfuscates with signer.name_alg (Sha384) rather
     //    than CONTEXT_INTEGRITY_HASH_ALG (Sha256).
-    let rsp = run_command(
+    let rsp = run_command_with_sessions(
         &Certify {
             object_handle: make_obj_handle(Handle(0x8000_0002)),
             sign_handle: Some(make_obj_handle(Handle(0x8000_0001))),
             qualifying_data: Tpm2bData::new(b"").unwrap(),
             in_scheme: None,
         },
+        pw2(),
         &mut engine,
         &mut rsp_buf,
     )
@@ -4237,13 +4337,14 @@ fn review_fixes_audit_hierarchy_obfuscation_and_validation_order() {
         })
         .unwrap();
     assert_eq!(
-        run_command(
+        run_command_with_sessions(
             &Certify {
                 object_handle: make_obj_handle(Handle(0x8000_0003)),
                 sign_handle: None,
                 qualifying_data: Tpm2bData::new(b"").unwrap(),
                 in_scheme: None,
             },
+            pw2(),
             &mut engine,
             &mut rsp_buf,
         )
@@ -4276,13 +4377,14 @@ fn review_fixes_audit_hierarchy_obfuscation_and_validation_order() {
         })
         .unwrap();
     assert_eq!(
-        run_command(
+        run_command_with_sessions(
             &Quote {
                 sign_handle: Some(make_obj_handle(Handle(0x8000_0004))),
                 qualifying_data: Tpm2bData::new(b"").unwrap(),
                 in_scheme: None,
                 pcr_select: TpmlPcrSelection::default(),
             },
+            pw(),
             &mut engine,
             &mut rsp_buf,
         )
@@ -4293,7 +4395,7 @@ fn review_fixes_audit_hierarchy_obfuscation_and_validation_order() {
     // 6. CertifyCreation stage ordering: public-only signer -> AUTH_UNAVAILABLE
     //    before sequence check; unsupported inScheme hash -> HASH + P3 before sequence check.
     assert_eq!(
-        run_command(
+        run_command_with_sessions(
             &CertifyCreation {
                 sign_handle: Some(make_obj_handle(Handle(0x8000_0004))),
                 object_handle: make_obj_handle(Handle(0x8000_0003)),
@@ -4305,6 +4407,7 @@ fn review_fixes_audit_hierarchy_obfuscation_and_validation_order() {
                     Tpm2bDigest::new(&[0u8; 32]).unwrap(),
                 ),
             },
+            pw(),
             &mut engine,
             &mut rsp_buf,
         )
@@ -4312,7 +4415,7 @@ fn review_fixes_audit_hierarchy_obfuscation_and_validation_order() {
         ClientError::Tpm(TpmRc::AUTH_UNAVAILABLE)
     );
     assert_eq!(
-        run_command(
+        run_command_with_sessions(
             &CertifyCreation {
                 sign_handle: Some(make_obj_handle(Handle(0x8000_0001))),
                 object_handle: make_obj_handle(Handle(0x8000_0003)),
@@ -4324,6 +4427,7 @@ fn review_fixes_audit_hierarchy_obfuscation_and_validation_order() {
                     Tpm2bDigest::new(&[0u8; 32]).unwrap(),
                 ),
             },
+            pw(),
             &mut engine,
             &mut rsp_buf,
         )
@@ -4334,7 +4438,7 @@ fn review_fixes_audit_hierarchy_obfuscation_and_validation_order() {
     // 7. Quote stage ordering: unsupported PCRselect hash -> HASH + P3 before
     //    signHandle KEY + H1 check.
     assert_eq!(
-        run_command(
+        run_command_with_sessions(
             &Quote {
                 sign_handle: Some(make_obj_handle(Handle(0x8000_0002))),
                 qualifying_data: Tpm2bData::new(b"").unwrap(),
@@ -4345,6 +4449,7 @@ fn review_fixes_audit_hierarchy_obfuscation_and_validation_order() {
                 }])
                 .unwrap(),
             },
+            pw(),
             &mut engine,
             &mut rsp_buf,
         )
@@ -4362,13 +4467,14 @@ fn review_fixes_audit_hierarchy_obfuscation_and_validation_order() {
         .unwrap();
     let max_secret = [0xFFu8; 256];
     assert_eq!(
-        run_command(
+        run_command_with_sessions(
             &ActivateCredential {
                 activate_handle: make_obj_handle(Handle(0x8000_0002)),
                 key_handle: make_obj_handle(rsa_handle),
                 credential_blob: Tpm2bIdObject::new(&[0u8; 4]).unwrap(),
                 secret: Tpm2bEncryptedSecret::new(&max_secret).unwrap(),
             },
+            pw2(),
             &mut engine,
             &mut rsp_buf,
         )
@@ -4400,13 +4506,14 @@ fn review_fixes_audit_hierarchy_obfuscation_and_validation_order() {
     dual_use.object_attributes |= TpmaObject::DECRYPT;
     engine.state_mut().objects.insert(dual_use).unwrap();
     assert_eq!(
-        run_command(
+        run_command_with_sessions(
             &Certify {
                 object_handle: make_obj_handle(Handle(0x8000_0002)),
                 sign_handle: Some(make_obj_handle(Handle(0x8000_0006))),
                 qualifying_data: Tpm2bData::new(b"").unwrap(),
                 in_scheme: None,
             },
+            pw2(),
             &mut engine,
             &mut rsp_buf,
         )
@@ -4420,13 +4527,14 @@ fn review_fixes_audit_hierarchy_obfuscation_and_validation_order() {
     }
     engine.state_mut().objects.insert(wildcard_ecc).unwrap();
     assert_eq!(
-        run_command(
+        run_command_with_sessions(
             &Certify {
                 object_handle: make_obj_handle(Handle(0x8000_0002)),
                 sign_handle: Some(make_obj_handle(Handle(0x8000_0006))),
                 qualifying_data: Tpm2bData::new(b"").unwrap(),
                 in_scheme: Some(TpmtSigScheme::Ecdsa(TpmiAlgHash::Sha256)),
             },
+            pw2(),
             &mut engine,
             &mut rsp_buf,
         )
@@ -4482,13 +4590,14 @@ fn resolve_object_rejects_owner_objects_when_sh_enable_clear() {
 
     let certify_null = |engine: &mut Engine<'_, CryptoPlatform>, obj_handle| {
         let mut rsp = [0u8; MAX_RESPONSE_SIZE];
-        run_command(
+        run_command_with_sessions(
             &Certify {
                 object_handle: make_obj_handle(obj_handle),
                 sign_handle: None,
                 qualifying_data: Tpm2bData::new(b"").unwrap(),
                 in_scheme: None,
             },
+            pw2(),
             engine,
             &mut rsp,
         )
@@ -4594,7 +4703,7 @@ fn certify_creation_rejects_disabled_hierarchy_tickets() {
         let digest = Tpm2bDigest::new(&digest_bytes).unwrap();
 
         // Baseline: valid ticket succeeds while its hierarchy is enabled.
-        run_command(
+        run_command_with_sessions(
             &CertifyCreation {
                 sign_handle: None,
                 object_handle: make_obj_handle(obj_handle),
@@ -4603,6 +4712,7 @@ fn certify_creation_rejects_disabled_hierarchy_tickets() {
                 in_scheme: None,
                 creation_ticket: TpmtTkCreation::Creation(hierarchy, digest),
             },
+            pw(),
             &mut engine,
             &mut rsp_buf,
         )
@@ -4616,7 +4726,7 @@ fn certify_creation_rejects_disabled_hierarchy_tickets() {
             _ => unreachable!(),
         }
 
-        let err = run_command(
+        let err = run_command_with_sessions(
             &CertifyCreation {
                 sign_handle: None,
                 object_handle: make_obj_handle(obj_handle),
@@ -4625,6 +4735,7 @@ fn certify_creation_rejects_disabled_hierarchy_tickets() {
                 in_scheme: None,
                 creation_ticket: TpmtTkCreation::Creation(hierarchy, digest),
             },
+            pw(),
             &mut engine,
             &mut rsp_buf,
         )
@@ -4636,7 +4747,7 @@ fn certify_creation_rejects_disabled_hierarchy_tickets() {
 
         // Unsupported FW/SVN-limited hierarchies must still report `FW_LIMITED` /
         // `SVN_LIMITED` even when the base hierarchy is disabled.
-        let fw_err = run_command(
+        let fw_err = run_command_with_sessions(
             &CertifyCreation {
                 sign_handle: None,
                 object_handle: make_obj_handle(obj_handle),
@@ -4645,13 +4756,14 @@ fn certify_creation_rejects_disabled_hierarchy_tickets() {
                 in_scheme: None,
                 creation_ticket: TpmtTkCreation::Creation(fw_handle, digest),
             },
+            pw(),
             &mut engine,
             &mut rsp_buf,
         )
         .unwrap_err();
         assert_eq!(fw_err, ClientError::Tpm(TpmRc::FW_LIMITED.to_rc()));
 
-        let svn_err = run_command(
+        let svn_err = run_command_with_sessions(
             &CertifyCreation {
                 sign_handle: None,
                 object_handle: make_obj_handle(obj_handle),
@@ -4660,6 +4772,7 @@ fn certify_creation_rejects_disabled_hierarchy_tickets() {
                 in_scheme: None,
                 creation_ticket: TpmtTkCreation::Creation(svn_handle, digest),
             },
+            pw(),
             &mut engine,
             &mut rsp_buf,
         )
@@ -4681,7 +4794,7 @@ fn certify_creation_rejects_disabled_hierarchy_tickets() {
     engine.state_mut().nv.clear.eh_enable = false;
     engine.state_mut().ph_enable = false;
     let (null_h, null_bytes) = make_ticket(Handle::RH_NULL, &null_proof);
-    run_command(
+    run_command_with_sessions(
         &CertifyCreation {
             sign_handle: None,
             object_handle: make_obj_handle(obj_handle),
@@ -4693,8 +4806,674 @@ fn certify_creation_rejects_disabled_hierarchy_tickets() {
                 Tpm2bDigest::new(&null_bytes).unwrap(),
             ),
         },
+        pw(),
         &mut engine,
         &mut rsp_buf,
     )
     .unwrap();
+}
+
+/// Regression test for TPM 2.0 Part 3 §5.5 & §5.6:
+/// verifies that `TPM2_ActivateCredential`, `TPM2_Certify`,
+/// `TPM2_CertifyCreation`, `TPM2_Quote`, and `TPM2_GetSessionAuditDigest`
+/// reject `TPM_ST_NO_SESSIONS` with `TPM_RC_AUTH_MISSING`, enforce session
+/// counts, verify passwords with positioned `AUTH_FAIL`/`BAD_AUTH`, and
+/// enforce `ADMIN` (`adminWithPolicy`) vs `USER` (`userWithAuth`) roles,
+/// while `TPM2_MakeCredential` permits `TPM_ST_SESSIONS` via `parse_sessions`.
+#[test]
+fn five_authenticated_commands_enforce_sessions_and_roles() {
+    use tpm2::{CommandHeader, Locality, TpmCc};
+
+    let mut platform = CryptoPlatform::default();
+    let mut state = State::default();
+    state.nv.persistent.sh_proof = [0x44; PROOF_SIZE];
+    assert!(
+        state
+            .nv
+            .persistent
+            .set_endorsement_auth(b"eh-pass")
+            .is_some()
+    );
+    let mut engine = start_engine(&mut platform, &mut state);
+
+    let ek_handle = Handle(0x8000_0001);
+    let signer_handle = Handle(0x8000_0002);
+    let noda_signer_handle = Handle(0x8000_0003);
+    let obj_handle = Handle(0x8000_0004);
+    let admin_policy_obj = Handle(0x8000_0005);
+    let no_user_auth_signer = Handle(0x8000_0006);
+
+    let mut ek = make_ecc_protector(ek_handle);
+    ek.auth_value = AuthBuf::from_slice(b"ek-pw").unwrap();
+    engine.state_mut().objects.insert(ek).unwrap();
+
+    let (mut signer, _) = make_ecc_signer(signer_handle, Handle::RH_OWNER);
+    signer.auth_value = AuthBuf::from_slice(b"sign-pw").unwrap();
+    engine.state_mut().objects.insert(signer).unwrap();
+
+    let (mut noda_signer, _) = make_ecc_signer(noda_signer_handle, Handle::RH_OWNER);
+    noda_signer.object_attributes |= TpmaObject::NO_DA;
+    noda_signer.auth_value = AuthBuf::from_slice(b"noda-pw").unwrap();
+    engine.state_mut().objects.insert(noda_signer).unwrap();
+
+    // Note: `USER_WITH_AUTH` is intentionally CLEAR on `obj_handle` to verify
+    // ADMIN-role authorization succeeds with password whenever `ADMIN_WITH_POLICY`
+    // is clear (Part 3 §5.6 item 5.1).
+    let obj_name = sha256_name(b"auth-checked-obj");
+    engine
+        .state_mut()
+        .objects
+        .insert(LoadedObject {
+            handle: obj_handle,
+            hierarchy: Handle::RH_OWNER,
+            object_attributes: TpmaObject::DECRYPT,
+            name_alg: TpmiAlgHash::Sha256,
+            name: obj_name.clone(),
+            qualified_name: sha256_name(b"auth-checked-obj-q"),
+            auth_value: AuthBuf::from_slice(b"obj-pw").unwrap(),
+            auth_policy: Default::default(),
+            seed_value: Default::default(),
+            st_clear: false,
+            is_external: false,
+            is_evict_copy: false,
+            sequence: None,
+            key: ObjectKey::Sym {
+                parms: TpmtSymDefObject {
+                    alg: AlgSym::Aes128,
+                    mode: Some(TpmiAlgSymMode::Cipher(TpmiAlgCipherMode::Cfb)),
+                },
+                unique: Default::default(),
+                key: Some(tpm2_engine::object::SymKeySecret::new(&[0x11; 16]).unwrap()),
+            },
+        })
+        .unwrap();
+
+    engine
+        .state_mut()
+        .objects
+        .insert(LoadedObject {
+            handle: admin_policy_obj,
+            hierarchy: Handle::RH_OWNER,
+            object_attributes: TpmaObject::DECRYPT
+                | TpmaObject::USER_WITH_AUTH
+                | TpmaObject::ADMIN_WITH_POLICY,
+            name_alg: TpmiAlgHash::Sha256,
+            name: sha256_name(b"admin-policy-obj"),
+            qualified_name: sha256_name(b"admin-policy-obj-q"),
+            auth_value: AuthBuf::from_slice(b"obj-pw").unwrap(),
+            auth_policy: Default::default(),
+            seed_value: Default::default(),
+            st_clear: false,
+            is_external: false,
+            is_evict_copy: false,
+            sequence: None,
+            key: ObjectKey::Sym {
+                parms: TpmtSymDefObject {
+                    alg: AlgSym::Aes128,
+                    mode: Some(TpmiAlgSymMode::Cipher(TpmiAlgCipherMode::Cfb)),
+                },
+                unique: Default::default(),
+                key: Some(tpm2_engine::object::SymKeySecret::new(&[0x22; 16]).unwrap()),
+            },
+        })
+        .unwrap();
+
+    let (mut no_ua_signer, _) = make_ecc_signer(no_user_auth_signer, Handle::RH_OWNER);
+    no_ua_signer
+        .object_attributes
+        .remove(TpmaObject::USER_WITH_AUTH);
+    no_ua_signer.auth_value = AuthBuf::from_slice(b"sign-pw").unwrap();
+    engine.state_mut().objects.insert(no_ua_signer).unwrap();
+
+    let audit_sess = Handle(0x0200_0001);
+    engine
+        .state_mut()
+        .sessions
+        .insert(Session::new(
+            audit_sess,
+            SessionKind::Audit {
+                digest: TpmtHaBuf::zeroed(TpmiAlgHash::Sha256),
+                exclusive: true,
+            },
+        ))
+        .unwrap();
+
+    // Build a genuine credential blob and creation ticket.
+    let mut mk_rsp_buf = [0u8; MAX_RESPONSE_SIZE];
+    let mk_rsp = run_command(
+        &MakeCredential {
+            handle: make_obj_handle(ek_handle),
+            credential: Tpm2bDigest::new(b"top-secret-cred").unwrap(),
+            object_name: obj_name.as_name(),
+        },
+        &mut engine,
+        &mut mk_rsp_buf,
+    )
+    .unwrap();
+    let cred_blob = mk_rsp.credential_blob.as_slice().to_vec();
+    let cred_secret = mk_rsp.secret.as_slice().to_vec();
+
+    let creation_hash = [0x66u8; 32];
+    let mut obj_name_buf = [0u8; Name::MAX_BYTES];
+    let obj_name_bytes = obj_name.as_name().to_bytes(&mut obj_name_buf);
+    let mut ticket_mac = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
+    let mac = hmac::<MockCrypto>(
+        TpmiAlgHash::Sha256,
+        &[0x44; PROOF_SIZE],
+        &[&0x8021u16.to_be_bytes(), obj_name_bytes, &creation_hash],
+        &mut ticket_mac,
+    )
+    .unwrap();
+    let creation_ticket =
+        TpmtTkCreation::Creation(Handle::RH_OWNER, Tpm2bDigest::new(mac.digest()).unwrap());
+
+    let pcr_select = TpmlPcrSelection::new(&[TpmsPcrSelection {
+        hash: TpmiAlgHash::Sha256,
+        selection: TpmsPcrSelect::new(&[0x01, 0x00, 0x00]).unwrap(),
+    }])
+    .unwrap();
+
+    let obj_pw = PasswordSession::new(b"obj-pw").unwrap();
+    let ek_pw = PasswordSession::new(b"ek-pw").unwrap();
+    let sign_pw = PasswordSession::new(b"sign-pw").unwrap();
+    let noda_pw = PasswordSession::new(b"noda-pw").unwrap();
+    let eh_pw = PasswordSession::new(b"eh-pass").unwrap();
+    let wrong_pw = PasswordSession::new(b"wrong").unwrap();
+
+    let mut rsp_buf = [0u8; MAX_RESPONSE_SIZE];
+
+    // 1. All 5 authenticated commands reject `TPM_ST_NO_SESSIONS` with `AUTH_MISSING`.
+    assert_eq!(
+        run_command(
+            &ActivateCredential {
+                activate_handle: make_obj_handle(obj_handle),
+                key_handle: make_obj_handle(ek_handle),
+                credential_blob: Tpm2bIdObject::new(&cred_blob).unwrap(),
+                secret: Tpm2bEncryptedSecret::new(&cred_secret).unwrap(),
+            },
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap_err(),
+        ClientError::Tpm(TpmRc::AUTH_MISSING)
+    );
+    assert_eq!(
+        run_command(
+            &Certify {
+                object_handle: make_obj_handle(obj_handle),
+                sign_handle: Some(make_obj_handle(signer_handle)),
+                qualifying_data: Tpm2bData::new(b"").unwrap(),
+                in_scheme: None,
+            },
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap_err(),
+        ClientError::Tpm(TpmRc::AUTH_MISSING)
+    );
+    assert_eq!(
+        run_command(
+            &CertifyCreation {
+                sign_handle: Some(make_obj_handle(signer_handle)),
+                object_handle: make_obj_handle(obj_handle),
+                qualifying_data: Tpm2bData::new(b"").unwrap(),
+                creation_hash: Tpm2bDigest::new(&creation_hash).unwrap(),
+                in_scheme: None,
+                creation_ticket,
+            },
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap_err(),
+        ClientError::Tpm(TpmRc::AUTH_MISSING)
+    );
+    assert_eq!(
+        run_command(
+            &Quote {
+                sign_handle: Some(make_obj_handle(signer_handle)),
+                qualifying_data: Tpm2bData::new(b"").unwrap(),
+                in_scheme: None,
+                pcr_select,
+            },
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap_err(),
+        ClientError::Tpm(TpmRc::AUTH_MISSING)
+    );
+    assert_eq!(
+        run_command(
+            &GetSessionAuditDigest {
+                privacy_admin_handle: Handle::RH_ENDORSEMENT,
+                sign_handle: Some(make_obj_handle(signer_handle)),
+                session_handle: audit_sess,
+                qualifying_data: Tpm2bData::new(b"").unwrap(),
+                in_scheme: None,
+            },
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap_err(),
+        ClientError::Tpm(TpmRc::AUTH_MISSING)
+    );
+
+    // 2. Two-auth commands reject a single session with `AUTH_MISSING`.
+    assert_eq!(
+        run_command_with_sessions(
+            &ActivateCredential {
+                activate_handle: make_obj_handle(obj_handle),
+                key_handle: make_obj_handle(ek_handle),
+                credential_blob: Tpm2bIdObject::new(&cred_blob).unwrap(),
+                secret: Tpm2bEncryptedSecret::new(&cred_secret).unwrap(),
+            },
+            obj_pw,
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap_err(),
+        ClientError::Tpm(TpmRc::AUTH_MISSING)
+    );
+    assert_eq!(
+        run_command_with_sessions(
+            &Certify {
+                object_handle: make_obj_handle(obj_handle),
+                sign_handle: None,
+                qualifying_data: Tpm2bData::new(b"").unwrap(),
+                in_scheme: None,
+            },
+            obj_pw,
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap_err(),
+        ClientError::Tpm(TpmRc::AUTH_MISSING)
+    );
+    assert_eq!(
+        run_command_with_sessions(
+            &GetSessionAuditDigest {
+                privacy_admin_handle: Handle::RH_ENDORSEMENT,
+                sign_handle: None,
+                session_handle: audit_sess,
+                qualifying_data: Tpm2bData::new(b"").unwrap(),
+                in_scheme: None,
+            },
+            eh_pw,
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap_err(),
+        ClientError::Tpm(TpmRc::AUTH_MISSING)
+    );
+
+    // 3. Password checks and role checks across all 5 commands.
+    // ActivateCredential: wrong S1 -> AUTH_FAIL + S1, wrong S2 -> AUTH_FAIL + S2,
+    // adminWithPolicy -> AUTH_TYPE, valid -> recovers credential.
+    assert_eq!(
+        run_command_with_sessions(
+            &ActivateCredential {
+                activate_handle: make_obj_handle(obj_handle),
+                key_handle: make_obj_handle(ek_handle),
+                credential_blob: Tpm2bIdObject::new(&cred_blob).unwrap(),
+                secret: Tpm2bEncryptedSecret::new(&cred_secret).unwrap(),
+            },
+            (wrong_pw, ek_pw),
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap_err(),
+        ClientError::Tpm(TpmRc::AUTH_FAIL.with(Position::session(1)))
+    );
+    assert_eq!(
+        run_command_with_sessions(
+            &ActivateCredential {
+                activate_handle: make_obj_handle(obj_handle),
+                key_handle: make_obj_handle(ek_handle),
+                credential_blob: Tpm2bIdObject::new(&cred_blob).unwrap(),
+                secret: Tpm2bEncryptedSecret::new(&cred_secret).unwrap(),
+            },
+            (obj_pw, wrong_pw),
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap_err(),
+        ClientError::Tpm(TpmRc::AUTH_FAIL.with(Position::session(2)))
+    );
+    assert_eq!(
+        run_command_with_sessions(
+            &ActivateCredential {
+                activate_handle: make_obj_handle(admin_policy_obj),
+                key_handle: make_obj_handle(ek_handle),
+                credential_blob: Tpm2bIdObject::new(&cred_blob).unwrap(),
+                secret: Tpm2bEncryptedSecret::new(&cred_secret).unwrap(),
+            },
+            (obj_pw, ek_pw),
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap_err(),
+        ClientError::Tpm(TpmRc::AUTH_TYPE)
+    );
+    let act = run_command_with_sessions(
+        &ActivateCredential {
+            activate_handle: make_obj_handle(obj_handle),
+            key_handle: make_obj_handle(ek_handle),
+            credential_blob: Tpm2bIdObject::new(&cred_blob).unwrap(),
+            secret: Tpm2bEncryptedSecret::new(&cred_secret).unwrap(),
+        },
+        (obj_pw, ek_pw),
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap();
+    assert_eq!(act.cert_info.as_slice(), b"top-secret-cred");
+
+    // Certify: wrong S1 -> AUTH_FAIL + S1, wrong S2 -> AUTH_FAIL + S2,
+    // non-empty pw on RH_NULL -> BAD_AUTH + S2, adminWithPolicy -> AUTH_TYPE,
+    // userWithAuth clear on signer -> POLICY_FAIL + S2, valid -> Ok.
+    assert_eq!(
+        run_command_with_sessions(
+            &Certify {
+                object_handle: make_obj_handle(obj_handle),
+                sign_handle: Some(make_obj_handle(signer_handle)),
+                qualifying_data: Tpm2bData::new(b"").unwrap(),
+                in_scheme: None,
+            },
+            (wrong_pw, sign_pw),
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap_err(),
+        ClientError::Tpm(TpmRc::AUTH_FAIL.with(Position::session(1)))
+    );
+    assert_eq!(
+        run_command_with_sessions(
+            &Certify {
+                object_handle: make_obj_handle(obj_handle),
+                sign_handle: Some(make_obj_handle(signer_handle)),
+                qualifying_data: Tpm2bData::new(b"").unwrap(),
+                in_scheme: None,
+            },
+            (obj_pw, wrong_pw),
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap_err(),
+        ClientError::Tpm(TpmRc::AUTH_FAIL.with(Position::session(2)))
+    );
+    assert_eq!(
+        run_command_with_sessions(
+            &Certify {
+                object_handle: make_obj_handle(obj_handle),
+                sign_handle: None,
+                qualifying_data: Tpm2bData::new(b"").unwrap(),
+                in_scheme: None,
+            },
+            (obj_pw, wrong_pw),
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap_err(),
+        ClientError::Tpm(TpmRc::BAD_AUTH.with(Position::session(2)))
+    );
+    assert_eq!(
+        run_command_with_sessions(
+            &Certify {
+                object_handle: make_obj_handle(admin_policy_obj),
+                sign_handle: None,
+                qualifying_data: Tpm2bData::new(b"").unwrap(),
+                in_scheme: None,
+            },
+            (obj_pw, pw()),
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap_err(),
+        ClientError::Tpm(TpmRc::AUTH_TYPE)
+    );
+    assert_eq!(
+        run_command_with_sessions(
+            &Certify {
+                object_handle: make_obj_handle(obj_handle),
+                sign_handle: Some(make_obj_handle(no_user_auth_signer)),
+                qualifying_data: Tpm2bData::new(b"").unwrap(),
+                in_scheme: None,
+            },
+            (obj_pw, sign_pw),
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap_err(),
+        ClientError::Tpm(TpmRc::POLICY_FAIL.with(Position::session(2)))
+    );
+    run_command_with_sessions(
+        &Certify {
+            object_handle: make_obj_handle(obj_handle),
+            sign_handle: Some(make_obj_handle(signer_handle)),
+            qualifying_data: Tpm2bData::new(b"ok").unwrap(),
+            in_scheme: None,
+        },
+        (obj_pw, sign_pw),
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap();
+
+    // CertifyCreation: wrong S1 -> AUTH_FAIL + S1, non-empty pw on RH_NULL -> BAD_AUTH + S1,
+    // userWithAuth clear -> POLICY_FAIL + S1, valid -> Ok.
+    assert_eq!(
+        run_command_with_sessions(
+            &CertifyCreation {
+                sign_handle: Some(make_obj_handle(signer_handle)),
+                object_handle: make_obj_handle(obj_handle),
+                qualifying_data: Tpm2bData::new(b"").unwrap(),
+                creation_hash: Tpm2bDigest::new(&creation_hash).unwrap(),
+                in_scheme: None,
+                creation_ticket,
+            },
+            wrong_pw,
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap_err(),
+        ClientError::Tpm(TpmRc::AUTH_FAIL.with(Position::session(1)))
+    );
+    assert_eq!(
+        run_command_with_sessions(
+            &CertifyCreation {
+                sign_handle: None,
+                object_handle: make_obj_handle(obj_handle),
+                qualifying_data: Tpm2bData::new(b"").unwrap(),
+                creation_hash: Tpm2bDigest::new(&creation_hash).unwrap(),
+                in_scheme: None,
+                creation_ticket,
+            },
+            wrong_pw,
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap_err(),
+        ClientError::Tpm(TpmRc::BAD_AUTH.with(Position::session(1)))
+    );
+    assert_eq!(
+        run_command_with_sessions(
+            &CertifyCreation {
+                sign_handle: Some(make_obj_handle(no_user_auth_signer)),
+                object_handle: make_obj_handle(obj_handle),
+                qualifying_data: Tpm2bData::new(b"").unwrap(),
+                creation_hash: Tpm2bDigest::new(&creation_hash).unwrap(),
+                in_scheme: None,
+                creation_ticket,
+            },
+            sign_pw,
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap_err(),
+        ClientError::Tpm(TpmRc::POLICY_FAIL.with(Position::session(1)))
+    );
+    run_command_with_sessions(
+        &CertifyCreation {
+            sign_handle: Some(make_obj_handle(signer_handle)),
+            object_handle: make_obj_handle(obj_handle),
+            qualifying_data: Tpm2bData::new(b"").unwrap(),
+            creation_hash: Tpm2bDigest::new(&creation_hash).unwrap(),
+            in_scheme: None,
+            creation_ticket,
+        },
+        sign_pw,
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap();
+
+    // Quote: DA-protected signer -> AUTH_FAIL + S1, NO_DA signer -> BAD_AUTH + S1,
+    // userWithAuth clear -> POLICY_FAIL + S1, valid -> Ok.
+    assert_eq!(
+        run_command_with_sessions(
+            &Quote {
+                sign_handle: Some(make_obj_handle(signer_handle)),
+                qualifying_data: Tpm2bData::new(b"").unwrap(),
+                in_scheme: None,
+                pcr_select,
+            },
+            wrong_pw,
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap_err(),
+        ClientError::Tpm(TpmRc::AUTH_FAIL.with(Position::session(1)))
+    );
+    assert_eq!(
+        run_command_with_sessions(
+            &Quote {
+                sign_handle: Some(make_obj_handle(noda_signer_handle)),
+                qualifying_data: Tpm2bData::new(b"").unwrap(),
+                in_scheme: None,
+                pcr_select,
+            },
+            wrong_pw,
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap_err(),
+        ClientError::Tpm(TpmRc::BAD_AUTH.with(Position::session(1)))
+    );
+    assert_eq!(
+        run_command_with_sessions(
+            &Quote {
+                sign_handle: Some(make_obj_handle(no_user_auth_signer)),
+                qualifying_data: Tpm2bData::new(b"").unwrap(),
+                in_scheme: None,
+                pcr_select,
+            },
+            sign_pw,
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap_err(),
+        ClientError::Tpm(TpmRc::POLICY_FAIL.with(Position::session(1)))
+    );
+    run_command_with_sessions(
+        &Quote {
+            sign_handle: Some(make_obj_handle(noda_signer_handle)),
+            qualifying_data: Tpm2bData::new(b"").unwrap(),
+            in_scheme: None,
+            pcr_select,
+        },
+        noda_pw,
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap();
+
+    // GetSessionAuditDigest: wrong endorsementAuth -> BAD_AUTH + S1,
+    // wrong signer pw -> AUTH_FAIL + S2, valid -> Ok.
+    assert_eq!(
+        run_command_with_sessions(
+            &GetSessionAuditDigest {
+                privacy_admin_handle: Handle::RH_ENDORSEMENT,
+                sign_handle: Some(make_obj_handle(signer_handle)),
+                session_handle: audit_sess,
+                qualifying_data: Tpm2bData::new(b"").unwrap(),
+                in_scheme: None,
+            },
+            (wrong_pw, sign_pw),
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap_err(),
+        ClientError::Tpm(TpmRc::BAD_AUTH.with(Position::session(1)))
+    );
+    assert_eq!(
+        run_command_with_sessions(
+            &GetSessionAuditDigest {
+                privacy_admin_handle: Handle::RH_ENDORSEMENT,
+                sign_handle: Some(make_obj_handle(signer_handle)),
+                session_handle: audit_sess,
+                qualifying_data: Tpm2bData::new(b"").unwrap(),
+                in_scheme: None,
+            },
+            (eh_pw, wrong_pw),
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap_err(),
+        ClientError::Tpm(TpmRc::AUTH_FAIL.with(Position::session(2)))
+    );
+    run_command_with_sessions(
+        &GetSessionAuditDigest {
+            privacy_admin_handle: Handle::RH_ENDORSEMENT,
+            sign_handle: Some(make_obj_handle(signer_handle)),
+            session_handle: audit_sess,
+            qualifying_data: Tpm2bData::new(b"").unwrap(),
+            in_scheme: None,
+        },
+        (eh_pw, sign_pw),
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap();
+
+    // 4. MakeCredential (0-auth) reaches `parse_sessions(..., 0)` instead of
+    //    `TPM_RC_AUTH_CONTEXT`: password session -> ATTRIBUTES + S1, unloaded
+    //    HMAC session -> REFERENCE_S0.
+    let mut mk_pw_body = Vec::new();
+    mk_pw_body.extend_from_slice(&ek_handle.0.to_be_bytes());
+    mk_pw_body.extend_from_slice(&9u32.to_be_bytes());
+    mk_pw_body.extend_from_slice(&Handle::RS_PW.0.to_be_bytes());
+    mk_pw_body.extend_from_slice(&[0, 0, 0, 0, 0]);
+    let mk_pw_cmd = common::raw_cmd(
+        common::SESSIONS,
+        (CommandHeader::MAX_SIZE + mk_pw_body.len()) as u32,
+        TpmCc::MakeCredential,
+        &mk_pw_body,
+    );
+    assert_eq!(
+        common::parse_error_response(engine.execute_command(
+            Locality::ZERO,
+            &mk_pw_cmd,
+            &mut rsp_buf,
+        )),
+        TpmRc::ATTRIBUTES.with(Position::session(1))
+    );
+
+    let mut mk_hmac_body = Vec::new();
+    mk_hmac_body.extend_from_slice(&ek_handle.0.to_be_bytes());
+    mk_hmac_body.extend_from_slice(&9u32.to_be_bytes());
+    mk_hmac_body.extend_from_slice(&0x0200_0002u32.to_be_bytes());
+    mk_hmac_body.extend_from_slice(&[0, 0, 0, 0, 0]);
+    let mk_hmac_cmd = common::raw_cmd(
+        common::SESSIONS,
+        (CommandHeader::MAX_SIZE + mk_hmac_body.len()) as u32,
+        TpmCc::MakeCredential,
+        &mk_hmac_body,
+    );
+    assert_eq!(
+        common::parse_error_response(engine.execute_command(
+            Locality::ZERO,
+            &mk_hmac_cmd,
+            &mut rsp_buf,
+        )),
+        TpmRc::REFERENCE_S0
+    );
 }
