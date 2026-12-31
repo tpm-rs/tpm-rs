@@ -241,6 +241,13 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize>
     ) -> Result<Option<Self>, CryptoError> {
         let mut ctx = BigNumContext::new().map_err(internal)?;
         let p = BigNum::from_slice(prime_p).map_err(internal)?;
+        let one = BigNum::from_u32(1).map_err(internal)?;
+        // Reject `p <= 1` (including `p == 0`, which would otherwise trigger an
+        // OpenSSL `div by zero` error mapped to `CryptoError::Internal` and
+        // sticky `TPM_RC_FAILURE`).
+        if p <= one {
+            return Ok(None);
+        }
         let e = public.e().to_owned().map_err(internal)?;
         let (mut q, mut rem) = (
             BigNum::new().map_err(internal)?,
@@ -248,14 +255,25 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize>
         );
         q.div_rem(&mut rem, public.n(), &p, &mut ctx)
             .map_err(internal)?;
-        if rem.num_bits() != 0 {
+        if rem.num_bits() != 0 || q <= one {
+            return Ok(None);
+        }
+        // TPM 2.0 Part 1 §43.1: `floor(log2(p^2)) == floor(log2(q^2)) == k - 1`.
+        let mod_bits = (MOD_SIZE * 8) as i32;
+        let (mut p_sq, mut q_sq) = (
+            BigNum::new().map_err(internal)?,
+            BigNum::new().map_err(internal)?,
+        );
+        p_sq.checked_mul(&p, &p, &mut ctx).map_err(internal)?;
+        q_sq.checked_mul(&q, &q, &mut ctx).map_err(internal)?;
+        if p_sq.num_bits() != mod_bits || q_sq.num_bits() != mod_bits {
             return Ok(None);
         }
         let Some(priv_key) = private_key_from_primes(p, q, e, &mut ctx)? else {
             return Ok(None);
         };
 
-        if priv_key.check_key().is_err() {
+        if !matches!(priv_key.check_key(), Ok(true)) {
             return Ok(None);
         }
 
