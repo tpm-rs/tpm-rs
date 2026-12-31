@@ -9,7 +9,7 @@ use tpm2::crypto::{
 use crate::bssl_sys;
 use crate::{
     BoringSsl, BoringSslDrbg, BoringSslRng,
-    util::{Bn, Secret, bn_ctx},
+    util::{Bn, ErrorGuard, Secret, bn_ctx},
 };
 
 /// Maximum total length of a multi-slice `EdDSA` message, which BoringSSL needs
@@ -96,6 +96,7 @@ fn is_valid_point(point: &[u8; 32]) -> Result<bool, CryptoError> {
     if SMALL_ORDER_POINTS.contains(point) {
         return Ok(false);
     }
+    let _err = ErrorGuard::new();
     let sign = point[31] >> 7;
     let mut y_le = *point;
     y_le[31] &= 0x7f;

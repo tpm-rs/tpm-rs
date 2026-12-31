@@ -22,7 +22,7 @@ use tpm2::{
 use crate::bssl_sys;
 use crate::{
     BoringSsl, BoringSslDrbg, BoringSslRng,
-    util::{self, BsslBox, Secret},
+    util::{self, BsslBox, ErrorGuard, Secret},
 };
 
 /// Returns the ASN.1 DER `OBJECT IDENTIFIER` TLV for a FIPS 204 `HashML-DSA`
@@ -65,6 +65,7 @@ const fn min_prehash_bytes(pub_size: usize) -> usize {
 
 /// Returns `SHAKE256(parts[0] || parts[1] || .., 512)`.
 fn shake256(parts: &[&[u8]]) -> Result<[u8; 64], CryptoError> {
+    let _err = ErrorGuard::new();
     let mut out = [0u8; 64];
     let mut ctx = MaybeUninit::<bssl_sys::EVP_MD_CTX>::uninit();
     let ctx = ctx.as_mut_ptr();
@@ -135,6 +136,7 @@ macro_rules! impl_mldsa {
             /// Expands the private key (and its public key) from `seed`.
             #[inline(never)]
             fn from_seed(seed: &[u8; 32]) -> Result<Self, CryptoError> {
+                let _err = ErrorGuard::new();
                 let key = BsslBox::<bssl_sys::$priv_ty>::try_init(|ptr| {
                     Ok(unsafe { bssl_sys::$from_seed(ptr, seed.as_ptr(), seed.len()) } == 1)
                 })?
@@ -226,6 +228,7 @@ macro_rules! impl_mldsa {
                 _: (),
                 public: &[u8; $pub_size],
             ) -> Result<Option<Self::PublicKey>, CryptoError> {
+                let _err = ErrorGuard::new();
                 let key = BsslBox::<bssl_sys::$pub_ty>::try_init(|ptr| {
                     Ok(util::parse(public, |cbs| unsafe {
                         bssl_sys::$parse_pub(ptr, cbs)

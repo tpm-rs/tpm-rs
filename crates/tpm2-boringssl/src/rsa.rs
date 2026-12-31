@@ -17,7 +17,7 @@ use tpm2::{
 use crate::bssl_sys::{self, BIGNUM, BN_CTX, EVP_MD, EVP_PKEY_CTX, RSA};
 use crate::{
     BoringSsl, BoringSslDrbg, BoringSslRng,
-    util::{Bn, Owned, Secret, bn_ctx, check},
+    util::{Bn, ErrorGuard, Owned, Secret, bn_ctx, check},
 };
 
 /// Validated RSA public key backed by BoringSSL `RSA`.
@@ -45,6 +45,7 @@ impl<const MOD_SIZE: usize> BoringSslRsaPublicKey<MOD_SIZE> {
         input: &[u8],
         out: &mut [u8; MOD_SIZE],
     ) -> Result<(), CryptoError> {
+        let _err = ErrorGuard::new();
         let mut out_len: usize = 0;
         check(unsafe {
             bssl_sys::RSA_encrypt(
@@ -74,6 +75,7 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> BoringSslRsaPrivateKey<MOD_
         c: &[u8; MOD_SIZE],
         out: &mut [u8; MOD_SIZE],
     ) -> Result<Option<usize>, CryptoError> {
+        let _err = ErrorGuard::new();
         let mut out_len: usize = 0;
         let ok = unsafe {
             bssl_sys::RSA_decrypt(
@@ -250,8 +252,30 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> BoringSslRsaPrivateKey<MOD_
             }))
         }
     }
+    fn load_public_inner(
+        exponent: u32,
+        modulus: &[u8; MOD_SIZE],
+    ) -> Result<Option<BoringSslRsaPublicKey<MOD_SIZE>>, CryptoError> {
+        const { assert!(MOD_SIZE == 2 * PRIME_SIZE && MOD_SIZE >= 128) };
+        if exponent < 3 || exponent.is_multiple_of(2) {
+            return Err(CryptoError::Unsupported);
+        }
+        if (modulus[0] & 0x80) == 0 || (modulus[MOD_SIZE - 1] & 0x01) == 0 {
+            return Ok(None);
+        }
+        let n = Bn::from_be(modulus)?;
+        let e = Bn::from_u32(exponent)?;
+        let rsa = Owned::from_ptr(unsafe { bssl_sys::RSA_new_public_key(n.as_ptr(), e.as_ptr()) });
+        Ok(rsa.map(|rsa| BoringSslRsaPublicKey {
+            rsa,
+            exponent,
+            modulus: *modulus,
+        }))
+    }
+
     #[inline(never)]
     fn generate_with(rng: &mut impl Rng, exponent: u32) -> Result<Self, CryptoError> {
+        let _err = ErrorGuard::new();
         if exponent < 3 || exponent.is_multiple_of(2) {
             return Err(CryptoError::Unsupported);
         }
@@ -265,7 +289,7 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> BoringSslRsaPrivateKey<MOD_
         // bytes, and `gcd(p - 1, e) == gcd(q - 1, e) == 1`, so `e` is invertible.
         let mut modulus = [0u8; MOD_SIZE];
         n.to_be_padded(&mut modulus)?;
-        let public = Self::load_public(exponent, &modulus)?.ok_or(CryptoError::Internal)?;
+        let public = Self::load_public_inner(exponent, &modulus)?.ok_or(CryptoError::Internal)?;
         Self::from_primes(public, &p, &q, ctx.as_ptr())?.ok_or(CryptoError::Internal)
     }
 }
@@ -294,6 +318,7 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize>
         public: Self::PublicKey,
         prime_p: &[u8; PRIME_SIZE],
     ) -> Result<Option<Self>, CryptoError> {
+        let _err = ErrorGuard::new();
         if (prime_p[0] & 0x80) == 0 || (prime_p[PRIME_SIZE - 1] & 0x01) == 0 {
             return Ok(None);
         }
@@ -350,21 +375,8 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize>
         exponent: u32,
         modulus: &[u8; MOD_SIZE],
     ) -> Result<Option<Self::PublicKey>, CryptoError> {
-        const { assert!(MOD_SIZE == 2 * PRIME_SIZE && MOD_SIZE >= 128) };
-        if exponent < 3 || exponent.is_multiple_of(2) {
-            return Err(CryptoError::Unsupported);
-        }
-        if (modulus[0] & 0x80) == 0 || (modulus[MOD_SIZE - 1] & 0x01) == 0 {
-            return Ok(None);
-        }
-        let n = Bn::from_be(modulus)?;
-        let e = Bn::from_u32(exponent)?;
-        let rsa = Owned::from_ptr(unsafe { bssl_sys::RSA_new_public_key(n.as_ptr(), e.as_ptr()) });
-        Ok(rsa.map(|rsa| BoringSslRsaPublicKey {
-            rsa,
-            exponent,
-            modulus: *modulus,
-        }))
+        let _err = ErrorGuard::new();
+        Self::load_public_inner(exponent, modulus)
     }
 
     fn store_public(public: &Self::PublicKey, out: &mut [u8; MOD_SIZE]) -> Result<(), CryptoError> {
@@ -418,6 +430,7 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> RsaKey<MOD_SIZE, PRIME_SIZE
         m: &[u8],
         out: &mut [u8; MOD_SIZE],
     ) -> Result<Option<()>, CryptoError> {
+        let _err = ErrorGuard::new();
         let md = hash_alg_to_md(hash)?;
         // `RSAES-OAEP` requires `mLen <= k - 2 * hLen - 2`.
         let h_len = unsafe { bssl_sys::EVP_MD_size(md) };
@@ -451,6 +464,7 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> RsaKey<MOD_SIZE, PRIME_SIZE
         c: &[u8; MOD_SIZE],
         out: &mut [u8; MOD_SIZE],
     ) -> Result<Option<usize>, CryptoError> {
+        let _err = ErrorGuard::new();
         if c >= &self.public.modulus {
             return Ok(None);
         }
@@ -513,6 +527,7 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> RsaKey<MOD_SIZE, PRIME_SIZE
         digest: TpmtHa<'_>,
         out: &mut [u8; MOD_SIZE],
     ) -> Result<(), CryptoError> {
+        let _err = ErrorGuard::new();
         let bytes = digest.digest();
         let nid = unsafe { bssl_sys::EVP_MD_type(hash_alg_to_md(digest.hash_alg())?) };
         let mut out_len: c_uint = 0;
@@ -538,6 +553,7 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> RsaKey<MOD_SIZE, PRIME_SIZE
         digest: TpmtHa<'_>,
         sig: &[u8; MOD_SIZE],
     ) -> Result<bool, CryptoError> {
+        let _err = ErrorGuard::new();
         let bytes = digest.digest();
         let nid = unsafe { bssl_sys::EVP_MD_type(hash_alg_to_md(digest.hash_alg())?) };
         let ok = unsafe {
@@ -560,6 +576,7 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> RsaKey<MOD_SIZE, PRIME_SIZE
         digest: TpmtHa<'_>,
         out: &mut [u8; MOD_SIZE],
     ) -> Result<(), CryptoError> {
+        let _err = ErrorGuard::new();
         let bytes = digest.digest();
         let md = hash_alg_to_md(digest.hash_alg())?;
         // The salt comes from BoringSSL's system RNG.
@@ -592,6 +609,7 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> RsaKey<MOD_SIZE, PRIME_SIZE
         digest: TpmtHa<'_>,
         sig: &[u8; MOD_SIZE],
     ) -> Result<bool, CryptoError> {
+        let _err = ErrorGuard::new();
         let bytes = digest.digest();
         let md = hash_alg_to_md(digest.hash_alg())?;
         // TPM 2.0 `PssDecode`: accept any salt length.
@@ -616,4 +634,22 @@ impl Rsa for BoringSsl {
     type Rsa2048 = BoringSslRsaPrivateKey<256, 128>;
     type Rsa3072 = BoringSslRsaPrivateKey<384, 192>;
     type Rsa4096 = BoringSslRsaPrivateKey<512, 256>;
+}
+
+#[cfg(all(test, not(docsrs)))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failed_rsaes_decrypt_leaves_error_queue_clean() {
+        let mut rng = BoringSslRng;
+        let key = BoringSslRsaPrivateKey::<128, 64>::generate(&mut rng, 65537).unwrap();
+        let bad_ct = [0u8; 128];
+        let mut out = [0u8; 128];
+        // SAFETY: Clearing the thread-local error queue before asserting.
+        unsafe { bssl_sys::ERR_clear_error() };
+        assert_eq!(key.rsaes_decrypt(&mut rng, &bad_ct, &mut out), Ok(None));
+        // SAFETY: Peeking the thread-local error queue is always safe.
+        assert_eq!(unsafe { bssl_sys::ERR_peek_error() }, 0);
+    }
 }

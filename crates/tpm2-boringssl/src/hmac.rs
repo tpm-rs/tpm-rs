@@ -11,7 +11,7 @@ use tpm2::crypto::{
 use crate::bssl_sys;
 use crate::{
     BoringSsl,
-    util::{Owned, check},
+    util::{ErrorGuard, Owned, check},
 };
 
 /// Streaming HMAC state backed by BoringSSL `HMAC_CTX`.
@@ -24,6 +24,7 @@ pub struct BoringSslHmacState<const DIGEST_SIZE: usize>(Option<Owned<bssl_sys::H
 impl<const DIGEST_SIZE: usize> HmacState<DIGEST_SIZE> for BoringSslHmacState<DIGEST_SIZE> {
     #[inline(never)]
     fn init(key: &[u8]) -> Result<Self, CryptoError> {
+        let _err = ErrorGuard::new();
         let md = unsafe {
             match DIGEST_SIZE {
                 20 => bssl_sys::EVP_sha1(),
@@ -48,11 +49,13 @@ impl<const DIGEST_SIZE: usize> HmacState<DIGEST_SIZE> for BoringSslHmacState<DIG
     }
 
     fn update(&mut self, data: &[u8]) -> Result<(), CryptoError> {
+        let _err = ErrorGuard::new();
         let ctx = self.0.as_ref().ok_or(CryptoError::Internal)?;
         check(unsafe { bssl_sys::HMAC_Update(ctx.as_ptr(), data.as_ptr(), data.len()) })
     }
 
     fn finalize(&mut self, out: &mut [u8; DIGEST_SIZE]) -> Result<(), CryptoError> {
+        let _err = ErrorGuard::new();
         // Consume the `HMAC_CTX` before calling `HMAC_Final`, because
         // `HMAC_Final` cleanses the inner digest context (`md_len = 0`);
         // calling `HMAC_Final` again would read uninitialized stack memory for

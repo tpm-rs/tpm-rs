@@ -113,6 +113,37 @@ mod sys {
             addin: *const u8,
             addin_len: usize,
         ) -> c_int;
+        pub(crate) fn ERR_set_mark() -> c_int;
+        pub(crate) fn ERR_pop_to_mark() -> c_int;
+    }
+}
+
+/// RAII guard that marks OpenSSL's thread-local error queue on entry and pops
+/// any errors pushed within the scope on drop, preserving any pre-existing
+/// errors owned by the caller.
+///
+/// `!Send` via `PhantomData<*const ()>` so `ERR_set_mark` and `ERR_pop_to_mark`
+/// always run on the same thread.
+pub(crate) struct ErrorGuard(core::marker::PhantomData<*const ()>);
+
+impl ErrorGuard {
+    #[inline]
+    pub(crate) fn new() -> Self {
+        // SAFETY: `ERR_set_mark` is thread-local and safe to call on any thread.
+        unsafe {
+            sys::ERR_set_mark();
+        }
+        Self(core::marker::PhantomData)
+    }
+}
+
+impl Drop for ErrorGuard {
+    #[inline]
+    fn drop(&mut self) {
+        // SAFETY: Matches `ERR_set_mark` on the same thread (`!Send`).
+        unsafe {
+            sys::ERR_pop_to_mark();
+        }
     }
 }
 

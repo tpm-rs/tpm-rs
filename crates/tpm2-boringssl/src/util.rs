@@ -2,6 +2,7 @@
 
 use core::{
     ffi::c_int,
+    marker::PhantomData,
     mem::{MaybeUninit, size_of},
     ops::Deref,
     ptr::{self, NonNull},
@@ -10,6 +11,37 @@ use core::{
 use tpm2::crypto::CryptoError;
 
 use crate::bssl_sys;
+
+/// RAII guard that marks BoringSSL's thread-local error queue on entry and pops
+/// any errors pushed within the scope on drop, preserving any pre-existing
+/// errors owned by the caller.
+///
+/// `!Send` via `PhantomData<*const ()>` so `ERR_set_mark` and `ERR_pop_to_mark`
+/// always run on the same thread. Do not nest `ErrorGuard` scopes in
+/// `tpm2-boringssl`: BoringSSL stores the mark as a 1-bit flag rather than a
+/// depth counter.
+pub(crate) struct ErrorGuard(PhantomData<*const ()>);
+
+impl ErrorGuard {
+    #[inline]
+    pub(crate) fn new() -> Self {
+        // SAFETY: `ERR_set_mark` is thread-local and safe to call on any thread.
+        unsafe {
+            bssl_sys::ERR_set_mark();
+        }
+        Self(PhantomData)
+    }
+}
+
+impl Drop for ErrorGuard {
+    #[inline]
+    fn drop(&mut self) {
+        // SAFETY: Matches `ERR_set_mark` on the same thread (`!Send`).
+        unsafe {
+            bssl_sys::ERR_pop_to_mark();
+        }
+    }
+}
 
 /// Converts the result of a BoringSSL function returning one on success.
 pub(crate) fn check(ret: c_int) -> Result<(), CryptoError> {

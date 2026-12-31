@@ -33,6 +33,7 @@ impl<const PUB_SIZE: usize, const CT_SIZE: usize> OpensslMlkemKey<PUB_SIZE, CT_S
     };
 
     fn from_seed(seed: &[u8; 64]) -> Result<Option<Self>, CryptoError> {
+        let _err = crate::ErrorGuard::new();
         unsafe {
             let bld = OSSL_PARAM_BLD_new();
             if bld.is_null() {
@@ -90,6 +91,7 @@ impl<const PUB_SIZE: usize, const CT_SIZE: usize> PrivateKey<PUB_SIZE, 64, Opens
         _: (),
         encoded: &[u8; PUB_SIZE],
     ) -> Result<Option<Self::PublicKey>, CryptoError> {
+        let _err = crate::ErrorGuard::new();
         unsafe {
             let bld = OSSL_PARAM_BLD_new();
             if bld.is_null() {
@@ -138,6 +140,7 @@ impl<const PUB_SIZE: usize, const CT_SIZE: usize> PrivateKey<PUB_SIZE, 64, Opens
     }
 
     fn store_public(public: &Self::PublicKey, out: &mut [u8; PUB_SIZE]) -> Result<(), CryptoError> {
+        let _err = crate::ErrorGuard::new();
         unsafe {
             let mut size: usize = 0;
             if EVP_PKEY_get_octet_string_param(
@@ -199,6 +202,7 @@ impl<const PUB_SIZE: usize, const CT_SIZE: usize> PrivateKey<PUB_SIZE, 64, Opens
     }
 
     fn store(&self, out: &mut [u8; 64]) -> Result<(), CryptoError> {
+        let _err = crate::ErrorGuard::new();
         unsafe {
             let mut size: usize = 0;
             if EVP_PKEY_get_octet_string_param(
@@ -236,6 +240,7 @@ impl<const PUB_SIZE: usize, const CT_SIZE: usize> MlkemKey<PUB_SIZE, CT_SIZE, Op
         out_ct: &mut [u8; CT_SIZE],
         out_ss: &mut [u8; 32],
     ) -> Result<(), CryptoError> {
+        let _err = crate::ErrorGuard::new();
         unsafe {
             let pctx = EVP_PKEY_CTX_new(public.as_ptr(), ptr::null_mut());
             if pctx.is_null() {
@@ -269,6 +274,7 @@ impl<const PUB_SIZE: usize, const CT_SIZE: usize> MlkemKey<PUB_SIZE, CT_SIZE, Op
     }
 
     fn decapsulate(&self, ct: &[u8; CT_SIZE], out_ss: &mut [u8; 32]) -> Result<(), CryptoError> {
+        let _err = crate::ErrorGuard::new();
         unsafe {
             let pctx = EVP_PKEY_CTX_new(self.0.as_ptr(), ptr::null_mut());
             if pctx.is_null() {

@@ -689,6 +689,7 @@ impl<const ID: c_int, const SIZE: usize> EdwardsCurve<SIZE, OpensslBackend>
         out_r: &mut [u8; SIZE],
         out_s: &mut [u8; SIZE],
     ) -> Result<(), CryptoError> {
+        let _err = crate::ErrorGuard::new();
         unsafe {
             let prehash_alg = EdwardsParams::new(ID)?.prehash_alg;
             let sig_fetch = EVP_SIGNATURE_fetch(ptr::null_mut(), prehash_alg.as_ptr(), ptr::null());
@@ -756,6 +757,7 @@ impl<const ID: c_int, const SIZE: usize> EdwardsCurve<SIZE, OpensslBackend>
         sig_r: &[u8; SIZE],
         sig_s: &[u8; SIZE],
     ) -> Result<bool, CryptoError> {
+        let _err = crate::ErrorGuard::new();
         unsafe {
             let prehash_alg = EdwardsParams::new(ID)?.prehash_alg;
             let sig_fetch = EVP_SIGNATURE_fetch(ptr::null_mut(), prehash_alg.as_ptr(), ptr::null());

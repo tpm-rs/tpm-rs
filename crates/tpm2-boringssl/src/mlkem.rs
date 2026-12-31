@@ -9,7 +9,7 @@ use tpm2::crypto::{
 use crate::bssl_sys;
 use crate::{
     BoringSsl, BoringSslDrbg, BoringSslRng,
-    util::{self, BsslBox, Secret},
+    util::{self, BsslBox, ErrorGuard, Secret},
 };
 
 macro_rules! impl_mlkem {
@@ -46,6 +46,7 @@ macro_rules! impl_mlkem {
             /// Expands the private key (and its public key) from `seed`.
             #[inline(never)]
             fn from_seed(seed: &[u8; 64]) -> Result<Self, CryptoError> {
+                let _err = ErrorGuard::new();
                 let key = BsslBox::<bssl_sys::$priv_ty>::try_init(|ptr| {
                     Ok(unsafe { bssl_sys::$from_seed(ptr, seed.as_ptr(), seed.len()) } == 1)
                 })?
@@ -109,6 +110,7 @@ macro_rules! impl_mlkem {
                 _: (),
                 public: &[u8; $pub_size],
             ) -> Result<Option<Self::PublicKey>, CryptoError> {
+                let _err = ErrorGuard::new();
                 let key = BsslBox::<bssl_sys::$pub_ty>::try_init(|ptr| {
                     Ok(util::parse(public, |cbs| unsafe {
                         bssl_sys::$parse_pub(ptr, cbs)

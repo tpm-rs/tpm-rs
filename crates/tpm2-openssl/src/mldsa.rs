@@ -74,6 +74,7 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> OpensslMldsaKey<PUB_SIZE, SIG
     };
 
     fn from_seed(seed: &[u8; 32]) -> Result<Option<Self>, CryptoError> {
+        let _err = crate::ErrorGuard::new();
         unsafe {
             let bld = OSSL_PARAM_BLD_new();
             if bld.is_null() {
@@ -131,6 +132,7 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> PrivateKey<PUB_SIZE, 32, Open
         _: (),
         encoded: &[u8; PUB_SIZE],
     ) -> Result<Option<Self::PublicKey>, CryptoError> {
+        let _err = crate::ErrorGuard::new();
         unsafe {
             let bld = OSSL_PARAM_BLD_new();
             if bld.is_null() {
@@ -179,6 +181,7 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> PrivateKey<PUB_SIZE, 32, Open
     }
 
     fn store_public(public: &Self::PublicKey, out: &mut [u8; PUB_SIZE]) -> Result<(), CryptoError> {
+        let _err = crate::ErrorGuard::new();
         unsafe {
             let mut size: usize = 0;
             if EVP_PKEY_get_octet_string_param(
@@ -240,6 +243,7 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> PrivateKey<PUB_SIZE, 32, Open
     }
 
     fn store(&self, out: &mut [u8; 32]) -> Result<(), CryptoError> {
+        let _err = crate::ErrorGuard::new();
         unsafe {
             let mut size: usize = 0;
             if EVP_PKEY_get_octet_string_param(
@@ -285,6 +289,7 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> MldsaKey<PUB_SIZE, SIG_SIZE, 
         if context.len() > 255 {
             return Err(CryptoError::Internal);
         }
+        let _err = crate::ErrorGuard::new();
         unsafe {
             let mctx = EVP_MD_CTX_new();
             if mctx.is_null() {
@@ -360,6 +365,7 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> MldsaKey<PUB_SIZE, SIG_SIZE, 
         if context.len() > 255 {
             return Err(CryptoError::Internal);
         }
+        let _err = crate::ErrorGuard::new();
         unsafe {
             let mctx = EVP_MD_CTX_new();
             if mctx.is_null() {
@@ -429,6 +435,7 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> MldsaKey<PUB_SIZE, SIG_SIZE, 
         mu: &[u8; 64],
         out_sig: &mut [u8; SIG_SIZE],
     ) -> Result<(), CryptoError> {
+        let _err = crate::ErrorGuard::new();
         unsafe {
             let mctx = EVP_MD_CTX_new();
             if mctx.is_null() {
@@ -497,6 +504,7 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> MldsaKey<PUB_SIZE, SIG_SIZE, 
         mu: &[u8; 64],
         sig: &[u8; SIG_SIZE],
     ) -> Result<bool, CryptoError> {
+        let _err = crate::ErrorGuard::new();
         unsafe {
             let mctx = EVP_MD_CTX_new();
             if mctx.is_null() {
@@ -577,6 +585,7 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> MldsaKey<PUB_SIZE, SIG_SIZE, 
         m_prime.extend_from_slice(der_oid);
         m_prime.extend_from_slice(d);
 
+        let _err = crate::ErrorGuard::new();
         unsafe {
             let mctx = EVP_MD_CTX_new();
             if mctx.is_null() {
@@ -665,6 +674,7 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> MldsaKey<PUB_SIZE, SIG_SIZE, 
         m_prime.extend_from_slice(der_oid);
         m_prime.extend_from_slice(d);
 
+        let _err = crate::ErrorGuard::new();
         unsafe {
             let mctx = EVP_MD_CTX_new();
             if mctx.is_null() {
@@ -730,4 +740,26 @@ impl tpm2::crypto::backend::Mldsa for super::OpensslBackend {
     type Mldsa44 = OpensslMldsaKey<1312, 2420>;
     type Mldsa65 = OpensslMldsaKey<1952, 3309>;
     type Mldsa87 = OpensslMldsaKey<2592, 4627>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failed_verify_leaves_error_queue_clean() {
+        let mut rng = OpensslRng;
+        let key = OpensslMldsaKey::<1312, 2420>::generate(&mut rng, ()).unwrap();
+        let bad_sig = [0u8; 2420];
+        let _ = openssl::error::ErrorStack::get();
+        let ok = OpensslMldsaKey::<1312, 2420>::verify_message(
+            key.as_public(),
+            b"ctx",
+            &[b"msg"],
+            &bad_sig,
+        )
+        .unwrap();
+        assert!(!ok);
+        assert!(openssl::error::ErrorStack::get().errors().is_empty());
+    }
 }

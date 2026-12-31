@@ -8,7 +8,7 @@ use tpm2::crypto::{CryptoError, Drbg, Rng, backend::Random};
 use crate::bssl_sys;
 use crate::{
     BoringSsl,
-    util::{Owned, Secret, check},
+    util::{ErrorGuard, Owned, Secret, check},
 };
 
 const ENTROPY_LEN: usize = bssl_sys::CTR_DRBG_ENTROPY_LEN as usize;
@@ -51,6 +51,7 @@ pub struct BoringSslDrbg(Owned<bssl_sys::CTR_DRBG_STATE>);
 
 impl Rng for BoringSslDrbg {
     fn fill_bytes(&mut self, out: &mut [u8]) -> Result<(), CryptoError> {
+        let _err = ErrorGuard::new();
         for chunk in out.chunks_mut(MAX_GENERATE_LEN) {
             check(unsafe {
                 bssl_sys::CTR_DRBG_generate(
@@ -66,6 +67,7 @@ impl Rng for BoringSslDrbg {
     }
 
     fn stir_bytes(&mut self, data: &[u8]) -> Result<(), CryptoError> {
+        let _err = ErrorGuard::new();
         let entropy = sha384(data);
         check(unsafe {
             bssl_sys::CTR_DRBG_reseed(self.0.as_ptr(), entropy.0.as_ptr(), ptr::null(), 0)
@@ -75,6 +77,7 @@ impl Rng for BoringSslDrbg {
 
 impl Drbg for BoringSslDrbg {
     fn from_seed(seed: &[u8]) -> Result<Self, CryptoError> {
+        let _err = ErrorGuard::new();
         let entropy = sha384(seed);
         let drbg = unsafe { bssl_sys::CTR_DRBG_new(entropy.0.as_ptr(), ptr::null(), 0) };
         Ok(Self(Owned::new(drbg)?))

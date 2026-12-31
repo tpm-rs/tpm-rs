@@ -11,7 +11,7 @@ use tpm2::crypto::{
 use crate::bssl_sys;
 use crate::{
     BoringSsl,
-    util::{Owned, check},
+    util::{ErrorGuard, Owned, check},
 };
 
 /// Streaming AES-CMAC state backed by BoringSSL `CMAC_CTX`.
@@ -20,6 +20,7 @@ pub struct BoringSslCmacState<const KEY_SIZE: usize>(Owned<bssl_sys::CMAC_CTX>);
 impl<const KEY_SIZE: usize> CmacState<KEY_SIZE> for BoringSslCmacState<KEY_SIZE> {
     #[inline(never)]
     fn init(key: &[u8; KEY_SIZE]) -> Result<Self, CryptoError> {
+        let _err = ErrorGuard::new();
         let cipher = unsafe {
             match KEY_SIZE {
                 16 => bssl_sys::EVP_aes_128_cbc(),
@@ -42,10 +43,12 @@ impl<const KEY_SIZE: usize> CmacState<KEY_SIZE> for BoringSslCmacState<KEY_SIZE>
     }
 
     fn update(&mut self, data: &[u8]) -> Result<(), CryptoError> {
+        let _err = ErrorGuard::new();
         check(unsafe { bssl_sys::CMAC_Update(self.0.as_ptr(), data.as_ptr(), data.len()) })
     }
 
     fn finalize(&mut self, out: &mut Block) -> Result<(), CryptoError> {
+        let _err = ErrorGuard::new();
         let mut out_len: usize = 0;
         check(unsafe {
             bssl_sys::CMAC_Final(self.0.as_ptr(), out.as_mut_ptr(), &raw mut out_len)

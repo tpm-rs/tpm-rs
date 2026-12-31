@@ -72,6 +72,7 @@ impl Drop for OpensslDrbg {
 
 impl Rng for OpensslDrbg {
     fn fill_bytes(&mut self, out: &mut [u8]) -> Result<(), CryptoError> {
+        let _err = crate::ErrorGuard::new();
         for chunk in out.chunks_mut(MAX_GENERATE_LEN) {
             let ok = unsafe {
                 sys::EVP_RAND_generate(
@@ -92,6 +93,7 @@ impl Rng for OpensslDrbg {
     }
 
     fn stir_bytes(&mut self, data: &[u8]) -> Result<(), CryptoError> {
+        let _err = crate::ErrorGuard::new();
         let mut entropy = sha384(data)?;
         let params = [
             OSSL_PARAM {
@@ -117,6 +119,7 @@ impl Rng for OpensslDrbg {
 
 impl Drbg for OpensslDrbg {
     fn from_seed(seed: &[u8]) -> Result<Self, CryptoError> {
+        let _err = crate::ErrorGuard::new();
         let mut entropy = sha384(seed)?;
         unsafe {
             let test_rand =
