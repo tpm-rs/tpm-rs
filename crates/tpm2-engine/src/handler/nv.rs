@@ -73,7 +73,7 @@ fn resolve_nv_handles_and_sessions<'a, P: Platform>(
 /// and validates the single authorization session, and verifies `auth_handle`'s
 /// authorization before command parameters are unmarshaled (Part 3 §5.4–§5.6).
 fn resolve_and_authorize_nv<'a, P: Platform>(
-    engine: &Engine<'_, P>,
+    engine: &mut Engine<'_, P>,
     tag: TpmiStCommandTag,
     body: &mut &'a [u8],
     raw_handles: [Handle; 2],

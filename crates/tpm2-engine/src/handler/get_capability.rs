@@ -802,6 +802,9 @@ fn cap_tpm_properties<'a, P: Platform>(
     if engine.state.nv.persistent.disable_clear {
         permanent |= TpmaPermanent::DISABLE_CLEAR;
     }
+    if engine.state.nv.persistent.failed_tries >= engine.state.nv.persistent.max_tries {
+        permanent |= TpmaPermanent::IN_LOCKOUT;
+    }
 
     let mut startup_clear = TpmaStartupClear::empty();
     if engine.state.ph_enable {
@@ -931,10 +934,26 @@ fn cap_tpm_properties<'a, P: Platform>(
             loaded_curves_count::<P::Crypto>(),
             true,
         ),
-        (TpmPt::LockoutCounter, 0, true),
-        (TpmPt::MaxAuthFail, 3, true),
-        (TpmPt::LockoutInterval, 1000, true),
-        (TpmPt::LockoutRecovery, 1000, true),
+        (
+            TpmPt::LockoutCounter,
+            engine.state.nv.persistent.failed_tries,
+            true,
+        ),
+        (
+            TpmPt::MaxAuthFail,
+            engine.state.nv.persistent.max_tries,
+            true,
+        ),
+        (
+            TpmPt::LockoutInterval,
+            engine.state.nv.persistent.recovery_time,
+            true,
+        ),
+        (
+            TpmPt::LockoutRecovery,
+            engine.state.nv.persistent.lockout_recovery,
+            true,
+        ),
         (TpmPt::NVWriteRecovery, 0, true),
         (TpmPt::AuditCounter0, 0, true),
         (TpmPt::AuditCounter1, 0, true),

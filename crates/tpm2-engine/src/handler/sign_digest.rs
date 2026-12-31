@@ -13,7 +13,6 @@ use zeroize::Zeroizing;
 
 use crate::Engine;
 use crate::dispatch::MAX_RESPONSE_BODY;
-use crate::handler::crypto_ops::authorize_object_user;
 use crate::handler::{to_entity_handles, unmarshal_command};
 use crate::object::ObjectKey;
 use crate::platform::Platform;
@@ -180,11 +179,12 @@ pub(crate) fn sign_digest<P: Platform>(
     let raw_handles = SignDigest::unmarshal_handles(&mut body)?;
     let handle = raw_handles[0];
     engine.ensure_object_loaded(handle, Position::handle(1), false)?;
-    let obj = engine.resolve_object(handle, Position::handle(1))?;
+    let _ = engine.resolve_object(handle, Position::handle(1))?;
 
     let sessions = parse_sessions(tag, &mut body, 1, &engine.state.sessions)?;
     let auth = require_single_auth(&sessions)?;
-    authorize_object_user::<P>(obj, auth)?;
+    engine.authorize_object_user_at(handle, auth, 1)?;
+    let obj = engine.resolve_object(handle, Position::handle(1))?;
     let handles = to_entity_handles(raw_handles);
     let cmd: SignDigest<'_> = unmarshal_command(&handles, body)?;
 

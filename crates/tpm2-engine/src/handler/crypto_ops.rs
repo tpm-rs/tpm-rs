@@ -9,44 +9,16 @@ use tpm2::crypto::{
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{
     Handle, Locality, Tpm2bDigest, Tpm2bSensitiveData, TpmaObject, TpmiAlgHash, TpmiMlkemParms,
-    TpmiStCommandTag, TpmsAuthCommand, TpmtKeyedHashScheme, UnmarshalCommand,
+    TpmiStCommandTag, TpmtKeyedHashScheme, UnmarshalCommand,
 };
 use zeroize::Zeroizing;
 
 use crate::Engine;
 use crate::dispatch::MAX_RESPONSE_BODY;
 use crate::handler::{to_entity_handles, unmarshal_command};
-use crate::object::{LoadedObject, ObjectKey, resolve_object_with};
+use crate::object::{ObjectKey, resolve_object_with};
 use crate::platform::Platform;
-use crate::session::{
-    marshal_response_with_sessions, parse_sessions, require_single_auth, verify_password_auth,
-};
-
-/// Authorizes USER-role password access to `obj` on session 1.
-pub(crate) fn authorize_object_user<P: Platform>(
-    obj: &LoadedObject<P::Crypto>,
-    auth: &TpmsAuthCommand<'_>,
-) -> Result<(), TpmRc> {
-    if obj.sequence.is_none() {
-        if !obj.has_auth_available() {
-            return Err(TpmRc::AUTH_UNAVAILABLE);
-        }
-        // Part 3 §5.6 item 7.1: USER role with `userWithAuth` clear requires a
-        // policy session (`TPM_RC_POLICY_FAIL`).
-        if !obj.object_attributes.contains(TpmaObject::USER_WITH_AUTH) {
-            return Err(TpmRc::POLICY_FAIL.with(Position::session(1)));
-        }
-    }
-    if !verify_password_auth::<P::Crypto>(auth, obj.auth_value.as_slice()) {
-        let rc = if obj.sequence.is_some() || obj.object_attributes.contains(TpmaObject::NO_DA) {
-            TpmRc::BAD_AUTH
-        } else {
-            TpmRc::AUTH_FAIL
-        };
-        return Err(rc.with(Position::session(1)));
-    }
-    Ok(())
-}
+use crate::session::{marshal_response_with_sessions, parse_sessions, require_single_auth};
 
 /// Handles `TPM2_HMAC` (Part 3, Section 15.5).
 pub(crate) fn hmac_cmd<P: Platform>(
@@ -57,12 +29,14 @@ pub(crate) fn hmac_cmd<P: Platform>(
     rsp_body: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {
     let raw_handles = HMAC::unmarshal_handles(&mut body)?;
-    engine.ensure_object_loaded(raw_handles[0], Position::handle(1), false)?;
-    let obj = engine.resolve_object(raw_handles[0], Position::handle(1))?;
+    let handle = raw_handles[0];
+    engine.ensure_object_loaded(handle, Position::handle(1), false)?;
+    let _ = engine.resolve_object(handle, Position::handle(1))?;
 
     let sessions = parse_sessions(tag, &mut body, 1, &engine.state.sessions)?;
     let auth = require_single_auth(&sessions)?;
-    authorize_object_user::<P>(obj, auth)?;
+    engine.authorize_object_user_at(handle, auth, 1)?;
+    let obj = engine.resolve_object(handle, Position::handle(1))?;
     let handles = to_entity_handles(raw_handles);
     let cmd: HMAC<'_> = unmarshal_command(&handles, body)?;
     if let Some(h) = cmd.hash_alg {
@@ -136,12 +110,14 @@ pub(crate) fn unseal<P: Platform>(
     rsp_body: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {
     let raw_handles = Unseal::unmarshal_handles(&mut body)?;
-    engine.ensure_object_loaded(raw_handles[0], Position::handle(1), false)?;
-    let obj = engine.resolve_object(raw_handles[0], Position::handle(1))?;
+    let handle = raw_handles[0];
+    engine.ensure_object_loaded(handle, Position::handle(1), false)?;
+    let _ = engine.resolve_object(handle, Position::handle(1))?;
 
     let sessions = parse_sessions(tag, &mut body, 1, &engine.state.sessions)?;
     let auth = require_single_auth(&sessions)?;
-    authorize_object_user::<P>(obj, auth)?;
+    engine.authorize_object_user_at(handle, auth, 1)?;
+    let obj = engine.resolve_object(handle, Position::handle(1))?;
     let handles = to_entity_handles(raw_handles);
     let _cmd: Unseal<'_> = unmarshal_command(&handles, body)?;
 
@@ -243,12 +219,14 @@ pub(crate) fn decapsulate<P: Platform>(
     rsp_body: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {
     let raw_handles = Decapsulate::unmarshal_handles(&mut body)?;
-    engine.ensure_object_loaded(raw_handles[0], Position::handle(1), false)?;
-    let obj = engine.resolve_object(raw_handles[0], Position::handle(1))?;
+    let handle = raw_handles[0];
+    engine.ensure_object_loaded(handle, Position::handle(1), false)?;
+    let _ = engine.resolve_object(handle, Position::handle(1))?;
 
     let sessions = parse_sessions(tag, &mut body, 1, &engine.state.sessions)?;
     let auth = require_single_auth(&sessions)?;
-    authorize_object_user::<P>(obj, auth)?;
+    engine.authorize_object_user_at(handle, auth, 1)?;
+    let obj = engine.resolve_object(handle, Position::handle(1))?;
     let handles = to_entity_handles(raw_handles);
     let cmd: Decapsulate<'_> = unmarshal_command(&handles, body)?;
 

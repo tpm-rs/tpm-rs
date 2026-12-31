@@ -7,6 +7,7 @@ pub(crate) mod context_save;
 pub(crate) mod create;
 pub(crate) mod create_primary;
 pub(crate) mod crypto_ops;
+pub(crate) mod da;
 pub(crate) mod evict_control;
 pub(crate) mod flush_context;
 pub(crate) mod get_capability;

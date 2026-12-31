@@ -7,25 +7,27 @@ use common::{
     hierarchy_change_auth, raw_cmd, read_clock, set_primary_policy, shutdown, startup,
 };
 use tpm2::commands::{
-    Clear, HierarchyChangeAuth, NVDefineSpace, NVIncrement, NVRead, NVReadPublic, NVWrite,
-    NVWriteLock, SetPrimaryPolicy,
+    Clear, DictionaryAttackLockReset, DictionaryAttackParameters, GetCapability,
+    HierarchyChangeAuth, NVDefineSpace, NVIncrement, NVRead, NVReadPublic, NVWrite, NVWriteLock,
+    SetPrimaryPolicy, Unseal,
 };
 use tpm2::crypto::{CryptoError, Rng, backend::Random};
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{
-    EntityHandle, Handle, Marshal, NvHandle, Tpm2b, Tpm2bAuth, Tpm2bDigest, Tpm2bMaxNvBuffer,
-    Tpm2bNvPublic, TpmCc, TpmNt, TpmSu, TpmaNv, TpmiAlgHash, TpmsNvPublic, TpmtHa, TpmtHaBuf,
+    EntityHandle, Handle, Marshal, NameBuf, NvHandle, ObjectHandle, Tpm2b, Tpm2bAuth, Tpm2bDigest,
+    Tpm2bMaxNvBuffer, Tpm2bNvPublic, TpmCap, TpmCc, TpmNt, TpmPt, TpmSu, TpmaNv, TpmaObject,
+    TpmaPermanent, TpmiAlgHash, TpmsCapabilityData, TpmsNvPublic, TpmtHa, TpmtHaBuf,
 };
 use tpm2_boringssl::BoringSsl as CryptoBackend;
 use tpm2_client::sessions::PasswordSession;
 use tpm2_client::{ClientError, run_command, run_command_with_sessions};
 use tpm2_engine::nv::record::NV_INDEX_HEADER_BUF_SIZE;
 use tpm2_engine::nv::{IndexState, StorageError};
-use tpm2_engine::object::LoadedObject;
+use tpm2_engine::object::{AuthBuf, KeyedHashSecret, LoadedObject, ObjectKey};
 use tpm2_engine::platform::{FixedSlots, Platform};
 use tpm2_engine::state::{
-    NV_CLOCK_UPDATE_INTERVAL, Nv, OrderlyState, PRIMARY_SEED_SIZE, PROOF_SIZE, PersistentData,
-    Session, State,
+    DEFAULT_LOCKOUT_RECOVERY, DEFAULT_MAX_TRIES, DEFAULT_RECOVERY_TIME, NV_CLOCK_UPDATE_INTERVAL,
+    Nv, OrderlyState, PRIMARY_SEED_SIZE, PROOF_SIZE, PersistentData, Session, State,
 };
 use tpm2_engine::{Engine, MAX_RESPONSE_SIZE};
 
@@ -327,12 +329,16 @@ fn clear_resets_state_via_lockout_and_platform() {
         )
         .unwrap();
 
-        // Wrong lockout password -> AUTH_FAIL + S1.
+        // Wrong lockout password -> AUTH_FAIL + S1 and immediately locks out `RH_LOCKOUT`.
         assert_eq!(
             clear(&mut engine, Handle::RH_LOCKOUT, b"wrong"),
             Err(ClientError::Tpm(
                 TpmRc::AUTH_FAIL.with(Position::session(1))
             ))
+        );
+        assert_eq!(
+            clear(&mut engine, Handle::RH_LOCKOUT, b"loc"),
+            Err(ClientError::Tpm(TpmRc::LOCKOUT))
         );
         // Invalid handles -> VALUE + H1.
         assert_eq!(
@@ -351,11 +357,17 @@ fn clear_resets_state_via_lockout_and_platform() {
         shutdown(&mut engine, TpmSu::State).unwrap();
     }
 
-    // Mutate state to simulate disabled sh/eh and restart/clear counts before Clear.
+    // Mutate state to simulate disabled sh/eh, restart/clear counts, and
+    // recovered lockoutAuth before Clear.
     state.nv.clear.sh_enable = false;
     state.nv.clear.eh_enable = false;
     state.nv.reset.restart_count = 7;
     state.nv.reset.clear_count = 3;
+    state.nv.persistent.lockout_auth_enabled = true;
+    state.nv.persistent.failed_tries = 2;
+    state.nv.persistent.max_tries = 9;
+    state.nv.persistent.recovery_time = 42;
+    state.nv.persistent.lockout_recovery = 77;
 
     {
         let mut engine = Engine::init(&mut platform, &mut state);
@@ -391,13 +403,18 @@ fn clear_resets_state_via_lockout_and_platform() {
             Some(TpmtHaBuf::Sha256([0x44u8; 32]))
         );
 
-        // Owner/endorsement/lockout auths and policies are cleared.
+        // Owner/endorsement/lockout auths, policies, and DA parameters are reset.
         assert!(s.nv.persistent.owner_auth().is_empty());
         assert!(s.nv.persistent.endorsement_auth().is_empty());
         assert!(s.nv.persistent.lockout_auth().is_empty());
         assert_eq!(s.nv.persistent.owner_policy, None);
         assert_eq!(s.nv.persistent.endorsement_policy, None);
         assert_eq!(s.nv.persistent.lockout_policy, None);
+        assert_eq!(s.nv.persistent.failed_tries, 0);
+        assert_eq!(s.nv.persistent.max_tries, DEFAULT_MAX_TRIES);
+        assert_eq!(s.nv.persistent.recovery_time, DEFAULT_RECOVERY_TIME);
+        assert_eq!(s.nv.persistent.lockout_recovery, DEFAULT_LOCKOUT_RECOVERY);
+        assert!(s.nv.persistent.lockout_auth_enabled);
 
         // ReadClock observes clock == 0 and safe == true.
         let time_info = read_clock(&mut engine).unwrap();
@@ -1320,5 +1337,597 @@ fn persistent_data_provision_draws_sp_seed_and_propagates_rng_error() {
         for b in &secrets[i + 1..] {
             assert_ne!(a, b);
         }
+    }
+    assert_eq!(pd.failed_tries, 0);
+    assert_eq!(pd.max_tries, DEFAULT_MAX_TRIES);
+    assert_eq!(pd.recovery_time, DEFAULT_RECOVERY_TIME);
+    assert_eq!(pd.lockout_recovery, DEFAULT_LOCKOUT_RECOVERY);
+    assert!(pd.lockout_auth_enabled);
+}
+
+/// Regression test for TPM 2.0 Part 1 §16.8, Part 3 §5.6 item 3, and Part 3 §25:
+/// verifies dictionary-attack failure counting, NV persistence on `AUTH_FAIL`,
+/// `TPM_RC_LOCKOUT` enforcement across objects, NV indices, and `TPM_RH_LOCKOUT`,
+/// `NO_DA` exemption, live `TPM2_GetCapability` DA properties and `IN_LOCKOUT`,
+/// time-based self-healing, `TPM2_DictionaryAttackLockReset`,
+/// `TPM2_DictionaryAttackParameters`, `TPM2_Clear` reset, and disorderly shutdown
+/// penalties.
+#[test]
+fn dictionary_attack_lockout_self_heal_and_commands() {
+    #[derive(Default)]
+    struct DaPlatform {
+        now_ms: Cell<u64>,
+        store_calls: usize,
+        saved_failed_tries: u32,
+        saved_lockout_enabled: bool,
+    }
+
+    impl Platform for DaPlatform {
+        type Crypto = CryptoBackend;
+        type IndexData = TestIndexData;
+        type ObjectSlots = FixedSlots<LoadedObject<Self::Crypto>, 4>;
+        type SessionSlots = FixedSlots<Session, 4>;
+        type PcrState = ();
+
+        fn reseed(&mut self, _rng: &mut <Self::Crypto as Random>::Rng) -> Result<(), CryptoError> {
+            Ok(())
+        }
+
+        fn time_ms(&self) -> u64 {
+            self.now_ms.get()
+        }
+
+        fn store_nv(&mut self, nv: &Nv<Self>) -> Result<(), StorageError> {
+            self.store_calls += 1;
+            self.saved_failed_tries = nv.persistent.failed_tries;
+            self.saved_lockout_enabled = nv.persistent.lockout_auth_enabled;
+            Ok(())
+        }
+
+        fn self_test(&mut self, _full_test: bool) -> Result<(), CryptoError> {
+            Ok(())
+        }
+    }
+
+    let read_da_caps =
+        |engine: &mut Engine<'_, DaPlatform>| -> (TpmaPermanent, u32, u32, u32, u32) {
+            let mut rsp = [0u8; MAX_RESPONSE_SIZE];
+            let out = run_command(
+                &GetCapability {
+                    capability: TpmCap::TPMProperties,
+                    property: u32::from(TpmPt::Permanent),
+                    property_count: 64,
+                },
+                engine,
+                &mut rsp,
+            )
+            .unwrap();
+            let TpmsCapabilityData::TpmProperties(props) = out.capability_data else {
+                panic!("expected TpmProperties");
+            };
+            let get_pt = |pt: TpmPt| {
+                props
+                    .as_slice()
+                    .iter()
+                    .find(|p| p.property == pt)
+                    .map(|p| p.value)
+                    .unwrap()
+            };
+            (
+                TpmaPermanent::from_bits_truncate(get_pt(TpmPt::Permanent)),
+                get_pt(TpmPt::LockoutCounter),
+                get_pt(TpmPt::MaxAuthFail),
+                get_pt(TpmPt::LockoutInterval),
+                get_pt(TpmPt::LockoutRecovery),
+            )
+        };
+
+    let mut platform = DaPlatform::default();
+    let mut state = State::default();
+
+    let make_sealed = |handle: Handle, attrs: TpmaObject, auth: &[u8], data: &[u8]| LoadedObject {
+        handle,
+        hierarchy: Handle::RH_OWNER,
+        object_attributes: attrs,
+        name_alg: TpmiAlgHash::Sha256,
+        name: NameBuf::Empty,
+        qualified_name: NameBuf::Empty,
+        auth_value: AuthBuf::from_slice(auth).unwrap(),
+        auth_policy: Default::default(),
+        seed_value: Default::default(),
+        st_clear: false,
+        is_external: false,
+        is_evict_copy: false,
+        sequence: None,
+        key: ObjectKey::KeyedHash {
+            scheme: None,
+            unique: Default::default(),
+            secret: Some(KeyedHashSecret::new(data).unwrap()),
+        },
+    };
+
+    let da_obj = Handle(0x8000_0001);
+    let noda_obj = Handle(0x8000_0002);
+    let da_nv = Handle(0x0100_0081);
+
+    {
+        let mut engine = Engine::init(&mut platform, &mut state);
+        startup(&mut engine, TpmSu::Clear).unwrap();
+        assert_eq!(engine.state().nv.persistent.failed_tries, 0);
+        assert_eq!(engine.state().nv.persistent.max_tries, DEFAULT_MAX_TRIES);
+
+        let (perm, counter, max_fail, interval, recovery) = read_da_caps(&mut engine);
+        assert!(!perm.contains(TpmaPermanent::IN_LOCKOUT));
+        assert_eq!(counter, 0);
+        assert_eq!(max_fail, DEFAULT_MAX_TRIES);
+        assert_eq!(interval, DEFAULT_RECOVERY_TIME);
+        assert_eq!(recovery, DEFAULT_LOCKOUT_RECOVERY);
+
+        hierarchy_change_auth(&mut engine, Handle::RH_LOCKOUT, b"", b"lockpw").unwrap();
+
+        engine
+            .state_mut()
+            .objects
+            .insert(make_sealed(
+                da_obj,
+                TpmaObject::USER_WITH_AUTH,
+                b"pin",
+                b"sealed-secret",
+            ))
+            .unwrap();
+        engine
+            .state_mut()
+            .objects
+            .insert(make_sealed(
+                noda_obj,
+                TpmaObject::USER_WITH_AUTH | TpmaObject::NO_DA,
+                b"noda",
+                b"exempt-secret",
+            ))
+            .unwrap();
+
+        let mut rsp = [0u8; MAX_RESPONSE_SIZE];
+
+        // 1. Three bad passwords on DA-protected object increment & persist
+        //    `failed_tries` to `max_tries = 3`.
+        for expected_tries in 1..=DEFAULT_MAX_TRIES {
+            let prev_stores = engine.platform().store_calls;
+            let err = run_command_with_sessions(
+                &Unseal {
+                    item_handle: ObjectHandle {
+                        handle: da_obj,
+                        digest: None,
+                    },
+                },
+                PasswordSession::new(b"wrong").unwrap(),
+                &mut engine,
+                &mut rsp,
+            )
+            .unwrap_err();
+            assert_eq!(
+                err,
+                ClientError::Tpm(TpmRc::AUTH_FAIL.with(Position::session(1)))
+            );
+            assert_eq!(engine.state().nv.persistent.failed_tries, expected_tries);
+            assert_eq!(engine.platform().store_calls, prev_stores + 1);
+            assert_eq!(engine.platform().saved_failed_tries, expected_tries);
+        }
+
+        // `GetCapability` reflects `LockoutCounter == 3` and `IN_LOCKOUT` SET.
+        let (perm, counter, ..) = read_da_caps(&mut engine);
+        assert!(perm.contains(TpmaPermanent::IN_LOCKOUT));
+        assert_eq!(counter, DEFAULT_MAX_TRIES);
+
+        // 2. Once `failed_tries == max_tries`, even the CORRECT password is
+        //    rejected with `TPM_RC_LOCKOUT`.
+        let err = run_command_with_sessions(
+            &Unseal {
+                item_handle: ObjectHandle {
+                    handle: da_obj,
+                    digest: None,
+                },
+            },
+            PasswordSession::new(b"pin").unwrap(),
+            &mut engine,
+            &mut rsp,
+        )
+        .unwrap_err();
+        assert_eq!(err, ClientError::Tpm(TpmRc::LOCKOUT));
+
+        // 3. `NO_DA` objects remain usable during lockout (and return BAD_AUTH on failure).
+        let err = run_command_with_sessions(
+            &Unseal {
+                item_handle: ObjectHandle {
+                    handle: noda_obj,
+                    digest: None,
+                },
+            },
+            PasswordSession::new(b"wrong").unwrap(),
+            &mut engine,
+            &mut rsp,
+        )
+        .unwrap_err();
+        assert_eq!(
+            err,
+            ClientError::Tpm(TpmRc::BAD_AUTH.with(Position::session(1)))
+        );
+        let unsealed = run_command_with_sessions(
+            &Unseal {
+                item_handle: ObjectHandle {
+                    handle: noda_obj,
+                    digest: None,
+                },
+            },
+            PasswordSession::new(b"noda").unwrap(),
+            &mut engine,
+            &mut rsp,
+        )
+        .unwrap();
+        assert_eq!(unsealed.out_data.as_slice(), b"exempt-secret");
+
+        // 4. `TPM2_DictionaryAttackLockReset` clears `failed_tries`, restoring access.
+        run_command_with_sessions(
+            &DictionaryAttackLockReset {
+                lock_handle: Handle::RH_LOCKOUT,
+            },
+            PasswordSession::new(b"lockpw").unwrap(),
+            &mut engine,
+            &mut rsp,
+        )
+        .unwrap();
+        assert_eq!(engine.state().nv.persistent.failed_tries, 0);
+        let (perm, counter, ..) = read_da_caps(&mut engine);
+        assert!(!perm.contains(TpmaPermanent::IN_LOCKOUT));
+        assert_eq!(counter, 0);
+
+        let unsealed = run_command_with_sessions(
+            &Unseal {
+                item_handle: ObjectHandle {
+                    handle: da_obj,
+                    digest: None,
+                },
+            },
+            PasswordSession::new(b"pin").unwrap(),
+            &mut engine,
+            &mut rsp,
+        )
+        .unwrap();
+        assert_eq!(unsealed.out_data.as_slice(), b"sealed-secret");
+
+        // 5. NV index DA lockout and time-based self-healing (`recoveryTime`).
+        run_command_with_sessions(
+            &NVDefineSpace {
+                auth_handle: Handle::RH_OWNER,
+                auth: Tpm2bAuth::new(b"nvpw").unwrap(),
+                public_info: Tpm2b(TpmsNvPublic {
+                    nv_index: da_nv,
+                    name_alg: TpmiAlgHash::Sha256,
+                    attributes: TpmaNv::AUTHWRITE | TpmaNv::AUTHREAD,
+                    auth_policy: Tpm2bDigest::default(),
+                    data_size: 4,
+                }),
+            },
+            PasswordSession::default(),
+            &mut engine,
+            &mut rsp,
+        )
+        .unwrap();
+
+        for _ in 0..DEFAULT_MAX_TRIES {
+            let err = run_command_with_sessions(
+                &NVWrite {
+                    auth_handle: EntityHandle::Handle(da_nv),
+                    nv_index: nv_handle(da_nv),
+                    data: Tpm2bMaxNvBuffer::new(b"1234").unwrap(),
+                    offset: 0,
+                },
+                PasswordSession::new(b"bad").unwrap(),
+                &mut engine,
+                &mut rsp,
+            )
+            .unwrap_err();
+            assert_eq!(
+                err,
+                ClientError::Tpm(TpmRc::AUTH_FAIL.with(Position::session(1)))
+            );
+        }
+        assert_eq!(engine.state().nv.persistent.failed_tries, 3);
+
+        // Just before `recovery_time` elapses: still locked out.
+        let recovery_ms = u64::from(DEFAULT_RECOVERY_TIME) * 1000;
+        engine.platform().now_ms.set(recovery_ms - 1);
+        let err = run_command_with_sessions(
+            &NVWrite {
+                auth_handle: EntityHandle::Handle(da_nv),
+                nv_index: nv_handle(da_nv),
+                data: Tpm2bMaxNvBuffer::new(b"1234").unwrap(),
+                offset: 0,
+            },
+            PasswordSession::new(b"nvpw").unwrap(),
+            &mut engine,
+            &mut rsp,
+        )
+        .unwrap_err();
+        assert_eq!(err, ClientError::Tpm(TpmRc::LOCKOUT));
+
+        // Exactly at `recovery_time`: `failed_tries` decays 3 -> 2 and write succeeds.
+        engine.platform().now_ms.set(recovery_ms);
+        run_command_with_sessions(
+            &NVWrite {
+                auth_handle: EntityHandle::Handle(da_nv),
+                nv_index: nv_handle(da_nv),
+                data: Tpm2bMaxNvBuffer::new(b"1234").unwrap(),
+                offset: 0,
+            },
+            PasswordSession::new(b"nvpw").unwrap(),
+            &mut engine,
+            &mut rsp,
+        )
+        .unwrap();
+        assert_eq!(engine.state().nv.persistent.failed_tries, 2);
+
+        // 2 more intervals decay `failed_tries` to 0.
+        engine.platform().now_ms.set(recovery_ms * 3);
+        let _ = read_clock(&mut engine).unwrap();
+        assert_eq!(engine.state().nv.persistent.failed_tries, 0);
+
+        // 6. `TPM_RH_LOCKOUT` failure immediately disables `lockoutAuth`, and
+        //    self-heals after `lockoutRecovery` seconds.
+        let t0 = engine.platform().now_ms.get();
+        let err = run_command_with_sessions(
+            &DictionaryAttackLockReset {
+                lock_handle: Handle::RH_LOCKOUT,
+            },
+            PasswordSession::new(b"wrong-lock").unwrap(),
+            &mut engine,
+            &mut rsp,
+        )
+        .unwrap_err();
+        assert_eq!(
+            err,
+            ClientError::Tpm(TpmRc::AUTH_FAIL.with(Position::session(1)))
+        );
+        assert!(!engine.state().nv.persistent.lockout_auth_enabled);
+        assert!(!engine.platform().saved_lockout_enabled);
+
+        let lockout_ms = u64::from(DEFAULT_LOCKOUT_RECOVERY) * 1000;
+        engine.platform().now_ms.set(t0 + lockout_ms - 1);
+        assert_eq!(
+            run_command_with_sessions(
+                &DictionaryAttackLockReset {
+                    lock_handle: Handle::RH_LOCKOUT,
+                },
+                PasswordSession::new(b"lockpw").unwrap(),
+                &mut engine,
+                &mut rsp,
+            )
+            .unwrap_err(),
+            ClientError::Tpm(TpmRc::LOCKOUT)
+        );
+
+        engine.platform().now_ms.set(t0 + lockout_ms);
+        run_command_with_sessions(
+            &DictionaryAttackLockReset {
+                lock_handle: Handle::RH_LOCKOUT,
+            },
+            PasswordSession::new(b"lockpw").unwrap(),
+            &mut engine,
+            &mut rsp,
+        )
+        .unwrap();
+        assert!(engine.state().nv.persistent.lockout_auth_enabled);
+
+        // 7. `TPM2_DictionaryAttackParameters` updates parameters while
+        //    preserving `failed_tries` (per TPM 2.0 Errata), and setting
+        //    `lockout_recovery = 0` requires a reboot to recover `lockoutAuth`.
+        let _ = run_command_with_sessions(
+            &Unseal {
+                item_handle: ObjectHandle {
+                    handle: da_obj,
+                    digest: None,
+                },
+            },
+            PasswordSession::new(b"wrong").unwrap(),
+            &mut engine,
+            &mut rsp,
+        )
+        .unwrap_err();
+        assert_eq!(engine.state().nv.persistent.failed_tries, 1);
+
+        run_command_with_sessions(
+            &DictionaryAttackParameters {
+                lock_handle: Handle::RH_LOCKOUT,
+                new_max_tries: 1,
+                new_recovery_time: 10,
+                lockout_recovery: 0,
+            },
+            PasswordSession::new(b"lockpw").unwrap(),
+            &mut engine,
+            &mut rsp,
+        )
+        .unwrap();
+        // `failed_tries` stays 1 -> now immediately locked out since `max_tries == 1`.
+        assert_eq!(engine.state().nv.persistent.failed_tries, 1);
+        let (perm, counter, max_fail, interval, recovery) = read_da_caps(&mut engine);
+        assert!(perm.contains(TpmaPermanent::IN_LOCKOUT));
+        assert_eq!((counter, max_fail, interval, recovery), (1, 1, 10, 0));
+
+        assert_eq!(
+            run_command_with_sessions(
+                &Unseal {
+                    item_handle: ObjectHandle {
+                        handle: da_obj,
+                        digest: None,
+                    },
+                },
+                PasswordSession::new(b"pin").unwrap(),
+                &mut engine,
+                &mut rsp,
+            )
+            .unwrap_err(),
+            ClientError::Tpm(TpmRc::LOCKOUT)
+        );
+
+        // With `lockout_recovery == 0`, a wrong lockoutAuth stays locked even
+        // after time advances (meanwhile `failed_tries` decays to 0 after
+        // `recovery_time = 10` s), until reboot.
+        let _ = run_command_with_sessions(
+            &DictionaryAttackLockReset {
+                lock_handle: Handle::RH_LOCKOUT,
+            },
+            PasswordSession::new(b"wrong-lock").unwrap(),
+            &mut engine,
+            &mut rsp,
+        )
+        .unwrap_err();
+        engine.platform().now_ms.set(t0 + lockout_ms * 10);
+        assert_eq!(
+            run_command_with_sessions(
+                &DictionaryAttackLockReset {
+                    lock_handle: Handle::RH_LOCKOUT,
+                },
+                PasswordSession::new(b"lockpw").unwrap(),
+                &mut engine,
+                &mut rsp,
+            )
+            .unwrap_err(),
+            ClientError::Tpm(TpmRc::LOCKOUT)
+        );
+        assert_eq!(engine.state().nv.persistent.failed_tries, 0);
+
+        shutdown(&mut engine, TpmSu::Clear).unwrap();
+    }
+
+    // 8. Reboot after orderly shutdown re-enables `lockoutAuth` (since
+    //    `lockout_recovery == 0`) without incrementing `failed_tries`.
+    {
+        let mut engine = Engine::init(&mut platform, &mut state);
+        startup(&mut engine, TpmSu::Clear).unwrap();
+        assert!(engine.state().nv.persistent.lockout_auth_enabled);
+        assert_eq!(engine.state().nv.persistent.failed_tries, 0);
+
+        // Raise `max_tries` to 5, then do a disorderly reset (no `Shutdown`)
+        // to verify disorderly-shutdown DA penalty (`failed_tries` 0 -> 1).
+        let mut rsp = [0u8; MAX_RESPONSE_SIZE];
+        run_command_with_sessions(
+            &DictionaryAttackParameters {
+                lock_handle: Handle::RH_LOCKOUT,
+                new_max_tries: 5,
+                new_recovery_time: 100,
+                lockout_recovery: 100,
+            },
+            PasswordSession::new(b"lockpw").unwrap(),
+            &mut engine,
+            &mut rsp,
+        )
+        .unwrap();
+    }
+
+    {
+        let mut engine = Engine::init(&mut platform, &mut state);
+        startup(&mut engine, TpmSu::Clear).unwrap();
+        assert_eq!(engine.state().nv.persistent.failed_tries, 1);
+
+        // `recovery_time == 0` disables DA and clears `failed_tries` on next command.
+        let mut rsp = [0u8; MAX_RESPONSE_SIZE];
+        run_command_with_sessions(
+            &DictionaryAttackParameters {
+                lock_handle: Handle::RH_LOCKOUT,
+                new_max_tries: 3,
+                new_recovery_time: 0,
+                lockout_recovery: 100,
+            },
+            PasswordSession::new(b"lockpw").unwrap(),
+            &mut engine,
+            &mut rsp,
+        )
+        .unwrap();
+        let _ = read_clock(&mut engine).unwrap();
+        assert_eq!(engine.state().nv.persistent.failed_tries, 0);
+
+        // Invalid handle (`RH_OWNER`) -> `VALUE + H1`, missing session -> `AUTH_MISSING`.
+        assert_eq!(
+            run_command_with_sessions(
+                &DictionaryAttackLockReset {
+                    lock_handle: Handle::RH_OWNER,
+                },
+                PasswordSession::default(),
+                &mut engine,
+                &mut rsp,
+            )
+            .unwrap_err(),
+            ClientError::Tpm(TpmRc::VALUE.with(Position::handle(1)))
+        );
+        assert_eq!(
+            run_command(
+                &DictionaryAttackParameters {
+                    lock_handle: Handle::RH_LOCKOUT,
+                    new_max_tries: 3,
+                    new_recovery_time: 1000,
+                    lockout_recovery: 1000,
+                },
+                &mut engine,
+                &mut rsp,
+            )
+            .unwrap_err(),
+            ClientError::Tpm(TpmRc::AUTH_MISSING)
+        );
+
+        // `new_max_tries == 0` puts DA entities in lockout (`IN_LOCKOUT` SET)
+        // even when `failed_tries == 0` and `new_recovery_time == 0`.
+        run_command_with_sessions(
+            &DictionaryAttackParameters {
+                lock_handle: Handle::RH_LOCKOUT,
+                new_max_tries: 0,
+                new_recovery_time: 0,
+                lockout_recovery: 100,
+            },
+            PasswordSession::new(b"lockpw").unwrap(),
+            &mut engine,
+            &mut rsp,
+        )
+        .unwrap();
+        let (perm, counter, max_fail, ..) = read_da_caps(&mut engine);
+        assert!(perm.contains(TpmaPermanent::IN_LOCKOUT));
+        assert_eq!((counter, max_fail), (0, 0));
+
+        // Even while both `failed_tries >= max_tries` AND `lockout_auth_enabled == false`,
+        // `TPM2_Clear(RH_PLATFORM)` bypasses DA lockout and restores all DA defaults.
+        assert_eq!(
+            run_command_with_sessions(
+                &DictionaryAttackLockReset {
+                    lock_handle: Handle::RH_LOCKOUT,
+                },
+                PasswordSession::new(b"wrong-lock").unwrap(),
+                &mut engine,
+                &mut rsp,
+            )
+            .unwrap_err(),
+            ClientError::Tpm(TpmRc::AUTH_FAIL.with(Position::session(1)))
+        );
+        assert!(!engine.state().nv.persistent.lockout_auth_enabled);
+        clear(&mut engine, Handle::RH_PLATFORM, b"").unwrap();
+        assert_eq!(engine.state().nv.persistent.failed_tries, 0);
+        assert_eq!(engine.state().nv.persistent.max_tries, DEFAULT_MAX_TRIES);
+        assert_eq!(
+            engine.state().nv.persistent.recovery_time,
+            DEFAULT_RECOVERY_TIME
+        );
+        assert_eq!(
+            engine.state().nv.persistent.lockout_recovery,
+            DEFAULT_LOCKOUT_RECOVERY
+        );
+        assert!(engine.state().nv.persistent.lockout_auth_enabled);
+        let (perm, counter, max_fail, interval, recovery) = read_da_caps(&mut engine);
+        assert!(!perm.contains(TpmaPermanent::IN_LOCKOUT));
+        assert_eq!(
+            (counter, max_fail, interval, recovery),
+            (
+                0,
+                DEFAULT_MAX_TRIES,
+                DEFAULT_RECOVERY_TIME,
+                DEFAULT_LOCKOUT_RECOVERY
+            )
+        );
     }
 }

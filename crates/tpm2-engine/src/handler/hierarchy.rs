@@ -12,51 +12,37 @@ use crate::dispatch::MAX_RESPONSE_BODY;
 use crate::handler::{to_entity_handles, unmarshal_command};
 use crate::platform::Platform;
 use crate::session::{
-    marshal_empty_response_with_sessions, parse_sessions, require_single_auth,
-    strip_trailing_zeros, verify_password_auth,
+    marshal_empty_response_with_sessions, parse_sessions, require_single_auth, strip_trailing_zeros,
 };
 use crate::state::{PRIMARY_SEED_SIZE, PROOF_SIZE};
 
-/// Verifies that `handle` is an enabled management hierarchy and returns its
-/// current authorization bytes along with the failure response code (`BAD_AUTH`
-/// for non-DA hierarchies, `AUTH_FAIL` for `RH_LOCKOUT`).
-fn hierarchy_auth_info<'a, P: Platform>(
-    engine: &'a Engine<'_, P>,
+/// Verifies that `handle` is a valid, enabled management hierarchy before
+/// session parsing (Part 3 §5.4).
+fn validate_management_hierarchy<P: Platform>(
+    engine: &Engine<'_, P>,
     handle: Handle,
     allow_owner_endorsement: bool,
-) -> Result<(&'a [u8], TpmRc), TpmRc> {
+) -> Result<(), TpmRc> {
     match handle {
         Handle::RH_OWNER if allow_owner_endorsement => {
             if !engine.state.nv.clear.sh_enable {
                 return Err(TpmRc::HIERARCHY.with(Position::handle(1)));
             }
-            Ok((
-                engine.state.nv.persistent.owner_auth(),
-                TpmRc::BAD_AUTH.with(Position::session(1)),
-            ))
+            Ok(())
         }
         Handle::RH_ENDORSEMENT if allow_owner_endorsement => {
             if !engine.state.nv.clear.eh_enable {
                 return Err(TpmRc::HIERARCHY.with(Position::handle(1)));
             }
-            Ok((
-                engine.state.nv.persistent.endorsement_auth(),
-                TpmRc::BAD_AUTH.with(Position::session(1)),
-            ))
+            Ok(())
         }
         Handle::RH_PLATFORM => {
             if !engine.state.ph_enable {
                 return Err(TpmRc::HIERARCHY.with(Position::handle(1)));
             }
-            Ok((
-                engine.state.nv.clear.platform_auth(),
-                TpmRc::BAD_AUTH.with(Position::session(1)),
-            ))
+            Ok(())
         }
-        Handle::RH_LOCKOUT => Ok((
-            engine.state.nv.persistent.lockout_auth(),
-            TpmRc::AUTH_FAIL.with(Position::session(1)),
-        )),
+        Handle::RH_LOCKOUT => Ok(()),
         _ => Err(TpmRc::VALUE.with(Position::handle(1))),
     }
 }
@@ -71,13 +57,11 @@ pub(crate) fn hierarchy_change_auth<P: Platform>(
 ) -> Result<usize, TpmRc> {
     let raw_handles = HierarchyChangeAuth::unmarshal_handles(&mut body)?;
     let handle = raw_handles[0];
-    let (expected_auth, auth_err) = hierarchy_auth_info(engine, handle, true)?;
+    validate_management_hierarchy(engine, handle, true)?;
 
     let sessions = parse_sessions(tag, &mut body, 1, &engine.state.sessions)?;
     let auth = require_single_auth(&sessions)?;
-    if !verify_password_auth::<P::Crypto>(auth, expected_auth) {
-        return Err(auth_err);
-    }
+    engine.authorize_hierarchy_password(handle, auth, 1)?;
     let handles = to_entity_handles(raw_handles);
     let cmd: HierarchyChangeAuth<'_> = unmarshal_command(&handles, body)?;
 
@@ -111,13 +95,11 @@ pub(crate) fn set_primary_policy<P: Platform>(
 ) -> Result<usize, TpmRc> {
     let raw_handles = SetPrimaryPolicy::unmarshal_handles(&mut body)?;
     let handle = raw_handles[0];
-    let (expected_auth, auth_err) = hierarchy_auth_info(engine, handle, true)?;
+    validate_management_hierarchy(engine, handle, true)?;
 
     let sessions = parse_sessions(tag, &mut body, 1, &engine.state.sessions)?;
     let auth = require_single_auth(&sessions)?;
-    if !verify_password_auth::<P::Crypto>(auth, expected_auth) {
-        return Err(auth_err);
-    }
+    engine.authorize_hierarchy_password(handle, auth, 1)?;
     let handles = to_entity_handles(raw_handles);
     let cmd: SetPrimaryPolicy<'_> = unmarshal_command(&handles, body)?;
 
@@ -162,13 +144,11 @@ pub(crate) fn clear<P: Platform>(
 ) -> Result<usize, TpmRc> {
     let raw_handles = Clear::unmarshal_handles(&mut body)?;
     let handle = raw_handles[0];
-    let (expected_auth, auth_err) = hierarchy_auth_info(engine, handle, false)?;
+    validate_management_hierarchy(engine, handle, false)?;
 
     let sessions = parse_sessions(tag, &mut body, 1, &engine.state.sessions)?;
     let auth = require_single_auth(&sessions)?;
-    if !verify_password_auth::<P::Crypto>(auth, expected_auth) {
-        return Err(auth_err);
-    }
+    engine.authorize_hierarchy_password(handle, auth, 1)?;
     let handles = to_entity_handles(raw_handles);
     let _cmd: Clear = unmarshal_command(&handles, body)?;
 
@@ -240,6 +220,7 @@ pub(crate) fn clear<P: Platform>(
     engine.state.nv.persistent.owner_policy = None;
     engine.state.nv.persistent.endorsement_policy = None;
     engine.state.nv.persistent.lockout_policy = None;
+    engine.state.nv.persistent.reset_da_defaults();
 
     engine.state.objects.retain(|obj| {
         !matches!(
@@ -248,8 +229,7 @@ pub(crate) fn clear<P: Platform>(
         )
     });
 
-    // TODO: reset `audit_counter` and dictionary-attack (DA) lockout parameters
-    // (`failedTries`, `lockoutRecovery`, `recoveryTime`, `maxTries`).
+    // TODO: reset `audit_counter` once command audit is added.
 
     marshal_empty_response_with_sessions(&sessions, rsp_body)
 }

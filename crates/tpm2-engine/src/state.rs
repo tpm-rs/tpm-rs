@@ -58,6 +58,15 @@ pub(crate) enum FlushedSession {
 /// [`OrderlyData::clock`] and sets [`OrderlyData::clock_safe`] to `true`.
 pub const NV_CLOCK_UPDATE_INTERVAL: u64 = 1 << 22;
 
+/// Default dictionary-attack failure threshold (`maxTries`, Part 1 §16.8 / `tcgtpm`).
+pub const DEFAULT_MAX_TRIES: u32 = 3;
+
+/// Default dictionary-attack self-heal interval in seconds (`recoveryTime`).
+pub const DEFAULT_RECOVERY_TIME: u32 = 1000;
+
+/// Default lockout-authorization recovery interval in seconds (`lockoutRecovery`).
+pub const DEFAULT_LOCKOUT_RECOVERY: u32 = 1000;
+
 /// Diagnostic data recorded when the TPM enters failure mode.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct FailureData {}
@@ -747,6 +756,10 @@ pub struct State<P: Platform> {
     /// Set on `_TPM_Init` so the first [`Engine::update_time`] call advances
     /// [`PersistentData::time_epoch`] (`_plat__TimerWasStopped`).
     pub(crate) timer_stopped: bool,
+    /// Volatile `time_ms` snapshot for DA `failed_tries` self-healing (`s_selfHealTimer`).
+    pub(crate) self_heal_timer_ms: u64,
+    /// Volatile `time_ms` snapshot for `lockout_auth_enabled` self-healing (`s_lockoutTimer`).
+    pub(crate) lockout_timer_ms: u64,
 }
 
 impl<P: Platform> State<P> {
@@ -770,6 +783,8 @@ impl<P: Platform> State<P> {
             clock_ms: 0,
             last_timer_ms: 0,
             timer_stopped: true,
+            self_heal_timer_ms: 0,
+            lockout_timer_ms: 0,
         }
     }
 
@@ -1028,6 +1043,21 @@ pub struct PersistentData {
     /// Lockout hierarchy authorization policy (`lockoutPolicy` / `lockoutAlg`).
     #[doc(alias = "lockoutPolicy")]
     pub lockout_policy: Option<TpmtHaBuf>,
+    /// Number of consecutive dictionary-attack authorization failures (`failedTries`).
+    #[doc(alias = "failedTries")]
+    pub failed_tries: u32,
+    /// Maximum authorization failures before DA lockout (`maxTries`).
+    #[doc(alias = "maxTries")]
+    pub max_tries: u32,
+    /// Self-heal interval in seconds per decremented failure (`recoveryTime`).
+    #[doc(alias = "recoveryTime")]
+    pub recovery_time: u32,
+    /// Cooldown in seconds before `lockoutAuth` re-enables after failure (`lockoutRecovery`).
+    #[doc(alias = "lockoutRecovery")]
+    pub lockout_recovery: u32,
+    /// Whether password/HMAC use of `TPM_RH_LOCKOUT` is enabled (`lockOutAuthEnabled`).
+    #[doc(alias = "lockOutAuthEnabled")]
+    pub lockout_auth_enabled: bool,
 }
 
 impl PersistentData {
@@ -1069,7 +1099,22 @@ impl PersistentData {
             owner_policy: None,
             endorsement_policy: None,
             lockout_policy: None,
+            failed_tries: 0,
+            max_tries: DEFAULT_MAX_TRIES,
+            recovery_time: DEFAULT_RECOVERY_TIME,
+            lockout_recovery: DEFAULT_LOCKOUT_RECOVERY,
+            lockout_auth_enabled: true,
         })
+    }
+
+    /// Resets dictionary-attack lockout counters and parameters to their
+    /// default values (`DAPreInstall_Init`, called on `TPM2_Clear`).
+    pub fn reset_da_defaults(&mut self) {
+        self.failed_tries = 0;
+        self.max_tries = DEFAULT_MAX_TRIES;
+        self.recovery_time = DEFAULT_RECOVERY_TIME;
+        self.lockout_recovery = DEFAULT_LOCKOUT_RECOVERY;
+        self.lockout_auth_enabled = true;
     }
 }
 
@@ -1103,6 +1148,11 @@ impl Default for PersistentData {
             owner_policy: None,
             endorsement_policy: None,
             lockout_policy: None,
+            failed_tries: 0,
+            max_tries: DEFAULT_MAX_TRIES,
+            recovery_time: DEFAULT_RECOVERY_TIME,
+            lockout_recovery: DEFAULT_LOCKOUT_RECOVERY,
+            lockout_auth_enabled: true,
         }
     }
 }

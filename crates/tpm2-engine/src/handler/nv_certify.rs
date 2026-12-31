@@ -14,11 +14,10 @@ use zeroize::Zeroizing;
 use crate::Engine;
 use crate::attest::{attest_hash_alg, resolve_attest_scheme, unmarshal_and_validate_in_scheme};
 use crate::dispatch::MAX_RESPONSE_BODY;
-use crate::handler::crypto_ops::authorize_object_user;
 use crate::nv::IndexState;
 use crate::nv::index::nv_read_access_checks;
 use crate::platform::Platform;
-use crate::session::{marshal_response_with_sessions, parse_sessions, verify_password_auth};
+use crate::session::{marshal_response_with_sessions, parse_sessions};
 
 /// Handles `TPM2_NV_Certify` (Part 3, Section 31.16).
 pub(crate) fn nv_certify<P: Platform>(
@@ -36,11 +35,8 @@ pub(crate) fn nv_certify<P: Platform>(
     // (H1: `signHandle`, H2: `authHandle`, H3: `nvIndex`, Part 3 §5.4).
     if let Some(h) = sign_handle {
         engine.ensure_object_loaded(h, Position::handle(1), false)?;
+        let _ = engine.resolve_object(h, Position::handle(1))?;
     }
-    let signer = match sign_handle {
-        None => None,
-        Some(h) => Some(engine.resolve_object(h, Position::handle(1))?),
-    };
     engine.check_nv_hierarchy_enabled(auth_handle, Position::handle(2))?;
     let (auth_header, header) =
         if auth_handle == nv_index && auth_handle.handle_type() == Some(TpmHt::NVIndex) {
@@ -60,14 +56,7 @@ pub(crate) fn nv_certify<P: Platform>(
     // (Auth Index 1) and `@authHandle` (Auth Index 2) (Part 3 §5.5–§5.6).
     let sessions = parse_sessions(tag, &mut body, 2, &engine.state.sessions)?;
     let sign_auth = &sessions.as_slice()[0];
-    match signer {
-        Some(s) => authorize_object_user::<P>(s, sign_auth)?,
-        None => {
-            if !verify_password_auth::<P::Crypto>(sign_auth, &[]) {
-                return Err(TpmRc::BAD_AUTH.with(Position::session(1)));
-            }
-        }
-    }
+    engine.authorize_optional_signer_at(sign_handle, sign_auth, 1)?;
 
     // Part 3 §31.1: checking `TPMA_NV_WRITTEN` on self-authorized `NV_Certify`
     // precedes verifying the NV Index `authValue` (returning `NV_UNINITIALIZED`
@@ -91,6 +80,11 @@ pub(crate) fn nv_certify<P: Platform>(
         Some(auth_header.as_ref().unwrap_or(&header)),
         false,
     )?;
+
+    let signer = match sign_handle {
+        None => None,
+        Some(h) => Some(engine.resolve_object(h, Position::handle(1))?),
+    };
 
     // Unmarshal and validate command parameters in strict wire order
     // (P1: `qualifyingData`, P2: `inScheme`, P3: `size`, P4: `offset`,
