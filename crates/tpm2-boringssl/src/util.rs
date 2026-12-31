@@ -90,15 +90,32 @@ impl_free! {
     RSA => RSA_free, RSA_up_ref;
 }
 
+/// A BoringSSL object type whose operations invoked through `&self` are
+/// documented thread-safe for concurrent shared access.
+///
+/// # Safety
+/// Every BoringSSL C function called through `Owned<Self>::as_ptr(&self)` must
+/// be safe to call concurrently from multiple threads without external locking.
+pub(crate) unsafe trait ThreadSafe: Free {}
+
+// SAFETY: BoringSSL documents that `EC_KEY` operations called on initialized
+// keys are thread-safe (`include/openssl/ec_key.h`).
+unsafe impl ThreadSafe for bssl_sys::EC_KEY {}
+// SAFETY: BoringSSL documents that `RSA` operations called on initialized keys
+// are thread-safe (`include/openssl/rsa.h`).
+unsafe impl ThreadSafe for bssl_sys::RSA {}
+
 /// An owned BoringSSL object: freed on drop, and (if reference-counted)
 /// cloned by taking another reference.
 pub(crate) struct Owned<T: Free>(NonNull<T>);
 
-// SAFETY: None of these objects have thread affinity. They're only mutated
-// while uniquely owned or through `&mut`, and the BoringSSL functions used on
-// shared objects (e.g. `RSA` and `EC_KEY` operations) are thread-safe.
+// SAFETY: None of the `Free` BoringSSL objects have thread affinity; moving
+// unique ownership across threads is safe.
 unsafe impl<T: Free> Send for Owned<T> {}
-unsafe impl<T: Free> Sync for Owned<T> {}
+// SAFETY: Only `ThreadSafe` types (`RSA`, `EC_KEY`) are `Sync`; mutable
+// contexts (`HMAC_CTX`, `CMAC_CTX`, `CTR_DRBG_STATE`, `BIGNUM`, `BN_CTX`,
+// `EC_POINT`, `EVP_PKEY_CTX`) remain `!Sync`.
+unsafe impl<T: ThreadSafe> Sync for Owned<T> {}
 
 impl<T: Free> Owned<T> {
     /// Takes ownership of the result of a BoringSSL constructor, or returns
@@ -112,6 +129,23 @@ impl<T: Free> Owned<T> {
         Self::from_ptr(ptr).ok_or(CryptoError::Internal)
     }
 
+    /// Returns a read-only raw pointer to the underlying BoringSSL object.
+    #[inline]
+    pub(crate) const fn as_const_ptr(&self) -> *const T {
+        self.0.as_ptr()
+    }
+
+    /// Returns a mutable raw pointer to the underlying BoringSSL object,
+    /// enforcing exclusive `&mut self` access for non-`ThreadSafe` contexts.
+    #[inline]
+    pub(crate) const fn as_mut_ptr(&mut self) -> *mut T {
+        self.0.as_ptr()
+    }
+}
+
+impl<T: ThreadSafe> Owned<T> {
+    /// Returns the raw pointer for BoringSSL C APIs that take non-const
+    /// pointers to thread-safe objects (such as `RSA` and `EC_KEY`).
     #[inline]
     pub(crate) const fn as_ptr(&self) -> *mut T {
         self.0.as_ptr()
@@ -120,13 +154,13 @@ impl<T: Free> Owned<T> {
 
 impl<T: Free> Drop for Owned<T> {
     fn drop(&mut self) {
-        unsafe { T::free(self.as_ptr()) }
+        unsafe { T::free(self.0.as_ptr()) }
     }
 }
 
 impl<T: UpRef> Clone for Owned<T> {
     fn clone(&self) -> Self {
-        unsafe { T::up_ref(self.as_ptr()) };
+        unsafe { T::up_ref(self.0.as_ptr()) };
         Self(self.0)
     }
 }
@@ -144,14 +178,16 @@ impl Bn {
     }
 
     pub(crate) fn from_u32(val: u32) -> Result<Self, CryptoError> {
-        let bn = Self::zero()?;
+        let mut bn = Self::zero()?;
         // `BN_ULONG` is `u32` or `u64`, depending on the target.
-        check(unsafe { bssl_sys::BN_set_word(bn.as_ptr(), val.into()) })?;
+        check(unsafe { bssl_sys::BN_set_word(bn.as_mut_ptr(), val.into()) })?;
         Ok(bn)
     }
 
     pub(crate) fn to_be_padded(&self, out: &mut [u8]) -> Result<(), CryptoError> {
-        check(unsafe { bssl_sys::BN_bn2bin_padded(out.as_mut_ptr(), out.len(), self.as_ptr()) })
+        check(unsafe {
+            bssl_sys::BN_bn2bin_padded(out.as_mut_ptr(), out.len(), self.as_const_ptr())
+        })
     }
 }
 

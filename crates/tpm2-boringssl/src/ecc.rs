@@ -90,11 +90,11 @@ impl<const COORD_SIZE: usize, const POINT_SIZE: usize>
             return Ok(None);
         }
         let group = unsafe { bssl_sys::EC_KEY_get0_group(key.as_ptr()) };
-        let point = Owned::new(unsafe { bssl_sys::EC_POINT_new(group) })?;
+        let mut point = Owned::new(unsafe { bssl_sys::EC_POINT_new(group) })?;
         unsafe {
             check(bssl_sys::EC_POINT_mul(
                 group,
-                point.as_ptr(),
+                point.as_mut_ptr(),
                 bssl_sys::EC_KEY_get0_private_key(key.as_ptr()),
                 ptr::null(),
                 ptr::null(),
@@ -102,7 +102,7 @@ impl<const COORD_SIZE: usize, const POINT_SIZE: usize>
             ))?;
             check(bssl_sys::EC_KEY_set_public_key(
                 key.as_ptr(),
-                point.as_ptr(),
+                point.as_const_ptr(),
             ))?;
         }
         Ok(Some(Self(BoringSslEccPublicKey(key))))
@@ -212,22 +212,24 @@ impl<const COORD_SIZE: usize, const POINT_SIZE: usize> EccCurve<COORD_SIZE, POIN
     ) -> Result<Option<()>, CryptoError> {
         let _err = ErrorGuard::new();
         let group = self.0.group();
-        let shared = Owned::new(unsafe { bssl_sys::EC_POINT_new(group) })?;
+        let mut shared = Owned::new(unsafe { bssl_sys::EC_POINT_new(group) })?;
         let ok = unsafe {
             bssl_sys::EC_POINT_mul(
                 group,
-                shared.as_ptr(),
+                shared.as_mut_ptr(),
                 ptr::null(),
                 peer_public.point(),
                 bssl_sys::EC_KEY_get0_private_key(self.0.0.as_ptr()),
                 ptr::null_mut(),
             )
         };
-        if ok != 1 || unsafe { bssl_sys::EC_POINT_is_at_infinity(group, shared.as_ptr()) } != 0 {
+        if ok != 1
+            || unsafe { bssl_sys::EC_POINT_is_at_infinity(group, shared.as_const_ptr()) } != 0
+        {
             return Ok(None);
         }
         let mut xy = Secret([0u8; POINT_SIZE]);
-        encode_point(group, shared.as_ptr(), &mut xy.0)?;
+        encode_point(group, shared.as_const_ptr(), &mut xy.0)?;
         out_x.copy_from_slice(&xy.0[..COORD_SIZE]);
         out_y.copy_from_slice(&xy.0[COORD_SIZE..]);
         Ok(Some(()))

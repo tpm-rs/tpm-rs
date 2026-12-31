@@ -119,11 +119,12 @@ fn oaep_ctx(
     label: &[u8],
     encrypt: bool,
 ) -> Result<Owned<EVP_PKEY_CTX>, CryptoError> {
-    let pkey = Owned::new(unsafe { bssl_sys::EVP_PKEY_new() })?;
-    check(unsafe { bssl_sys::EVP_PKEY_set1_RSA(pkey.as_ptr(), rsa.as_ptr()) })?;
+    let mut pkey = Owned::new(unsafe { bssl_sys::EVP_PKEY_new() })?;
+    check(unsafe { bssl_sys::EVP_PKEY_set1_RSA(pkey.as_mut_ptr(), rsa.as_ptr()) })?;
     // `EVP_PKEY_CTX_new` takes its own reference to `pkey`.
-    let ctx = Owned::new(unsafe { bssl_sys::EVP_PKEY_CTX_new(pkey.as_ptr(), ptr::null_mut()) })?;
-    let c = ctx.as_ptr();
+    let mut ctx =
+        Owned::new(unsafe { bssl_sys::EVP_PKEY_CTX_new(pkey.as_mut_ptr(), ptr::null_mut()) })?;
+    let c = ctx.as_mut_ptr();
     unsafe {
         check(if encrypt {
             bssl_sys::EVP_PKEY_encrypt_init(c)
@@ -172,9 +173,9 @@ fn generate_prime<const PRIME_SIZE: usize>(
     ctx: *mut BN_CTX,
 ) -> Result<Bn, CryptoError> {
     let prime_bits = (PRIME_SIZE * 8) as c_uint;
-    let p = Bn::zero()?;
-    let (pm1, gcd, diff) = (Bn::zero()?, Bn::zero()?, Bn::zero()?);
-    let (pm1, gcd, diff) = (pm1.as_ptr(), gcd.as_ptr(), diff.as_ptr());
+    let mut p = Bn::zero()?;
+    let (mut pm1, mut gcd, mut diff) = (Bn::zero()?, Bn::zero()?, Bn::zero()?);
+    let (pm1, gcd, diff) = (pm1.as_mut_ptr(), gcd.as_mut_ptr(), diff.as_mut_ptr());
     let mut buf = Secret([0u8; PRIME_SIZE]);
     for _ in 0..prime_bits * 16 {
         rng.fill_bytes(&mut buf.0)?;
@@ -183,23 +184,31 @@ fn generate_prime<const PRIME_SIZE: usize>(
         buf.0[0] |= 0xc0;
         buf.0[PRIME_SIZE - 1] |= 0x01;
         unsafe {
-            if bssl_sys::BN_bin2bn(buf.0.as_ptr(), PRIME_SIZE, p.as_ptr()).is_null() {
+            if bssl_sys::BN_bin2bn(buf.0.as_ptr(), PRIME_SIZE, p.as_mut_ptr()).is_null() {
                 return Err(CryptoError::Internal);
             }
             if let Some(q) = other {
                 // `BN_num_bits` ignores the sign of `p - q`.
-                check(bssl_sys::BN_sub(diff, p.as_ptr(), q.as_ptr()))?;
+                check(bssl_sys::BN_sub(diff, p.as_const_ptr(), q.as_const_ptr()))?;
                 if bssl_sys::BN_num_bits(diff) <= prime_bits - 100 {
                     continue;
                 }
             }
-            check(bssl_sys::BN_sub(pm1, p.as_ptr(), bssl_sys::BN_value_one()))?;
-            check(bssl_sys::BN_gcd(gcd, pm1, e.as_ptr(), ctx))?;
+            check(bssl_sys::BN_sub(
+                pm1,
+                p.as_const_ptr(),
+                bssl_sys::BN_value_one(),
+            ))?;
+            check(bssl_sys::BN_gcd(gcd, pm1, e.as_const_ptr(), ctx))?;
             if bssl_sys::BN_is_one(gcd) != 1 {
                 continue;
             }
         }
-        if is_prime(p.as_ptr(), bssl_sys::BN_prime_checks_for_generation, ctx)? {
+        if is_prime(
+            p.as_const_ptr(),
+            bssl_sys::BN_prime_checks_for_generation,
+            ctx,
+        )? {
             return Ok(p);
         }
     }
@@ -217,16 +226,22 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> BoringSslRsaPrivateKey<MOD_
     ) -> Result<Option<Self>, CryptoError> {
         let mut prime_p = Secret([0u8; PRIME_SIZE]);
         p.to_be_padded(&mut prime_p.0)?;
-        let (pm1, qm1, phi) = (Bn::zero()?, Bn::zero()?, Bn::zero()?);
-        let (d, dmp1, dmq1, iqmp) = (Bn::zero()?, Bn::zero()?, Bn::zero()?, Bn::zero()?);
+        let (mut pm1, mut qm1, mut phi) = (Bn::zero()?, Bn::zero()?, Bn::zero()?);
+        let (mut d, mut dmp1, mut dmq1, mut iqmp) =
+            (Bn::zero()?, Bn::zero()?, Bn::zero()?, Bn::zero()?);
         let (p, q, pm1, qm1, phi) = (
-            p.as_ptr(),
-            q.as_ptr(),
-            pm1.as_ptr(),
-            qm1.as_ptr(),
-            phi.as_ptr(),
+            p.as_const_ptr(),
+            q.as_const_ptr(),
+            pm1.as_mut_ptr(),
+            qm1.as_mut_ptr(),
+            phi.as_mut_ptr(),
         );
-        let (d, dmp1, dmq1, iqmp) = (d.as_ptr(), dmp1.as_ptr(), dmq1.as_ptr(), iqmp.as_ptr());
+        let (d, dmp1, dmq1, iqmp) = (
+            d.as_mut_ptr(),
+            dmp1.as_mut_ptr(),
+            dmq1.as_mut_ptr(),
+            iqmp.as_mut_ptr(),
+        );
         unsafe {
             let n = bssl_sys::RSA_get0_n(public.rsa.as_ptr());
             let e = bssl_sys::RSA_get0_e(public.rsa.as_ptr());
@@ -265,7 +280,9 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> BoringSslRsaPrivateKey<MOD_
         }
         let n = Bn::from_be(modulus)?;
         let e = Bn::from_u32(exponent)?;
-        let rsa = Owned::from_ptr(unsafe { bssl_sys::RSA_new_public_key(n.as_ptr(), e.as_ptr()) });
+        let rsa = Owned::from_ptr(unsafe {
+            bssl_sys::RSA_new_public_key(n.as_const_ptr(), e.as_const_ptr())
+        });
         Ok(rsa.map(|rsa| BoringSslRsaPublicKey {
             rsa,
             exponent,
@@ -279,18 +296,25 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> BoringSslRsaPrivateKey<MOD_
         if exponent < 3 || exponent.is_multiple_of(2) {
             return Err(CryptoError::Unsupported);
         }
-        let ctx = bn_ctx()?;
+        let mut ctx = bn_ctx()?;
         let e = Bn::from_u32(exponent)?;
-        let p = generate_prime::<PRIME_SIZE>(rng, &e, None, ctx.as_ptr())?;
-        let q = generate_prime::<PRIME_SIZE>(rng, &e, Some(&p), ctx.as_ptr())?;
-        let n = Bn::zero()?;
-        check(unsafe { bssl_sys::BN_mul(n.as_ptr(), p.as_ptr(), q.as_ptr(), ctx.as_ptr()) })?;
+        let p = generate_prime::<PRIME_SIZE>(rng, &e, None, ctx.as_mut_ptr())?;
+        let q = generate_prime::<PRIME_SIZE>(rng, &e, Some(&p), ctx.as_mut_ptr())?;
+        let mut n = Bn::zero()?;
+        check(unsafe {
+            bssl_sys::BN_mul(
+                n.as_mut_ptr(),
+                p.as_const_ptr(),
+                q.as_const_ptr(),
+                ctx.as_mut_ptr(),
+            )
+        })?;
         // `p` and `q` have their top two bits set, so `n` has exactly `MOD_SIZE`
         // bytes, and `gcd(p - 1, e) == gcd(q - 1, e) == 1`, so `e` is invertible.
         let mut modulus = [0u8; MOD_SIZE];
         n.to_be_padded(&mut modulus)?;
         let public = Self::load_public_inner(exponent, &modulus)?.ok_or(CryptoError::Internal)?;
-        Self::from_primes(public, &p, &q, ctx.as_ptr())?.ok_or(CryptoError::Internal)
+        Self::from_primes(public, &p, &q, ctx.as_mut_ptr())?.ok_or(CryptoError::Internal)
     }
 }
 
@@ -322,40 +346,41 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize>
         if (prime_p[0] & 0x80) == 0 || (prime_p[PRIME_SIZE - 1] & 0x01) == 0 {
             return Ok(None);
         }
-        let ctx = bn_ctx()?;
-        let ctx = ctx.as_ptr();
-        let (p, q, rem, sq) = (Bn::from_be(prime_p)?, Bn::zero()?, Bn::zero()?, Bn::zero()?);
+        let mut ctx = bn_ctx()?;
+        let ctx = ctx.as_mut_ptr();
+        let (p, mut q, mut rem, mut sq) =
+            (Bn::from_be(prime_p)?, Bn::zero()?, Bn::zero()?, Bn::zero()?);
         unsafe {
             // `q = n / p` must be an odd `PRIME_SIZE`-byte integer.
             let n = bssl_sys::RSA_get0_n(public.rsa.as_ptr());
             check(bssl_sys::BN_div(
-                q.as_ptr(),
-                rem.as_ptr(),
+                q.as_mut_ptr(),
+                rem.as_mut_ptr(),
                 n,
-                p.as_ptr(),
+                p.as_const_ptr(),
                 ctx,
             ))?;
-            if bssl_sys::BN_is_zero(rem.as_ptr()) != 1
-                || bssl_sys::BN_num_bits(q.as_ptr()) != (PRIME_SIZE * 8) as c_uint
-                || bssl_sys::BN_is_odd(q.as_ptr()) != 1
+            if bssl_sys::BN_is_zero(rem.as_const_ptr()) != 1
+                || bssl_sys::BN_num_bits(q.as_const_ptr()) != (PRIME_SIZE * 8) as c_uint
+                || bssl_sys::BN_is_odd(q.as_const_ptr()) != 1
             {
                 return Ok(None);
             }
             // TPM 2.0 Part 1 §43.1: `floor(log2(p^2)) == floor(log2(q^2)) == k - 1`.
             let mod_bits = (MOD_SIZE * 8) as c_uint;
-            check(bssl_sys::BN_sqr(sq.as_ptr(), p.as_ptr(), ctx))?;
-            if bssl_sys::BN_num_bits(sq.as_ptr()) != mod_bits {
+            check(bssl_sys::BN_sqr(sq.as_mut_ptr(), p.as_const_ptr(), ctx))?;
+            if bssl_sys::BN_num_bits(sq.as_const_ptr()) != mod_bits {
                 return Ok(None);
             }
-            check(bssl_sys::BN_sqr(sq.as_ptr(), q.as_ptr(), ctx))?;
-            if bssl_sys::BN_num_bits(sq.as_ptr()) != mod_bits {
+            check(bssl_sys::BN_sqr(sq.as_mut_ptr(), q.as_const_ptr(), ctx))?;
+            if bssl_sys::BN_num_bits(sq.as_const_ptr()) != mod_bits {
                 return Ok(None);
             }
         }
         // `RSA_new_private_key` doesn't check that `p` and `q` are prime, and
         // they aren't random, so use the stronger validation check.
         let checks = bssl_sys::BN_prime_checks_for_validation;
-        if !is_prime(p.as_ptr(), checks, ctx)? || !is_prime(q.as_ptr(), checks, ctx)? {
+        if !is_prime(p.as_const_ptr(), checks, ctx)? || !is_prime(q.as_const_ptr(), checks, ctx)? {
             return Ok(None);
         }
         Self::from_primes(public, &p, &q, ctx)
@@ -438,11 +463,11 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> RsaKey<MOD_SIZE, PRIME_SIZE
             return Ok(None);
         }
         // The OAEP seed comes from BoringSSL's system RNG.
-        let ctx = oaep_ctx(&public.rsa, md, label, true)?;
+        let mut ctx = oaep_ctx(&public.rsa, md, label, true)?;
         let mut out_len: usize = MOD_SIZE;
         check(unsafe {
             bssl_sys::EVP_PKEY_encrypt(
-                ctx.as_ptr(),
+                ctx.as_mut_ptr(),
                 out.as_mut_ptr(),
                 &raw mut out_len,
                 m.as_ptr(),
@@ -469,11 +494,11 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> RsaKey<MOD_SIZE, PRIME_SIZE
             return Ok(None);
         }
         let md = hash_alg_to_md(hash)?;
-        let ctx = oaep_ctx(&self.rsa, md, label, false)?;
+        let mut ctx = oaep_ctx(&self.rsa, md, label, false)?;
         let mut out_len: usize = MOD_SIZE;
         let ok = unsafe {
             bssl_sys::EVP_PKEY_decrypt(
-                ctx.as_ptr(),
+                ctx.as_mut_ptr(),
                 out.as_mut_ptr(),
                 &raw mut out_len,
                 c.as_ptr(),

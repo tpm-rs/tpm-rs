@@ -105,17 +105,17 @@ fn is_valid_point(point: &[u8; 32]) -> Result<bool, CryptoError> {
         Bn::from_be(&D)?,
         Bn::from_be(&P_MINUS_1_OVER_2)?,
     );
-    let (y, t, u) = (Bn::zero()?, Bn::zero()?, Bn::zero()?);
+    let (mut y, mut t, mut u) = (Bn::zero()?, Bn::zero()?, Bn::zero()?);
     let (p, d, e, y, t, u) = (
-        p.as_ptr(),
-        d.as_ptr(),
-        e.as_ptr(),
-        y.as_ptr(),
-        t.as_ptr(),
-        u.as_ptr(),
+        p.as_const_ptr(),
+        d.as_const_ptr(),
+        e.as_const_ptr(),
+        y.as_mut_ptr(),
+        t.as_mut_ptr(),
+        u.as_mut_ptr(),
     );
-    let ctx = bn_ctx()?;
-    let ctx = ctx.as_ptr();
+    let mut ctx = bn_ctx()?;
+    let ctx = ctx.as_mut_ptr();
     unsafe {
         let one = bssl_sys::BN_value_one();
         let ok = !bssl_sys::BN_le2bn(y_le.as_ptr(), y_le.len(), y).is_null()

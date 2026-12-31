@@ -226,3 +226,20 @@ fn hmac_spent_state_rejected() {
     check::<48, <C as Hmac>::Sha384>();
     check::<64, <C as Hmac>::Sha512>();
 }
+
+/// Keys remain `Send + Sync`, while mutable streaming/DRBG handles are `Send`
+/// (and no longer inherit `Sync` from `Owned<T>`).
+#[test]
+fn send_sync_bounds() {
+    fn assert_send<T: Send>() {}
+    fn assert_send_sync<T: Send + Sync>() {}
+
+    assert_send::<tpm2_boringssl::BoringSslDrbg>();
+    assert_send::<tpm2_boringssl::BoringSslHmacState<32>>();
+    assert_send::<tpm2_boringssl::BoringSslCmacState<16>>();
+
+    assert_send_sync::<tpm2_boringssl::BoringSslRsaPublicKey<256>>();
+    assert_send_sync::<tpm2_boringssl::BoringSslRsaPrivateKey<256, 128>>();
+    assert_send_sync::<tpm2_boringssl::BoringSslEccPublicKey<32>>();
+    assert_send_sync::<tpm2_boringssl::BoringSslEccPrivateKey<32, 64>>();
+}

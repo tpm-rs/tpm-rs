@@ -34,11 +34,11 @@ impl<const DIGEST_SIZE: usize> HmacState<DIGEST_SIZE> for BoringSslHmacState<DIG
                 _ => return Err(CryptoError::Unsupported),
             }
         };
-        let ctx = Owned::new(unsafe { bssl_sys::HMAC_CTX_new() })?;
+        let mut ctx = Owned::new(unsafe { bssl_sys::HMAC_CTX_new() })?;
         // `key` is never NULL (which would reuse the previous key), even if empty.
         check(unsafe {
             bssl_sys::HMAC_Init_ex(
-                ctx.as_ptr(),
+                ctx.as_mut_ptr(),
                 key.as_ptr().cast(),
                 key.len(),
                 md,
@@ -50,8 +50,8 @@ impl<const DIGEST_SIZE: usize> HmacState<DIGEST_SIZE> for BoringSslHmacState<DIG
 
     fn update(&mut self, data: &[u8]) -> Result<(), CryptoError> {
         let _err = ErrorGuard::new();
-        let ctx = self.0.as_ref().ok_or(CryptoError::Internal)?;
-        check(unsafe { bssl_sys::HMAC_Update(ctx.as_ptr(), data.as_ptr(), data.len()) })
+        let ctx = self.0.as_mut().ok_or(CryptoError::Internal)?;
+        check(unsafe { bssl_sys::HMAC_Update(ctx.as_mut_ptr(), data.as_ptr(), data.len()) })
     }
 
     fn finalize(&mut self, out: &mut [u8; DIGEST_SIZE]) -> Result<(), CryptoError> {
@@ -60,9 +60,11 @@ impl<const DIGEST_SIZE: usize> HmacState<DIGEST_SIZE> for BoringSslHmacState<DIG
         // `HMAC_Final` cleanses the inner digest context (`md_len = 0`);
         // calling `HMAC_Final` again would read uninitialized stack memory for
         // SHA-256/512 or abort on an assertion for SHA-384.
-        let ctx = self.0.take().ok_or(CryptoError::Internal)?;
+        let mut ctx = self.0.take().ok_or(CryptoError::Internal)?;
         let mut out_len: c_uint = 0;
-        check(unsafe { bssl_sys::HMAC_Final(ctx.as_ptr(), out.as_mut_ptr(), &raw mut out_len) })?;
+        check(unsafe {
+            bssl_sys::HMAC_Final(ctx.as_mut_ptr(), out.as_mut_ptr(), &raw mut out_len)
+        })?;
         if out_len as usize != DIGEST_SIZE {
             return Err(CryptoError::Internal);
         }

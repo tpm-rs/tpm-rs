@@ -55,7 +55,7 @@ impl Rng for BoringSslDrbg {
         for chunk in out.chunks_mut(MAX_GENERATE_LEN) {
             check(unsafe {
                 bssl_sys::CTR_DRBG_generate(
-                    self.0.as_ptr(),
+                    self.0.as_mut_ptr(),
                     chunk.as_mut_ptr(),
                     chunk.len(),
                     ptr::null(),
@@ -70,7 +70,7 @@ impl Rng for BoringSslDrbg {
         let _err = ErrorGuard::new();
         let entropy = sha384(data);
         check(unsafe {
-            bssl_sys::CTR_DRBG_reseed(self.0.as_ptr(), entropy.0.as_ptr(), ptr::null(), 0)
+            bssl_sys::CTR_DRBG_reseed(self.0.as_mut_ptr(), entropy.0.as_ptr(), ptr::null(), 0)
         })
     }
 }

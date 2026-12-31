@@ -29,10 +29,10 @@ impl<const KEY_SIZE: usize> CmacState<KEY_SIZE> for BoringSslCmacState<KEY_SIZE>
                 _ => return Err(CryptoError::Unsupported),
             }
         };
-        let ctx = Owned::new(unsafe { bssl_sys::CMAC_CTX_new() })?;
+        let mut ctx = Owned::new(unsafe { bssl_sys::CMAC_CTX_new() })?;
         check(unsafe {
             bssl_sys::CMAC_Init(
-                ctx.as_ptr(),
+                ctx.as_mut_ptr(),
                 key.as_ptr().cast(),
                 KEY_SIZE,
                 cipher,
@@ -44,14 +44,14 @@ impl<const KEY_SIZE: usize> CmacState<KEY_SIZE> for BoringSslCmacState<KEY_SIZE>
 
     fn update(&mut self, data: &[u8]) -> Result<(), CryptoError> {
         let _err = ErrorGuard::new();
-        check(unsafe { bssl_sys::CMAC_Update(self.0.as_ptr(), data.as_ptr(), data.len()) })
+        check(unsafe { bssl_sys::CMAC_Update(self.0.as_mut_ptr(), data.as_ptr(), data.len()) })
     }
 
     fn finalize(&mut self, out: &mut Block) -> Result<(), CryptoError> {
         let _err = ErrorGuard::new();
         let mut out_len: usize = 0;
         check(unsafe {
-            bssl_sys::CMAC_Final(self.0.as_ptr(), out.as_mut_ptr(), &raw mut out_len)
+            bssl_sys::CMAC_Final(self.0.as_mut_ptr(), out.as_mut_ptr(), &raw mut out_len)
         })?;
         if out_len != out.len() {
             return Err(CryptoError::Internal);
