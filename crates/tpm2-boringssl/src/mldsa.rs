@@ -137,13 +137,19 @@ macro_rules! impl_mldsa {
             #[inline(never)]
             fn from_seed(seed: &[u8; 32]) -> Result<Self, CryptoError> {
                 let _err = ErrorGuard::new();
-                let key = BsslBox::<bssl_sys::$priv_ty>::try_init(|ptr| {
-                    Ok(unsafe { bssl_sys::$from_seed(ptr, seed.as_ptr(), seed.len()) } == 1)
-                })?
+                // SAFETY: `$from_seed` initializes `ptr` whenever it returns 1.
+                let key = unsafe {
+                    BsslBox::<bssl_sys::$priv_ty>::try_init(|ptr| {
+                        Ok(bssl_sys::$from_seed(ptr, seed.as_ptr(), seed.len()) == 1)
+                    })
+                }?
                 .ok_or(CryptoError::Internal)?;
-                let pub_key = BsslBox::<bssl_sys::$pub_ty>::try_init(|ptr| {
-                    Ok(unsafe { bssl_sys::$pub_from_priv(ptr, key.as_ptr()) } == 1)
-                })?
+                // SAFETY: `$pub_from_priv` initializes `ptr` whenever it returns 1.
+                let pub_key = unsafe {
+                    BsslBox::<bssl_sys::$pub_ty>::try_init(|ptr| {
+                        Ok(bssl_sys::$pub_from_priv(ptr, key.as_ptr()) == 1)
+                    })
+                }?
                 .ok_or(CryptoError::Internal)?;
                 let encoded =
                     util::marshal(|cbb| unsafe { bssl_sys::$marshal_pub(cbb, pub_key.as_ptr()) })?;
@@ -229,11 +235,12 @@ macro_rules! impl_mldsa {
                 public: &[u8; $pub_size],
             ) -> Result<Option<Self::PublicKey>, CryptoError> {
                 let _err = ErrorGuard::new();
-                let key = BsslBox::<bssl_sys::$pub_ty>::try_init(|ptr| {
-                    Ok(util::parse(public, |cbs| unsafe {
-                        bssl_sys::$parse_pub(ptr, cbs)
-                    }))
-                })?;
+                // SAFETY: `$parse_pub` initializes `ptr` whenever `util::parse` returns true.
+                let key = unsafe {
+                    BsslBox::<bssl_sys::$pub_ty>::try_init(|ptr| {
+                        Ok(util::parse(public, |cbs| bssl_sys::$parse_pub(ptr, cbs)))
+                    })
+                }?;
                 Ok(key.map(|key| $PubKey {
                     key,
                     encoded: *public,

@@ -3,8 +3,7 @@
 use core::{
     ffi::c_int,
     marker::PhantomData,
-    mem::{MaybeUninit, size_of},
-    ops::Deref,
+    mem::{MaybeUninit, align_of, needs_drop, size_of},
     ptr::{self, NonNull},
 };
 
@@ -197,12 +196,27 @@ pub(crate) fn bn_ctx() -> Result<Owned<bssl_sys::BN_CTX>, CryptoError> {
     Owned::new(unsafe { bssl_sys::BN_CTX_new() })
 }
 
+/// A `Copy` type for which an all-zero bit pattern is valid.
+///
+/// # Safety
+/// Every all-zero byte representation of `Self` must satisfy Rust's validity
+/// invariant for `Self`, because [`Secret::drop`] wipes `self.0` in place with
+/// `OPENSSL_cleanse` while `&mut self` is live.
+pub(crate) unsafe trait Zeroable: Copy {}
+
+// SAFETY: All-zero byte arrays are valid `[u8; N]`.
+unsafe impl<const N: usize> Zeroable for [u8; N] {}
+// SAFETY: `AES_KEY` is a plain C struct of integer fields (`rd_key` and `rounds`).
+unsafe impl Zeroable for bssl_sys::AES_KEY {}
+
 /// A secret value, wiped with `OPENSSL_cleanse` on drop.
 #[derive(Clone)]
-pub(crate) struct Secret<T: Copy>(pub(crate) T);
+pub(crate) struct Secret<T: Zeroable>(pub(crate) T);
 
-impl<T: Copy> Drop for Secret<T> {
+impl<T: Zeroable> Drop for Secret<T> {
     fn drop(&mut self) {
+        // SAFETY: `T: Zeroable` guarantees all-zero bytes remain a valid `T`
+        // for the remainder of `drop`.
         unsafe { bssl_sys::OPENSSL_cleanse((&raw mut self.0).cast(), size_of::<T>()) };
     }
 }
@@ -251,12 +265,35 @@ unsafe impl<T: Send> Send for BsslBox<T> {}
 unsafe impl<T: Sync> Sync for BsslBox<T> {}
 
 impl<T> BsslBox<T> {
+    /// Compile-time layout invariants required by `OPENSSL_malloc` and `Drop`.
+    ///
+    /// BoringSSL's `OPENSSL_malloc` prepends an 8-byte `OPENSSL_MALLOC_PREFIX`
+    /// size header (`crypto/mem.cc`), so returned pointers have at most 8-byte
+    /// alignment. `BsslBox` also does not support ZSTs or running `T::drop`.
+    const fn assert_layout() {
+        const {
+            assert!(
+                align_of::<T>() <= 8,
+                "OPENSSL_malloc only guarantees 8-byte alignment"
+            );
+            assert!(size_of::<T>() > 0, "BsslBox does not support ZSTs");
+            assert!(!needs_drop::<T>(), "BsslBox does not run T::drop");
+        }
+    }
+
     /// Allocates uninitialized memory for `T` on the BoringSSL heap and runs
     /// `init(ptr)`. Frees and cleanses the allocation if `init` returns
     /// `Ok(false)` or `Err(_)`.
-    pub(crate) fn try_init(
+    ///
+    /// # Safety
+    /// If `init` returns `Ok(true)`, it must have initialized `ptr` to a valid
+    /// `T` suitable for subsequent reads and bitwise cloning.
+    pub(crate) unsafe fn try_init(
         init: impl FnOnce(*mut T) -> Result<bool, CryptoError>,
     ) -> Result<Option<Self>, CryptoError> {
+        Self::assert_layout();
+        // SAFETY: `size_of::<T>() > 0` and `align_of::<T>() <= 8` are enforced
+        // by `assert_layout()`.
         let raw = unsafe { bssl_sys::OPENSSL_malloc(size_of::<T>()) }.cast::<T>();
         let Some(ptr) = NonNull::new(raw) else {
             return Err(CryptoError::Internal);
@@ -278,8 +315,14 @@ impl<T> BsslBox<T> {
 
 impl<T: Copy> Clone for BsslBox<T> {
     fn clone(&self) -> Self {
+        Self::assert_layout();
+        // SAFETY: `size_of::<T>() > 0` and `align_of::<T>() <= 8` are enforced
+        // by `assert_layout()`.
         let raw = unsafe { bssl_sys::OPENSSL_malloc(size_of::<T>()) }.cast::<T>();
         let ptr = NonNull::new(raw).expect("OPENSSL_malloc failed in BsslBox::clone");
+        // SAFETY: `self.ptr` and `ptr` are non-overlapping, properly aligned
+        // allocations of size `size_of::<T>()`, and `self.ptr` was initialized
+        // by `try_init`.
         unsafe {
             ptr::copy_nonoverlapping(self.ptr.as_ptr(), ptr.as_ptr(), 1);
         }
@@ -287,16 +330,10 @@ impl<T: Copy> Clone for BsslBox<T> {
     }
 }
 
-impl<T> Deref for BsslBox<T> {
-    type Target = T;
-    #[inline]
-    fn deref(&self) -> &T {
-        unsafe { self.ptr.as_ref() }
-    }
-}
-
 impl<T> Drop for BsslBox<T> {
     fn drop(&mut self) {
+        // SAFETY: `self.ptr` was allocated with `OPENSSL_malloc(size_of::<T>())`
+        // and `T` does not require `Drop::drop` (`assert_layout()`).
         unsafe {
             bssl_sys::OPENSSL_cleanse(self.ptr.as_ptr().cast(), size_of::<T>());
             bssl_sys::OPENSSL_free(self.ptr.as_ptr().cast());
