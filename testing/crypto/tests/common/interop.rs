@@ -120,8 +120,11 @@ fn rsa_encryption<E: Crypto, D: Crypto>() {
         let mut ct = [0; 256];
         let ct = public.encrypt(&mut rng_e, scheme, msg, &mut ct).unwrap();
         let mut pt = [0; 256];
-        let pt = key.decrypt(&mut rng_d, scheme, ct.unwrap().as_slice(), &mut pt);
-        assert_eq!(pt.unwrap().unwrap().as_slice(), msg, "{scheme:?}");
+        if let Some(pt) =
+            supported(key.decrypt(&mut rng_d, scheme, ct.unwrap().as_slice(), &mut pt))
+        {
+            assert_eq!(pt.unwrap().as_slice(), msg, "{scheme:?}");
+        }
     }
 }
 
@@ -378,26 +381,44 @@ fn mldsa_signatures<S: Crypto, V: Crypto>() {
             assert!(!verify(ctx, b"wrong msg").unwrap(), "{parms:?}");
         }
 
-        // HashML-DSA (SHA-256).
-        let digest = [0xaa; 32];
+        // HashML-DSA with a FIPS 204 §5.4 compliant pre-hash per parameter set.
+        let (hash, hash_oid): (TpmiAlgHash, &[u8]) = match parms {
+            TpmiMldsaParms::Mldsa44 => (
+                TpmiAlgHash::Sha256,
+                &[
+                    0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01,
+                ],
+            ),
+            TpmiMldsaParms::Mldsa65 => (
+                TpmiAlgHash::Sha384,
+                &[
+                    0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x02,
+                ],
+            ),
+            TpmiMldsaParms::Mldsa87 => (
+                TpmiAlgHash::Sha512,
+                &[
+                    0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x03,
+                ],
+            ),
+        };
+        let digest = &[0xaa; 64][..hash.digest_size()];
+        let wrong_digest = &[0xab; 64][..hash.digest_size()];
         for ctx in [&b""[..], b"tpm2 test context"] {
             let sig = key
-                .sign_prehash(&mut rng, TpmiAlgHash::Sha256, ctx, &digest, &mut buf)
+                .sign_prehash(&mut rng, hash, ctx, digest, &mut buf)
                 .unwrap();
             let verify = |ctx, digest: &[u8]| public.verify(ctx, digest, sig);
-            assert!(verify(ctx, &digest).unwrap(), "{parms:?}");
-            assert!(!verify(b"wrong ctx", &digest).unwrap(), "{parms:?}");
-            assert!(!verify(ctx, &[0xab; 32]).unwrap(), "{parms:?}");
+            assert!(verify(ctx, digest).unwrap(), "{parms:?}");
+            assert!(!verify(b"wrong ctx", digest).unwrap(), "{parms:?}");
+            assert!(!verify(ctx, wrong_digest).unwrap(), "{parms:?}");
 
             // A HashML-DSA signature isn't a pure ML-DSA signature of
             // `OID || digest`.
             let TpmtSignature::HashMldsa(sig) = sig else {
                 panic!("{sig:?}");
             };
-            let sha256_oid = [
-                0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01,
-            ];
-            let msg = [&sha256_oid[..], &digest];
+            let msg = [hash_oid, digest];
             let sig = TpmtSignature::Mldsa(sig.signature);
             let valid = public.verify_message(ctx, &msg, sig);
             assert!(!valid.unwrap(), "{parms:?}");

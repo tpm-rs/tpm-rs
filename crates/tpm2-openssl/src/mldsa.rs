@@ -10,9 +10,11 @@ use tpm2::{Alg, TpmiAlgHash, TpmtHa};
 use crate::OpensslBackend;
 use crate::rng::{OpensslDrbg, OpensslRng};
 
+/// Returns the ASN.1 DER `OBJECT IDENTIFIER` TLV for a FIPS 204 §5.4 approved
+/// `HashML-DSA` pre-hash algorithm (`SHA-256/384/512`, `SHA3-256/384/512`), or
+/// `Err(CryptoError::Unsupported)` for disallowed hashes (`SHA-1`, `SM3-256`).
 fn der_oid_for_hash(alg: TpmiAlgHash) -> Result<&'static [u8], CryptoError> {
     match Alg::from(alg) {
-        Alg::SHA1 => Ok(&[0x06, 0x05, 0x2b, 0x0e, 0x03, 0x02, 0x1a]),
         Alg::SHA256 => Ok(&[
             0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01,
         ]),
@@ -22,7 +24,6 @@ fn der_oid_for_hash(alg: TpmiAlgHash) -> Result<&'static [u8], CryptoError> {
         Alg::SHA512 => Ok(&[
             0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x03,
         ]),
-        Alg::SM3_256 => Ok(&[0x06, 0x08, 0x2a, 0x81, 0x1c, 0xcf, 0x55, 0x01, 0x83, 0x11]),
         Alg::SHA3_256 => Ok(&[
             0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x08,
         ]),
@@ -33,6 +34,17 @@ fn der_oid_for_hash(alg: TpmiAlgHash) -> Result<&'static [u8], CryptoError> {
             0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x0a,
         ]),
         _ => Err(CryptoError::Unsupported),
+    }
+}
+
+/// Minimum FIPS 204 §5.4 pre-hash digest size (in bytes) for an ML-DSA
+/// parameter set identified by its encoded public key size.
+const fn min_prehash_bytes(pub_size: usize) -> usize {
+    match pub_size {
+        1312 => 32, // ML-DSA-44 (Category 2)
+        1952 => 48, // ML-DSA-65 (Category 3)
+        2592 => 64, // ML-DSA-87 (Category 5)
+        _ => usize::MAX,
     }
 }
 
@@ -259,6 +271,10 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> PrivateKey<PUB_SIZE, 32, Open
 impl<const PUB_SIZE: usize, const SIG_SIZE: usize> MldsaKey<PUB_SIZE, SIG_SIZE, OpensslBackend>
     for OpensslMldsaKey<PUB_SIZE, SIG_SIZE>
 {
+    fn prehash_supported(alg: TpmiAlgHash) -> bool {
+        der_oid_for_hash(alg).is_ok() && alg.digest_size() >= min_prehash_bytes(PUB_SIZE)
+    }
+
     fn sign_message(
         &self,
         _rng: &mut OpensslRng,
@@ -547,6 +563,9 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> MldsaKey<PUB_SIZE, SIG_SIZE, 
         }
         let ctx_len = context.len() as u8;
 
+        if digest.digest().len() < min_prehash_bytes(PUB_SIZE) {
+            return Err(CryptoError::Unsupported);
+        }
         let der_oid = der_oid_for_hash(digest.hash_alg())?;
 
         let d = digest.digest();
@@ -632,6 +651,9 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> MldsaKey<PUB_SIZE, SIG_SIZE, 
         }
         let ctx_len = context.len() as u8;
 
+        if digest.digest().len() < min_prehash_bytes(PUB_SIZE) {
+            return Err(CryptoError::Unsupported);
+        }
         let der_oid = der_oid_for_hash(digest.hash_alg())?;
 
         let d = digest.digest();

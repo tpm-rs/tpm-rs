@@ -51,10 +51,41 @@ pub const fn any_mldsa_ext_mu_supported<M: Mldsa>() -> bool {
     false
 }
 
+/// Enforces NIST FIPS 204 §5.4 pre-hash algorithm and minimum collision
+/// strength requirements for `HashML-DSA`:
+/// - Only FIPS 204 approved hashes (`SHA-256/384/512`, `SHA3-256/384/512`)
+///   are allowed (`SHA-1` and `SM3-256` are rejected).
+/// - Minimum digest size is 32 bytes for `ML-DSA-44`, 48 bytes for `ML-DSA-65`,
+///   and 64 bytes for `ML-DSA-87`.
+fn check_hash_mldsa_prehash(parms: TpmiMldsaParms, hash: TpmiAlgHash) -> Result<(), CryptoError> {
+    let min_bytes = match parms {
+        #[cfg(feature = "mldsa_44")]
+        TpmiMldsaParms::Mldsa44 => 32,
+        #[cfg(feature = "mldsa_65")]
+        TpmiMldsaParms::Mldsa65 => 48,
+        #[cfg(feature = "mldsa_87")]
+        TpmiMldsaParms::Mldsa87 => 64,
+    };
+    let approved = matches!(
+        crate::Alg::from(hash),
+        crate::Alg::SHA256
+            | crate::Alg::SHA384
+            | crate::Alg::SHA512
+            | crate::Alg::SHA3_256
+            | crate::Alg::SHA3_384
+            | crate::Alg::SHA3_512
+    );
+    if !approved || hash.digest_size() < min_bytes {
+        return Err(CryptoError::Unsupported);
+    }
+    Ok(())
+}
+
 /// Returns whether `HashML-DSA` with parameter set `parms` and prehash
-/// algorithm `hash` is supported by `M`.
+/// algorithm `hash` is supported by `M` and permitted by NIST FIPS 204 §5.4.
 pub fn mldsa_prehash_supported<M: Mldsa>(parms: TpmiMldsaParms, hash: TpmiAlgHash) -> bool {
     cfg!(feature = "hash_mldsa")
+        && check_hash_mldsa_prehash(parms, hash).is_ok()
         && match_mldsa_parms!(match parms {
             TpmiMldsaParms::$Alg => {
                 M::$Alg::IS_SUPPORTED && M::$Alg::prehash_supported(hash)
@@ -282,6 +313,7 @@ impl<M: Mldsa> MldsaPrivateKey<M> {
         digest: &[u8],
         out: &'a mut SignatureBuffer,
     ) -> Result<TpmtSignature<'a>, CryptoError> {
+        check_hash_mldsa_prehash(self.parms(), hash)?;
         if context.len() > TpmtSignature::MAX_CTX_BYTES {
             return Err(CryptoError::Internal);
         }
@@ -368,6 +400,7 @@ impl<M: Mldsa> MldsaPublicKey<M> {
             }
             #[cfg(feature = "hash_mldsa")]
             TpmtSignature::HashMldsa(s) => {
+                check_hash_mldsa_prehash(self.parms(), s.hash)?;
                 if context.len() > TpmtSignature::MAX_CTX_BYTES {
                     return Ok(false);
                 }

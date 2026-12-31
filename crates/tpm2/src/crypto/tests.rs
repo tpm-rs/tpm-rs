@@ -2138,27 +2138,50 @@ fn mldsa_message_mu_and_hash_mldsa() {
     // 3. HashML-DSA prehash signing (`sign` / `verify` with `TpmtSigScheme::HashMldsa`).
     #[cfg(feature = "hash_mldsa")]
     {
-        let alg = first_enabled_hash();
-        let digest = &[0x7bu8; 64][..alg.digest_size()];
+        let approved_prehashes: &[TpmiAlgHash] = &[
+            #[cfg(feature = "sha256")]
+            TpmiAlgHash::Sha256,
+            #[cfg(feature = "sha384")]
+            TpmiAlgHash::Sha384,
+            #[cfg(feature = "sha512")]
+            TpmiAlgHash::Sha512,
+            #[cfg(feature = "sha3_256")]
+            TpmiAlgHash::Sha3_256,
+            #[cfg(feature = "sha3_384")]
+            TpmiAlgHash::Sha3_384,
+            #[cfg(feature = "sha3_512")]
+            TpmiAlgHash::Sha3_512,
+        ];
         let mut ph_buf: SignatureBuffer = [0u8; MAX_SIGNATURE_BYTES];
-        assert_eq!(
-            priv_key.sign_prehash(&mut rng, alg, &overlong_ctx, digest, &mut ph_buf),
-            Err(CryptoError::Internal)
-        );
-        let ph_sig = priv_key
-            .sign_prehash(&mut rng, alg, ctx, digest, &mut ph_buf)
-            .unwrap();
-        assert!(
-            matches!(ph_sig, TpmtSignature::HashMldsa(s) if s.hash == alg && s.signature.as_slice().len() == 2420)
-        );
-        assert!(pub_key.verify(ctx, digest, ph_sig).unwrap());
-        assert!(!pub_key.verify(b"wrong-ctx", digest, ph_sig).unwrap());
-        assert!(!pub_key.verify(&overlong_ctx, digest, ph_sig).unwrap());
-        assert!(
-            !pub_key
-                .verify(ctx, &[0u8; 64][..alg.digest_size()], ph_sig)
-                .unwrap()
-        );
+        if let Some(&alg) = approved_prehashes.first() {
+            let digest = &[0x7bu8; 64][..alg.digest_size()];
+            assert_eq!(
+                priv_key.sign_prehash(&mut rng, alg, &overlong_ctx, digest, &mut ph_buf),
+                Err(CryptoError::Internal)
+            );
+            let ph_sig = priv_key
+                .sign_prehash(&mut rng, alg, ctx, digest, &mut ph_buf)
+                .unwrap();
+            assert!(
+                matches!(ph_sig, TpmtSignature::HashMldsa(s) if s.hash == alg && s.signature.as_slice().len() == 2420)
+            );
+            assert!(pub_key.verify(ctx, digest, ph_sig).unwrap());
+            assert!(!pub_key.verify(b"wrong-ctx", digest, ph_sig).unwrap());
+            assert!(!pub_key.verify(&overlong_ctx, digest, ph_sig).unwrap());
+            assert!(
+                !pub_key
+                    .verify(ctx, &[0u8; 64][..alg.digest_size()], ph_sig)
+                    .unwrap()
+            );
+        } else {
+            // Only non-approved pre-hashes (e.g., SHA-1 or SM3-256) are enabled.
+            let alg = first_enabled_hash();
+            let digest = &[0x7bu8; 64][..alg.digest_size()];
+            assert_eq!(
+                priv_key.sign_prehash(&mut rng, alg, ctx, digest, &mut ph_buf),
+                Err(CryptoError::Unsupported)
+            );
+        }
     }
 
     // `!`-bound parameter set (`Mldsa65 = !`) returns Unsupported.

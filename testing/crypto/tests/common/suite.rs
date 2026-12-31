@@ -808,8 +808,9 @@ fn rsa_decryption_vectors() {
     );
     assert_eq!(out, RAW_M2048);
 
-    let len = key.rsaes_decrypt(&mut rng, &RSAES_C2048, &mut out);
-    assert_eq!(&out[..len.unwrap().unwrap()], MESSAGE, "RSAES");
+    if let Some(len) = supported(key.rsaes_decrypt(&mut rng, &RSAES_C2048, &mut out)) {
+        assert_eq!(&out[..len.unwrap()], MESSAGE, "RSAES");
+    }
 
     let len = key.oaep_decrypt(&mut rng, TpmiAlgHash::Sha1, b"", &OAEP_SHA1_C2048, &mut out);
     assert_eq!(&out[..len.unwrap().unwrap()], MESSAGE, "OAEP SHA-1");
@@ -877,6 +878,79 @@ fn rsa_load_validates_keys() {
     assert!(Rsa1024::load(load_public(), &other_p).unwrap().is_none());
 }
 
+/// Validates TPM 2.0 Part 1 §43.1 RSA modulus and prime-factor bounds and
+/// ensures `p = 0` rejects cleanly with `Ok(None)` (not `CryptoError::Internal`).
+#[test]
+fn rsa_load_enforces_modulus_and_prime_bounds() {
+    use vectors::rsa::N1024;
+
+    // 1. Even modulus must be rejected (`n[MOD_SIZE - 1] & 1 == 1`).
+    if let Some(loaded) = supported(Rsa1024::load_public(65537, &N1024)) {
+        assert!(loaded.is_some());
+        let mut even_n = N1024;
+        even_n[127] &= 0xfe;
+        assert!(
+            Rsa1024::load_public(65537, &even_n).unwrap().is_none(),
+            "even RSA modulus must be rejected"
+        );
+    }
+
+    // 2. Zero-padded 1024-bit modulus in a 2048-bit key (`n[0] & 0x80 == 0`)
+    // must be rejected rather than silently downgrading key strength.
+    let mut short_n2048 = [0u8; 256];
+    short_n2048[128..].copy_from_slice(&N1024);
+    if let Some(loaded) = supported(Rsa2048::load_public(65537, &short_n2048)) {
+        assert!(
+            loaded.is_none(),
+            "zero-padded 1024-bit modulus must be rejected for RSA-2048"
+        );
+    }
+
+    // 3. `prime_p == 0` must return `Ok(None)`, never `Err(CryptoError::Internal)`
+    // (which would latch sticky `TPM_RC_FAILURE` via OpenSSL div-by-zero).
+    if let Some(Some(pub1024)) = supported(Rsa1024::load_public(65537, &N1024)) {
+        assert!(
+            Rsa1024::load(pub1024, &[0u8; 64]).unwrap().is_none(),
+            "zero prime factor must return Ok(None)"
+        );
+    }
+
+    // 4. Unbalanced 512-bit prime `p` where `p * q` is a valid 1024-bit modulus
+    // and both `p` and `q` are 512-bit primes, yet `floor(log2(p^2)) == 1022 != 1023`.
+    let unbalanced_p: [u8; 64] = hex_literal::hex!(
+        "a000000000000000000000000000000000000000000000000000000000000000"
+        "00000000000000000000000000000000000000000000000000000000000000b5"
+    );
+    let unbalanced_n: [u8; 128] = hex_literal::hex!(
+        "9fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+        "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff51"
+        "5fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+        "fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe6db3"
+    );
+    if let Some(Some(pub_unbal)) = supported(Rsa1024::load_public(65537, &unbalanced_n)) {
+        assert!(
+            Rsa1024::load(pub_unbal, &unbalanced_p).unwrap().is_none(),
+            "prime factor with floor(log2(p^2)) != k - 1 must be rejected"
+        );
+    }
+
+    // 5. Tiny prime `p = 3` paired with a 1022-bit prime `q` (`n = 3 * q`).
+    let mut tiny_p = [0u8; 64];
+    tiny_p[63] = 3;
+    let tiny_p_n: [u8; 128] = hex_literal::hex!(
+        "8000000000000000000000000000000000000000000000000000000000000000"
+        "0000000000000000000000000000000000000000000000000000000000000000"
+        "0000000000000000000000000000000000000000000000000000000000000000"
+        "0000000000000000000000000000000000000000000000000000000000000067"
+    );
+    if let Some(Some(pub_tiny)) = supported(Rsa1024::load_public(65537, &tiny_p_n)) {
+        assert!(
+            Rsa1024::load(pub_tiny, &tiny_p).unwrap().is_none(),
+            "tiny prime factor p = 3 must be rejected"
+        );
+    }
+}
+
 /// Raw RSA (`TPM_ALG_NULL`) encryption.
 #[test]
 fn rsa_raw_encryption() {
@@ -919,8 +993,8 @@ fn rsa_raw_encryption() {
     assert!(got.unwrap().is_none());
 }
 
-/// RSAES and OAEP encryption round trips, and tampered ciphertexts are rejected
-/// (RSAES may instead use implicit rejection; see [`RsaKey::rsaes_decrypt`]).
+/// RSAES and OAEP encryption round trips, and tampered ciphertexts are
+/// explicitly rejected (or the scheme returns `CryptoError::Unsupported`).
 #[test]
 fn rsa_encryption_round_trip() {
     let mut rng = CRng::default();
@@ -960,15 +1034,14 @@ fn rsa_encryption_round_trip() {
             _ => key.rsaes_decrypt(&mut rng, ct, pt),
         };
         let mut pt = [0; 128];
-        let len = decrypt(&ct, &mut pt).unwrap().unwrap();
-        assert_eq!(&pt[..len], msg, "{scheme:?}");
+        if let Some(len) = supported(decrypt(&ct, &mut pt)) {
+            assert_eq!(&pt[..len.unwrap()], msg, "{scheme:?}");
 
-        ct[127] ^= 1;
-        match (scheme, decrypt(&ct, &mut pt).unwrap()) {
-            (_, None) => {}
-            // Implicit rejection: a synthetic message, never the original.
-            (RsaEncryptScheme::Rsaes, Some(len)) => assert_ne!(&pt[..len], msg),
-            (_, Some(_)) => panic!("{scheme:?} accepted a tampered ciphertext"),
+            ct[127] ^= 1;
+            assert!(
+                decrypt(&ct, &mut pt).unwrap().is_none(),
+                "{scheme:?} accepted a tampered ciphertext"
+            );
         }
     }
 
@@ -977,9 +1050,20 @@ fn rsa_encryption_round_trip() {
     let public = RsaPublicKey::<C>::load(TpmiRsaKeyBits::Rsa1024, 0, modulus)
         .unwrap()
         .unwrap();
-    let mut ct = [0; 512];
-    let len = public
-        .encrypt(&mut rng, RsaEncryptScheme::Rsaes, b"hello", &mut ct)
+    let mut oaep_ct = [0; 512];
+    let oaep = RsaEncryptScheme::Oaep {
+        hash: TpmiAlgHash::Sha256,
+        label: None,
+    };
+    let oaep_len = public
+        .encrypt(&mut rng, oaep, b"hello", &mut oaep_ct)
+        .unwrap()
+        .unwrap()
+        .as_slice()
+        .len();
+    let mut rsaes_ct = [0; 512];
+    let rsaes_len = public
+        .encrypt(&mut rng, RsaEncryptScheme::Rsaes, b"hello", &mut rsaes_ct)
         .unwrap()
         .unwrap()
         .as_slice()
@@ -987,8 +1071,16 @@ fn rsa_encryption_round_trip() {
     let prime = Tpm2bPrivateKeyRsa::new(&p).unwrap();
     let key = RsaPrivateKey::<C>::load(public, prime).unwrap().unwrap();
     let mut pt = [0; 512];
-    let got = key.decrypt(&mut rng, RsaEncryptScheme::Rsaes, &ct[..len], &mut pt);
+    let got = key.decrypt(&mut rng, oaep, &oaep_ct[..oaep_len], &mut pt);
     assert_eq!(got.unwrap().unwrap().as_slice(), b"hello");
+    if let Some(got) = supported(key.decrypt(
+        &mut rng,
+        RsaEncryptScheme::Rsaes,
+        &rsaes_ct[..rsaes_len],
+        &mut pt,
+    )) {
+        assert_eq!(got.unwrap().as_slice(), b"hello");
+    }
 }
 
 /// RSASSA and RSAPSS (the SHA-512 RSAPSS salt is truncated to 62 bytes on
@@ -1454,6 +1546,49 @@ fn eddsa_rejects_invalid_public_keys() {
     }
 }
 
+/// Identity and small-order torsion points on Ed25519 and Ed448 must be
+/// rejected during public-key loading (TPM 2.0 Part 1 §44.5.1, Errata v1 §3.1)
+/// because they allow trivial signature forgeries (e.g. `R = O, S = 0` for
+/// `A = O` on every arbitrary message).
+#[test]
+fn eddsa_rejects_small_order_public_keys() {
+    use vectors::asym::*;
+    for pk in &ED25519_SMALL_ORDER_PKS {
+        check_rejects_public_key::<Ed25519, 32>(pk);
+        let point = TpmsEccPoint {
+            x: ecc_param(pk),
+            y: ecc_param(&[]),
+        };
+        if let Some(loaded) = supported(EccPublicKey::<C>::load(
+            TpmEccCurve::Curve25519,
+            Some(TpmtEccScheme::Eddsa),
+            point,
+        )) {
+            assert!(
+                loaded.is_none(),
+                "Ed25519 small-order public key {pk:02x?} must be rejected"
+            );
+        }
+    }
+    for pk in &ED448_SMALL_ORDER_PKS {
+        check_rejects_public_key::<Ed448, 57>(pk);
+        let point = TpmsEccPoint {
+            x: ecc_param(pk),
+            y: ecc_param(&[]),
+        };
+        if let Some(loaded) = supported(EccPublicKey::<C>::load(
+            TpmEccCurve::Curve448,
+            Some(TpmtEccScheme::Eddsa),
+            point,
+        )) {
+            assert!(
+                loaded.is_none(),
+                "Ed448 small-order public key must be rejected"
+            );
+        }
+    }
+}
+
 #[test]
 fn ed25519ph_vectors() {
     use vectors::asym::*;
@@ -1742,6 +1877,90 @@ fn mldsa_sign_verify() {
                 assert!(!verify(ctx, wrong_digest).unwrap(), "{parms:?} {hash:?}");
                 assert!(!verify(b"wrong-ctx", digest).unwrap(), "{parms:?} {hash:?}");
             }
+        }
+    }
+}
+
+/// NIST FIPS 204 §5.4 forbids `SHA-1` (and non-FIPS `SM3-256`) for `HashML-DSA`
+/// and requires pre-hash collision strength matching the ML-DSA security
+/// category (`>= 32B` for ML-DSA-44, `>= 48B` for ML-DSA-65, `>= 64B` for
+/// ML-DSA-87).
+#[test]
+fn hash_mldsa_enforces_fips204_prehash_strength() {
+    let mut rng = CRng::default();
+    let cases: &[(TpmiMldsaParms, &[TpmiAlgHash], TpmiAlgHash)] = &[
+        (
+            TpmiMldsaParms::Mldsa44,
+            &[TpmiAlgHash::Sha1, TpmiAlgHash::Sm3_256],
+            TpmiAlgHash::Sha256,
+        ),
+        (
+            TpmiMldsaParms::Mldsa65,
+            &[
+                TpmiAlgHash::Sha1,
+                TpmiAlgHash::Sm3_256,
+                TpmiAlgHash::Sha256,
+                TpmiAlgHash::Sha3_256,
+            ],
+            TpmiAlgHash::Sha384,
+        ),
+        (
+            TpmiMldsaParms::Mldsa87,
+            &[
+                TpmiAlgHash::Sha1,
+                TpmiAlgHash::Sm3_256,
+                TpmiAlgHash::Sha256,
+                TpmiAlgHash::Sha3_256,
+                TpmiAlgHash::Sha384,
+                TpmiAlgHash::Sha3_384,
+            ],
+            TpmiAlgHash::Sha512,
+        ),
+    ];
+
+    for &(parms, disallowed, valid_hash) in cases {
+        let Some(key) = supported(MldsaPrivateKey::<C>::generate(&mut rng, parms)) else {
+            continue;
+        };
+        let mut pk_buf = [0; TpmiMldsaParms::MAX_PUB_KEY_BYTES];
+        let pk = key.public(&mut pk_buf).unwrap();
+        let public = MldsaPublicKey::<C>::load(parms, pk).unwrap().unwrap();
+        let mut sig_buf = [0; MAX_SIGNATURE_BYTES];
+
+        // Baseline: valid minimum-strength hash is reported supported, signs, and verifies.
+        assert!(
+            tpm2::crypto::mldsa_prehash_supported::<C>(parms, valid_hash),
+            "mldsa_prehash_supported must accept {valid_hash:?} for {parms:?}"
+        );
+        let ok_digest = &[0x42; 64][..valid_hash.digest_size()];
+        let ok_sig = key
+            .sign_prehash(&mut rng, valid_hash, b"", ok_digest, &mut sig_buf)
+            .unwrap();
+        assert!(public.verify(b"", ok_digest, ok_sig).unwrap());
+
+        let dummy_sig_bytes = vec![0u8; parms.sig_bytes()];
+        let dummy_sig_2b = tpm2::Tpm2bSignatureMldsa::new(&dummy_sig_bytes).unwrap();
+
+        for &bad_hash in disallowed {
+            assert!(
+                !tpm2::crypto::mldsa_prehash_supported::<C>(parms, bad_hash),
+                "mldsa_prehash_supported must reject {bad_hash:?} for {parms:?}"
+            );
+            let bad_digest = &[0x42; 64][..bad_hash.digest_size()];
+            assert_eq!(
+                key.sign_prehash(&mut rng, bad_hash, b"", bad_digest, &mut sig_buf),
+                Err(CryptoError::Unsupported),
+                "HashML-DSA sign must reject {bad_hash:?} for {parms:?}"
+            );
+            let bad_sig = TpmtSignature::HashMldsa(tpm2::TpmsSignatureHashMldsa {
+                hash: bad_hash,
+                signature: dummy_sig_2b,
+            });
+            assert_eq!(
+                public.verify(b"", bad_digest, bad_sig),
+                Err(CryptoError::Unsupported),
+                "HashML-DSA verify must reject {bad_hash:?} for {parms:?}"
+            );
         }
     }
 }

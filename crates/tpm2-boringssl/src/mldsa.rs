@@ -52,6 +52,17 @@ fn hash_mldsa_oid(alg: TpmiAlgHash) -> Result<&'static [u8], CryptoError> {
     }
 }
 
+/// Minimum FIPS 204 §5.4 pre-hash digest size (in bytes) for an ML-DSA
+/// parameter set identified by its encoded public key size.
+const fn min_prehash_bytes(pub_size: usize) -> usize {
+    match pub_size {
+        1312 => 32, // ML-DSA-44 (Category 2)
+        1952 => 48, // ML-DSA-65 (Category 3)
+        2592 => 64, // ML-DSA-87 (Category 5)
+        _ => usize::MAX,
+    }
+}
+
 /// Returns `SHAKE256(parts[0] || parts[1] || .., 512)`.
 fn shake256(parts: &[&[u8]]) -> Result<[u8; 64], CryptoError> {
     let mut out = [0u8; 64];
@@ -237,7 +248,7 @@ macro_rules! impl_mldsa {
 
         impl MldsaKey<$pub_size, $sig_size, BoringSsl> for $PrivKey {
             fn prehash_supported(alg: TpmiAlgHash) -> bool {
-                hash_mldsa_oid(alg).is_ok()
+                hash_mldsa_oid(alg).is_ok() && alg.digest_size() >= min_prehash_bytes($pub_size)
             }
 
             #[inline(never)]
@@ -299,6 +310,9 @@ macro_rules! impl_mldsa {
                 digest: TpmtHa<'_>,
                 out_sig: &mut [u8; $sig_size],
             ) -> Result<(), CryptoError> {
+                if digest.digest().len() < min_prehash_bytes($pub_size) {
+                    return Err(CryptoError::Unsupported);
+                }
                 let mu = hash_mldsa_mu(&self.public.encoded, context, digest)?;
                 self.sign_mu(rng, &mu, out_sig)
             }
@@ -310,6 +324,9 @@ macro_rules! impl_mldsa {
                 digest: TpmtHa<'_>,
                 sig: &[u8; $sig_size],
             ) -> Result<bool, CryptoError> {
+                if digest.digest().len() < min_prehash_bytes($pub_size) {
+                    return Err(CryptoError::Unsupported);
+                }
                 let mu = hash_mldsa_mu(&public.encoded, context, digest)?;
                 Self::verify_mu(public, &mu, sig)
             }

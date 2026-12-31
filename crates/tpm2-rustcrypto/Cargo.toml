@@ -118,7 +118,6 @@ features = ["static_secrets"]
 [dependencies.ml-kem]
 version = "0.3.3"
 default-features = false
-features = ["getrandom"]
 
 [dependencies.ml-dsa]
 features = ["rand_core"]

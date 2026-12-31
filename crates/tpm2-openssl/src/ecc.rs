@@ -148,8 +148,20 @@ impl<const NID: c_int, const COORD_SIZE: usize, const POINT_SIZE: usize>
             .order(&mut order, &mut ctx)
             .map_err(|_| CryptoError::Internal)?;
 
-        // `0 < d < n`
-        if d == BigNum::new().unwrap() || d >= order {
+        // `0 < d < n` (or `0 < d < n - 1` for SM2, since SM2 signing inverts
+        // `1 + d mod n` per Part 1 §45.2.2 and OpenSSL's `sm2_sig_gen` loops
+        // infinitely when `d == n - 1`).
+        let max_exclusive = if NID == ffi::NID_sm2 {
+            let one = BigNum::from_u32(1).map_err(|_| CryptoError::Internal)?;
+            let mut limit = BigNum::new().map_err(|_| CryptoError::Internal)?;
+            limit
+                .checked_sub(&order, &one)
+                .map_err(|_| CryptoError::Internal)?;
+            limit
+        } else {
+            order
+        };
+        if d == BigNum::new().unwrap() || d >= max_exclusive {
             return Ok(None);
         }
 
@@ -214,13 +226,21 @@ impl<const NID: c_int, const COORD_SIZE: usize, const POINT_SIZE: usize>
         let mut order = BigNum::new().map_err(internal)?;
         group.order(&mut order, &mut ctx).map_err(internal)?;
         let excess_bits = COORD_SIZE * 8 - group.order_bits() as usize;
+        let max_exclusive = if NID == ffi::NID_sm2 {
+            let one = BigNum::from_u32(1).map_err(internal)?;
+            let mut limit = BigNum::new().map_err(internal)?;
+            limit.checked_sub(&order, &one).map_err(internal)?;
+            limit
+        } else {
+            order
+        };
 
         let mut bytes = [0u8; COORD_SIZE];
         let d = loop {
             rng.fill_bytes(&mut bytes)?;
             bytes[0] &= 0xff >> excess_bits;
             let d = BigNum::from_slice(&bytes).map_err(internal)?;
-            if d.num_bits() > 0 && d < order {
+            if d.num_bits() > 0 && d < max_exclusive {
                 break d;
             }
         };
@@ -304,7 +324,8 @@ impl<const NID: c_int, const COORD_SIZE: usize, const POINT_SIZE: usize>
         Ok(sig.verify(digest, public).unwrap_or(false))
     }
 
-    // OpenSSL only implements `SM2` signatures on the `SM2` curve.
+    // OpenSSL only implements `SM2` signatures on the `SM2` curve with 32-byte
+    // digests (`SM3-256` / `SHA-256`).
     const SM2_SUPPORTED: bool = NID == ffi::NID_sm2;
 
     fn sm2_sign(
@@ -314,7 +335,7 @@ impl<const NID: c_int, const COORD_SIZE: usize, const POINT_SIZE: usize>
         out_r: &mut [u8; COORD_SIZE],
         out_s: &mut [u8; COORD_SIZE],
     ) -> Result<(), CryptoError> {
-        if NID != ffi::NID_sm2 {
+        if NID != ffi::NID_sm2 || e.len() != 32 {
             return Err(CryptoError::Unsupported);
         }
         let pkey = PKey::from_ec_key(self.priv_key.clone()).map_err(|_| CryptoError::Internal)?;
@@ -333,7 +354,7 @@ impl<const NID: c_int, const COORD_SIZE: usize, const POINT_SIZE: usize>
         sig_r: &[u8; COORD_SIZE],
         sig_s: &[u8; COORD_SIZE],
     ) -> Result<bool, CryptoError> {
-        if NID != ffi::NID_sm2 {
+        if NID != ffi::NID_sm2 || e.len() != 32 {
             return Err(CryptoError::Unsupported);
         }
         let sig = load_sig(sig_r, sig_s)?;
@@ -399,6 +420,83 @@ const ED448_D: [u8; 57] = {
     (d[0], d[1]) = (0x56, 0x67);
     d
 };
+
+/// All 8 canonical small-order torsion points on Ed25519 (orders 1, 2, 4, 8),
+/// including the identity element `0x01 || 0x00^31`. Accepting these as public
+/// keys violates TPM 2.0 Part 1 §44.5.1 and enables trivial signature forgery.
+const ED25519_SMALL_ORDER: [[u8; 32]; 8] = [
+    // (0, 1) — identity (order 1)
+    [
+        0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00,
+    ],
+    // (0, p - 1) — order 2
+    [
+        0xec, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+        0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+        0xff, 0x7f,
+    ],
+    // (±sqrt(-1), 0) — order 4
+    [
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00,
+    ],
+    [
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x80,
+    ],
+    // Order-8 torsion points
+    [
+        0x26, 0xe8, 0x95, 0x8f, 0xc2, 0xb2, 0x27, 0xb0, 0x45, 0xc3, 0xf4, 0x89, 0xf2, 0xef, 0x98,
+        0xf0, 0xd5, 0xdf, 0xac, 0x05, 0xd3, 0xc6, 0x33, 0x39, 0xb1, 0x38, 0x02, 0x88, 0x6d, 0x53,
+        0xfc, 0x05,
+    ],
+    [
+        0x26, 0xe8, 0x95, 0x8f, 0xc2, 0xb2, 0x27, 0xb0, 0x45, 0xc3, 0xf4, 0x89, 0xf2, 0xef, 0x98,
+        0xf0, 0xd5, 0xdf, 0xac, 0x05, 0xd3, 0xc6, 0x33, 0x39, 0xb1, 0x38, 0x02, 0x88, 0x6d, 0x53,
+        0xfc, 0x85,
+    ],
+    [
+        0xc7, 0x17, 0x6a, 0x70, 0x3d, 0x4d, 0xd8, 0x4f, 0xba, 0x3c, 0x0b, 0x76, 0x0d, 0x10, 0x67,
+        0x0f, 0x2a, 0x20, 0x53, 0xfa, 0x2c, 0x39, 0xcc, 0xc6, 0x4e, 0xc7, 0xfd, 0x77, 0x92, 0xac,
+        0x03, 0x7a,
+    ],
+    [
+        0xc7, 0x17, 0x6a, 0x70, 0x3d, 0x4d, 0xd8, 0x4f, 0xba, 0x3c, 0x0b, 0x76, 0x0d, 0x10, 0x67,
+        0x0f, 0x2a, 0x20, 0x53, 0xfa, 0x2c, 0x39, 0xcc, 0xc6, 0x4e, 0xc7, 0xfd, 0x77, 0x92, 0xac,
+        0x03, 0xfa,
+    ],
+];
+
+/// All 4 canonical small-order torsion points on Ed448 (orders 1, 2, 4):
+/// `(0, 1)`, `(0, p - 1)`, `(1, 0)`, and `(p - 1, 0)`.
+const ED448_SMALL_ORDER: [[u8; 57]; 4] = {
+    let mut id = [0u8; 57];
+    id[0] = 0x01;
+
+    let mut ord2 = ED448_P;
+    ord2[0] = 0xfe;
+
+    let mut ord4_pos = [0u8; 57];
+    ord4_pos[56] = 0x80;
+
+    let ord4_neg = [0u8; 57];
+
+    [id, ord2, ord4_pos, ord4_neg]
+};
+
+/// Returns whether `point` is one of the small-order torsion points on the
+/// Edwards curve with `EVP_PKEY` type `id`.
+fn is_small_order_edwards_point(id: c_int, point: &[u8]) -> bool {
+    match id {
+        ffi::EVP_PKEY_ED25519 => ED25519_SMALL_ORDER.iter().any(|p| p.as_slice() == point),
+        ffi::EVP_PKEY_ED448 => ED448_SMALL_ORDER.iter().any(|p| p.as_slice() == point),
+        _ => false,
+    }
+}
 
 /// Returns whether `point` is a valid RFC 8032 point encoding (Sections 5.1.3
 /// and 5.2.3) on the twisted Edwards curve `a x^2 + y^2 = 1 + d x^2 y^2` with
@@ -499,7 +597,7 @@ impl<const ID: c_int, const SIZE: usize> PrivateKey<SIZE, SIZE, OpensslBackend>
 
     fn load_public(_: (), point: &[u8; SIZE]) -> Result<Option<Self::PublicKey>, CryptoError> {
         let EdwardsParams { p, d, a, .. } = EdwardsParams::new(ID)?;
-        if !is_valid_point(point, p, d, a)? {
+        if is_small_order_edwards_point(ID, point) || !is_valid_point(point, p, d, a)? {
             return Ok(None);
         }
         PKey::public_key_from_raw_bytes(point, Id::from_raw(ID))

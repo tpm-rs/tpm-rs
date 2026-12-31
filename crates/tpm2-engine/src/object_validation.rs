@@ -7,7 +7,7 @@ use tpm2::crypto::{
     Crypto, CryptoError, EccCoordBuffer, EccPrivateKey, EccPublicKey, HmacContext,
     MAX_ECC_COORD_BYTES, MldsaPrivateKey, MldsaPubKeyBuffer, MldsaPublicKey, MlkemPrivateKey,
     MlkemPubKeyBuffer, MlkemPublicKey, Rng, RsaModulusBuffer, RsaPrivateKey, RsaPublicKey,
-    check_hash_supported, hash,
+    check_hash_supported, hash, mldsa_prehash_supported,
 };
 use tpm2::errors::{Position, TpmRc};
 use tpm2::limits::{SensitiveData, Tag};
@@ -413,6 +413,9 @@ pub(crate) fn validate_public_backend_support<C: Crypto>(
             }
             check_hash_supported::<C>(parms.hash_alg)
                 .map_err(|e| e.map_unsupported(TpmRc::HASH.with(pos)))?;
+            if !mldsa_prehash_supported::<C>(parms.parameter_set, parms.hash_alg) {
+                return Err(TpmRc::HASH.with(pos));
+            }
         }
         PublicParmsAndId::Mlkem(parms, _) => {
             if let Some(sym) = parms.symmetric {

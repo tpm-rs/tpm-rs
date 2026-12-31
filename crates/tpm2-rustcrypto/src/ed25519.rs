@@ -72,12 +72,17 @@ impl PrivateKey<32, 32, RustCrypto> for KeyPair {
 
     fn load_public(_: (), point: &[u8; 32]) -> Result<Option<Self::PublicKey>, CryptoError> {
         // `ed25519-dalek` accepts non-canonical encodings (`y >= p`, or `x = 0`
-        // with the sign bit set), which RFC 8032, Section 5.1.3 rejects. Only
-        // canonical encodings survive a round trip.
+        // with the sign bit set), which RFC 8032, Section 5.1.3 rejects, as well
+        // as small-order torsion points (including the identity element, which
+        // violates TPM 2.0 Part 1 §44.5.1 and enables universal signature
+        // forgery). Only canonical, non-weak encodings are accepted.
         let Ok(public) = VerifyingKey::from_bytes(point) else {
             return Ok(None);
         };
-        Ok((public.to_edwards().compress().as_bytes() == point).then_some(public))
+        if public.is_weak() || public.to_edwards().compress().as_bytes() != point {
+            return Ok(None);
+        }
+        Ok(Some(public))
     }
 
     fn store_public(public: &Self::PublicKey, out: &mut [u8; 32]) -> Result<(), CryptoError> {
@@ -140,6 +145,12 @@ impl EdwardsCurve<32, RustCrypto> for KeyPair {
         sig_r: &[u8; 32],
         sig_s: &[u8; 32],
     ) -> Result<bool, CryptoError> {
+        let Ok(r_point) = VerifyingKey::from_bytes(sig_r) else {
+            return Ok(false);
+        };
+        if r_point.is_weak() || public.is_weak() {
+            return Ok(false);
+        }
         let mut sig_bytes = [0u8; 64];
         sig_bytes[..32].copy_from_slice(sig_r);
         sig_bytes[32..].copy_from_slice(sig_s);
@@ -158,6 +169,6 @@ impl EdwardsCurve<32, RustCrypto> for KeyPair {
         sig_bytes[32..].copy_from_slice(sig_s);
         let sig = Signature::from_bytes(&sig_bytes);
         let h = PrehashDigest(Some(*prehash));
-        Ok(public.verify_prehashed(h, None, &sig).is_ok())
+        Ok(public.verify_prehashed_strict(h, None, &sig).is_ok())
     }
 }
