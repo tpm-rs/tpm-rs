@@ -8,6 +8,7 @@ use tpm2::crypto::{
     Block, CryptoError, Direction,
     backend::{Symmetric, SymmetricState},
 };
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 /// The ECB, CBC, CFB-128, and OFB modes of the block cipher whose CBC mode has
 /// NID `cbc`.
@@ -87,7 +88,7 @@ fn crypt(
     let internal = |_| CryptoError::Internal;
     let mut c = Crypter::new(cipher, mode, key, iv).map_err(internal)?;
     c.pad(false);
-    let mut out = vec![0u8; data.len() + cipher.block_size()];
+    let mut out = Zeroizing::new(vec![0u8; data.len() + cipher.block_size()]);
     let count = c.update(data, &mut out).map_err(internal)?;
     let rest = c.finalize(&mut out[count..]).map_err(internal)?;
     data.copy_from_slice(&out[..count + rest]);
@@ -99,6 +100,14 @@ fn crypt(
 pub struct OpensslCipher<const CBC: c_int, const KEY_SIZE: usize> {
     key: [u8; KEY_SIZE],
 }
+
+impl<const CBC: c_int, const KEY_SIZE: usize> Drop for OpensslCipher<CBC, KEY_SIZE> {
+    fn drop(&mut self) {
+        self.key.zeroize();
+    }
+}
+
+impl<const CBC: c_int, const KEY_SIZE: usize> ZeroizeOnDrop for OpensslCipher<CBC, KEY_SIZE> {}
 
 impl<const CBC: c_int, const KEY_SIZE: usize> SymmetricState<KEY_SIZE>
     for OpensslCipher<CBC, KEY_SIZE>
@@ -113,7 +122,7 @@ impl<const CBC: c_int, const KEY_SIZE: usize> SymmetricState<KEY_SIZE>
             return Ok(());
         }
         let blocks = data.len().div_ceil(16);
-        let mut keystream = Vec::with_capacity(blocks * 16);
+        let mut keystream = Zeroizing::new(Vec::with_capacity(blocks * 16));
         for _ in 0..blocks {
             keystream.extend_from_slice(iv);
             *iv = u128::from_be_bytes(*iv).wrapping_add(1).to_be_bytes();
@@ -125,7 +134,9 @@ impl<const CBC: c_int, const KEY_SIZE: usize> SymmetricState<KEY_SIZE>
             None,
             &mut keystream,
         )?;
-        data.iter_mut().zip(keystream).for_each(|(d, k)| *d ^= k);
+        data.iter_mut()
+            .zip(keystream.iter())
+            .for_each(|(d, &k)| *d ^= k);
         Ok(())
     }
 
@@ -186,4 +197,30 @@ impl Symmetric for super::OpensslBackend {
     type Camellia128 = OpensslCipher<{ ffi::NID_camellia_128_cbc }, 16>;
     type Camellia192 = OpensslCipher<{ ffi::NID_camellia_192_cbc }, 24>;
     type Camellia256 = OpensslCipher<{ ffi::NID_camellia_256_cbc }, 32>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::mem::ManuallyDrop;
+    use core::ptr;
+
+    #[test]
+    fn openssl_cipher_zeroizes_key_bytes_on_drop() {
+        fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
+        assert_zeroize_on_drop::<OpensslCipher<{ ffi::NID_aes_128_cbc }, 16>>();
+
+        let secret_key = [0x42u8; 16];
+        let mut cipher = ManuallyDrop::new(
+            OpensslCipher::<{ ffi::NID_aes_128_cbc }, 16>::init(&secret_key).unwrap(),
+        );
+        let cipher_ptr: *mut OpensslCipher<{ ffi::NID_aes_128_cbc }, 16> = &raw mut *cipher;
+        // SAFETY: `cipher` is owned on the stack; deriving both the drop and
+        // the post-drop read from `cipher_ptr` stays valid under Stacked Borrows.
+        unsafe {
+            assert_eq!(ptr::read_volatile(&raw const (*cipher_ptr).key), secret_key);
+            ptr::drop_in_place(cipher_ptr);
+            assert_eq!(ptr::read_volatile(&raw const (*cipher_ptr).key), [0u8; 16]);
+        }
+    }
 }

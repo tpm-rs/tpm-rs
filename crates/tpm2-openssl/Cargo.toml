@@ -16,6 +16,7 @@ categories = ["cryptography"]
 
 [dependencies]
 tpm2 = { workspace = true }
+zeroize = { workspace = true, features = ["alloc"] }
 openssl = "0.10"
 openssl-sys = "0.9.117"
 foreign-types = "0.3"

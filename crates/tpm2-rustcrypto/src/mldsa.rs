@@ -2,6 +2,7 @@
 
 use ml_dsa::{EncodedVerifyingKey, MlDsaParams, Signature, SigningKey, VerifyingKey};
 use shake::{ExtendableOutput, Shake256, Update, XofReader};
+use zeroize::{ZeroizeOnDrop, Zeroizing};
 
 use tpm2::crypto::{
     CryptoError, Rng,
@@ -76,9 +77,11 @@ fn compute_mu(
 /// ML-DSA private key, storing only the 32-byte seed and the encoded public
 /// key. The expanded keys are recomputed (on the stack) for each operation.
 pub struct MldsaKeyPair<P: MlDsaParams> {
-    seed: [u8; 32],
+    seed: Zeroizing<[u8; 32]>,
     public: EncodedVerifyingKey<P>,
 }
+
+impl<P: MlDsaParams> ZeroizeOnDrop for MldsaKeyPair<P> {}
 
 impl<P: MlDsaParams> MldsaKeyPair<P> {
     #[inline(never)]
@@ -120,8 +123,8 @@ where
     type PublicKey = EncodedVerifyingKey<P>;
 
     fn generate(rng: &mut <RustCrypto as Random>::Rng, _: ()) -> Result<Self, CryptoError> {
-        let mut seed = [0u8; 32];
-        rng.fill_bytes(&mut seed)?;
+        let mut seed = Zeroizing::new([0u8; 32]);
+        rng.fill_bytes(&mut *seed)?;
         let public = Self::derive_public(&seed);
         Ok(Self { seed, public })
     }
@@ -130,8 +133,8 @@ where
         drbg: &mut <RustCrypto as Random>::Drbg,
         _: (),
     ) -> Result<Self, CryptoError> {
-        let mut seed = [0u8; 32];
-        drbg.fill_bytes(&mut seed)?;
+        let mut seed = Zeroizing::new([0u8; 32]);
+        drbg.fill_bytes(&mut *seed)?;
         let public = Self::derive_public(&seed);
         Ok(Self { seed, public })
     }
@@ -150,13 +153,13 @@ where
             return Ok(None);
         }
         Ok(Some(Self {
-            seed: *seed,
+            seed: Zeroizing::new(*seed),
             public,
         }))
     }
 
     fn store(&self, out: &mut [u8; 32]) -> Result<(), CryptoError> {
-        out.copy_from_slice(&self.seed);
+        out.copy_from_slice(&*self.seed);
         Ok(())
     }
 

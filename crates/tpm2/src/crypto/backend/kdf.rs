@@ -1,6 +1,7 @@
 //! Default KDF implementations (`KDFa` and `KDFe`).
 
 use core::ffi::CStr;
+use zeroize::Zeroizing;
 
 use super::{HashState, HmacState};
 use crate::crypto::CryptoError;
@@ -35,7 +36,7 @@ pub fn default_kdfa<S: HmacState<N>, const N: usize>(
     }
     if !tail.is_empty() {
         counter += 1;
-        let mut tmp = [0u8; N];
+        let mut tmp = Zeroizing::new([0u8; N]);
         kdfa_block::<S, N>(counter, bits, key, label, context, &mut tmp)?;
         tail.copy_from_slice(&tmp[..tail.len()]);
     }
@@ -51,11 +52,11 @@ pub fn default_kdfa_xor<S: HmacState<N>, const N: usize>(
     data: &mut [u8],
 ) -> Result<(), CryptoError> {
     let bits = bytes_to_bits(data.len()).ok_or(CryptoError::Internal)?;
-    let mut mask = [0u8; N];
+    let mut mask = Zeroizing::new([0u8; N]);
     // `bytes_to_bits` ensures the counter can't overflow.
     for (chunk, counter) in data.chunks_mut(N).zip(1u32..) {
         kdfa_block::<S, N>(counter, bits, key, label, context, &mut mask)?;
-        for (d, m) in chunk.iter_mut().zip(&mask) {
+        for (d, &m) in chunk.iter_mut().zip(mask.iter()) {
             *d ^= m;
         }
     }
@@ -104,7 +105,7 @@ pub fn default_kdfe<S: HashState<N>, const N: usize>(
     }
     if !tail.is_empty() {
         counter += 1;
-        let mut tmp = [0u8; N];
+        let mut tmp = Zeroizing::new([0u8; N]);
         kdfe_block::<S, N>(counter, z, label, party_info, &mut tmp)?;
         tail.copy_from_slice(&tmp[..tail.len()]);
     }

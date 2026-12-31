@@ -47,7 +47,7 @@ impl<const KEY_SIZE: usize> SymmetricState<KEY_SIZE> for BoringSslAesKey<KEY_SIZ
     }
 
     fn ctr(&self, iv: &mut Block, data: &mut [u8]) -> Result<(), CryptoError> {
-        let mut ecount_buf = [0u8; 16];
+        let mut ecount_buf = Secret([0u8; 16]);
         let mut num: c_uint = 0;
         unsafe {
             bssl_sys::AES_ctr128_encrypt(
@@ -56,7 +56,7 @@ impl<const KEY_SIZE: usize> SymmetricState<KEY_SIZE> for BoringSslAesKey<KEY_SIZ
                 data.len(),
                 &self.enc_key.0,
                 iv.as_mut_ptr(),
-                ecount_buf.as_mut_ptr(),
+                ecount_buf.0.as_mut_ptr(),
                 &raw mut num,
             );
         }

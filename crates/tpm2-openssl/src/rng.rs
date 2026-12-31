@@ -9,6 +9,7 @@ use core::{
 use openssl::hash::{Hasher, MessageDigest};
 use openssl_sys::OSSL_PARAM;
 use tpm2::crypto::{CryptoError, Drbg, Rng, backend::Random};
+use zeroize::Zeroizing;
 
 use crate::{OpensslBackend, sys};
 
@@ -92,7 +93,7 @@ impl Rng for OpensslDrbg {
     }
 
     fn stir_bytes(&mut self, data: &[u8]) -> Result<(), CryptoError> {
-        let mut entropy = sha384(data)?;
+        let mut entropy = Zeroizing::new(sha384(data)?);
         let params = [
             OSSL_PARAM {
                 key: c"test_entropy".as_ptr(),
@@ -107,7 +108,6 @@ impl Rng for OpensslDrbg {
             sys::EVP_RAND_CTX_set_params(self.parent, params.as_ptr()) == 1
                 && sys::EVP_RAND_reseed(self.ctx, 0, ptr::null(), 0, ptr::null(), 0) == 1
         };
-        entropy.fill(0);
         if !ok {
             return Err(CryptoError::Internal);
         }
@@ -117,18 +117,16 @@ impl Rng for OpensslDrbg {
 
 impl Drbg for OpensslDrbg {
     fn from_seed(seed: &[u8]) -> Result<Self, CryptoError> {
-        let mut entropy = sha384(seed)?;
+        let mut entropy = Zeroizing::new(sha384(seed)?);
         unsafe {
             let test_rand =
                 sys::EVP_RAND_fetch(ptr::null_mut(), c"TEST-RAND".as_ptr(), ptr::null());
             if test_rand.is_null() {
-                entropy.fill(0);
                 return Err(CryptoError::Internal);
             }
             let parent = sys::EVP_RAND_CTX_new(test_rand, ptr::null_mut());
             sys::EVP_RAND_free(test_rand);
             if parent.is_null() {
-                entropy.fill(0);
                 return Err(CryptoError::Internal);
             }
 
@@ -161,21 +159,18 @@ impl Drbg for OpensslDrbg {
             let ok =
                 sys::EVP_RAND_instantiate(parent, 256, 0, ptr::null(), 0, parent_params.as_ptr());
             if ok != 1 {
-                entropy.fill(0);
                 sys::EVP_RAND_CTX_free(parent);
                 return Err(CryptoError::Internal);
             }
 
             let ctr_drbg = sys::EVP_RAND_fetch(ptr::null_mut(), c"CTR-DRBG".as_ptr(), ptr::null());
             if ctr_drbg.is_null() {
-                entropy.fill(0);
                 sys::EVP_RAND_CTX_free(parent);
                 return Err(CryptoError::Internal);
             }
             let ctx = sys::EVP_RAND_CTX_new(ctr_drbg, parent);
             sys::EVP_RAND_free(ctr_drbg);
             if ctx.is_null() {
-                entropy.fill(0);
                 sys::EVP_RAND_CTX_free(parent);
                 return Err(CryptoError::Internal);
             }
@@ -218,7 +213,6 @@ impl Drbg for OpensslDrbg {
                 END_PARAM,
             ];
             let ok = sys::EVP_RAND_instantiate(ctx, 256, 0, ptr::null(), 0, drbg_params.as_ptr());
-            entropy.fill(0);
             if ok != 1 {
                 sys::EVP_RAND_CTX_free(ctx);
                 sys::EVP_RAND_CTX_free(parent);

@@ -168,3 +168,30 @@ impl tpm2::crypto::Crypto for RustCrypto {
         ctutils::CtEq::ct_eq(a, b).into()
     }
 }
+
+#[cfg(test)]
+mod zeroize_tests {
+    use zeroize::ZeroizeOnDrop;
+
+    fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
+
+    /// Regression test for TPM 2.0 Part 1 §27.1 / Part 3 §28.4:
+    /// verifies that secret key, cipher, hash, HMAC, and DRBG types in
+    /// `tpm2-rustcrypto` implement `ZeroizeOnDrop` so flushed contexts erase
+    /// key material from RAM.
+    #[test]
+    fn secret_key_and_state_types_implement_zeroize_on_drop() {
+        assert_zeroize_on_drop::<aes::Aes128>();
+        assert_zeroize_on_drop::<aes::Aes256>();
+        assert_zeroize_on_drop::<sha2::Sha256>();
+        assert_zeroize_on_drop::<sha2::Sha512>();
+        assert_zeroize_on_drop::<crate::HmacWrapper<sha2::Sha256>>();
+        assert_zeroize_on_drop::<ed25519_dalek::SigningKey>();
+        assert_zeroize_on_drop::<x25519_dalek::StaticSecret>();
+        assert_zeroize_on_drop::<x25519_dalek::SharedSecret>();
+        assert_zeroize_on_drop::<ml_kem::DecapsulationKey<ml_kem::MlKem512>>();
+        assert_zeroize_on_drop::<ml_dsa::SigningKey<ml_dsa::MlDsa44>>();
+        assert_zeroize_on_drop::<crate::MldsaKeyPair<ml_dsa::MlDsa44>>();
+        assert_zeroize_on_drop::<crate::DrbgWrapper<rand_chacha::ChaCha20Rng>>();
+    }
+}

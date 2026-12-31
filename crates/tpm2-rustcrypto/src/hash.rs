@@ -11,6 +11,7 @@ use tpm2::crypto::{
     CryptoError,
     backend::{HashState, HmacState},
 };
+use zeroize::ZeroizeOnDrop;
 
 /// Streaming hash context wrapping a RustCrypto [`Digest`].
 pub struct HashWrapper<D>(D);
@@ -37,6 +38,17 @@ where
 
 /// Streaming HMAC context wrapping [`SimpleHmacReset`].
 pub struct HmacWrapper<D: Digest + BlockSizeUser>(SimpleHmacReset<D>);
+
+impl<D: Digest + BlockSizeUser> Drop for HmacWrapper<D> {
+    fn drop(&mut self) {
+        if let Ok(empty) = SimpleHmacReset::new_from_slice(&[]) {
+            self.0 = empty;
+            core::hint::black_box(&mut self.0);
+        }
+    }
+}
+
+impl<D: Digest + BlockSizeUser> ZeroizeOnDrop for HmacWrapper<D> {}
 
 impl<D: Digest + BlockSizeUser + FixedOutputReset, const DIGEST_SIZE: usize> HmacState<DIGEST_SIZE>
     for HmacWrapper<D>
