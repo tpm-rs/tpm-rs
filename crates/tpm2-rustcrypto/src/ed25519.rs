@@ -10,6 +10,7 @@ use tpm2::crypto::{
     CryptoError, Rng,
     backend::{EdwardsCurve, PrivateKey, Random},
 };
+use zeroize::Zeroizing;
 
 #[derive(Clone, Default)]
 struct PrehashDigest(Option<[u8; 64]>);
@@ -52,8 +53,8 @@ impl PrivateKey<32, 32, RustCrypto> for KeyPair {
     type PublicKey = VerifyingKey;
 
     fn generate(rng: &mut <RustCrypto as Random>::Rng, _: ()) -> Result<Self, CryptoError> {
-        let mut secret = [0u8; 32];
-        rng.fill_bytes(&mut secret)?;
+        let mut secret = Zeroizing::new([0u8; 32]);
+        rng.fill_bytes(&mut *secret)?;
         let private = SigningKey::from_bytes(&secret);
         let public = private.verifying_key();
         Ok(KeyPair { private, public })
@@ -63,8 +64,8 @@ impl PrivateKey<32, 32, RustCrypto> for KeyPair {
         drbg: &mut <RustCrypto as Random>::Drbg,
         _: (),
     ) -> Result<Self, CryptoError> {
-        let mut secret = [0u8; 32];
-        drbg.fill_bytes(&mut secret)?;
+        let mut secret = Zeroizing::new([0u8; 32]);
+        drbg.fill_bytes(&mut *secret)?;
         let private = SigningKey::from_bytes(&secret);
         let public = private.verifying_key();
         Ok(KeyPair { private, public })
@@ -99,7 +100,8 @@ impl PrivateKey<32, 32, RustCrypto> for KeyPair {
     }
 
     fn store(&self, out: &mut [u8; 32]) -> Result<(), CryptoError> {
-        out.copy_from_slice(self.private.to_bytes().as_slice());
+        let bytes = Zeroizing::new(self.private.to_bytes());
+        out.copy_from_slice(bytes.as_slice());
         Ok(())
     }
 

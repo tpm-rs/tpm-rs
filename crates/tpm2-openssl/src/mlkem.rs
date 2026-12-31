@@ -3,6 +3,7 @@ use std::ffi::{CStr, CString};
 use std::ptr;
 use tpm2::crypto::backend::{MlkemKey, PrivateKey};
 use tpm2::crypto::{CryptoError, Rng};
+use zeroize::Zeroizing;
 
 use crate::OpensslBackend;
 use crate::rng::{OpensslDrbg, OpensslRng};
@@ -181,15 +182,15 @@ impl<const PUB_SIZE: usize, const CT_SIZE: usize> PrivateKey<PUB_SIZE, 64, Opens
     }
 
     fn generate(rng: &mut OpensslRng, _: ()) -> Result<Self, CryptoError> {
-        let mut seed = [0u8; 64];
-        rng.fill_bytes(&mut seed)
+        let mut seed = Zeroizing::new([0u8; 64]);
+        rng.fill_bytes(&mut *seed)
             .map_err(|_| CryptoError::Internal)?;
         Self::from_seed(&seed).and_then(|opt| opt.ok_or(CryptoError::Internal))
     }
 
     fn generate_deterministic(drbg: &mut OpensslDrbg, _: ()) -> Result<Self, CryptoError> {
-        let mut seed = [0u8; 64];
-        drbg.fill_bytes(&mut seed)
+        let mut seed = Zeroizing::new([0u8; 64]);
+        drbg.fill_bytes(&mut *seed)
             .map_err(|_| CryptoError::Internal)?;
         Self::from_seed(&seed).and_then(|opt| opt.ok_or(CryptoError::Internal))
     }

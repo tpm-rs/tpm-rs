@@ -15,6 +15,7 @@ use tpm2::{
         backend::{PrivateKey, Random, RsaKey},
     },
 };
+use zeroize::Zeroizing;
 
 use crate::RustCrypto;
 
@@ -114,7 +115,7 @@ fn oaep<D: sha2::digest::Digest + sha2::digest::FixedOutputReset>(label_bytes: &
 /// fixed-width serialization so secret values' leading-zero count does not
 /// affect control flow or memory access patterns.
 fn write_be<const N: usize>(value: &BoxedUint, out: &mut [u8; N]) -> Result<(), CryptoError> {
-    let bytes = value.to_be_bytes();
+    let bytes = Zeroizing::new(value.to_be_bytes());
     if bytes.len() <= N {
         out.fill(0);
         out[N - bytes.len()..].copy_from_slice(&bytes);
@@ -156,6 +157,7 @@ fn write_pt<const N: usize>(
     let Ok(pt) = pt else {
         return Ok(None);
     };
+    let pt = Zeroizing::new(pt);
     let dst = out.get_mut(..pt.len()).ok_or(CryptoError::Internal)?;
     dst.copy_from_slice(&pt);
     Ok(Some(pt.len()))
@@ -187,7 +189,7 @@ fn pkcs1v15_sign(digest: TpmtHa<'_>) -> Result<Pkcs1v15Sign, CryptoError> {
 fn prime_satisfies_part1_43_1<const MOD_SIZE: usize, const PRIME_SIZE: usize>(
     prime: &BoxedUint,
 ) -> bool {
-    let mut p_bytes = [0u8; PRIME_SIZE];
+    let mut p_bytes = Zeroizing::new([0u8; PRIME_SIZE]);
     if write_be(prime, &mut p_bytes).is_err() {
         return false;
     }
@@ -195,9 +197,9 @@ fn prime_satisfies_part1_43_1<const MOD_SIZE: usize, const PRIME_SIZE: usize>(
         return false;
     }
     let n_bits = (MOD_SIZE * 8) as u32;
-    let mut p_padded = [0u8; MOD_SIZE];
-    p_padded[MOD_SIZE - PRIME_SIZE..].copy_from_slice(&p_bytes);
-    let Ok(p_wide) = BoxedUint::from_be_slice(&p_padded, n_bits) else {
+    let mut p_padded = Zeroizing::new([0u8; MOD_SIZE]);
+    p_padded[MOD_SIZE - PRIME_SIZE..].copy_from_slice(p_bytes.as_slice());
+    let Ok(p_wide) = BoxedUint::from_be_slice(p_padded.as_slice(), n_bits) else {
         return false;
     };
     p_wide
@@ -277,9 +279,9 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize>
             return Ok(None);
         }
         let n_bits = (MOD_SIZE * 8) as u32;
-        let mut p_padded = [0u8; MOD_SIZE];
+        let mut p_padded = Zeroizing::new([0u8; MOD_SIZE]);
         p_padded[MOD_SIZE - PRIME_SIZE..].copy_from_slice(prime_p);
-        let Ok(p_wide) = BoxedUint::from_be_slice(&p_padded, n_bits) else {
+        let Ok(p_wide) = BoxedUint::from_be_slice(p_padded.as_slice(), n_bits) else {
             return Ok(None);
         };
         let Some(p_sq) = p_wide.checked_mul(&p_wide).into_option() else {

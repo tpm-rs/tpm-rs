@@ -5,6 +5,7 @@ use tpm2::crypto::{
     backend::{MontgomeryCurve, PrivateKey, Random},
 };
 use x25519_dalek::{PublicKey, StaticSecret};
+use zeroize::Zeroizing;
 
 /// X25519 private key, storing both the static secret and public key.
 pub struct KeyPair {
@@ -16,9 +17,9 @@ impl PrivateKey<32, 32, RustCrypto> for KeyPair {
     type PublicKey = PublicKey;
 
     fn generate(rng: &mut <RustCrypto as Random>::Rng, _: ()) -> Result<Self, CryptoError> {
-        let mut secret = [0u8; 32];
-        rng.fill_bytes(&mut secret)?;
-        let private = StaticSecret::from(secret);
+        let mut secret = Zeroizing::new([0u8; 32]);
+        rng.fill_bytes(&mut *secret)?;
+        let private = StaticSecret::from(*secret);
         let public = PublicKey::from(&private);
         Ok(KeyPair { private, public })
     }
@@ -27,9 +28,9 @@ impl PrivateKey<32, 32, RustCrypto> for KeyPair {
         drbg: &mut <RustCrypto as Random>::Drbg,
         _: (),
     ) -> Result<Self, CryptoError> {
-        let mut secret = [0u8; 32];
-        drbg.fill_bytes(&mut secret)?;
-        let private = StaticSecret::from(secret);
+        let mut secret = Zeroizing::new([0u8; 32]);
+        drbg.fill_bytes(&mut *secret)?;
+        let private = StaticSecret::from(*secret);
         let public = PublicKey::from(&private);
         Ok(KeyPair { private, public })
     }
@@ -52,7 +53,8 @@ impl PrivateKey<32, 32, RustCrypto> for KeyPair {
     }
 
     fn store(&self, out: &mut [u8; 32]) -> Result<(), CryptoError> {
-        out.copy_from_slice(self.private.to_bytes().as_ref());
+        let bytes = Zeroizing::new(self.private.to_bytes());
+        out.copy_from_slice(bytes.as_ref());
         Ok(())
     }
 

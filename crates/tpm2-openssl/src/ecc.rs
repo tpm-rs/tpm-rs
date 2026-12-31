@@ -10,6 +10,7 @@ use tpm2::crypto::{
     CryptoError, Rng,
     backend::{Ecc, EccCurve, PrivateKey},
 };
+use zeroize::Zeroizing;
 
 use crate::OpensslBackend;
 use crate::rng::{OpensslDrbg, OpensslRng};
@@ -122,8 +123,8 @@ impl<const NID: c_int, const COORD_SIZE: usize, const POINT_SIZE: usize>
             .affine_coordinates_gfp(group, &mut x, &mut y, &mut ctx)
             .map_err(|_| CryptoError::Internal)?;
 
-        let x_bytes = x.to_vec();
-        let y_bytes = y.to_vec();
+        let x_bytes = Zeroizing::new(x.to_vec());
+        let y_bytes = Zeroizing::new(y.to_vec());
         if x_bytes.len() > COORD_SIZE || y_bytes.len() > COORD_SIZE {
             return Err(CryptoError::Internal);
         }
@@ -205,7 +206,7 @@ impl<const NID: c_int, const COORD_SIZE: usize, const POINT_SIZE: usize>
     }
 
     fn store(&self, out: &mut [u8; COORD_SIZE]) -> Result<(), CryptoError> {
-        let d_bytes = self.priv_key.private_key().to_vec();
+        let d_bytes = Zeroizing::new(self.priv_key.private_key().to_vec());
         if d_bytes.len() > COORD_SIZE {
             return Err(CryptoError::Internal);
         }
@@ -235,16 +236,15 @@ impl<const NID: c_int, const COORD_SIZE: usize, const POINT_SIZE: usize>
             order
         };
 
-        let mut bytes = [0u8; COORD_SIZE];
+        let mut bytes = Zeroizing::new([0u8; COORD_SIZE]);
         let d = loop {
-            rng.fill_bytes(&mut bytes)?;
+            rng.fill_bytes(&mut *bytes)?;
             bytes[0] &= 0xff >> excess_bits;
-            let d = BigNum::from_slice(&bytes).map_err(internal)?;
+            let d = BigNum::from_slice(&*bytes).map_err(internal)?;
             if d.num_bits() > 0 && d < max_exclusive {
                 break d;
             }
         };
-        bytes.fill(0);
 
         let mut point = EcPoint::new(&group).map_err(internal)?;
         point
@@ -290,8 +290,8 @@ impl<const NID: c_int, const COORD_SIZE: usize, const POINT_SIZE: usize>
             return Ok(None);
         }
 
-        let x_bytes = x.to_vec();
-        let y_bytes = y.to_vec();
+        let x_bytes = Zeroizing::new(x.to_vec());
+        let y_bytes = Zeroizing::new(y.to_vec());
         if x_bytes.len() > COORD_SIZE || y_bytes.len() > COORD_SIZE {
             return Err(CryptoError::Internal);
         }
@@ -626,15 +626,15 @@ impl<const ID: c_int, const SIZE: usize> PrivateKey<SIZE, SIZE, OpensslBackend>
     }
 
     fn generate(rng: &mut OpensslRng, _: ()) -> Result<Self, CryptoError> {
-        let mut secret = [0u8; SIZE];
-        rng.fill_bytes(&mut secret)
+        let mut secret = Zeroizing::new([0u8; SIZE]);
+        rng.fill_bytes(&mut *secret)
             .map_err(|_| CryptoError::Internal)?;
         Self::from_secret(&secret).and_then(|opt| opt.ok_or(CryptoError::Internal))
     }
 
     fn generate_deterministic(drbg: &mut OpensslDrbg, _: ()) -> Result<Self, CryptoError> {
-        let mut secret = [0u8; SIZE];
-        drbg.fill_bytes(&mut secret)
+        let mut secret = Zeroizing::new([0u8; SIZE]);
+        drbg.fill_bytes(&mut *secret)
             .map_err(|_| CryptoError::Internal)?;
         Self::from_secret(&secret).and_then(|opt| opt.ok_or(CryptoError::Internal))
     }
@@ -644,10 +644,11 @@ impl<const ID: c_int, const SIZE: usize> PrivateKey<SIZE, SIZE, OpensslBackend>
     }
 
     fn store(&self, out: &mut [u8; SIZE]) -> Result<(), CryptoError> {
-        let bytes = self
-            .priv_key
-            .raw_private_key()
-            .map_err(|_| CryptoError::Internal)?;
+        let bytes = Zeroizing::new(
+            self.priv_key
+                .raw_private_key()
+                .map_err(|_| CryptoError::Internal)?,
+        );
         if bytes.len() != SIZE {
             return Err(CryptoError::Internal);
         }
@@ -847,15 +848,15 @@ impl<const ID: c_int, const SIZE: usize> PrivateKey<SIZE, SIZE, OpensslBackend>
     }
 
     fn generate(rng: &mut OpensslRng, _: ()) -> Result<Self, CryptoError> {
-        let mut secret = [0u8; SIZE];
-        rng.fill_bytes(&mut secret)
+        let mut secret = Zeroizing::new([0u8; SIZE]);
+        rng.fill_bytes(&mut *secret)
             .map_err(|_| CryptoError::Internal)?;
         Self::from_scalar(&secret).and_then(|opt| opt.ok_or(CryptoError::Internal))
     }
 
     fn generate_deterministic(drbg: &mut OpensslDrbg, _: ()) -> Result<Self, CryptoError> {
-        let mut secret = [0u8; SIZE];
-        drbg.fill_bytes(&mut secret)
+        let mut secret = Zeroizing::new([0u8; SIZE]);
+        drbg.fill_bytes(&mut *secret)
             .map_err(|_| CryptoError::Internal)?;
         Self::from_scalar(&secret).and_then(|opt| opt.ok_or(CryptoError::Internal))
     }
@@ -865,10 +866,11 @@ impl<const ID: c_int, const SIZE: usize> PrivateKey<SIZE, SIZE, OpensslBackend>
     }
 
     fn store(&self, out: &mut [u8; SIZE]) -> Result<(), CryptoError> {
-        let bytes = self
-            .priv_key
-            .raw_private_key()
-            .map_err(|_| CryptoError::Internal)?;
+        let bytes = Zeroizing::new(
+            self.priv_key
+                .raw_private_key()
+                .map_err(|_| CryptoError::Internal)?,
+        );
         if bytes.len() != SIZE {
             return Err(CryptoError::Internal);
         }
@@ -890,10 +892,13 @@ impl<const ID: c_int, const SIZE: usize> MontgomeryCurve<SIZE, OpensslBackend>
         deriver
             .set_peer(public)
             .map_err(|_| CryptoError::Internal)?;
-        let ss = match deriver.derive_to_vec() {
-            Ok(ss) if ss.iter().any(|&b| b != 0) => ss,
-            _ => return Ok(None),
+        let Ok(ss) = deriver.derive_to_vec() else {
+            return Ok(None);
         };
+        let ss = Zeroizing::new(ss);
+        if !ss.iter().any(|&b| b != 0) {
+            return Ok(None);
+        }
         if ss.len() != SIZE {
             return Err(CryptoError::Internal);
         }

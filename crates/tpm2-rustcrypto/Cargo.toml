@@ -16,47 +16,54 @@ categories.workspace = true
 
 [dependencies]
 tpm2 = { workspace = true }
-aes = { version = "0.9", default-features = false }
-cbc = { version = "0.2", default-features = false }
-cfb-mode = { version = "0.9", default-features = false }
-cipher = { version = "0.5", default-features = false }
-ctr = { version = "0.10", default-features = false }
+zeroize = { workspace = true }
+aes = { version = "0.9", default-features = false, features = ["zeroize"] }
+cbc = { version = "0.2", default-features = false, features = ["zeroize"] }
+cfb-mode = { version = "0.9", default-features = false, features = ["zeroize"] }
+cipher = { version = "0.5", default-features = false, features = ["zeroize"] }
+ctr = { version = "0.10", default-features = false, features = ["zeroize"] }
 ctutils = { version = "0.4", default-features = false }
 getrandom = { version = "0.4", default-features = false, features = ["sys_rng"] }
-hmac = { version = "0.13", default-features = false }
-ofb = { version = "0.7", default-features = false }
+hmac = { version = "0.13", default-features = false, features = ["zeroize"] }
+ofb = { version = "0.7", default-features = false, features = ["zeroize"] }
 rand_chacha = { version = "0.10", default-features = false }
-sha1 = { version = "0.11", default-features = false }
-sha2 = { version = "0.11", default-features = false }
+sha1 = { version = "0.11", default-features = false, features = ["zeroize"] }
+sha2 = { version = "0.11", default-features = false, features = ["zeroize"] }
 signature = { version = "3.0.0", default-features = false, features = ["digest"] }
 rand_core = { version = "0.10", default-features = false }
 
 [features]
-rsa = ["dep:rsa"]
+rsa = ["dep:rsa", "zeroize/alloc"]
 
 [dependencies.sha3]
 version = "0.12.0"
 default-features = false
+features = ["zeroize"]
 
 [dependencies.shake]
 version = "0.1"
 default-features = false
+features = ["zeroize"]
 
 [dependencies.sm3]
 version = "0.5"
 default-features = false
+features = ["zeroize"]
 
 [dependencies.sm4]
 version = "0.6"
 default-features = false
+features = ["zeroize"]
 
 [dependencies.camellia]
 version = "0.2"
 default-features = false
+features = ["zeroize"]
 
 [dependencies.cmac]
 version = "0.8"
 default-features = false
+features = ["zeroize"]
 
 [dependencies.rsa]
 version = "0.10.0"
@@ -105,22 +112,23 @@ version = "0.14.0"
 default-features = false
 
 [dependencies.ed25519-dalek]
-features = ["digest", "hazmat"]
+features = ["digest", "hazmat", "zeroize"]
 version = "3.0.0"
 default-features = false
 
 [dependencies.x25519-dalek]
 version = "3.0.0"
 default-features = false
-features = ["static_secrets"]
+features = ["static_secrets", "zeroize"]
 
 
 [dependencies.ml-kem]
 version = "0.3.3"
 default-features = false
+features = ["zeroize"]
 
 [dependencies.ml-dsa]
-features = ["rand_core"]
+features = ["rand_core", "zeroize"]
 version = "0.1.1"
 default-features = false
 

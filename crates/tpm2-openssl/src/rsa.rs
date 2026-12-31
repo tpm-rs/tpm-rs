@@ -12,6 +12,7 @@ use tpm2::{
         backend::{PrivateKey, Rsa, RsaKey},
     },
 };
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::OpensslBackend;
 use crate::rng::{OpensslDrbg, OpensslRng};
@@ -47,7 +48,7 @@ fn decrypt_result<const MOD_SIZE: usize>(
         Ok(_) => Err(CryptoError::Internal),
         Err(_) => Ok(None),
     };
-    buf.fill(0);
+    buf.zeroize();
     res
 }
 
@@ -86,19 +87,18 @@ fn generate_prime<const PRIME_SIZE: usize>(
         BigNum::new().map_err(internal)?,
         BigNum::new().map_err(internal)?,
     );
-    let mut bytes = [0u8; PRIME_SIZE];
+    let mut bytes = Zeroizing::new([0u8; PRIME_SIZE]);
     loop {
-        rng.fill_bytes(&mut bytes)?;
+        rng.fill_bytes(&mut *bytes)?;
         bytes[0] |= 0xc0;
         bytes[PRIME_SIZE - 1] |= 1;
-        let p = BigNum::from_slice(&bytes).map_err(internal)?;
+        let p = BigNum::from_slice(&*bytes).map_err(internal)?;
         if !p.is_prime_fasttest(0, ctx, true).map_err(internal)? {
             continue;
         }
         p1.checked_sub(&p, &one).map_err(internal)?;
         gcd.gcd(e, &p1, ctx).map_err(internal)?;
         if gcd == one {
-            bytes.fill(0);
             return Ok(p);
         }
     }
@@ -296,7 +296,7 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize>
     }
 
     fn store(&self, out: &mut [u8; PRIME_SIZE]) -> Result<(), CryptoError> {
-        let p_bytes = self.priv_key.p().unwrap().to_vec();
+        let p_bytes = Zeroizing::new(self.priv_key.p().unwrap().to_vec());
         if p_bytes.len() > PRIME_SIZE {
             return Err(CryptoError::Internal);
         }
@@ -406,7 +406,7 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> RsaKey<MOD_SIZE, PRIME_SIZE
         let mut pctx = PkeyCtx::new(&pkey).map_err(|_| CryptoError::Internal)?;
         pctx.decrypt_init().map_err(|_| CryptoError::Internal)?;
         set_oaep(&mut pctx, hash, label)?;
-        let mut buf = vec![0u8; MOD_SIZE];
+        let mut buf = Zeroizing::new(vec![0u8; MOD_SIZE]);
         let res = pctx.decrypt(c, Some(&mut buf));
         decrypt_result(res, &mut buf, out)
     }
@@ -435,7 +435,7 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> RsaKey<MOD_SIZE, PRIME_SIZE
         c: &[u8; MOD_SIZE],
         out: &mut [u8; MOD_SIZE],
     ) -> Result<Option<usize>, CryptoError> {
-        let mut buf = vec![0u8; MOD_SIZE];
+        let mut buf = Zeroizing::new(vec![0u8; MOD_SIZE]);
         let res = self.priv_key.private_decrypt(
             c,
             &mut buf,
