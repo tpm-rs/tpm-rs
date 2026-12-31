@@ -158,6 +158,30 @@ pub mod rsa;
 pub mod symmetric;
 mod util;
 
+/// Owned OpenSSL `EVP_PKEY` handle freed automatically on drop.
+pub(crate) struct EvpPkey(core::ptr::NonNull<openssl_sys::EVP_PKEY>);
+
+impl EvpPkey {
+    pub(crate) fn new(ptr: *mut openssl_sys::EVP_PKEY) -> Result<Self, tpm2::crypto::CryptoError> {
+        core::ptr::NonNull::new(ptr)
+            .map(Self)
+            .ok_or(tpm2::crypto::CryptoError::Internal)
+    }
+
+    #[inline]
+    pub(crate) const fn as_ptr(&self) -> *mut openssl_sys::EVP_PKEY {
+        self.0.as_ptr()
+    }
+}
+
+impl Drop for EvpPkey {
+    fn drop(&mut self) {
+        // SAFETY: `self.0` was returned by an OpenSSL constructor and this
+        // `Drop` runs at most once.
+        unsafe { openssl_sys::EVP_PKEY_free(self.0.as_ptr()) }
+    }
+}
+
 /// OpenSSL cryptography backend implementing [`tpm2::crypto::Crypto`].
 pub struct OpensslBackend;
 

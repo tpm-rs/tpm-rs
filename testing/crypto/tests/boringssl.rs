@@ -243,3 +243,25 @@ fn send_sync_bounds() {
     assert_send_sync::<tpm2_boringssl::BoringSslEccPublicKey<32>>();
     assert_send_sync::<tpm2_boringssl::BoringSslEccPrivateKey<32, 64>>();
 }
+
+/// `BoringSslAesKey::init` explicitly rejects non-AES key sizes without a
+/// wrapping integer cast.
+#[test]
+fn unsupported_aes_key_sizes() {
+    assert!(matches!(
+        tpm2_boringssl::BoringSslAesKey::<0>::init(&[]),
+        Err(CryptoError::Unsupported)
+    ));
+    assert!(matches!(
+        tpm2_boringssl::BoringSslAesKey::<15>::init(&[0; 15]),
+        Err(CryptoError::Unsupported)
+    ));
+    assert!(matches!(
+        tpm2_boringssl::BoringSslAesKey::<17>::init(&[0; 17]),
+        Err(CryptoError::Unsupported)
+    ));
+    assert!(matches!(
+        tpm2_boringssl::BoringSslAesKey::<64>::init(&[0; 64]),
+        Err(CryptoError::Unsupported)
+    ));
+}

@@ -52,8 +52,8 @@ fn load_sig(sig_r: &[u8], sig_s: &[u8]) -> Result<EcdsaSig, CryptoError> {
 /// Weierstrass curve private key, on the curve with NID `NID`. `POINT_SIZE` is
 /// `2 * COORD_SIZE`.
 pub struct OpensslEccKey<const NID: c_int, const COORD_SIZE: usize, const POINT_SIZE: usize> {
-    pub priv_key: EcKey<Private>,
-    pub pub_key: EcKey<Public>,
+    priv_key: EcKey<Private>,
+    pub_key: EcKey<Public>,
 }
 
 impl<const NID: c_int, const COORD_SIZE: usize, const POINT_SIZE: usize>
@@ -570,8 +570,8 @@ impl EdwardsParams {
 
 /// Edwards curve private key, for the `EVP_PKEY` type `ID`.
 pub struct OpensslEdwardsKey<const ID: c_int, const SIZE: usize> {
-    pub priv_key: PKey<Private>,
-    pub pub_key: PKey<Public>,
+    priv_key: PKey<Private>,
+    pub_key: PKey<Public>,
 }
 
 impl<const ID: c_int, const SIZE: usize> OpensslEdwardsKey<ID, SIZE> {
@@ -788,8 +788,8 @@ impl<const ID: c_int, const SIZE: usize> EdwardsCurve<SIZE, OpensslBackend>
 
 /// Montgomery curve private key, for the `EVP_PKEY` type `ID`.
 pub struct OpensslMontgomeryKey<const ID: c_int, const SIZE: usize> {
-    pub priv_key: PKey<Private>,
-    pub pub_key: PKey<Public>,
+    priv_key: PKey<Private>,
+    pub_key: PKey<Public>,
 }
 
 impl<const ID: c_int, const SIZE: usize> OpensslMontgomeryKey<ID, SIZE> {

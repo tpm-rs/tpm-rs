@@ -7,9 +7,9 @@ use tpm2::crypto::backend::{MldsaKey, PrivateKey};
 use tpm2::crypto::{CryptoError, Rng};
 use tpm2::{Alg, TpmiAlgHash, TpmtHa};
 
-use crate::OpensslBackend;
 use crate::rng::{OpensslDrbg, OpensslRng};
 use crate::util::Owned;
+use crate::{EvpPkey, OpensslBackend};
 
 /// Returns the ASN.1 DER `OBJECT IDENTIFIER` TLV for a FIPS 204 §5.4 approved
 /// `HashML-DSA` pre-hash algorithm (`SHA-256/384/512`, `SHA3-256/384/512`), or
@@ -49,21 +49,14 @@ const fn min_prehash_bytes(pub_size: usize) -> usize {
     }
 }
 
-pub struct EvpPkey(*mut EVP_PKEY);
-impl Drop for EvpPkey {
-    fn drop(&mut self) {
-        unsafe { EVP_PKEY_free(self.0) }
-    }
-}
-impl EvpPkey {
-    pub fn as_ptr(&self) -> *mut EVP_PKEY {
-        self.0
-    }
-}
+/// ML-DSA verification (public) key with a `PUB_SIZE`-byte encoding.
+pub struct OpensslMldsaPublicKey<const PUB_SIZE: usize>(EvpPkey);
 
 /// ML-DSA private key with a `PUB_SIZE`-byte public key and `SIG_SIZE`-byte
 /// signatures.
-pub struct OpensslMldsaKey<const PUB_SIZE: usize, const SIG_SIZE: usize>(EvpPkey);
+pub struct OpensslMldsaKey<const PUB_SIZE: usize, const SIG_SIZE: usize>(
+    OpensslMldsaPublicKey<PUB_SIZE>,
+);
 
 impl<const PUB_SIZE: usize, const SIG_SIZE: usize> OpensslMldsaKey<PUB_SIZE, SIG_SIZE> {
     /// The OpenSSL algorithm name, which also checks the sizes are valid.
@@ -110,7 +103,7 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> OpensslMldsaKey<PUB_SIZE, SIG
             if res != 1 {
                 return Ok(None);
             }
-            Ok(Some(Self(EvpPkey(pkey_ptr))))
+            Ok(Some(Self(OpensslMldsaPublicKey(EvpPkey::new(pkey_ptr)?))))
         }
     }
 }
@@ -118,7 +111,7 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> OpensslMldsaKey<PUB_SIZE, SIG
 impl<const PUB_SIZE: usize, const SIG_SIZE: usize> PrivateKey<PUB_SIZE, 32, OpensslBackend>
     for OpensslMldsaKey<PUB_SIZE, SIG_SIZE>
 {
-    type PublicKey = EvpPkey;
+    type PublicKey = OpensslMldsaPublicKey<PUB_SIZE>;
 
     fn load_public(
         _: (),
@@ -159,7 +152,7 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> PrivateKey<PUB_SIZE, 32, Open
             if res != 1 {
                 return Ok(None);
             }
-            Ok(Some(EvpPkey(pkey_ptr)))
+            Ok(Some(OpensslMldsaPublicKey(EvpPkey::new(pkey_ptr)?)))
         }
     }
 
@@ -168,7 +161,7 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> PrivateKey<PUB_SIZE, 32, Open
         unsafe {
             let mut size: usize = 0;
             if EVP_PKEY_get_octet_string_param(
-                public.as_ptr(),
+                public.0.as_ptr(),
                 c"pub".as_ptr(),
                 ptr::null_mut(),
                 0,
@@ -179,7 +172,7 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> PrivateKey<PUB_SIZE, 32, Open
                 return Err(CryptoError::Internal);
             }
             if EVP_PKEY_get_octet_string_param(
-                public.as_ptr(),
+                public.0.as_ptr(),
                 c"pub".as_ptr(),
                 out.as_mut_ptr(),
                 PUB_SIZE,
@@ -230,7 +223,7 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> PrivateKey<PUB_SIZE, 32, Open
         unsafe {
             let mut size: usize = 0;
             if EVP_PKEY_get_octet_string_param(
-                self.0.as_ptr(),
+                self.0.0.as_ptr(),
                 c"seed".as_ptr(),
                 ptr::null_mut(),
                 0,
@@ -241,7 +234,7 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> PrivateKey<PUB_SIZE, 32, Open
                 return Err(CryptoError::Internal);
             }
             if EVP_PKEY_get_octet_string_param(
-                self.0.as_ptr(),
+                self.0.0.as_ptr(),
                 c"seed".as_ptr(),
                 out.as_mut_ptr(),
                 32,
@@ -298,7 +291,7 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> MldsaKey<PUB_SIZE, SIG_SIZE, 
                 ptr::null_mut(),
                 ptr::null(),
                 ptr::null_mut(),
-                self.0.as_ptr(),
+                self.0.0.as_ptr(),
             ) != 1
             {
                 return Err(CryptoError::Internal);
@@ -370,7 +363,7 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> MldsaKey<PUB_SIZE, SIG_SIZE, 
                 ptr::null_mut(),
                 ptr::null(),
                 ptr::null_mut(),
-                public.as_ptr(),
+                public.0.as_ptr(),
             ) != 1
             {
                 return Err(CryptoError::Internal);
@@ -446,7 +439,7 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> MldsaKey<PUB_SIZE, SIG_SIZE, 
                 ptr::null_mut(),
                 ptr::null(),
                 ptr::null_mut(),
-                self.0.as_ptr(),
+                self.0.0.as_ptr(),
             ) != 1
             {
                 return Err(CryptoError::Internal);
@@ -506,7 +499,7 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> MldsaKey<PUB_SIZE, SIG_SIZE, 
                 ptr::null_mut(),
                 ptr::null(),
                 ptr::null_mut(),
-                public.as_ptr(),
+                public.0.as_ptr(),
             ) != 1
             {
                 return Err(CryptoError::Internal);
@@ -584,7 +577,7 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> MldsaKey<PUB_SIZE, SIG_SIZE, 
                 ptr::null_mut(),
                 ptr::null(),
                 ptr::null_mut(),
-                self.0.as_ptr(),
+                self.0.0.as_ptr(),
             ) != 1
             {
                 return Err(CryptoError::Internal);
@@ -664,7 +657,7 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> MldsaKey<PUB_SIZE, SIG_SIZE, 
                 ptr::null_mut(),
                 ptr::null(),
                 ptr::null_mut(),
-                public.as_ptr(),
+                public.0.as_ptr(),
             ) != 1
             {
                 return Err(CryptoError::Internal);

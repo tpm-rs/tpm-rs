@@ -32,10 +32,14 @@ impl<const KEY_SIZE: usize> BoringSslAesKey<KEY_SIZE> {
 impl<const KEY_SIZE: usize> SymmetricState<KEY_SIZE> for BoringSslAesKey<KEY_SIZE> {
     #[inline(never)]
     fn init(key: &[u8; KEY_SIZE]) -> Result<Self, CryptoError> {
+        let bits: c_uint = match KEY_SIZE {
+            16 => 128,
+            24 => 192,
+            32 => 256,
+            _ => return Err(CryptoError::Unsupported),
+        };
         // SAFETY: `AES_KEY` is plain data.
         let mut this: Self = unsafe { mem::zeroed() };
-        let bits = (KEY_SIZE * 8) as c_uint;
-        // `AES_set_*_key` return 0 on success, and fail for other key sizes.
         let ok = unsafe {
             bssl_sys::AES_set_encrypt_key(key.as_ptr(), bits, &mut this.enc_key.0) == 0
                 && bssl_sys::AES_set_decrypt_key(key.as_ptr(), bits, &mut this.dec_key.0) == 0

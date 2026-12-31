@@ -77,3 +77,28 @@ fn mldsa_empty_context_and_message() {
         assert!(Mldsa44::verify_message(key.as_public(), ctx, msg, &sig).unwrap());
     }
 }
+
+/// Each ML-DSA and ML-KEM parameter set has a distinct opaque `PublicKey` type
+/// so keys from different parameter sets cannot be mixed at compile time.
+#[test]
+fn pqc_public_keys_are_distinct_types() {
+    use core::any::TypeId;
+    use tpm2::crypto::backend::{Mldsa, Mlkem, PrivateKey};
+
+    assert_ne!(
+        TypeId::of::<<<C as Mldsa>::Mldsa44 as PrivateKey<1312, 32, C>>::PublicKey>(),
+        TypeId::of::<<<C as Mldsa>::Mldsa65 as PrivateKey<1952, 32, C>>::PublicKey>(),
+    );
+    assert_ne!(
+        TypeId::of::<<<C as Mldsa>::Mldsa65 as PrivateKey<1952, 32, C>>::PublicKey>(),
+        TypeId::of::<<<C as Mldsa>::Mldsa87 as PrivateKey<2592, 32, C>>::PublicKey>(),
+    );
+    assert_ne!(
+        TypeId::of::<<<C as Mlkem>::Mlkem512 as PrivateKey<800, 64, C>>::PublicKey>(),
+        TypeId::of::<<<C as Mlkem>::Mlkem768 as PrivateKey<1184, 64, C>>::PublicKey>(),
+    );
+    assert_ne!(
+        TypeId::of::<<<C as Mlkem>::Mlkem768 as PrivateKey<1184, 64, C>>::PublicKey>(),
+        TypeId::of::<<<C as Mlkem>::Mlkem1024 as PrivateKey<1568, 64, C>>::PublicKey>(),
+    );
+}
