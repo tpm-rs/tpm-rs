@@ -15,7 +15,11 @@ use crate::{
 };
 
 /// Streaming HMAC state backed by BoringSSL `HMAC_CTX`.
-pub struct BoringSslHmacState<const DIGEST_SIZE: usize>(Owned<bssl_sys::HMAC_CTX>);
+///
+/// `Option<Owned<_>>` keeps the same pointer size via `NonNull` niche
+/// optimization and lets `finalize` consume and free the context so spent
+/// states cannot be reused through `&mut self`.
+pub struct BoringSslHmacState<const DIGEST_SIZE: usize>(Option<Owned<bssl_sys::HMAC_CTX>>);
 
 impl<const DIGEST_SIZE: usize> HmacState<DIGEST_SIZE> for BoringSslHmacState<DIGEST_SIZE> {
     #[inline(never)]
@@ -40,18 +44,22 @@ impl<const DIGEST_SIZE: usize> HmacState<DIGEST_SIZE> for BoringSslHmacState<DIG
                 ptr::null_mut(),
             )
         })?;
-        Ok(Self(ctx))
+        Ok(Self(Some(ctx)))
     }
 
     fn update(&mut self, data: &[u8]) -> Result<(), CryptoError> {
-        check(unsafe { bssl_sys::HMAC_Update(self.0.as_ptr(), data.as_ptr(), data.len()) })
+        let ctx = self.0.as_ref().ok_or(CryptoError::Internal)?;
+        check(unsafe { bssl_sys::HMAC_Update(ctx.as_ptr(), data.as_ptr(), data.len()) })
     }
 
     fn finalize(&mut self, out: &mut [u8; DIGEST_SIZE]) -> Result<(), CryptoError> {
+        // Consume the `HMAC_CTX` before calling `HMAC_Final`, because
+        // `HMAC_Final` cleanses the inner digest context (`md_len = 0`);
+        // calling `HMAC_Final` again would read uninitialized stack memory for
+        // SHA-256/512 or abort on an assertion for SHA-384.
+        let ctx = self.0.take().ok_or(CryptoError::Internal)?;
         let mut out_len: c_uint = 0;
-        check(unsafe {
-            bssl_sys::HMAC_Final(self.0.as_ptr(), out.as_mut_ptr(), &raw mut out_len)
-        })?;
+        check(unsafe { bssl_sys::HMAC_Final(ctx.as_ptr(), out.as_mut_ptr(), &raw mut out_len) })?;
         if out_len as usize != DIGEST_SIZE {
             return Err(CryptoError::Internal);
         }

@@ -12,8 +12,8 @@ use tpm2::{
         CipherInput, CmacContext, CryptoError, Direction, EccPrivateKey, MAX_SIGNATURE_BYTES,
         MldsaPrivateKey, MlkemPrivateKey, SymmetricKey,
         backend::{
-            Ecc, EdwardsCurve, Hash, HashState, PrivateKey, Random, Rsa, RsaKey, Symmetric,
-            SymmetricState,
+            Ecc, EdwardsCurve, Hash, HashState, Hmac, HmacState, PrivateKey, Random, Rsa, RsaKey,
+            Symmetric, SymmetricState,
         },
         hash, hmac,
     },
@@ -206,4 +206,23 @@ fn aes_in_place_all_modes() {
     assert_ne!(blocks, plain_blocks);
     key.ecb(Direction::Decrypt, &mut blocks).unwrap();
     assert_eq!(blocks, plain_blocks);
+}
+
+/// Reusing a spent `BoringSslHmacState` after `finalize` returns an error
+/// rather than invoking BoringSSL on a cleansed `HMAC_CTX`.
+#[test]
+fn hmac_spent_state_rejected() {
+    fn check<const N: usize, H: HmacState<N>>() {
+        let mut state = H::init(b"secret-key").unwrap();
+        state.update(b"message").unwrap();
+        let mut out = [0u8; N];
+        state.finalize(&mut out).unwrap();
+        assert_eq!(state.update(b"more"), Err(CryptoError::Internal));
+        assert_eq!(state.finalize(&mut out), Err(CryptoError::Internal));
+    }
+
+    check::<20, <C as Hmac>::Sha1>();
+    check::<32, <C as Hmac>::Sha256>();
+    check::<48, <C as Hmac>::Sha384>();
+    check::<64, <C as Hmac>::Sha512>();
 }
