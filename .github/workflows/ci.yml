@@ -161,6 +161,15 @@ jobs:
       - run: crates/tpm2-boringssl/boringssl.py build-miri
       - run: rustup component add miri rust-src --toolchain nightly
       - run: rustc +nightly --version
-      - run: >-
-          MIRIFLAGS="-Zmiri-disable-isolation -Zmiri-native-lib=$PWD/target/boringssl-miri/libcrypto.so"
+      - name: Run Miri on safe workspace crates
+        run: >-
+          MIRIFLAGS="-Zmiri-disable-isolation"
           cargo +nightly miri test --workspace --exclude tpm2-boringssl --exclude tpm2-openssl --exclude testing-crypto
+      - name: Run Miri on tpm2-boringssl via native libcrypto.so
+        run: >-
+          MIRIFLAGS="-Zmiri-disable-isolation -Zmiri-native-lib=$PWD/target/boringssl-miri/libcrypto.so"
+          cargo +nightly miri test -p tpm2-boringssl
+      - name: Run Miri on BoringSSL crypto backend test suite
+        run: >-
+          MIRIFLAGS="-Zmiri-disable-isolation -Zmiri-native-lib=$PWD/target/boringssl-miri/libcrypto.so"
+          cargo +nightly miri test -p testing-crypto --no-default-features --features boringssl --test boringssl

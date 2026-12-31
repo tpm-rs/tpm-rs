@@ -24,6 +24,8 @@
 //! | X25519/X448 | Yes | |
 //! | ML-DSA, ML-KEM | Yes | |
 #![cfg_attr(docsrs, feature(doc_cfg))]
+#![deny(unsafe_op_in_unsafe_fn)]
+#![deny(clippy::undocumented_unsafe_blocks)]
 
 /// OpenSSL 3 declarations missing from `openssl-sys`, which declares
 /// everything else this crate uses.
@@ -55,6 +57,8 @@ mod sys {
     /// verifying.
     pub(crate) const RSA_PSS_SALTLEN_AUTO: c_int = -2;
 
+    // SAFETY: Declarations match OpenSSL 3 `evp.h`, `rand.h`, and `err.h` C ABI
+    // signatures linked via `openssl-sys`.
     unsafe extern "C" {
         /// Initializes `ctx` to sign with an explicitly fetched `signature`
         /// algorithm (e.g. `Ed25519ph`, rather than the key's default).
@@ -113,6 +117,37 @@ mod sys {
             addin: *const u8,
             addin_len: usize,
         ) -> c_int;
+        pub(crate) fn ERR_set_mark() -> c_int;
+        pub(crate) fn ERR_pop_to_mark() -> c_int;
+    }
+}
+
+/// RAII guard that marks OpenSSL's thread-local error queue on entry and pops
+/// any errors pushed within the scope on drop, preserving any pre-existing
+/// errors owned by the caller.
+///
+/// `!Send` via `PhantomData<*const ()>` so `ERR_set_mark` and `ERR_pop_to_mark`
+/// always run on the same thread.
+pub(crate) struct ErrorGuard(core::marker::PhantomData<*const ()>);
+
+impl ErrorGuard {
+    #[inline]
+    pub(crate) fn new() -> Self {
+        // SAFETY: `ERR_set_mark` is thread-local and safe to call on any thread.
+        unsafe {
+            sys::ERR_set_mark();
+        }
+        Self(core::marker::PhantomData)
+    }
+}
+
+impl Drop for ErrorGuard {
+    #[inline]
+    fn drop(&mut self) {
+        // SAFETY: Matches `ERR_set_mark` on the same thread (`!Send`).
+        unsafe {
+            sys::ERR_pop_to_mark();
+        }
     }
 }
 
@@ -125,6 +160,31 @@ pub mod mlkem;
 pub mod rng;
 pub mod rsa;
 pub mod symmetric;
+mod util;
+
+/// Owned OpenSSL `EVP_PKEY` handle freed automatically on drop.
+pub(crate) struct EvpPkey(core::ptr::NonNull<openssl_sys::EVP_PKEY>);
+
+impl EvpPkey {
+    pub(crate) fn new(ptr: *mut openssl_sys::EVP_PKEY) -> Result<Self, tpm2::crypto::CryptoError> {
+        core::ptr::NonNull::new(ptr)
+            .map(Self)
+            .ok_or(tpm2::crypto::CryptoError::Internal)
+    }
+
+    #[inline]
+    pub(crate) const fn as_ptr(&self) -> *mut openssl_sys::EVP_PKEY {
+        self.0.as_ptr()
+    }
+}
+
+impl Drop for EvpPkey {
+    fn drop(&mut self) {
+        // SAFETY: `self.0` was returned by an OpenSSL constructor and this
+        // `Drop` runs at most once.
+        unsafe { openssl_sys::EVP_PKEY_free(self.0.as_ptr()) }
+    }
+}
 
 /// OpenSSL cryptography backend implementing [`tpm2::crypto::Crypto`].
 pub struct OpensslBackend;

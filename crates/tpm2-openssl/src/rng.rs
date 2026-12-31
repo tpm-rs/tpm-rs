@@ -63,6 +63,8 @@ unsafe impl Send for OpensslDrbg {}
 
 impl Drop for OpensslDrbg {
     fn drop(&mut self) {
+        // SAFETY: `self.ctx` (child) and `self.parent` are owned
+        // `EVP_RAND_CTX` instances freed once here in child-before-parent order.
         unsafe {
             sys::EVP_RAND_CTX_free(self.ctx);
             sys::EVP_RAND_CTX_free(self.parent);
@@ -72,7 +74,11 @@ impl Drop for OpensslDrbg {
 
 impl Rng for OpensslDrbg {
     fn fill_bytes(&mut self, out: &mut [u8]) -> Result<(), CryptoError> {
+        let _err = crate::ErrorGuard::new();
         for chunk in out.chunks_mut(MAX_GENERATE_LEN) {
+            // SAFETY: `self.ctx` is an exclusively borrowed instantiated
+            // `EVP_RAND_CTX`, `chunk` is valid for `chunk.len()` writes, and
+            // NULL `addin` with length 0 is permitted.
             let ok = unsafe {
                 sys::EVP_RAND_generate(
                     self.ctx,
@@ -92,6 +98,7 @@ impl Rng for OpensslDrbg {
     }
 
     fn stir_bytes(&mut self, data: &[u8]) -> Result<(), CryptoError> {
+        let _err = crate::ErrorGuard::new();
         let mut entropy = sha384(data)?;
         let params = [
             OSSL_PARAM {
@@ -103,6 +110,10 @@ impl Rng for OpensslDrbg {
             },
             END_PARAM,
         ];
+        // SAFETY: `self.parent` and `self.ctx` are exclusively borrowed valid
+        // `EVP_RAND_CTX` handles, `params` is terminated by `END_PARAM` and
+        // points to `entropy` for the duration of `set_params`, and NULL
+        // entropy/addin with length 0 are permitted for `EVP_RAND_reseed`.
         let ok = unsafe {
             sys::EVP_RAND_CTX_set_params(self.parent, params.as_ptr()) == 1
                 && sys::EVP_RAND_reseed(self.ctx, 0, ptr::null(), 0, ptr::null(), 0) == 1
@@ -117,7 +128,12 @@ impl Rng for OpensslDrbg {
 
 impl Drbg for OpensslDrbg {
     fn from_seed(seed: &[u8]) -> Result<Self, CryptoError> {
+        let _err = crate::ErrorGuard::new();
         let mut entropy = sha384(seed)?;
+        // SAFETY: Algorithm names and param keys are static NUL-terminated
+        // literals, all `OSSL_PARAM` arrays are terminated by `END_PARAM` and
+        // point to stack locals that outlive the instantiate calls, and all
+        // OpenSSL handles are checked for NULL and freed on error.
         unsafe {
             let test_rand =
                 sys::EVP_RAND_fetch(ptr::null_mut(), c"TEST-RAND".as_ptr(), ptr::null());

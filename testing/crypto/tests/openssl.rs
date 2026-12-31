@@ -55,3 +55,50 @@ fn openssl_sm2_rejects_n_minus_1_and_non_32_byte_digests() {
         );
     }
 }
+
+/// Pure ML-DSA sign and verify succeed when `context` and/or `msg` are empty
+/// without passing Rust's `0x1` dangling slice pointer into OpenSSL `memcpy`.
+#[test]
+fn mldsa_empty_context_and_message() {
+    use tpm2::crypto::backend::{Mldsa, MldsaKey, PrivateKey, Random};
+
+    type Mldsa44 = <C as Mldsa>::Mldsa44;
+    let mut rng = <C as Random>::Rng::default();
+    let key = Mldsa44::generate(&mut rng, ()).unwrap();
+    let mut sig = [0u8; 2420];
+
+    for (ctx, msg) in [
+        (&b""[..], &[][..]),
+        (&b""[..], &[&b""[..]][..]),
+        (&b""[..], &[&b"hello"[..]][..]),
+        (&b"ctx"[..], &[][..]),
+    ] {
+        key.sign_message(&mut rng, ctx, msg, &mut sig).unwrap();
+        assert!(Mldsa44::verify_message(key.as_public(), ctx, msg, &sig).unwrap());
+    }
+}
+
+/// Each ML-DSA and ML-KEM parameter set has a distinct opaque `PublicKey` type
+/// so keys from different parameter sets cannot be mixed at compile time.
+#[test]
+fn pqc_public_keys_are_distinct_types() {
+    use core::any::TypeId;
+    use tpm2::crypto::backend::{Mldsa, Mlkem, PrivateKey};
+
+    assert_ne!(
+        TypeId::of::<<<C as Mldsa>::Mldsa44 as PrivateKey<1312, 32, C>>::PublicKey>(),
+        TypeId::of::<<<C as Mldsa>::Mldsa65 as PrivateKey<1952, 32, C>>::PublicKey>(),
+    );
+    assert_ne!(
+        TypeId::of::<<<C as Mldsa>::Mldsa65 as PrivateKey<1952, 32, C>>::PublicKey>(),
+        TypeId::of::<<<C as Mldsa>::Mldsa87 as PrivateKey<2592, 32, C>>::PublicKey>(),
+    );
+    assert_ne!(
+        TypeId::of::<<<C as Mlkem>::Mlkem512 as PrivateKey<800, 64, C>>::PublicKey>(),
+        TypeId::of::<<<C as Mlkem>::Mlkem768 as PrivateKey<1184, 64, C>>::PublicKey>(),
+    );
+    assert_ne!(
+        TypeId::of::<<<C as Mlkem>::Mlkem768 as PrivateKey<1184, 64, C>>::PublicKey>(),
+        TypeId::of::<<<C as Mlkem>::Mlkem1024 as PrivateKey<1568, 64, C>>::PublicKey>(),
+    );
+}

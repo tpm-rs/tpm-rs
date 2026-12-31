@@ -11,7 +11,7 @@ use tpm2::crypto::{
 use crate::bssl_sys;
 use crate::{
     BoringSsl,
-    util::{Owned, check},
+    util::{ErrorGuard, Owned, check},
 };
 
 /// Streaming AES-CMAC state backed by BoringSSL `CMAC_CTX`.
@@ -20,6 +20,9 @@ pub struct BoringSslCmacState<const KEY_SIZE: usize>(Owned<bssl_sys::CMAC_CTX>);
 impl<const KEY_SIZE: usize> CmacState<KEY_SIZE> for BoringSslCmacState<KEY_SIZE> {
     #[inline(never)]
     fn init(key: &[u8; KEY_SIZE]) -> Result<Self, CryptoError> {
+        let _err = ErrorGuard::new();
+        // SAFETY: `EVP_aes_*_cbc` return pointers to static immutable cipher
+        // descriptors valid for the lifetime of the process.
         let cipher = unsafe {
             match KEY_SIZE {
                 16 => bssl_sys::EVP_aes_128_cbc(),
@@ -28,10 +31,15 @@ impl<const KEY_SIZE: usize> CmacState<KEY_SIZE> for BoringSslCmacState<KEY_SIZE>
                 _ => return Err(CryptoError::Unsupported),
             }
         };
-        let ctx = Owned::new(unsafe { bssl_sys::CMAC_CTX_new() })?;
+        // SAFETY: `CMAC_CTX_new` takes no arguments and returns an owned
+        // pointer or NULL, which `Owned::new` checks.
+        let mut ctx = Owned::new(unsafe { bssl_sys::CMAC_CTX_new() })?;
+        // SAFETY: `ctx` is a valid, uniquely owned `CMAC_CTX`, `key` is valid
+        // for reads of `KEY_SIZE` bytes matching `cipher`, and NULL `engine`
+        // uses the default implementation.
         check(unsafe {
             bssl_sys::CMAC_Init(
-                ctx.as_ptr(),
+                ctx.as_mut_ptr(),
                 key.as_ptr().cast(),
                 KEY_SIZE,
                 cipher,
@@ -42,13 +50,20 @@ impl<const KEY_SIZE: usize> CmacState<KEY_SIZE> for BoringSslCmacState<KEY_SIZE>
     }
 
     fn update(&mut self, data: &[u8]) -> Result<(), CryptoError> {
-        check(unsafe { bssl_sys::CMAC_Update(self.0.as_ptr(), data.as_ptr(), data.len()) })
+        let _err = ErrorGuard::new();
+        // SAFETY: `self.0` is an initialized, exclusively borrowed `CMAC_CTX`
+        // and `data` is valid for reads of `data.len()` bytes.
+        check(unsafe { bssl_sys::CMAC_Update(self.0.as_mut_ptr(), data.as_ptr(), data.len()) })
     }
 
     fn finalize(&mut self, out: &mut Block) -> Result<(), CryptoError> {
+        let _err = ErrorGuard::new();
         let mut out_len: usize = 0;
+        // SAFETY: `self.0` is an initialized, exclusively borrowed `CMAC_CTX`,
+        // `out` has capacity for a 16-byte AES block, and `out_len` is valid
+        // for writes.
         check(unsafe {
-            bssl_sys::CMAC_Final(self.0.as_ptr(), out.as_mut_ptr(), &raw mut out_len)
+            bssl_sys::CMAC_Final(self.0.as_mut_ptr(), out.as_mut_ptr(), &raw mut out_len)
         })?;
         if out_len != out.len() {
             return Err(CryptoError::Internal);

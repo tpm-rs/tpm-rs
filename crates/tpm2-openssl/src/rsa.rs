@@ -133,8 +133,8 @@ fn private_key_from_primes(
 }
 /// RSA private key with a `MOD_SIZE`-byte modulus (and `PRIME_SIZE`-byte primes).
 pub struct OpensslRsaKey<const MOD_SIZE: usize, const PRIME_SIZE: usize> {
-    pub priv_key: OsRsa<Private>,
-    pub pub_key: OsRsa<Public>,
+    priv_key: OsRsa<Private>,
+    pub_key: OsRsa<Public>,
 }
 
 impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> OpensslRsaKey<MOD_SIZE, PRIME_SIZE> {
