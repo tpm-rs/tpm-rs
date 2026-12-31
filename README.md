@@ -5,7 +5,7 @@
 [![Documentation]][docs.rs]
 [![Dependency Status]][deps.rs]
 
-## About
+## About 
 
 TPM 2.0 Implementation in Rust, consisting of:
 - [`tpm2`](./crates/tpm2/): our core crate consisting of:

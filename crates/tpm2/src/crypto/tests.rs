@@ -1436,22 +1436,46 @@ fn ecc_padding_and_ecdh() {
     let z2 = bob.ecdh(&alice_pub, &mut zx2, &mut zy2).unwrap().unwrap();
     assert_eq!(z1, z2);
 
-    // Short unpadded big-endian scalar & coordinates normalize cleanly.
+    // Per TPM 2.0 Part 1 §44.5.3, Weierstrass public-point coordinates must be
+    // zero-padded to exact curve length (`curve.key_bytes()`): unpadded short
+    // `x` or `y` coordinates must be rejected so object `Name`s stay unique.
     let short_scalar = Tpm2bEccParameter::new(&[0x07]).unwrap();
-    let mut short_y = [0x55u8; 32];
-    short_y[31] = 0x07 ^ 0x55;
-    let unpadded_pt = TpmsEccPoint {
+    let mut padded_x = [0u8; 32];
+    padded_x[31] = 0x07;
+    let mut padded_y = [0x55u8; 32];
+    padded_y[31] = 0x07 ^ 0x55;
+    let unpadded_x_pt = TpmsEccPoint {
         x: short_scalar,
-        y: Tpm2bEccParameter::new(&short_y).unwrap(),
+        y: Tpm2bEccParameter::new(&padded_y).unwrap(),
     };
-    let short_pub = EccPublicKey::<TestBackend>::load(TpmEccCurve::NistP256, None, unpadded_pt)
+    assert!(
+        EccPublicKey::<TestBackend>::load(TpmEccCurve::NistP256, None, unpadded_x_pt)
+            .unwrap()
+            .is_none()
+    );
+    let unpadded_y_pt = TpmsEccPoint {
+        x: Tpm2bEccParameter::new(&padded_x).unwrap(),
+        y: Tpm2bEccParameter::new(&padded_y[1..]).unwrap(),
+    };
+    assert!(
+        EccPublicKey::<TestBackend>::load(TpmEccCurve::NistP256, None, unpadded_y_pt)
+            .unwrap()
+            .is_none()
+    );
+
+    // Full-length padded public point loads cleanly, and private scalars still
+    // normalize short big-endian inputs.
+    let padded_pt = TpmsEccPoint {
+        x: Tpm2bEccParameter::new(&padded_x).unwrap(),
+        y: Tpm2bEccParameter::new(&padded_y).unwrap(),
+    };
+    let short_pub = EccPublicKey::<TestBackend>::load(TpmEccCurve::NistP256, None, padded_pt)
         .unwrap()
         .unwrap();
     let (mut sx, mut sy) = ([0u8; MAX_ECC_COORD_BYTES], [0u8; MAX_ECC_COORD_BYTES]);
     let short_pt = short_pub.point(&mut sx, &mut sy).unwrap();
-    assert_eq!(short_pt.x.as_slice().len(), 32);
-    assert_eq!(short_pt.x.as_slice()[31], 0x07);
-    assert_eq!(short_pt.y.as_slice(), &short_y);
+    assert_eq!(short_pt.x.as_slice(), &padded_x);
+    assert_eq!(short_pt.y.as_slice(), &padded_y);
 
     // `load` validates `[d]G == public`.
     let wrong_d = Tpm2bEccParameter::new(&[0x09]).unwrap();
@@ -1460,7 +1484,7 @@ fn ecc_padding_and_ecdh() {
             .unwrap()
             .is_none()
     );
-    let short_pub = EccPublicKey::<TestBackend>::load(TpmEccCurve::NistP256, None, unpadded_pt)
+    let short_pub = EccPublicKey::<TestBackend>::load(TpmEccCurve::NistP256, None, padded_pt)
         .unwrap()
         .unwrap();
     let short_priv = EccPrivateKey::<TestBackend>::load(short_pub, short_scalar)
@@ -1473,7 +1497,7 @@ fn ecc_padding_and_ecdh() {
     // Empty or oversized coordinates return Ok(None).
     let empty_pt = TpmsEccPoint {
         x: Tpm2bEccParameter::new(&[]).unwrap(),
-        y: unpadded_pt.y,
+        y: padded_pt.y,
     };
     assert!(
         EccPublicKey::<TestBackend>::load(TpmEccCurve::NistP256, None, empty_pt)
@@ -1482,10 +1506,7 @@ fn ecc_padding_and_ecdh() {
     );
     // Only representable if a curve larger than P-256 is enabled.
     if let Some(x) = Tpm2bEccParameter::new(&[0x01; 33]) {
-        let long_pt = TpmsEccPoint {
-            x,
-            y: unpadded_pt.y,
-        };
+        let long_pt = TpmsEccPoint { x, y: padded_pt.y };
         assert!(
             EccPublicKey::<TestBackend>::load(TpmEccCurve::NistP256, None, long_pt)
                 .unwrap()
@@ -1499,16 +1520,22 @@ fn ecc_padding_and_ecdh() {
         EccPublicKey::<TestBackend>::load(
             TpmEccCurve::NistP256,
             Some(crate::TpmtEccScheme::Eddsa),
-            unpadded_pt
+            padded_pt
         )
         .err(),
         Some(CryptoError::Unsupported)
     );
     #[cfg(feature = "nist_p384")]
-    assert_eq!(
-        EccPublicKey::<TestBackend>::load(TpmEccCurve::NistP384, None, unpadded_pt).err(),
-        Some(CryptoError::Unsupported)
-    );
+    {
+        let p384_pt = TpmsEccPoint {
+            x: Tpm2bEccParameter::new(&[0x01; 48]).unwrap(),
+            y: Tpm2bEccParameter::new(&[0x02; 48]).unwrap(),
+        };
+        assert_eq!(
+            EccPublicKey::<TestBackend>::load(TpmEccCurve::NistP384, None, p384_pt).err(),
+            Some(CryptoError::Unsupported)
+        );
+    }
 }
 
 #[cfg(all(feature = "nist_p256", feature = "ecdsa"))]

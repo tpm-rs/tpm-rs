@@ -74,6 +74,20 @@ impl<const NID: c_int, const COORD_SIZE: usize, const POINT_SIZE: usize>
         let bn_x = BigNum::from_slice(x).map_err(|_| CryptoError::Internal)?;
         let bn_y = BigNum::from_slice(y).map_err(|_| CryptoError::Internal)?;
 
+        // SP 800-56A §5.6.2.3.3: coordinates must satisfy `0 <= x, y < p`.
+        // OpenSSL's `set_affine_coordinates_gfp` silently reduces modulo `p`,
+        // which would allow distinct non-canonical `TPM2B_PUBLIC` blobs (and
+        // distinct TPM `Name` digests) to map to the same curve point.
+        let mut p = BigNum::new().map_err(|_| CryptoError::Internal)?;
+        let mut a = BigNum::new().map_err(|_| CryptoError::Internal)?;
+        let mut b = BigNum::new().map_err(|_| CryptoError::Internal)?;
+        group
+            .components_gfp(&mut p, &mut a, &mut b, &mut ctx)
+            .map_err(|_| CryptoError::Internal)?;
+        if bn_x >= p || bn_y >= p {
+            return Ok(None);
+        }
+
         let mut point = match EcPoint::new(&group) {
             Ok(p) => p,
             Err(_) => return Err(CryptoError::Internal),

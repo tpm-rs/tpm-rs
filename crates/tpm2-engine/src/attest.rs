@@ -845,6 +845,11 @@ impl<P: Platform> Engine<'_, P> {
                 let eph_pub = EccPublicKey::<P::Crypto>::load(parms.curve_id, None, eph_point)
                     .map_err(|e| e.map_unsupported(TpmRc::CURVE.to_rc()))?
                     .ok_or(TpmRc::ECC_POINT.to_rc())?;
+                let mut eph_x: EccCoordBuffer = [0u8; tpm2::crypto::MAX_ECC_COORD_BYTES];
+                let mut eph_y: EccCoordBuffer = [0u8; tpm2::crypto::MAX_ECC_COORD_BYTES];
+                let eph_canon = eph_pub
+                    .point(&mut eph_x, &mut eph_y)
+                    .map_err(|e| e.map_unsupported(TpmRc::CURVE.to_rc()))?;
                 let mut z_x = Zeroizing::new([0u8; tpm2::crypto::MAX_ECC_COORD_BYTES]);
                 let mut z_y = Zeroizing::new([0u8; tpm2::crypto::MAX_ECC_COORD_BYTES]);
                 let low_order_rc = match parms.curve_id {
@@ -861,7 +866,7 @@ impl<P: Platform> Engine<'_, P> {
                     name_alg,
                     z.x.as_slice(),
                     label,
-                    (eph_point.x.as_slice(), parent_point.x.as_slice()),
+                    (eph_canon.x.as_slice(), parent_point.x.as_slice()),
                     &mut seed[..digest_size],
                 )
                 .map_err(|e| e.map_unsupported(TpmRc::HASH.to_rc()))?;
