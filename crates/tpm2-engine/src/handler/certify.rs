@@ -11,14 +11,18 @@ use tpm2::{
 use crate::Engine;
 use crate::attest::{resolve_attest_scheme, validate_in_scheme};
 use crate::dispatch::MAX_RESPONSE_BODY;
-use crate::handler::{marshal_response, to_entity_handles, unmarshal_command};
+use crate::handler::{to_entity_handles, unmarshal_command};
 use crate::platform::Platform;
+use crate::session::{
+    authorize_object_admin_at, authorize_optional_signer_at, marshal_response_with_sessions,
+    parse_sessions, require_two_auths,
+};
 
 /// Handles `TPM2_Certify` (Part 3, Section 18.2).
 pub(crate) fn certify<P: Platform>(
     engine: &mut Engine<'_, P>,
     _locality: Locality,
-    _tag: TpmiStCommandTag,
+    tag: TpmiStCommandTag,
     mut body: &[u8],
     rsp_body: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {
@@ -39,11 +43,12 @@ pub(crate) fn certify<P: Platform>(
         Some(h) => Some(engine.resolve_object(h, Position::handle(2))?),
     };
 
-    // Authorization checks (Part 3 §5.6): sequence objects have `authValue`
-    // available even without private key material (`SequenceType::Verify`).
-    if !certified.has_auth_available() || signer.is_some_and(|s| !s.has_auth_available()) {
-        return Err(TpmRc::AUTH_UNAVAILABLE);
-    }
+    // Authorization checks (Part 3 §5.5 & §5.6): `@objectHandle` requires
+    // ADMIN role (session 1) and `@signHandle` requires USER role (session 2).
+    let sessions = parse_sessions(tag, &mut body, 2, &engine.state.sessions)?;
+    let (obj_auth, sign_auth) = require_two_auths(&sessions)?;
+    authorize_object_admin_at::<P::Crypto>(certified, obj_auth, 1)?;
+    authorize_optional_signer_at::<P::Crypto>(signer, sign_auth, 2)?;
 
     let handles = to_entity_handles(raw_handles);
     let cmd: Certify<'_> = unmarshal_command(&handles, body)?;
@@ -90,11 +95,12 @@ pub(crate) fn certify<P: Platform>(
     // Re-borrow `attest` components cleanly for response marshaling.
     let attest =
         tpm2::Unmarshal::unmarshal(&mut &attest_buf[..attest_len]).map_err(|_| TpmRc::FAILURE)?;
-    Ok(marshal_response(
+    marshal_response_with_sessions(
         &responses::Certify {
             certify_info: Tpm2b(attest),
             signature,
         },
+        &sessions,
         rsp_body,
-    ))
+    )
 }

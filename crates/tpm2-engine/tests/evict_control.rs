@@ -518,13 +518,17 @@ fn evict_control_lifecycle_power_cycles_public_only_and_cross_commands() {
 
         // Dual persistent handles in one command: `Certify(p_srk, p_child)` uses both
         // of our 2 object slots cleanly, and `Certify(p_child, p_child)` aliases into 1 slot!
-        run_command(
+        run_command_with_sessions(
             &Certify {
                 object_handle: obj_handle(p_srk),
                 sign_handle: Some(obj_handle(p_child)),
                 qualifying_data: Tpm2bData::default(),
                 in_scheme: None,
             },
+            (
+                PasswordSession::new(b"k").unwrap(),
+                PasswordSession::new(b"cpw").unwrap(),
+            ),
             &mut engine,
             &mut rsp,
         )
@@ -537,25 +541,33 @@ fn evict_control_lifecycle_power_cycles_public_only_and_cross_commands() {
             Handle::RH_NULL,
             signing_template(TpmaObject::empty()),
         );
-        run_command(
+        run_command_with_sessions(
             &Certify {
                 object_handle: obj_handle(p_child),
                 sign_handle: Some(obj_handle(p_child)),
                 qualifying_data: Tpm2bData::default(),
                 in_scheme: None,
             },
+            (
+                PasswordSession::new(b"cpw").unwrap(),
+                PasswordSession::new(b"cpw").unwrap(),
+            ),
             &mut engine,
             &mut rsp,
         )
         .unwrap();
         assert_eq!(
-            run_command(
+            run_command_with_sessions(
                 &Certify {
                     object_handle: obj_handle(p_srk),
                     sign_handle: Some(obj_handle(p_child)),
                     qualifying_data: Tpm2bData::default(),
                     in_scheme: None,
                 },
+                (
+                    PasswordSession::new(b"k").unwrap(),
+                    PasswordSession::new(b"cpw").unwrap(),
+                ),
                 &mut engine,
                 &mut rsp,
             )

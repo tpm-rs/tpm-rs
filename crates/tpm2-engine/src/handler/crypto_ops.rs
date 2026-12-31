@@ -19,7 +19,7 @@ use crate::handler::{to_entity_handles, unmarshal_command};
 use crate::object::{LoadedObject, ObjectKey, resolve_object_with};
 use crate::platform::Platform;
 use crate::session::{
-    marshal_response_with_sessions, parse_sessions, require_single_auth, verify_password_auth,
+    authorize_object_user_at, marshal_response_with_sessions, parse_sessions, require_single_auth,
 };
 
 /// Authorizes USER-role password access to `obj` on session 1.
@@ -27,25 +27,7 @@ pub(crate) fn authorize_object_user<P: Platform>(
     obj: &LoadedObject<P::Crypto>,
     auth: &TpmsAuthCommand<'_>,
 ) -> Result<(), TpmRc> {
-    if obj.sequence.is_none() {
-        if !obj.has_auth_available() {
-            return Err(TpmRc::AUTH_UNAVAILABLE);
-        }
-        // Part 3 §5.6 item 7.1: USER role with `userWithAuth` clear requires a
-        // policy session (`TPM_RC_POLICY_FAIL`).
-        if !obj.object_attributes.contains(TpmaObject::USER_WITH_AUTH) {
-            return Err(TpmRc::POLICY_FAIL.with(Position::session(1)));
-        }
-    }
-    if !verify_password_auth::<P::Crypto>(auth, obj.auth_value.as_slice()) {
-        let rc = if obj.sequence.is_some() || obj.object_attributes.contains(TpmaObject::NO_DA) {
-            TpmRc::BAD_AUTH
-        } else {
-            TpmRc::AUTH_FAIL
-        };
-        return Err(rc.with(Position::session(1)));
-    }
-    Ok(())
+    authorize_object_user_at::<P::Crypto>(obj, auth, 1)
 }
 
 /// Handles `TPM2_HMAC` (Part 3, Section 15.5).

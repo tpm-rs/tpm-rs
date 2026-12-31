@@ -754,7 +754,7 @@ fn full_hierarchy_and_cross_command_integration() {
     // Exercise `TPM2_CertifyCreation` using the `creationTicket` returned by `TPM2_Create`!
     {
         let mut rsp = [0u8; MAX_RESPONSE_SIZE];
-        let cert = run_command(
+        let cert = run_command_with_sessions(
             &CertifyCreation {
                 sign_handle: Some(obj_handle(h_sign)),
                 object_handle: obj_handle(h_sign),
@@ -766,6 +766,7 @@ fn full_hierarchy_and_cross_command_integration() {
                     Tpm2bDigest::new(&sign_tk_d).unwrap(),
                 ),
             },
+            PasswordSession::new(b"signpw").unwrap(),
             &mut engine,
             &mut rsp,
         )
@@ -776,13 +777,17 @@ fn full_hierarchy_and_cross_command_integration() {
     // Exercise `TPM2_Certify` & `TPM2_Quote` using `h_sign`!
     {
         let mut rsp = [0u8; MAX_RESPONSE_SIZE];
-        let cert = run_command(
+        let cert = run_command_with_sessions(
             &Certify {
                 object_handle: obj_handle(h_srk),
                 sign_handle: Some(obj_handle(h_sign)),
                 qualifying_data: Tpm2bData::default(),
                 in_scheme: None,
             },
+            (
+                PasswordSession::new(b"srk").unwrap(),
+                PasswordSession::new(b"signpw").unwrap(),
+            ),
             &mut engine,
             &mut rsp,
         )
@@ -790,13 +795,14 @@ fn full_hierarchy_and_cross_command_integration() {
         assert!(cert.signature.is_some());
 
         let mut rsp2 = [0u8; MAX_RESPONSE_SIZE];
-        let q = run_command(
+        let q = run_command_with_sessions(
             &Quote {
                 sign_handle: Some(obj_handle(h_sign)),
                 qualifying_data: Tpm2bData::default(),
                 in_scheme: None,
                 pcr_select: pcr0_sel,
             },
+            PasswordSession::new(b"signpw").unwrap(),
             &mut engine,
             &mut rsp2,
         )
@@ -823,13 +829,17 @@ fn full_hierarchy_and_cross_command_integration() {
         let secret = cred.secret.as_slice().to_vec();
 
         let mut rsp2 = [0u8; MAX_RESPONSE_SIZE];
-        let act = run_command(
+        let act = run_command_with_sessions(
             &ActivateCredential {
                 activate_handle: obj_handle(h_sign),
                 key_handle: obj_handle(h_srk),
                 credential_blob: tpm2::Tpm2bIdObject::new(&cred_blob).unwrap(),
                 secret: Tpm2bEncryptedSecret::new(&secret).unwrap(),
             },
+            (
+                PasswordSession::new(b"signpw").unwrap(),
+                PasswordSession::new(b"srk").unwrap(),
+            ),
             &mut engine,
             &mut rsp2,
         )

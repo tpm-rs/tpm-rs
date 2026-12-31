@@ -4,12 +4,13 @@
 use tpm2::crypto::Crypto;
 use tpm2::errors::{Position, TpmRc, UnmarshalError};
 use tpm2::{
-    Handle, Marshal, Response, Tpm2bAuth, Tpm2bData, Tpm2bNonce, TpmHt, TpmaSession,
+    Handle, Marshal, Response, Tpm2bAuth, Tpm2bData, Tpm2bNonce, TpmHt, TpmaObject, TpmaSession,
     TpmiStCommandTag, TpmsAuthCommand, TpmsAuthResponse, Unmarshal,
 };
 use zeroize::Zeroizing;
 
 use crate::dispatch::MAX_RESPONSE_BODY;
+use crate::object::LoadedObject;
 use crate::platform::SlotStorage;
 use crate::state::{MAX_ACTIVE_SESSIONS, SESSION_INDEX_MASK, Session, SessionStore};
 
@@ -49,6 +50,94 @@ pub(crate) fn require_single_auth<'a>(
     sessions: &'a ParsedSessions<'a>,
 ) -> Result<&'a TpmsAuthCommand<'a>, TpmRc> {
     sessions.as_slice().first().ok_or(TpmRc::AUTH_MISSING)
+}
+
+/// Returns the first two authorization sessions or [`TpmRc::AUTH_MISSING`].
+pub(crate) fn require_two_auths<'a>(
+    sessions: &'a ParsedSessions<'a>,
+) -> Result<(&'a TpmsAuthCommand<'a>, &'a TpmsAuthCommand<'a>), TpmRc> {
+    match sessions.as_slice() {
+        [first, second, ..] => Ok((first, second)),
+        _ => Err(TpmRc::AUTH_MISSING),
+    }
+}
+
+/// Authorizes USER-role password access to `obj` on `session_num` (1-indexed).
+pub(crate) fn authorize_object_user_at<C: Crypto>(
+    obj: &LoadedObject<C>,
+    auth: &TpmsAuthCommand<'_>,
+    session_num: u8,
+) -> Result<(), TpmRc> {
+    let pos = Position::session(session_num);
+    if obj.sequence.is_none() {
+        if !obj.has_auth_available() {
+            return Err(TpmRc::AUTH_UNAVAILABLE);
+        }
+        // Part 3 §5.6 item 7.1: USER role with `userWithAuth` clear requires a
+        // policy session (`TPM_RC_POLICY_FAIL`).
+        if !obj.object_attributes.contains(TpmaObject::USER_WITH_AUTH) {
+            return Err(TpmRc::POLICY_FAIL.with(pos));
+        }
+    }
+    if !verify_password_auth::<C>(auth, obj.auth_value.as_slice()) {
+        let rc = if obj.sequence.is_some() || obj.object_attributes.contains(TpmaObject::NO_DA) {
+            TpmRc::BAD_AUTH
+        } else {
+            TpmRc::AUTH_FAIL
+        };
+        return Err(rc.with(pos));
+    }
+    Ok(())
+}
+
+/// Authorizes ADMIN-role password access to `obj` on `session_num` (1-indexed).
+pub(crate) fn authorize_object_admin_at<C: Crypto>(
+    obj: &LoadedObject<C>,
+    auth: &TpmsAuthCommand<'_>,
+    session_num: u8,
+) -> Result<(), TpmRc> {
+    let pos = Position::session(session_num);
+    if obj.sequence.is_none() {
+        if !obj.has_auth_available() {
+            return Err(TpmRc::AUTH_UNAVAILABLE);
+        }
+        // Part 3 §5.6 item 5.1: ADMIN role with `adminWithPolicy` set requires
+        // a policy session (`TPM_RC_AUTH_TYPE`).
+        if obj
+            .object_attributes
+            .contains(TpmaObject::ADMIN_WITH_POLICY)
+        {
+            return Err(TpmRc::AUTH_TYPE);
+        }
+    }
+    if !verify_password_auth::<C>(auth, obj.auth_value.as_slice()) {
+        let rc = if obj.sequence.is_some() || obj.object_attributes.contains(TpmaObject::NO_DA) {
+            TpmRc::BAD_AUTH
+        } else {
+            TpmRc::AUTH_FAIL
+        };
+        return Err(rc.with(pos));
+    }
+    Ok(())
+}
+
+/// Authorizes USER-role password access to an optional signing handle (`None`
+/// represents `TPM_RH_NULL`, which has an empty `authValue` and is DA-exempt)
+/// on `session_num` (1-indexed).
+pub(crate) fn authorize_optional_signer_at<C: Crypto>(
+    signer: Option<&LoadedObject<C>>,
+    auth: &TpmsAuthCommand<'_>,
+    session_num: u8,
+) -> Result<(), TpmRc> {
+    match signer {
+        Some(obj) => authorize_object_user_at::<C>(obj, auth, session_num),
+        None => {
+            if !verify_password_auth::<C>(auth, &[]) {
+                return Err(TpmRc::BAD_AUTH.with(Position::session(session_num)));
+            }
+            Ok(())
+        }
+    }
 }
 
 /// Parses the authorization area following the handle area when `tag` is
