@@ -42,6 +42,7 @@ pub use dispatch::{MAX_COMMAND_SIZE, MAX_RESPONSE_SIZE};
 pub struct Engine<'a, P: Platform> {
     pub(crate) platform: &'a mut P,
     pub(crate) state: &'a mut State<P>,
+    pub(crate) command_had_audit_session: bool,
 }
 
 impl<'a, P: Platform> Engine<'a, P> {
@@ -68,7 +69,11 @@ impl<'a, P: Platform> Engine<'a, P> {
         state.clock_ms = state.nv.orderly.clock;
         state.last_timer_ms = platform.time_ms();
         state.timer_stopped = true;
-        Self { platform, state }
+        Self {
+            platform,
+            state,
+            command_had_audit_session: false,
+        }
     }
 
     /// Returns a shared reference to the engine's [`Platform`].
@@ -193,14 +198,16 @@ impl<'a, P: Platform> Engine<'a, P> {
         rsp_body: &mut [u8; MAX_RESPONSE_BODY],
     ) -> Result<(TpmiStCommandTag, usize), TpmRc> {
         let cmd_len = cmd.len();
-        let hdr = CommandHeader::unmarshal(&mut cmd).map_err(|_| TpmRc::FAILURE)?;
-        if u32::try_from(cmd_len) != Ok(hdr.size)
+        let tag = TpmiStCommandTag::unmarshal(&mut cmd).map_err(|_| TpmRc::FAILURE)?;
+        let size = u32::unmarshal(&mut cmd).map_err(|_| TpmRc::FAILURE)?;
+        if u32::try_from(cmd_len) != Ok(size)
             || cmd_len > MAX_COMMAND_SIZE
-            || hdr.tag != TpmiStCommandTag::NoSessions
+            || tag != TpmiStCommandTag::NoSessions
         {
             return Err(TpmRc::FAILURE);
         }
-        let body_len = match hdr.code {
+        let code = TpmCc::unmarshal(&mut cmd).map_err(|_| TpmRc::FAILURE)?;
+        let body_len = match code {
             TpmCc::GetTestResult => {
                 handler::get_test_result::get_test_result_failure_mode(self, cmd, rsp_body)?
             }
@@ -219,13 +226,19 @@ impl<'a, P: Platform> Engine<'a, P> {
         rsp_body: &mut [u8; MAX_RESPONSE_BODY],
     ) -> Result<(TpmiStCommandTag, usize), TpmRc> {
         let cmd_len = cmd.len();
-        let hdr = CommandHeader::unmarshal(&mut cmd).map_err(|e| match e {
+        // Part 3 §5.3 (`ExecCommand.c:121-146`): unmarshal `tag`, then
+        // `commandSize`, validate `commandSize == cmd_len <= MAX_COMMAND_SIZE`,
+        // and only then unmarshal `commandCode`.
+        let tag = TpmiStCommandTag::unmarshal(&mut cmd).map_err(|e| match e {
             UnmarshalError::Tag => TpmRc::BAD_TAG,
             other => other.to_rc(),
         })?;
-        if u32::try_from(cmd_len) != Ok(hdr.size) || cmd_len > MAX_COMMAND_SIZE {
+        let size = u32::unmarshal(&mut cmd).map_err(UnmarshalError::to_rc)?;
+        if u32::try_from(cmd_len) != Ok(size) || cmd_len > MAX_COMMAND_SIZE {
             return Err(TpmRc::COMMAND_SIZE);
         }
+        let code = TpmCc::unmarshal(&mut cmd).map_err(UnmarshalError::to_rc)?;
+        let hdr = CommandHeader { tag, size, code };
         let handler = dispatch::handler(hdr.code).ok_or(TpmRc::COMMAND_CODE)?;
 
         if self.state.startup_locality.is_some() == (hdr.code == TpmCc::Startup) {
@@ -274,15 +287,22 @@ impl<'a, P: Platform> Engine<'a, P> {
             self.update_time();
         }
 
+        self.command_had_audit_session = false;
         let body_len = handler(self, locality, hdr.tag, cmd, rsp_body)?;
         // Part 1 §17.2 (see also `docs/specs/SpecBugs.md` Spec Bug 8): commands
         // that forbid sessions (`NO_SESSIONS`: Startup, ContextSave,
         // ContextLoad, FlushContext) do not clear the current exclusive audit
         // session (`FlushContext` clears it only when flushing that session).
-        if !matches!(
-            hdr.code,
-            TpmCc::Startup | TpmCc::ContextSave | TpmCc::ContextLoad | TpmCc::FlushContext
-        ) {
+        // Commands that executed with an audit session updated exclusivity in
+        // `write_response_bytes` (`UpdateAuditSessionStatus`), so only clear
+        // exclusivity here when a session-allowing command completed without an
+        // audit session.
+        if !self.command_had_audit_session
+            && !matches!(
+                hdr.code,
+                TpmCc::Startup | TpmCc::ContextSave | TpmCc::ContextLoad | TpmCc::FlushContext
+            )
+        {
             self.state.sessions.clear_exclusive_audit();
         }
         Ok((hdr.tag, body_len))

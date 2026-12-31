@@ -7,14 +7,14 @@ use tpm2::crypto::{
 };
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{
-    Alg, AlgSym, Handle, Locality, Name, Tpm2bNonce, TpmNt, TpmSe, TpmaNv, TpmaObject,
+    Alg, AlgSym, Handle, Locality, Name, Tpm2bNonce, TpmCc, TpmNt, TpmSe, TpmaNv, TpmaObject,
     TpmiAlgCipherMode, TpmiAlgHash, TpmiAlgSymMode, TpmiStCommandTag, TpmtRsaScheme, TpmtSymDef,
     UnmarshalCommand,
 };
 use zeroize::Zeroizing;
 
 use crate::Engine;
-use crate::dispatch::MAX_RESPONSE_BODY;
+use crate::dispatch::{MAX_COMMAND_SIZE, MAX_RESPONSE_BODY};
 use crate::handler::{to_entity_handles, unmarshal_command};
 use crate::object::{AuthBuf, ObjectKey};
 use crate::platform::Platform;
@@ -71,7 +71,16 @@ pub(crate) fn start_auth_session<P: Platform>(
         None
     };
 
-    let sessions = parse_sessions(tag, &mut body, 0, &engine.state.sessions)?;
+    let mut sessions = parse_sessions(
+        TpmCc::StartAuthSession,
+        tag,
+        &mut body,
+        &raw_handles,
+        0,
+        &engine.state.sessions,
+    )?;
+    let mut decrypt_buf = Zeroizing::new([0u8; MAX_COMMAND_SIZE]);
+    let body = engine.finish_command_sessions(&mut sessions, body, &mut decrypt_buf)?;
     let handles = to_entity_handles(raw_handles);
     let cmd: StartAuthSession<'_> = unmarshal_command(&handles, body)?;
 
@@ -302,6 +311,7 @@ pub(crate) fn start_auth_session<P: Platform>(
 
     let nonce_tpm = Tpm2bNonce::new(nonce_tpm_slice).ok_or(TpmRc::FAILURE)?;
     marshal_handle_response_with_sessions(
+        engine,
         &responses::StartAuthSession {
             session_handle,
             nonce_tpm,

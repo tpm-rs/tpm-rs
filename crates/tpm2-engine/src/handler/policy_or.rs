@@ -21,7 +21,15 @@ pub(crate) fn policy_or<P: Platform>(
 ) -> Result<usize, TpmRc> {
     let raw_handles = PolicyOR::unmarshal_handles(&mut body)?;
     let _ = engine.resolve_policy_session(raw_handles[0], Position::handle(1))?;
-    let sessions = parse_sessions(tag, &mut body, 0, &engine.state.sessions)?;
+    let mut sessions = parse_sessions(
+        TpmCc::PolicyOR,
+        tag,
+        &mut body,
+        &raw_handles,
+        0,
+        &engine.state.sessions,
+    )?;
+    engine.verify_non_auth_sessions(&mut sessions)?;
     let handles = to_entity_handles(raw_handles);
     let cmd: PolicyOR<'_> = unmarshal_command(&handles, body)?;
 
@@ -58,5 +66,5 @@ pub(crate) fn policy_or<P: Platform>(
         .map_err(|e| e.map_unsupported(TpmRc::HASH.to_rc()))?;
     policy.digest = new_digest.to_buf();
 
-    marshal_empty_response_with_sessions(&sessions, rsp_body)
+    marshal_empty_response_with_sessions(engine, &sessions, rsp_body)
 }

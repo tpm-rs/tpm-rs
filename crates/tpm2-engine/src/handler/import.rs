@@ -3,13 +3,13 @@
 use tpm2::commands::{Import, responses};
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{
-    Locality, Marshal, Name, Tpm2bPrivate, TpmaObject, TpmiAlgHash, TpmiAlgSymMode,
+    Locality, Marshal, Name, Tpm2bPrivate, TpmCc, TpmaObject, TpmiAlgHash, TpmiAlgSymMode,
     TpmiStCommandTag, TpmtSensitive, Unmarshal, UnmarshalCommand,
 };
 use zeroize::Zeroizing;
 
 use crate::Engine;
-use crate::dispatch::MAX_RESPONSE_BODY;
+use crate::dispatch::{MAX_COMMAND_SIZE, MAX_RESPONSE_BODY};
 use crate::handler::crypto_ops::authorize_object_user;
 use crate::handler::{to_entity_handles, unmarshal_command};
 use crate::object::ObjectKey;
@@ -21,9 +21,7 @@ use crate::object_validation::{
     validate_public_backend_support,
 };
 use crate::platform::Platform;
-use crate::session::{
-    marshal_response_with_sessions, parse_sessions, require_single_auth, strip_trailing_zeros,
-};
+use crate::session::{marshal_response_with_sessions, parse_sessions, strip_trailing_zeros};
 
 /// Handles `TPM2_Import` (Part 3, Section 13.3).
 pub(crate) fn import<P: Platform>(
@@ -38,9 +36,17 @@ pub(crate) fn import<P: Platform>(
     engine.ensure_object_loaded(parent_handle, Position::handle(1), false)?;
     let parent = engine.resolve_object(parent_handle, Position::handle(1))?;
 
-    let sessions = parse_sessions(tag, &mut body, 1, &engine.state.sessions)?;
-    let auth = require_single_auth(&sessions)?;
-    authorize_object_user::<P>(parent, auth)?;
+    let mut sessions = parse_sessions(
+        TpmCc::Import,
+        tag,
+        &mut body,
+        &raw_handles,
+        1,
+        &engine.state.sessions,
+    )?;
+    authorize_object_user(engine, &mut sessions, 0, parent)?;
+    let mut decrypt_buf = Zeroizing::new([0u8; MAX_COMMAND_SIZE]);
+    let body = engine.finish_command_sessions(&mut sessions, body, &mut decrypt_buf)?;
     let handles = to_entity_handles(raw_handles);
     let cmd: Import<'_> = unmarshal_command(&handles, body)?;
 
@@ -218,5 +224,10 @@ pub(crate) fn import<P: Platform>(
     )?;
 
     let out_private = Tpm2bPrivate::new(&priv_buf[..priv_len]).ok_or(TpmRc::FAILURE)?;
-    marshal_response_with_sessions(&responses::Import { out_private }, &sessions, rsp_body)
+    marshal_response_with_sessions(
+        engine,
+        &responses::Import { out_private },
+        &sessions,
+        rsp_body,
+    )
 }

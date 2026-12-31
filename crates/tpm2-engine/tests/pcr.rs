@@ -224,8 +224,27 @@ fn pcr_read_initial_values_filtering_and_pagination() {
     assert_eq!(read_pcr_sha256(&mut engine, 22).1, [0xFF; 32]);
     assert_eq!(read_pcr_sha256(&mut engine, 23).1, [0x00; 32]);
 
-    // Request unallocated SHA-1 and SM3 banks (SHA-1 is supported by RustCrypto
-    // without a PCR bank; SM3 is unsupported by RustCrypto) plus all 24 SHA-256
+    // Unsupported hash algorithm (`SM3_256` on BoringSSL) is rejected with `HASH + P1`
+    // per `TPMI_ALG_HASH` unmarshaling rules (`tcgtpm` `TPMS_PCR_SELECTION_Unmarshal`).
+    let mut rsp_buf = [0u8; MAX_RESPONSE_SIZE];
+    let unsupported_sel = TpmlPcrSelection::new(&[TpmsPcrSelection {
+        hash: TpmiAlgHash::Sm3_256,
+        selection: TpmsPcrSelect::new(&[0xFF, 0xFF, 0xFF]).unwrap(),
+    }])
+    .unwrap();
+    assert_eq!(
+        run_command(
+            &PCRRead {
+                pcr_selection_in: unsupported_sel,
+            },
+            &mut engine,
+            &mut rsp_buf,
+        )
+        .unwrap_err(),
+        ClientError::Tpm(TpmRc::HASH.with(Position::parameter(1)))
+    );
+
+    // Request unallocated-but-supported SHA-1 and SHA-384 banks plus all 24 SHA-256
     // PCRs:
     // - Both unallocated banks stay in `pcr_selection_out` with all bits cleared
     //   (no error and no failure mode).
@@ -236,7 +255,7 @@ fn pcr_read_initial_values_filtering_and_pagination() {
             selection: TpmsPcrSelect::new(&[0xFF, 0xFF, 0xFF]).unwrap(),
         },
         TpmsPcrSelection {
-            hash: TpmiAlgHash::Sm3_256,
+            hash: TpmiAlgHash::Sha384,
             selection: TpmsPcrSelect::new(&[0xFF, 0xFF, 0xFF]).unwrap(),
         },
         TpmsPcrSelection {
@@ -245,7 +264,6 @@ fn pcr_read_initial_values_filtering_and_pagination() {
         },
     ])
     .unwrap();
-    let mut rsp_buf = [0u8; MAX_RESPONSE_SIZE];
     let rsp = run_command(
         &PCRRead {
             pcr_selection_in: sel,
@@ -510,7 +528,8 @@ fn pcr_locality_and_tcb_group_rules() {
     .unwrap();
     assert_eq!(read_pcr_sha256(&mut engine, 17).0, 21);
 
-    // PCR 20 requires locality 1–3, increments the counter, and does NOT clear orderly_state.
+    // PCR 20 requires locality 1–3, increments `pcrUpdateCounter` (saved by
+    // `TPM2_Shutdown(STATE)` per Part 3 §9.3), and therefore clears `orderly_state`.
     run_command(
         &Shutdown {
             shutdown_type: TpmSu::Clear,
@@ -544,10 +563,17 @@ fn pcr_locality_and_tcb_group_rules() {
     )
     .unwrap();
     assert_eq!(read_pcr_sha256(&mut engine, 20).0, 22);
-    assert_eq!(
-        engine.state().nv.persistent.orderly_state,
-        Some(OrderlyState::Clear)
-    );
+    assert_eq!(engine.state().nv.persistent.orderly_state, None);
+
+    // Re-enter orderly shutdown so the `no_increment` PCRs below verify they do NOT clear it.
+    run_command(
+        &Shutdown {
+            shutdown_type: TpmSu::Clear,
+        },
+        &mut engine,
+        &mut rsp_buf,
+    )
+    .unwrap();
 
     // PCRs 16, 21, 22, and 23 have `no_increment` set and are not state-saved.
     // PCR 21–22 only allow extend from locality 2.
@@ -686,7 +712,7 @@ fn pcr_unsupported_hash_counter_overflow_and_startup_locality() {
     }
 
     // Platform with no crypto hash support (`TestCrypto`) but a SHA-256 PCR bank:
-    // - PCR_Read reads directly from the bank without checking crypto support.
+    // - PCR_Read rejects unsupported hashes with HASH + P1 (`TPMI_ALG_HASH`).
     // - PCR_Extend rejects unsupported hashes with HASH + P1 (including TPM_RH_NULL).
     // - PCR_Event enters FAILURE without clearing orderly_state.
     {
@@ -695,7 +721,22 @@ fn pcr_unsupported_hash_counter_overflow_and_startup_locality() {
         let mut no_hash_engine =
             start_engine(&mut no_hash_platform, &mut no_hash_state, TpmSu::Clear);
 
-        assert_eq!(read_pcr_sha256(&mut no_hash_engine, 0), (20, [0x00; 32]));
+        let sha256_sel = TpmlPcrSelection::new(&[TpmsPcrSelection {
+            hash: TpmiAlgHash::Sha256,
+            selection: TpmsPcrSelect::new(&[0x01, 0x00, 0x00]).unwrap(),
+        }])
+        .unwrap();
+        assert_eq!(
+            run_command(
+                &PCRRead {
+                    pcr_selection_in: sha256_sel,
+                },
+                &mut no_hash_engine,
+                &mut rsp_buf,
+            )
+            .unwrap_err(),
+            ClientError::Tpm(TpmRc::HASH.with(Position::parameter(1)))
+        );
 
         let d = [0x22u8; 32];
         let sha256_digests = TpmlDigestValues::new(&[TpmtHa::Sha256(&d)]).unwrap();

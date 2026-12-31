@@ -7,7 +7,7 @@ use tpm2::crypto::{
 };
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{
-    Alg, AlgSym, Hkdf, Locality, TpmEccCurve, TpmiAlgHash, TpmiAlgSymMode, TpmiMldsaParms,
+    Alg, AlgSym, Hkdf, Locality, TpmCc, TpmEccCurve, TpmiAlgHash, TpmiAlgSymMode, TpmiMldsaParms,
     TpmiMlkemParms, TpmiRsaKeyBits, TpmiStCommandTag, TpmtEccScheme, TpmtRsaScheme,
     TpmtSymDefObject, Unmarshal,
 };
@@ -31,14 +31,22 @@ pub(crate) fn test_parms<P: Platform>(
     mut body: &[u8],
     rsp_body: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {
-    let sessions = parse_sessions(tag, &mut body, 0, &engine.state.sessions)?;
+    let mut sessions = parse_sessions(
+        TpmCc::TestParms,
+        tag,
+        &mut body,
+        &[],
+        0,
+        &engine.state.sessions,
+    )?;
+    engine.verify_non_auth_sessions(&mut sessions)?;
 
     unmarshal_and_validate_public_parms::<P::Crypto>(&mut body)?;
     if !body.is_empty() {
         return Err(TpmRc::SIZE.to_rc());
     }
 
-    marshal_empty_response_with_sessions(&sessions, rsp_body)
+    marshal_empty_response_with_sessions(engine, &sessions, rsp_body)
 }
 
 fn unmarshal_p1<'a, T: Unmarshal<'a>>(src: &mut &'a [u8]) -> Result<T, TpmRc> {

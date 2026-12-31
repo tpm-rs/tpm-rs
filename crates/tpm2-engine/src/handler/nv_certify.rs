@@ -5,20 +5,20 @@ use tpm2::crypto::{HashContext, MAX_SIGNATURE_BYTES, SignatureBuffer};
 use tpm2::errors::{Position, TpmRc};
 use tpm2::limits::MAX_NV_BUFFER_SIZE;
 use tpm2::{
-    Handle, Locality, Marshal, Tpm2b, Tpm2bData, Tpm2bDigest, Tpm2bMaxNvBuffer, TpmHt, TpmNt,
-    TpmaNv, TpmiAlgHash, TpmiStCommandTag, TpmsAttest, TpmsNvCertifyInfo, TpmsNvDigestCertifyInfo,
-    TpmtSigScheme, TpmuAttest, Unmarshal, UnmarshalCommand,
+    Handle, Locality, Marshal, Tpm2b, Tpm2bData, Tpm2bDigest, Tpm2bMaxNvBuffer, TpmCc, TpmHt,
+    TpmNt, TpmaNv, TpmiAlgHash, TpmiStCommandTag, TpmsAttest, TpmsNvCertifyInfo,
+    TpmsNvDigestCertifyInfo, TpmtSigScheme, TpmuAttest, Unmarshal, UnmarshalCommand,
 };
 use zeroize::Zeroizing;
 
 use crate::Engine;
 use crate::attest::{attest_hash_alg, resolve_attest_scheme, unmarshal_and_validate_in_scheme};
-use crate::dispatch::MAX_RESPONSE_BODY;
+use crate::dispatch::{MAX_COMMAND_SIZE, MAX_RESPONSE_BODY};
 use crate::handler::crypto_ops::authorize_object_user;
-use crate::nv::IndexState;
 use crate::nv::index::nv_read_access_checks;
+use crate::nv::{IndexState, map_nv_storage_err};
 use crate::platform::Platform;
-use crate::session::{marshal_response_with_sessions, parse_sessions, verify_password_auth};
+use crate::session::{marshal_response_with_sessions, parse_sessions};
 
 /// Handles `TPM2_NV_Certify` (Part 3, Section 31.16).
 pub(crate) fn nv_certify<P: Platform>(
@@ -58,21 +58,23 @@ pub(crate) fn nv_certify<P: Platform>(
 
     // Session area validation and USER-role authorizations for `@signHandle`
     // (Auth Index 1) and `@authHandle` (Auth Index 2) (Part 3 §5.5–§5.6).
-    let sessions = parse_sessions(tag, &mut body, 2, &engine.state.sessions)?;
-    let sign_auth = &sessions.as_slice()[0];
+    let mut sessions = parse_sessions(
+        TpmCc::NVCertify,
+        tag,
+        &mut body,
+        &raw_handles,
+        2,
+        &engine.state.sessions,
+    )?;
     match signer {
-        Some(s) => authorize_object_user::<P>(s, sign_auth)?,
-        None => {
-            if !verify_password_auth::<P::Crypto>(sign_auth, &[]) {
-                return Err(TpmRc::BAD_AUTH.with(Position::session(1)));
-            }
-        }
+        Some(s) => authorize_object_user(engine, &mut sessions, 0, s)?,
+        None => engine.verify_auth_session(&mut sessions, 0, &[], true)?,
     }
 
     // Part 3 §31.1: checking `TPMA_NV_WRITTEN` on self-authorized `NV_Certify`
     // precedes verifying the NV Index `authValue` (returning `NV_UNINITIALIZED`
     // without triggering DA), while preserving `AUTH_UNAVAILABLE` when
-    // `AUTHREAD` is clear or for unsupported PIN indices.
+    // `AUTHREAD` is clear or for unwritten PIN indices.
     if auth_handle == nv_index
         && header.attributes.contains(TpmaNv::AUTHREAD)
         && !matches!(
@@ -84,13 +86,19 @@ pub(crate) fn nv_certify<P: Platform>(
         return Err(TpmRc::NV_UNINITIALIZED);
     }
     engine.authorize_nv_handle(
-        &sessions,
+        &mut sessions,
         1,
         auth_handle,
         Position::handle(2),
         Some(auth_header.as_ref().unwrap_or(&header)),
         false,
     )?;
+    let mut decrypt_buf = Zeroizing::new([0u8; MAX_COMMAND_SIZE]);
+    let mut body = engine.finish_command_sessions(&mut sessions, body, &mut decrypt_buf)?;
+    let signer = match sign_handle {
+        None => None,
+        Some(h) => Some(engine.resolve_object(h, Position::handle(1))?),
+    };
 
     // Unmarshal and validate command parameters in strict wire order
     // (P1: `qualifyingData`, P2: `inScheme`, P3: `size`, P4: `offset`,
@@ -141,7 +149,7 @@ pub(crate) fn nv_certify<P: Platform>(
                 .nv
                 .index
                 .read_item(nv_index.0, read_off, &mut nv_data[..len])
-                .map_err(|_| TpmRc::FAILURE)?;
+                .map_err(map_nv_storage_err)?;
         }
         TpmuAttest::Nv(TpmsNvCertifyInfo {
             index_name: nv_name.as_name(),
@@ -175,7 +183,7 @@ pub(crate) fn nv_certify<P: Platform>(
                 .nv
                 .index
                 .read_item(nv_index.0, read_off, &mut nv_data[..chunk_len])
-                .map_err(|_| TpmRc::FAILURE)?;
+                .map_err(map_nv_storage_err)?;
             ctx.update(&nv_data[..chunk_len])
                 .map_err(|e| e.map_unsupported(TpmRc::HASH.with(Position::parameter(2))))?;
             pos += chunk_len;
@@ -210,6 +218,7 @@ pub(crate) fn nv_certify<P: Platform>(
     let attest =
         TpmsAttest::unmarshal(&mut &attest_buf[..attest_len]).map_err(|_| TpmRc::FAILURE)?;
     marshal_response_with_sessions(
+        engine,
         &responses::NVCertify {
             certify_info: Tpm2b(attest),
             signature,

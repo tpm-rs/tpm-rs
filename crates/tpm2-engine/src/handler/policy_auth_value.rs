@@ -21,7 +21,15 @@ pub(crate) fn policy_auth_value<P: Platform>(
 ) -> Result<usize, TpmRc> {
     let raw_handles = PolicyAuthValue::unmarshal_handles(&mut body)?;
     let _ = engine.resolve_policy_session(raw_handles[0], Position::handle(1))?;
-    let sessions = parse_sessions(tag, &mut body, 0, &engine.state.sessions)?;
+    let mut sessions = parse_sessions(
+        TpmCc::PolicyAuthValue,
+        tag,
+        &mut body,
+        &raw_handles,
+        0,
+        &engine.state.sessions,
+    )?;
+    engine.verify_non_auth_sessions(&mut sessions)?;
     let handles = to_entity_handles(raw_handles);
     let _cmd: PolicyAuthValue = unmarshal_command(&handles, body)?;
 
@@ -34,5 +42,5 @@ pub(crate) fn policy_auth_value<P: Platform>(
         policy.is_password_needed = false;
     }
 
-    marshal_empty_response_with_sessions(&sessions, rsp_body)
+    marshal_empty_response_with_sessions(engine, &sessions, rsp_body)
 }

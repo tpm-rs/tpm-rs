@@ -982,12 +982,12 @@ fn encapsulate_and_decapsulate_error_cases() {
     );
     engine.state_mut().objects.insert(kem_obj).unwrap();
 
-    // Wrong ciphertext lengths for ML-KEM-768 (1088 bytes) -> bare TPM_RC_PARMS.
+    // Wrong ciphertext lengths for ML-KEM-768 (1088 bytes) -> TPM_RC_PARMS + P1.
     for size in [0usize, 1, 768, 1087, 1089, 1568] {
         let bad_ct = vec![0x5Au8; size];
         assert_eq!(
             exec_decapsulate(&mut engine, h_kem, b"pw", &bad_ct),
-            Err(ClientError::Tpm(TpmRc::PARMS.to_rc())),
+            Err(ClientError::Tpm(TpmRc::PARMS.with(Position::parameter(1)))),
             "ciphertext length {size}"
         );
     }

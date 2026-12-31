@@ -6,9 +6,10 @@ use tpm2::{
     Handle, Locality, Name, Tpm2bDigest, Tpm2bTimeout, TpmCc, TpmNt, TpmSt, TpmiAlgHash,
     TpmiStCommandTag, TpmtHaBuf, TpmtTkAuth, UnmarshalCommand,
 };
+use zeroize::Zeroizing;
 
 use crate::Engine;
-use crate::dispatch::MAX_RESPONSE_BODY;
+use crate::dispatch::{MAX_COMMAND_SIZE, MAX_RESPONSE_BODY};
 use crate::handler::crypto_ops::authorize_object_user;
 use crate::handler::{to_entity_handles, unmarshal_command};
 use crate::platform::Platform;
@@ -16,9 +17,7 @@ use crate::policy::{
     AUTH_TIMEOUT_SIZE, ResolvedEntity, compute_auth_timeout, encode_auth_timeout,
     extend_policy_digest_two_step,
 };
-use crate::session::{
-    marshal_response_with_sessions, parse_sessions, require_single_auth, verify_password_auth,
-};
+use crate::session::{marshal_response_with_sessions, parse_sessions};
 
 /// Handles `TPM2_PolicySecret` (Part 3, Section 23.4).
 pub(crate) fn policy_secret<P: Platform>(
@@ -38,16 +37,22 @@ pub(crate) fn policy_secret<P: Platform>(
     let is_trial = session.is_trial();
 
     // Session parsing and USER-role authorization on `authHandle` (Part 3 §5.5–§5.6).
-    let sessions = parse_sessions(tag, &mut body, 1, &engine.state.sessions)?;
-    let auth = require_single_auth(&sessions)?;
+    let mut sessions = parse_sessions(
+        TpmCc::PolicySecret,
+        tag,
+        &mut body,
+        &raw_handles,
+        1,
+        &engine.state.sessions,
+    )?;
     match &resolved_entity {
         ResolvedEntity::Object(h) => {
             let obj = engine.state.objects.get(*h).ok_or(TpmRc::FAILURE)?;
-            authorize_object_user::<P>(obj, auth)?;
+            authorize_object_user(engine, &mut sessions, 0, obj)?;
         }
         ResolvedEntity::NvIndex(hdr) => {
             engine.authorize_nv_handle(
-                &sessions,
+                &mut sessions,
                 0,
                 auth_handle,
                 Position::handle(1),
@@ -56,35 +61,21 @@ pub(crate) fn policy_secret<P: Platform>(
             )?;
         }
         ResolvedEntity::Pcr(_) => {
-            if !verify_password_auth::<P::Crypto>(auth, &[]) {
-                return Err(TpmRc::BAD_AUTH.with(Position::session(1)));
-            }
+            engine.verify_auth_session(&mut sessions, 0, &[], true)?;
         }
         ResolvedEntity::Permanent(h) => {
-            let (expected, err_rc) = match *h {
-                Handle::RH_OWNER => (
-                    engine.state.nv.persistent.owner_auth(),
-                    TpmRc::BAD_AUTH.with(Position::session(1)),
-                ),
-                Handle::RH_ENDORSEMENT => (
-                    engine.state.nv.persistent.endorsement_auth(),
-                    TpmRc::BAD_AUTH.with(Position::session(1)),
-                ),
-                Handle::RH_PLATFORM => (
-                    engine.state.nv.clear.platform_auth(),
-                    TpmRc::BAD_AUTH.with(Position::session(1)),
-                ),
-                Handle::RH_LOCKOUT => (
-                    engine.state.nv.persistent.lockout_auth(),
-                    TpmRc::AUTH_FAIL.with(Position::session(1)),
-                ),
+            let (expected, da_exempt) = match *h {
+                Handle::RH_OWNER => (engine.state.nv.persistent.owner_auth(), true),
+                Handle::RH_ENDORSEMENT => (engine.state.nv.persistent.endorsement_auth(), true),
+                Handle::RH_PLATFORM => (engine.state.nv.clear.platform_auth(), true),
+                Handle::RH_LOCKOUT => (engine.state.nv.persistent.lockout_auth(), false),
                 _ => return Err(TpmRc::HANDLE.with(Position::handle(1))),
             };
-            if !verify_password_auth::<P::Crypto>(auth, expected) {
-                return Err(err_rc);
-            }
+            engine.verify_auth_session(&mut sessions, 0, expected, da_exempt)?;
         }
     }
+    let mut decrypt_buf = Zeroizing::new([0u8; MAX_COMMAND_SIZE]);
+    let body = engine.finish_command_sessions(&mut sessions, body, &mut decrypt_buf)?;
 
     let handles = to_entity_handles(raw_handles);
     let cmd: PolicySecret<'_> = unmarshal_command(&handles, body)?;
@@ -173,6 +164,7 @@ pub(crate) fn policy_secret<P: Platform>(
     }
 
     marshal_response_with_sessions(
+        engine,
         &responses::PolicySecret {
             timeout,
             policy_ticket,

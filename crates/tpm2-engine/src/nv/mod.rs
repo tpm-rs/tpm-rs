@@ -16,6 +16,7 @@ pub mod types;
 use core::fmt;
 
 use manager::MAX_ITEMS;
+use tpm2::errors::TpmRc;
 use types::{Handle, ItemMetadata};
 
 /// Error conditions that can occur during NV storage operations.
@@ -35,6 +36,23 @@ pub enum StorageError {
     Unavailable,
     /// NV writes are temporarily rate-limited to protect endurance (`TPM_RC_NV_RATE`).
     RateLimited,
+}
+
+/// Maps a pre-mutation or cleanly rolled-back [`StorageError`] to its TPM
+/// response code, preserving recoverable `TPM_RC_NV_UNAVAILABLE` and
+/// `TPM_RC_NV_RATE` errors without latching Failure Mode.
+///
+/// Callers where [`StorageError::AccessDenied`] or [`StorageError::OutOfBounds`]
+/// has a command-specific meaning (such as `TPM_RC_HANDLE`, `TPM_RC_NV_DEFINED`,
+/// or `TPM_RC_NV_SPACE`) should match those variants before delegating here.
+pub(crate) fn map_nv_storage_err(err: StorageError) -> TpmRc {
+    match err {
+        StorageError::Unavailable => TpmRc::NV_UNAVAILABLE,
+        StorageError::RateLimited => TpmRc::NV_RATE,
+        StorageError::AccessDenied | StorageError::HardwareError | StorageError::OutOfBounds => {
+            TpmRc::FAILURE
+        }
+    }
 }
 
 impl fmt::Display for StorageError {

@@ -147,3 +147,23 @@ entry template.
   audit exclusivity when executed without an audit session, while
   `TPM2_Startup`, `TPM2_ContextSave`, `TPM2_ContextLoad`, and
   `TPM2_FlushContext` preserve it.
+
+### Spec Bug 9: `unique` computation for symmetric storage parents
+
+- **Spec:** Part 1 §24.5.3 (`Object Name`) and Part 3 §12.1 (`TPM2_Create`)
+  state that `unique` for `TPM_ALG_SYMCIPHER` and `TPM_ALG_KEYEDHASH` objects
+  is `H_nameAlg(seedValue || sensitive)`. For symmetric storage parents
+  (`TPM_ALG_SYMCIPHER` with `restricted` and `decrypt` SET), `seedValue` is the
+  parent's symmetric seed used to protect children, and a plain hash
+  `H(seedValue || key)` is vulnerable to length-extension attacks under
+  Merkle-Damgård hashes and disagrees with the reference implementation's
+  `HMAC(seedValue, key)` construction.
+- **Fix:** Specify in Part 1 §24.5.3 and Part 3 §12.1 that `unique` for
+  symmetric parent objects (`restricted` and `decrypt` SET) is
+  `HMAC_nameAlg(seedValue, sensitive)` rather than
+  `H_nameAlg(seedValue || sensitive)`.
+- **Reference implementation:** Computes
+  `HMAC_nameAlg(sensitive->seedValue, sensitive->sensitive)` when both
+  `restricted` and `decrypt` are SET (`CryptUtil.c:881-892`,
+  `CryptComputeSymmetricUnique`).
+- **tpm-rs:** Follows the fix and matches `tcgtpm` (`compute_symmetric_unique`).

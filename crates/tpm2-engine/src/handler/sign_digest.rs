@@ -12,12 +12,12 @@ use tpm2::{
 use zeroize::Zeroizing;
 
 use crate::Engine;
-use crate::dispatch::MAX_RESPONSE_BODY;
+use crate::dispatch::{MAX_COMMAND_SIZE, MAX_RESPONSE_BODY};
 use crate::handler::crypto_ops::authorize_object_user;
 use crate::handler::{to_entity_handles, unmarshal_command};
 use crate::object::ObjectKey;
 use crate::platform::Platform;
-use crate::session::{marshal_response_with_sessions, parse_sessions, require_single_auth};
+use crate::session::{marshal_response_with_sessions, parse_sessions};
 
 /// Validated digest-signing operation to perform after handle, authorization,
 /// parameter, and ticket checks succeed.
@@ -182,9 +182,17 @@ pub(crate) fn sign_digest<P: Platform>(
     engine.ensure_object_loaded(handle, Position::handle(1), false)?;
     let obj = engine.resolve_object(handle, Position::handle(1))?;
 
-    let sessions = parse_sessions(tag, &mut body, 1, &engine.state.sessions)?;
-    let auth = require_single_auth(&sessions)?;
-    authorize_object_user::<P>(obj, auth)?;
+    let mut sessions = parse_sessions(
+        tpm2::TpmCc::SignDigest,
+        tag,
+        &mut body,
+        &raw_handles,
+        1,
+        &engine.state.sessions,
+    )?;
+    authorize_object_user(engine, &mut sessions, 0, obj)?;
+    let mut decrypt_buf = Zeroizing::new([0u8; MAX_COMMAND_SIZE]);
+    let body = engine.finish_command_sessions(&mut sessions, body, &mut decrypt_buf)?;
     let handles = to_entity_handles(raw_handles);
     let cmd: SignDigest<'_> = unmarshal_command(&handles, body)?;
 
@@ -332,7 +340,12 @@ pub(crate) fn sign_digest<P: Platform>(
         _ => return Err(TpmRc::FAILURE),
     };
 
-    marshal_response_with_sessions(&responses::SignDigest { signature }, &sessions, rsp_body)
+    marshal_response_with_sessions(
+        engine,
+        &responses::SignDigest { signature },
+        &sessions,
+        rsp_body,
+    )
 }
 
 /// Handles `TPM2_VerifyDigestSignature` (Part 3, Section 20.4, v185).
@@ -354,7 +367,16 @@ pub(crate) fn verify_digest_signature<P: Platform>(
     let raw_handles = VerifyDigestSignature::unmarshal_handles(&mut body)?;
     engine.ensure_object_loaded(raw_handles[0], Position::handle(1), false)?;
     let obj = engine.resolve_object(raw_handles[0], Position::handle(1))?;
-    let sessions = parse_sessions(tag, &mut body, 0, &engine.state.sessions)?;
+    let mut sessions = parse_sessions(
+        tpm2::TpmCc::VerifyDigestSignature,
+        tag,
+        &mut body,
+        &raw_handles,
+        0,
+        &engine.state.sessions,
+    )?;
+    let mut decrypt_buf = Zeroizing::new([0u8; MAX_COMMAND_SIZE]);
+    let body = engine.finish_command_sessions(&mut sessions, body, &mut decrypt_buf)?;
     let handles = to_entity_handles(raw_handles);
     let cmd: VerifyDigestSignature<'_> = unmarshal_command(&handles, body)?;
     // Part 2 §9.31, §11.3.6 / Part 3 §5.8.2: validate that any `TPMI_ALG_HASH`
@@ -533,6 +555,7 @@ pub(crate) fn verify_digest_signature<P: Platform>(
     };
 
     marshal_response_with_sessions(
+        engine,
         &responses::VerifyDigestSignature { validation },
         &sessions,
         rsp_body,

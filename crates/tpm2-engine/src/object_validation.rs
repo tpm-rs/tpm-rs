@@ -7,7 +7,7 @@ use tpm2::crypto::{
     Crypto, CryptoError, EccCoordBuffer, EccPrivateKey, EccPublicKey, HmacContext,
     MAX_ECC_COORD_BYTES, MldsaPrivateKey, MldsaPubKeyBuffer, MldsaPublicKey, MlkemPrivateKey,
     MlkemPubKeyBuffer, MlkemPublicKey, Rng, RsaModulusBuffer, RsaPrivateKey, RsaPublicKey,
-    check_hash_supported, hash, mldsa_prehash_supported,
+    check_hash_supported, hash, hmac, mldsa_prehash_supported,
 };
 use tpm2::errors::{Position, TpmRc};
 use tpm2::limits::{SensitiveData, Tag};
@@ -437,15 +437,24 @@ pub(crate) fn check_hash_and_hmac_supported<C: Crypto>(alg: TpmiAlgHash) -> Resu
 }
 
 /// Computes the canonical `unique` digest for a `KeyedHash` or `Sym` object:
-/// `H_nameAlg(seed_value || sensitive_bytes)` (Part 1 §24.5.3).
+/// - `HMAC_nameAlg(seed_value, sensitive_bytes)` when `RESTRICTED | DECRYPT`
+///   is set (symmetric storage parent, matching `tcgtpm` `CryptUtil.c:881-892`;
+///   see `docs/specs/SpecBugs.md`);
+/// - `H_nameAlg(seed_value || sensitive_bytes)` otherwise (Part 1 §24.5.3).
 pub(crate) fn compute_symmetric_unique<C: Crypto>(
     name_alg: TpmiAlgHash,
+    attrs: TpmaObject,
     seed_value: &[u8],
     sensitive_bytes: &[u8],
 ) -> Result<DigestBuf, TpmRc> {
     let mut out = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
-    let digest = hash::<C>(name_alg, &[seed_value, sensitive_bytes], &mut out)
-        .map_err(|e| e.map_unsupported(TpmRc::HASH.to_rc()))?;
+    let digest = if attrs.contains(TpmaObject::RESTRICTED | TpmaObject::DECRYPT) {
+        hmac::<C>(name_alg, seed_value, &[sensitive_bytes], &mut out)
+            .map_err(|e| e.map_unsupported(TpmRc::HASH.to_rc()))?
+    } else {
+        hash::<C>(name_alg, &[seed_value, sensitive_bytes], &mut out)
+            .map_err(|e| e.map_unsupported(TpmRc::HASH.to_rc()))?
+    };
     DigestBuf::from_slice(digest.digest()).ok_or(TpmRc::FAILURE)
 }
 
@@ -1061,6 +1070,7 @@ pub(crate) fn load_object_key<C: Crypto>(
                 }
                 let expected = compute_symmetric_unique::<C>(
                     name_alg,
+                    attrs,
                     sens.seed_value.as_slice(),
                     sym_key.as_slice(),
                 )?;
@@ -1101,6 +1111,7 @@ pub(crate) fn load_object_key<C: Crypto>(
                 }
                 let expected = compute_symmetric_unique::<C>(
                     name_alg,
+                    attrs,
                     sens.seed_value.as_slice(),
                     bits.as_slice(),
                 )?;
@@ -1296,6 +1307,7 @@ pub(crate) fn generate_object_key<C: Crypto>(
             let seed_value = draw_seed(entropy)?;
             let unique = compute_symmetric_unique::<C>(
                 name_alg,
+                attrs,
                 seed_value.as_slice(),
                 &key_buf[..key_len],
             )?;
@@ -1336,6 +1348,7 @@ pub(crate) fn generate_object_key<C: Crypto>(
             let seed_value = draw_seed(entropy)?;
             let unique = compute_symmetric_unique::<C>(
                 name_alg,
+                attrs,
                 seed_value.as_slice(),
                 &data_buf[..data_len],
             )?;

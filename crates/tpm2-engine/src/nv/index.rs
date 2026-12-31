@@ -12,9 +12,9 @@ use zeroize::{Zeroize, Zeroizing};
 
 use crate::Engine;
 use crate::nv::record::{NV_INDEX_HEADER_BUF_SIZE, NvIndexRecord, encode_nv_index_header};
-use crate::nv::{IndexState, StorageError, orderly_ram};
+use crate::nv::{IndexState, StorageError, map_nv_storage_err, orderly_ram};
 use crate::platform::Platform;
-use crate::session::{ParsedSessions, strip_trailing_zeros, verify_password_auth};
+use crate::session::{ParsedSessions, strip_trailing_zeros};
 use crate::state::OrderlyState;
 
 /// Maximum data size of a single NV Index (`MAX_NV_INDEX_SIZE`, matching `tcgtpm`).
@@ -204,18 +204,19 @@ impl<P: Platform> Engine<'_, P> {
     /// When `auth_handle` is an NV Index, `auth_header` must be that index's
     /// accessible header.
     pub(crate) fn authorize_nv_handle(
-        &self,
-        sessions: &ParsedSessions<'_>,
+        &mut self,
+        sessions: &mut ParsedSessions<'_>,
         session_idx: usize,
         auth_handle: Handle,
         auth_pos: Position,
         auth_header: Option<&NvIndexHeader>,
         write: bool,
     ) -> Result<(), TpmRc> {
-        let Some(auth_cmd) = sessions.as_slice().get(session_idx) else {
+        if sessions.as_slice().get(session_idx).is_none() {
             return Err(TpmRc::AUTH_MISSING);
-        };
+        }
         let session_pos = Position::session((session_idx + 1) as u8);
+        let mut pin_state: Option<(TpmNt, &NvIndexHeader, u32, u32)> = None;
         let (expected, da_exempt): (&[u8], bool) = if auth_handle == Handle::RH_OWNER {
             (self.state.nv.persistent.owner_auth(), true)
         } else if auth_handle == Handle::RH_PLATFORM {
@@ -226,21 +227,33 @@ impl<P: Platform> Engine<'_, P> {
         } else if let Some(hdr) = auth_header
             && auth_handle == hdr.nv_index
         {
-            // PIN indices require `pinCount < pinLimit` validation and counter
-            // updates during session processing, which are not yet implemented.
-            if matches!(
-                hdr.attributes.get_index_type(),
-                Some(TpmNt::PinFail | TpmNt::PinPass)
-            ) {
-                return Err(TpmRc::AUTH_UNAVAILABLE);
-            }
-            let attr_needed = if write {
-                TpmaNv::AUTHWRITE
-            } else {
-                TpmaNv::AUTHREAD
-            };
-            if !hdr.attributes.contains(attr_needed) {
-                return Err(TpmRc::AUTH_UNAVAILABLE);
+            match hdr.attributes.get_index_type() {
+                Some(pin_type @ (TpmNt::PinFail | TpmNt::PinPass)) => {
+                    // Per Part 1 §31.3.2 & `SessionProcess.c:361-386`:
+                    // `AUTHWRITE` cannot be set on PIN indices, and read/secret
+                    // `authValue` is available only when `WRITTEN` is set and
+                    // `pinCount < pinLimit`.
+                    if write || !hdr.attributes.contains(TpmaNv::WRITTEN) {
+                        return Err(TpmRc::AUTH_UNAVAILABLE);
+                    }
+                    let raw = self.nv_read_u64_data(hdr.nv_index, hdr)?;
+                    let pin_count = (raw >> 32) as u32;
+                    let pin_limit = raw as u32;
+                    if pin_count >= pin_limit {
+                        return Err(TpmRc::AUTH_UNAVAILABLE);
+                    }
+                    pin_state = Some((pin_type, hdr, pin_count, pin_limit));
+                }
+                _ => {
+                    let attr_needed = if write {
+                        TpmaNv::AUTHWRITE
+                    } else {
+                        TpmaNv::AUTHREAD
+                    };
+                    if !hdr.attributes.contains(attr_needed) {
+                        return Err(TpmRc::AUTH_UNAVAILABLE);
+                    }
+                }
             }
             (
                 &hdr.auth[..hdr.auth_len],
@@ -249,18 +262,51 @@ impl<P: Platform> Engine<'_, P> {
         } else {
             return Err(TpmRc::VALUE.with(auth_pos));
         };
-        if !verify_password_auth::<P::Crypto>(auth_cmd, expected) {
-            let rc = if da_exempt {
-                TpmRc::BAD_AUTH
-            } else {
-                // TODO(Part 3 §5.6 item 3; Part 1 "Dictionary Attack Protection"):
-                // pre-check `TPM_RC_LOCKOUT` before verifying passwords and
-                // increment/persist `failedTries` here once DA lockout lands.
-                TpmRc::AUTH_FAIL
+
+        let auth_res = self.verify_auth_session(sessions, session_idx, expected, da_exempt);
+
+        if let Some((pin_type, hdr, pin_count, pin_limit)) = pin_state {
+            let auth_ok = match auth_res {
+                Ok(()) => true,
+                Err(rc)
+                    if rc == TpmRc::BAD_AUTH.with(session_pos)
+                        || rc == TpmRc::AUTH_FAIL.with(session_pos) =>
+                {
+                    false
+                }
+                Err(other) => return Err(other),
             };
-            return Err(rc.with(session_pos));
+            // Per Part 1 §31.3.2 & `SessionProcess.c:1556-1584`:
+            // - `PinFail`: reset `pinCount` to 0 on success; increment on failure.
+            // - `PinPass`: increment `pinCount` on success; unchanged on failure.
+            let new_pin_count = match (pin_type, auth_ok) {
+                (TpmNt::PinFail, true) => 0,
+                (TpmNt::PinFail, false) => pin_count.saturating_add(1),
+                (TpmNt::PinPass, true) => pin_count.saturating_add(1),
+                (TpmNt::PinPass, false) => pin_count,
+                _ => unreachable!(),
+            };
+            if new_pin_count != pin_count {
+                let updated = (u64::from(new_pin_count) << 32) | u64::from(pin_limit);
+                self.nv_write_index_data(hdr.nv_index, hdr, 0, &updated.to_be_bytes())?;
+            } else if pin_type == TpmNt::PinFail
+                && pin_count == 0
+                && !hdr.attributes.contains(TpmaNv::ORDERLY)
+            {
+                // Non-orderly `PinFail` relies solely on `pinCount` for brute-force
+                // limiting (`NO_DA` is required). Verify NV write availability even
+                // when `pinCount == 0` stays 0 on a matching guess so write-unavailable
+                // or rate-limited flash cannot be abused as an unlimited PIN oracle.
+                let unchanged = (u64::from(pin_count) << 32) | u64::from(pin_limit);
+                self.state
+                    .nv
+                    .index
+                    .write_item(hdr.nv_index.0, hdr.metadata_size, &unchanged.to_be_bytes())
+                    .map_err(map_nv_storage_err)?;
+            }
         }
-        Ok(())
+
+        auth_res
     }
 
     pub(crate) fn nv_read_index_header(
@@ -271,15 +317,13 @@ impl<P: Platform> Engine<'_, P> {
         let storage = &self.state.nv.index;
         let meta = storage.get_metadata(nv_index.0).map_err(|err| match err {
             StorageError::AccessDenied => missing,
-            StorageError::Unavailable => TpmRc::NV_UNAVAILABLE,
-            StorageError::RateLimited => TpmRc::NV_RATE,
-            StorageError::HardwareError | StorageError::OutOfBounds => TpmRc::FAILURE,
+            other => map_nv_storage_err(other),
         })?;
         let read_len = usize::from(meta.data_size).min(NV_INDEX_HEADER_BUF_SIZE);
         let mut read_buf = Zeroizing::new([0u8; NV_INDEX_HEADER_BUF_SIZE]);
         storage
             .read_item(nv_index.0, 0, &mut read_buf[..read_len])
-            .map_err(|_| TpmRc::FAILURE)?;
+            .map_err(map_nv_storage_err)?;
         let record = NvIndexRecord::decode(&read_buf[..read_len])?;
         if record
             .metadata_size
@@ -320,18 +364,6 @@ impl<P: Platform> Engine<'_, P> {
         header: &NvIndexHeader,
         attributes: TpmaNv,
     ) -> Result<(), TpmRc> {
-        let changed = header.attributes ^ attributes;
-        let stclear_lock_changed = (attributes.contains(TpmaNv::WRITE_STCLEAR)
-            && changed.contains(TpmaNv::WRITELOCKED))
-            || (attributes.contains(TpmaNv::READ_STCLEAR) && changed.contains(TpmaNv::READLOCKED));
-        if attributes.contains(TpmaNv::ORDERLY)
-            || (matches!(
-                self.state.nv.persistent.orderly_state,
-                Some(OrderlyState::State { .. })
-            ) && stclear_lock_changed)
-        {
-            self.state.nv.persistent.orderly_state = None;
-        }
         let auth = header.as_auth()?;
         let updated_public = header.as_public_with_attrs(attributes)?;
         let mut write_buf = Zeroizing::new([0u8; NV_INDEX_HEADER_BUF_SIZE]);
@@ -340,17 +372,37 @@ impl<P: Platform> Engine<'_, P> {
             .nv
             .index
             .write_item(nv_index.0, 0, &write_buf[..len])
-            .map_err(|_| TpmRc::FAILURE)
-    }
-
-    /// Invalidates any pending orderly shutdown state before mutating a
-    /// `TPMA_NV_ORDERLY` NV Index (`NV_ClearOrderly`). Lock changes on
-    /// `WRITE_STCLEAR`/`READ_STCLEAR` indices are also invalidated in
-    /// [`Self::nv_write_index_attributes`].
-    pub(crate) fn nv_prepare_index_update(&mut self, attributes: TpmaNv) {
-        if attributes.contains(TpmaNv::ORDERLY) {
+            .map_err(map_nv_storage_err)?;
+        let changed = header.attributes ^ attributes;
+        // Part 3 §9.3–§9.4: `TPM2_Shutdown(STATE)` saves STCLEAR state, which
+        // `nv_entity_startup` clears on TPM Restart (`Startup(CLEAR)`) but
+        // preserves on TPM Resume (`Startup(STATE)`). Mutating any attribute
+        // reset on Restart must invalidate a pending `Shutdown(STATE)`:
+        // - `WRITE_STCLEAR` `WRITELOCKED`
+        // - `READ_STCLEAR` `READLOCKED`
+        // - `CLEAR_STCLEAR` `WRITTEN` (non-counter indices)
+        // - `WRITEDEFINE` `WRITELOCKED` when `WRITTEN` is clear OR `CLEAR_STCLEAR`
+        //   is set (since `nv_entity_startup` clears `WRITTEN` on `CLEAR_STCLEAR`
+        //   and clears `WRITELOCKED` whenever `!WRITTEN` on TPM Restart)
+        let stclear_state_changed = (attributes.contains(TpmaNv::WRITE_STCLEAR)
+            && changed.contains(TpmaNv::WRITELOCKED))
+            || (attributes.contains(TpmaNv::READ_STCLEAR) && changed.contains(TpmaNv::READLOCKED))
+            || (attributes.contains(TpmaNv::CLEAR_STCLEAR)
+                && attributes.get_index_type() != Some(TpmNt::Counter)
+                && changed.contains(TpmaNv::WRITTEN))
+            || ((!attributes.contains(TpmaNv::WRITTEN)
+                || attributes.contains(TpmaNv::CLEAR_STCLEAR))
+                && attributes.contains(TpmaNv::WRITEDEFINE)
+                && changed.contains(TpmaNv::WRITELOCKED));
+        if attributes.contains(TpmaNv::ORDERLY)
+            || (matches!(
+                self.state.nv.persistent.orderly_state,
+                Some(OrderlyState::State { .. })
+            ) && stclear_state_changed)
+        {
             self.state.nv.persistent.orderly_state = None;
         }
+        Ok(())
     }
 
     pub(crate) fn nv_write_index_data(
@@ -379,21 +431,16 @@ impl<P: Platform> Engine<'_, P> {
             let mut chunk = [0u8; CHUNK_SIZE];
             let mut matches = true;
             for (chunk_idx, expected) in data.chunks(CHUNK_SIZE).enumerate() {
-                let Some(rel_off) = u16::try_from(chunk_idx * CHUNK_SIZE)
+                let rel_off = u16::try_from(chunk_idx * CHUNK_SIZE)
                     .ok()
                     .and_then(|o| data_offset.checked_add(o))
-                else {
-                    matches = false;
-                    break;
-                };
-                if self
-                    .state
+                    .ok_or(TpmRc::FAILURE)?;
+                self.state
                     .nv
                     .index
                     .read_item(nv_index.0, rel_off, &mut chunk[..expected.len()])
-                    .is_err()
-                    || &chunk[..expected.len()] != expected
-                {
+                    .map_err(map_nv_storage_err)?;
+                if &chunk[..expected.len()] != expected {
                     matches = false;
                     break;
                 }
@@ -402,7 +449,12 @@ impl<P: Platform> Engine<'_, P> {
                 return Ok(());
             }
         }
-        self.nv_prepare_index_update(attributes);
+
+        // Track whether any NV write has already committed during a multi-step
+        // `first_write`: a failure before the first write leaves NV and
+        // `orderly_state` untouched and can return `NV_UNAVAILABLE` / `NV_RATE`,
+        // whereas any later failure must latch `TPM_RC_FAILURE` for atomicity.
+        let mut mutated = false;
         let first_write = !attributes.contains(TpmaNv::WRITTEN);
         if first_write
             && attributes.get_index_type() == Some(TpmNt::Ordinary)
@@ -425,7 +477,14 @@ impl<P: Platform> Engine<'_, P> {
                     .nv
                     .index
                     .write_item(nv_index.0, write_off, &cleared[..chunk_len])
-                    .map_err(|_| TpmRc::FAILURE)?;
+                    .map_err(|err| {
+                        if mutated {
+                            TpmRc::FAILURE
+                        } else {
+                            map_nv_storage_err(err)
+                        }
+                    })?;
+                mutated = true;
                 pos += chunk_len;
             }
         }
@@ -433,16 +492,31 @@ impl<P: Platform> Engine<'_, P> {
             .nv
             .index
             .write_item(nv_index.0, data_offset, data)
-            .map_err(|_| TpmRc::FAILURE)?;
+            .map_err(|err| {
+                if mutated {
+                    TpmRc::FAILURE
+                } else {
+                    map_nv_storage_err(err)
+                }
+            })?;
+        if !data.is_empty() {
+            mutated = true;
+        }
         if first_write {
             let mut written = attributes;
             written.insert(TpmaNv::WRITTEN);
-            self.nv_write_index_attributes(nv_index, header, written)?;
+            self.nv_write_index_attributes(nv_index, header, written)
+                .map_err(|err| if mutated { TpmRc::FAILURE } else { err })?;
             if attributes.contains(TpmaNv::ORDERLY)
                 && attributes.get_index_type() == Some(TpmNt::Counter)
             {
+                // Post-mutation: counter data and `TPMA_NV_WRITTEN` are already
+                // committed in NV, so failing to persist orderly RAM must latch
+                // Failure Mode rather than reporting a recoverable error.
                 orderly_ram::save(&mut self.state.nv.index).map_err(|_| TpmRc::FAILURE)?;
             }
+        } else if attributes.contains(TpmaNv::ORDERLY) {
+            self.state.nv.persistent.orderly_state = None;
         }
         Ok(())
     }
@@ -457,7 +531,7 @@ impl<P: Platform> Engine<'_, P> {
             .nv
             .index
             .read_item(nv_index.0, header.metadata_size, &mut val_bytes)
-            .map_err(|_| TpmRc::FAILURE)?;
+            .map_err(map_nv_storage_err)?;
         Ok(u64::from_be_bytes(val_bytes))
     }
 
@@ -467,25 +541,41 @@ impl<P: Platform> Engine<'_, P> {
         header: &NvIndexHeader,
     ) -> Result<(), TpmRc> {
         let attributes = header.attributes;
-        let counter_val = if attributes.get_index_type() == Some(TpmNt::Counter)
+        let prev_max_counter = self.state.nv.persistent.max_counter;
+        let mut bumped_max_counter = false;
+        if attributes.get_index_type() == Some(TpmNt::Counter)
             && attributes.contains(TpmaNv::WRITTEN)
         {
-            Some(self.nv_read_u64_data(nv_index, header)?)
-        } else {
-            None
-        };
-        self.state
-            .nv
-            .index
-            .undefine_space(nv_index.0)
-            .map_err(|_| TpmRc::FAILURE)?;
-        if attributes.contains(TpmaNv::ORDERLY) {
-            orderly_ram::save(&mut self.state.nv.index).map_err(|_| TpmRc::FAILURE)?;
+            let val = self.nv_read_u64_data(nv_index, header)?;
+            if val > prev_max_counter {
+                // Persist `max_counter` before removing the counter index from
+                // NV storage so power loss or a subsequent `orderly_ram::save`
+                // failure can never roll monotonic counters backward
+                // (Part 1 §34.2.5; `tcgtpm` `NvDynamic.c:1259-1269`).
+                self.state.nv.persistent.max_counter = val;
+                self.platform
+                    .store_nv(&self.state.nv)
+                    .map_err(|_| TpmRc::FAILURE)?;
+                bumped_max_counter = true;
+            }
         }
-        if let Some(val) = counter_val
-            && val > self.state.nv.persistent.max_counter
-        {
-            self.state.nv.persistent.max_counter = val;
+        if let Err(err) = self.state.nv.index.undefine_space(nv_index.0) {
+            if bumped_max_counter
+                && matches!(err, StorageError::Unavailable | StorageError::RateLimited)
+            {
+                // `undefine_space` failed recoverably without removing the counter
+                // index, so roll back the pre-persisted `max_counter` bump.
+                self.state.nv.persistent.max_counter = prev_max_counter;
+                self.platform
+                    .store_nv(&self.state.nv)
+                    .map_err(|_| TpmRc::FAILURE)?;
+            }
+            return Err(map_nv_storage_err(err));
+        }
+        if attributes.contains(TpmaNv::ORDERLY) {
+            // Post-mutation: the index has already been undefined in NV, so
+            // failing to update orderly RAM must latch Failure Mode.
+            orderly_ram::save(&mut self.state.nv.index).map_err(|_| TpmRc::FAILURE)?;
         }
         Ok(())
     }
@@ -494,13 +584,7 @@ impl<P: Platform> Engine<'_, P> {
     /// NV so `NV_UNAVAILABLE` / `NV_RATE` / corrupt-header errors leave storage
     /// completely untouched.
     pub(crate) fn nv_precheck_owner_indices(&self) -> Result<(), TpmRc> {
-        let toc = self.state.nv.index.items().map_err(|err| match err {
-            StorageError::Unavailable => TpmRc::NV_UNAVAILABLE,
-            StorageError::RateLimited => TpmRc::NV_RATE,
-            StorageError::AccessDenied
-            | StorageError::HardwareError
-            | StorageError::OutOfBounds => TpmRc::FAILURE,
-        })?;
+        let toc = self.state.nv.index.items().map_err(map_nv_storage_err)?;
         for item in toc.iter().filter(|item| item.in_use != 0) {
             let handle = Handle(item.handle);
             if handle.handle_type() != Some(TpmHt::NVIndex) {
@@ -548,7 +632,9 @@ impl<P: Platform> Engine<'_, P> {
             if Handle(item.handle).handle_type() != Some(TpmHt::NVIndex) {
                 continue;
             }
-            let header = self.nv_read_index_header(Handle(item.handle), TpmRc::FAILURE)?;
+            let header = self
+                .nv_read_index_header(Handle(item.handle), TpmRc::FAILURE)
+                .map_err(|_| TpmRc::FAILURE)?;
             let original = header.attributes;
             let mut attributes = original;
             attributes.remove(TpmaNv::READLOCKED);
@@ -567,8 +653,10 @@ impl<P: Platform> Engine<'_, P> {
                 && attributes.contains(TpmaNv::ORDERLY)
                 && attributes.contains(TpmaNv::WRITTEN)
             {
-                let value =
-                    self.nv_read_u64_data(Handle(item.handle), &header)? | MAX_ORDERLY_COUNT;
+                let value = self
+                    .nv_read_u64_data(Handle(item.handle), &header)
+                    .map_err(|_| TpmRc::FAILURE)?
+                    | MAX_ORDERLY_COUNT;
                 self.state
                     .nv
                     .index
@@ -576,7 +664,8 @@ impl<P: Platform> Engine<'_, P> {
                     .map_err(|_| TpmRc::FAILURE)?;
             }
             if attributes != original {
-                self.nv_write_index_attributes(Handle(item.handle), &header, attributes)?;
+                self.nv_write_index_attributes(Handle(item.handle), &header, attributes)
+                    .map_err(|_| TpmRc::FAILURE)?;
             }
         }
         Ok(())
@@ -626,22 +715,28 @@ pub(crate) fn validate_nv_public_attributes<P: Platform>(
 
     let nv_type = index_type(attributes, Some(blame_public))?;
 
-    // Per TCG TPM 2.0 v185 `NV_spt.c`, `TPM_NT_PIN_FAIL` and `TPM_NT_PIN_PASS`
-    // are gated on `CC_PolicySecret` and session PIN counter handling, which
-    // are not yet implemented.
     let size_ok = match nv_type {
         TpmNt::Ordinary => nv_public.data_size <= MAX_NV_INDEX_SIZE,
         TpmNt::Extend => nv_public.data_size == name_size,
-        TpmNt::Counter | TpmNt::Bits => nv_public.data_size == 8,
-        TpmNt::PinFail | TpmNt::PinPass => {
-            return Err(TpmRc::ATTRIBUTES.with(blame_public));
-        }
+        TpmNt::Counter | TpmNt::Bits | TpmNt::PinFail | TpmNt::PinPass => nv_public.data_size == 8,
     };
     if !size_ok {
         return Err(TpmRc::SIZE.with(blame_public));
     }
 
+    // Per TCG TPM 2.0 v185 `NV_spt.c:420-454`:
+    // - `Counter` forbids `CLEAR_STCLEAR`.
+    // - `PinFail` requires `NO_DA`.
+    // - `PinFail` and `PinPass` forbid `AUTHWRITE`, `GLOBALLOCK`, and `WRITEDEFINE`.
     if nv_type == TpmNt::Counter && attributes.contains(TpmaNv::CLEAR_STCLEAR) {
+        return Err(TpmRc::ATTRIBUTES.with(blame_public));
+    }
+    if nv_type == TpmNt::PinFail && !attributes.contains(TpmaNv::NO_DA) {
+        return Err(TpmRc::ATTRIBUTES.with(blame_public));
+    }
+    if matches!(nv_type, TpmNt::PinFail | TpmNt::PinPass)
+        && attributes.intersects(TpmaNv::AUTHWRITE | TpmaNv::GLOBALLOCK | TpmaNv::WRITEDEFINE)
+    {
         return Err(TpmRc::ATTRIBUTES.with(blame_public));
     }
 

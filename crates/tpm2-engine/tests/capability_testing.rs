@@ -1538,3 +1538,31 @@ fn test_parms_rsa_exponent_and_wire_order_selectors() {
         }
     }
 }
+
+#[test]
+fn pt_memory_reports_object_copied_to_ram() {
+    let mut platform = TestPlatform::default();
+    let mut state = State::default();
+    let mut engine = Engine::init(&mut platform, &mut state);
+    startup(&mut engine, TpmSu::Clear).unwrap();
+
+    let mut rsp = [0u8; MAX_RESPONSE_SIZE];
+    let out = run_command(
+        &tpm2::commands::GetCapability {
+            capability: tpm2::TpmCap::TPMProperties,
+            property: tpm2::TpmPt::Memory as u32,
+            property_count: 1,
+        },
+        &mut engine,
+        &mut rsp,
+    )
+    .unwrap();
+    let TpmsCapabilityData::TpmProperties(props) = out.capability_data else {
+        panic!("expected TPM properties");
+    };
+    let slice = props.as_slice();
+    assert_eq!(slice.len(), 1);
+    assert_eq!(slice[0].property, tpm2::TpmPt::Memory);
+    let expected = (tpm2::TpmaMemory::SHARED_NV | tpm2::TpmaMemory::OBJECT_COPIED_TO_RAM).bits();
+    assert_eq!(slice[0].value, expected);
+}
