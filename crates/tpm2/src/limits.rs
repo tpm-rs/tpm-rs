@@ -65,6 +65,24 @@ pub const MAX_CONTEXT_SIZE: usize = Private::CAP + TpmtPublic::MAX_SIZE + Name::
 /// enabled RSA key. This is `0` (no expanded format) if the `rsa` feature is
 /// disabled.
 pub const PRIVATE_VENDOR_SPECIFIC_BYTES: usize = TpmiRsaKeyBits::MAX_PRIV_KEY_BYTES * 5;
+/// Maximum security strength (in bits) across all compile-time enabled
+/// asymmetric and post-quantum algorithms (RSA, ECC, ML-KEM, and ML-DSA).
+///
+/// Derived from NIST SP 800-57 Part 1 Table 2, RFC 7748, FIPS 203, FIPS 204,
+/// and the TCG reference implementation (`TpmCalculatedAttributes.h`). Used to
+/// size hierarchy primary seeds (TPM 2.0 Part 1 §11.4.1 / §14.3.1), which must
+/// carry at least twice the security strength of the strongest supported
+/// algorithm. Evaluates to `0` when no asymmetric or post-quantum features are
+/// enabled.
+#[doc(alias = "MAX_ASYM_SECURITY_STRENGTH")]
+pub const MAX_ASYM_SECURITY_STRENGTH_BITS: usize = max!(
+    max_by!(TpmiRsaKeyBits::ALL, TpmiRsaKeyBits::security_strength_bits),
+    max_by!(TpmEccCurve::ALL, TpmEccCurve::security_strength_bits),
+    #[cfg(feature = "mlkem")]
+    max_by!(TpmiMlkemParms::ALL, TpmiMlkemParms::security_strength_bits),
+    #[cfg(feature = "mldsa")]
+    max_by!(TpmiMldsaParms::ALL, TpmiMldsaParms::security_strength_bits),
+);
 
 const _: () = assert!(MAX_2B_BUFFER_SIZE >= 1024);
 const _: () = assert!(TpmsCapabilityData::MAX_SIZE == MAX_CAP_BUFFER);
@@ -248,4 +266,136 @@ impl Tag for IdObject {
 pub struct Context;
 impl Tag for Context {
     const CAP: usize = Tpm2bDigest::MAX_SIZE + 2 + MAX_CONTEXT_SIZE;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn max_asym_security_strength_bits_matches_enabled_features() {
+        #[allow(unused_mut)]
+        let mut expected: usize = 0;
+
+        #[cfg(feature = "rsa1024")]
+        {
+            assert_eq!(TpmiRsaKeyBits::Rsa1024.security_strength_bits(), 80);
+            expected = expected.max(80);
+        }
+        #[cfg(feature = "rsa2048")]
+        {
+            assert_eq!(TpmiRsaKeyBits::Rsa2048.security_strength_bits(), 112);
+            expected = expected.max(112);
+        }
+        #[cfg(feature = "rsa3072")]
+        {
+            assert_eq!(TpmiRsaKeyBits::Rsa3072.security_strength_bits(), 128);
+            expected = expected.max(128);
+        }
+        #[cfg(feature = "rsa4096")]
+        {
+            assert_eq!(TpmiRsaKeyBits::Rsa4096.security_strength_bits(), 128);
+            expected = expected.max(128);
+        }
+
+        #[cfg(feature = "nist_p192")]
+        {
+            assert_eq!(TpmEccCurve::NistP192.security_strength_bits(), 96);
+            expected = expected.max(96);
+        }
+        #[cfg(feature = "nist_p224")]
+        {
+            assert_eq!(TpmEccCurve::NistP224.security_strength_bits(), 112);
+            expected = expected.max(112);
+        }
+        #[cfg(feature = "nist_p256")]
+        {
+            assert_eq!(TpmEccCurve::NistP256.security_strength_bits(), 128);
+            expected = expected.max(128);
+        }
+        #[cfg(feature = "bn_p256")]
+        {
+            assert_eq!(TpmEccCurve::BNP256.security_strength_bits(), 128);
+            expected = expected.max(128);
+        }
+        #[cfg(feature = "sm2_p256")]
+        {
+            assert_eq!(TpmEccCurve::SM2P256.security_strength_bits(), 128);
+            expected = expected.max(128);
+        }
+        #[cfg(feature = "bp_p256_r1")]
+        {
+            assert_eq!(TpmEccCurve::BpP256R1.security_strength_bits(), 128);
+            expected = expected.max(128);
+        }
+        #[cfg(feature = "curve25519")]
+        {
+            assert_eq!(TpmEccCurve::Curve25519.security_strength_bits(), 128);
+            expected = expected.max(128);
+        }
+        #[cfg(feature = "nist_p384")]
+        {
+            assert_eq!(TpmEccCurve::NistP384.security_strength_bits(), 192);
+            expected = expected.max(192);
+        }
+        #[cfg(feature = "bp_p384_r1")]
+        {
+            assert_eq!(TpmEccCurve::BpP384R1.security_strength_bits(), 192);
+            expected = expected.max(192);
+        }
+        #[cfg(feature = "curve448")]
+        {
+            assert_eq!(TpmEccCurve::Curve448.security_strength_bits(), 224);
+            expected = expected.max(224);
+        }
+        #[cfg(feature = "bp_p512_r1")]
+        {
+            assert_eq!(TpmEccCurve::BpP512R1.security_strength_bits(), 256);
+            expected = expected.max(256);
+        }
+        #[cfg(feature = "nist_p521")]
+        {
+            assert_eq!(TpmEccCurve::NistP521.security_strength_bits(), 256);
+            expected = expected.max(256);
+        }
+        #[cfg(feature = "bn_p638")]
+        {
+            assert_eq!(TpmEccCurve::BNP638.security_strength_bits(), 256);
+            expected = expected.max(256);
+        }
+
+        #[cfg(feature = "mlkem_512")]
+        {
+            assert_eq!(TpmiMlkemParms::Mlkem512.security_strength_bits(), 128);
+            expected = expected.max(128);
+        }
+        #[cfg(feature = "mlkem_768")]
+        {
+            assert_eq!(TpmiMlkemParms::Mlkem768.security_strength_bits(), 192);
+            expected = expected.max(192);
+        }
+        #[cfg(feature = "mlkem_1024")]
+        {
+            assert_eq!(TpmiMlkemParms::Mlkem1024.security_strength_bits(), 256);
+            expected = expected.max(256);
+        }
+
+        #[cfg(feature = "mldsa_44")]
+        {
+            assert_eq!(TpmiMldsaParms::Mldsa44.security_strength_bits(), 128);
+            expected = expected.max(128);
+        }
+        #[cfg(feature = "mldsa_65")]
+        {
+            assert_eq!(TpmiMldsaParms::Mldsa65.security_strength_bits(), 192);
+            expected = expected.max(192);
+        }
+        #[cfg(feature = "mldsa_87")]
+        {
+            assert_eq!(TpmiMldsaParms::Mldsa87.security_strength_bits(), 256);
+            expected = expected.max(256);
+        }
+
+        assert_eq!(MAX_ASYM_SECURITY_STRENGTH_BITS, expected);
+    }
 }

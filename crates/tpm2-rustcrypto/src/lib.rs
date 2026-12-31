@@ -17,7 +17,7 @@
 //! | Montgomery | Partial | X25519 (`ECDH`). X448 bound to `!`. |
 //! | ML-DSA | Yes | ML-DSA-44, ML-DSA-65, ML-DSA-87 (pure `ML-DSA`, external `µ`, `HashML-DSA`). |
 //! | ML-KEM | Yes | ML-KEM-512, ML-KEM-768, ML-KEM-1024. |
-//! | RNG | Yes | OS RNG via `getrandom` and seeded ChaCha20 RNG |
+//! | RNG | Yes | OS RNG via `getrandom` and SP 800-90A AES-256 `CTR_DRBG` |
 //! | Constant Time Eq| Yes | Using `ct_eq` from `ctutils` |
 //!
 //! ## Note on `#![no_std]` and ML-DSA Stack Usage
@@ -62,7 +62,7 @@ pub use {
     hash::{HashWrapper, HmacWrapper},
     mldsa::MldsaKeyPair,
     mlkem::MlkemKeyWrapper,
-    rng::{DrbgWrapper, RngWrapper},
+    rng::{CtrDrbg, DrbgWrapper, RngWrapper},
     symmetric::AesKey,
     x25519::KeyPair as X25519KeyPair,
 };
@@ -160,7 +160,7 @@ impl tpm2::crypto::backend::Mlkem for RustCrypto {
 
 impl tpm2::crypto::backend::Random for RustCrypto {
     type Rng = RngWrapper<getrandom::SysRng>;
-    type Drbg = DrbgWrapper<rand_chacha::ChaCha20Rng>;
+    type Drbg = CtrDrbg;
 }
 
 impl tpm2::crypto::Crypto for RustCrypto {

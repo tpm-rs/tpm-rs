@@ -2275,3 +2275,111 @@ fn mlkem_encapsulate_and_decapsulate() {
         Some(CryptoError::Unsupported)
     );
 }
+
+#[test]
+fn kdf_empty_output_rejects_unsupported_hash() {
+    use super::backend::{default_kdfa, default_kdfa_xor, default_kdfe};
+
+    struct NoHashBackend;
+    impl Hash for NoHashBackend {
+        type Sha1 = !;
+        type Sha256 = !;
+        type Sha384 = !;
+        type Sha512 = !;
+        type Sm3_256 = !;
+        type Sha3_256 = !;
+        type Sha3_384 = !;
+        type Sha3_512 = !;
+    }
+    impl Hmac for NoHashBackend {
+        type Sha1 = !;
+        type Sha256 = !;
+        type Sha384 = !;
+        type Sha512 = !;
+        type Sm3_256 = !;
+        type Sha3_256 = !;
+        type Sha3_384 = !;
+        type Sha3_512 = !;
+    }
+
+    struct RuntimeUnsupported;
+    impl HashState<32> for RuntimeUnsupported {
+        fn init() -> Result<Self, CryptoError> {
+            Err(CryptoError::Unsupported)
+        }
+        fn update(&mut self, _: &[u8]) -> Result<(), CryptoError> {
+            unreachable!()
+        }
+        fn finalize(&mut self, _: &mut [u8; 32]) -> Result<(), CryptoError> {
+            unreachable!()
+        }
+    }
+    impl HmacState<32> for RuntimeUnsupported {
+        fn init(_: &[u8]) -> Result<Self, CryptoError> {
+            Err(CryptoError::Unsupported)
+        }
+        fn update(&mut self, _: &[u8]) -> Result<(), CryptoError> {
+            unreachable!()
+        }
+        fn finalize(&mut self, _: &mut [u8; 32]) -> Result<(), CryptoError> {
+            unreachable!()
+        }
+    }
+
+    let alg = TpmiAlgHash::ALL[0];
+    let mut empty = [];
+
+    // Compile-time unsupported (`!`) via dispatch helpers.
+    assert_eq!(
+        kdfa::<NoHashBackend>(alg, b"key", c"LBL", (b"u", b"v"), &mut empty),
+        Err(CryptoError::Unsupported)
+    );
+    assert_eq!(
+        kdfa_xor::<NoHashBackend>(alg, b"key", c"LBL", (b"u", b"v"), &mut empty),
+        Err(CryptoError::Unsupported)
+    );
+    assert_eq!(
+        kdfe::<NoHashBackend>(alg, b"z", c"LBL", (b"u", b"v"), &mut empty),
+        Err(CryptoError::Unsupported)
+    );
+
+    // Direct `default_*` helpers with both compile-time (`!`) and runtime-unsupported states.
+    assert_eq!(
+        default_kdfa::<!, 32>(b"key", c"LBL", (b"u", b"v"), &mut empty),
+        Err(CryptoError::Unsupported)
+    );
+    assert_eq!(
+        default_kdfa_xor::<!, 32>(b"key", c"LBL", (b"u", b"v"), &mut empty),
+        Err(CryptoError::Unsupported)
+    );
+    assert_eq!(
+        default_kdfe::<!, 32>(b"z", c"LBL", (b"u", b"v"), &mut empty),
+        Err(CryptoError::Unsupported)
+    );
+    assert_eq!(
+        default_kdfa::<RuntimeUnsupported, 32>(b"key", c"LBL", (b"u", b"v"), &mut empty),
+        Err(CryptoError::Unsupported)
+    );
+    assert_eq!(
+        default_kdfa_xor::<RuntimeUnsupported, 32>(b"key", c"LBL", (b"u", b"v"), &mut empty),
+        Err(CryptoError::Unsupported)
+    );
+    assert_eq!(
+        default_kdfe::<RuntimeUnsupported, 32>(b"z", c"LBL", (b"u", b"v"), &mut empty),
+        Err(CryptoError::Unsupported)
+    );
+
+    // Supported hash still succeeds with an empty output slice.
+    assert_eq!(
+        kdfa::<TestBackend>(alg, b"key", c"LBL", (b"u", b"v"), &mut empty),
+        Ok(())
+    );
+    assert_eq!(
+        kdfa_xor::<TestBackend>(alg, b"key", c"LBL", (b"u", b"v"), &mut empty),
+        Ok(())
+    );
+    assert_eq!(
+        kdfe::<TestBackend>(alg, b"z", c"LBL", (b"u", b"v"), &mut empty),
+        Ok(())
+    );
+}

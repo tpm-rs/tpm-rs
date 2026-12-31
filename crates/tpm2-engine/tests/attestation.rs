@@ -3600,7 +3600,7 @@ fn certify_creation_rejects_fw_and_svn_limited_hierarchies() {
         .unwrap();
 
         // Mutating the ticket hierarchy to the corresponding FW-limited handle
-        // must fail with unpositioned `TPM_RC_FW_LIMITED`.
+        // must fail with `TPM_RC_FW_LIMITED` on parameter 4.
         let err = run_command(
             &CertifyCreation {
                 sign_handle: None,
@@ -3614,10 +3614,13 @@ fn certify_creation_rejects_fw_and_svn_limited_hierarchies() {
             &mut rsp_buf,
         )
         .unwrap_err();
-        assert_eq!(err, ClientError::Tpm(TpmRc::FW_LIMITED.to_rc()));
+        assert_eq!(
+            err,
+            ClientError::Tpm(TpmRc::FW_LIMITED.with(Position::parameter(4)))
+        );
 
         // Mutating the ticket hierarchy to any SVN-limited handle in the base
-        // range (min, +1, max) must fail with unpositioned `TPM_RC_SVN_LIMITED`.
+        // range (min, +1, max) must fail with `TPM_RC_SVN_LIMITED` on parameter 4.
         for svn in [0u32, 1, Handle::SVN_MAX] {
             let svn_handle = Handle(svn_base.0 + svn);
             let err = run_command(
@@ -3633,19 +3636,25 @@ fn certify_creation_rejects_fw_and_svn_limited_hierarchies() {
                 &mut rsp_buf,
             )
             .unwrap_err();
-            assert_eq!(err, ClientError::Tpm(TpmRc::SVN_LIMITED.to_rc()));
+            assert_eq!(
+                err,
+                ClientError::Tpm(TpmRc::SVN_LIMITED.with(Position::parameter(4)))
+            );
         }
     }
 
     // Proof resolution runs before digest comparison, so even a wrong digest
-    // on a limited hierarchy reports `FW_LIMITED` / `SVN_LIMITED` rather than
-    // `TICKET + P4`.
+    // on a limited hierarchy reports `FW_LIMITED + P4` / `SVN_LIMITED + P4`
+    // rather than `TICKET + P4`.
     let wrong_digest = Tpm2bDigest::new(&[0xAA; 32]).unwrap();
     for (handle, expected) in [
-        (Handle::RH_FW_OWNER, TpmRc::FW_LIMITED.to_rc()),
+        (
+            Handle::RH_FW_OWNER,
+            TpmRc::FW_LIMITED.with(Position::parameter(4)),
+        ),
         (
             Handle(Handle::RH_SVN_OWNER_BASE.0 + 1),
-            TpmRc::SVN_LIMITED.to_rc(),
+            TpmRc::SVN_LIMITED.with(Position::parameter(4)),
         ),
     ] {
         let err = run_command(
@@ -4634,8 +4643,9 @@ fn certify_creation_rejects_disabled_hierarchy_tickets() {
             ClientError::Tpm(TpmRc::TICKET.with(Position::parameter(4)))
         );
 
-        // Unsupported FW/SVN-limited hierarchies must still report `FW_LIMITED` /
-        // `SVN_LIMITED` even when the base hierarchy is disabled.
+        // Unsupported FW/SVN-limited hierarchies must still report
+        // `FW_LIMITED + P4` / `SVN_LIMITED + P4` even when the base hierarchy
+        // is disabled.
         let fw_err = run_command(
             &CertifyCreation {
                 sign_handle: None,
@@ -4649,7 +4659,10 @@ fn certify_creation_rejects_disabled_hierarchy_tickets() {
             &mut rsp_buf,
         )
         .unwrap_err();
-        assert_eq!(fw_err, ClientError::Tpm(TpmRc::FW_LIMITED.to_rc()));
+        assert_eq!(
+            fw_err,
+            ClientError::Tpm(TpmRc::FW_LIMITED.with(Position::parameter(4)))
+        );
 
         let svn_err = run_command(
             &CertifyCreation {
@@ -4664,7 +4677,10 @@ fn certify_creation_rejects_disabled_hierarchy_tickets() {
             &mut rsp_buf,
         )
         .unwrap_err();
-        assert_eq!(svn_err, ClientError::Tpm(TpmRc::SVN_LIMITED.to_rc()));
+        assert_eq!(
+            svn_err,
+            ClientError::Tpm(TpmRc::SVN_LIMITED.with(Position::parameter(4)))
+        );
 
         // Re-enable the hierarchy before the next iteration.
         match hierarchy {

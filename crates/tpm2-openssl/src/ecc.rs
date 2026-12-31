@@ -70,7 +70,7 @@ impl<const NID: c_int, const COORD_SIZE: usize, const POINT_SIZE: usize>
         const { assert!(POINT_SIZE == 2 * COORD_SIZE) };
         let (x, y) = public.split_at(COORD_SIZE);
         let group =
-            EcGroup::from_curve_name(Nid::from_raw(NID)).map_err(|_| CryptoError::Internal)?;
+            EcGroup::from_curve_name(Nid::from_raw(NID)).map_err(|_| CryptoError::Unsupported)?;
         let mut ctx = BigNumContext::new().map_err(|_| CryptoError::Internal)?;
         let bn_x = BigNum::from_slice(x).map_err(|_| CryptoError::Internal)?;
         let bn_y = BigNum::from_slice(y).map_err(|_| CryptoError::Internal)?;
@@ -139,7 +139,7 @@ impl<const NID: c_int, const COORD_SIZE: usize, const POINT_SIZE: usize>
         scalar: &[u8; COORD_SIZE],
     ) -> Result<Option<Self>, CryptoError> {
         let group =
-            EcGroup::from_curve_name(Nid::from_raw(NID)).map_err(|_| CryptoError::Internal)?;
+            EcGroup::from_curve_name(Nid::from_raw(NID)).map_err(|_| CryptoError::Unsupported)?;
         let mut ctx = BigNumContext::new().map_err(|_| CryptoError::Internal)?;
         let d = BigNum::from_slice(scalar).map_err(|_| CryptoError::Internal)?;
 
@@ -161,13 +161,13 @@ impl<const NID: c_int, const COORD_SIZE: usize, const POINT_SIZE: usize>
         } else {
             order
         };
-        if d == BigNum::new().unwrap() || d >= max_exclusive {
+        if d.num_bits() == 0 || d >= max_exclusive {
             return Ok(None);
         }
 
         // Compute `[d]G`.
         let mut pub_pt = EcPoint::new(&group).map_err(|_| CryptoError::Internal)?;
-        let generator = group.generator_opt().unwrap();
+        let generator = group.generator_opt().ok_or(CryptoError::Internal)?;
         pub_pt
             .mul2(&group, generator, &d, &mut ctx)
             .map_err(|_| CryptoError::Internal)?;
@@ -221,11 +221,18 @@ impl<const NID: c_int, const COORD_SIZE: usize, const POINT_SIZE: usize>
     fn generate_with(rng: &mut impl Rng) -> Result<Self, CryptoError> {
         const { assert!(POINT_SIZE == 2 * COORD_SIZE) };
         let internal = |_: openssl::error::ErrorStack| CryptoError::Internal;
-        let group = EcGroup::from_curve_name(Nid::from_raw(NID)).map_err(internal)?;
+        let group =
+            EcGroup::from_curve_name(Nid::from_raw(NID)).map_err(|_| CryptoError::Unsupported)?;
         let mut ctx = BigNumContext::new().map_err(internal)?;
         let mut order = BigNum::new().map_err(internal)?;
         group.order(&mut order, &mut ctx).map_err(internal)?;
-        let excess_bits = COORD_SIZE * 8 - group.order_bits() as usize;
+        let order_bits = usize::try_from(group.order_bits()).map_err(|_| CryptoError::Internal)?;
+        let excess_bits = (COORD_SIZE * 8)
+            .checked_sub(order_bits)
+            .ok_or(CryptoError::Internal)?;
+        if excess_bits >= 8 {
+            return Err(CryptoError::Internal);
+        }
         let max_exclusive = if NID == ffi::NID_sm2 {
             let one = BigNum::from_u32(1).map_err(internal)?;
             let mut limit = BigNum::new().map_err(internal)?;
@@ -236,15 +243,18 @@ impl<const NID: c_int, const COORD_SIZE: usize, const POINT_SIZE: usize>
         };
 
         let mut bytes = [0u8; COORD_SIZE];
-        let d = loop {
+        let mut sampled = None;
+        for _ in 0..256 {
             rng.fill_bytes(&mut bytes)?;
             bytes[0] &= 0xff >> excess_bits;
             let d = BigNum::from_slice(&bytes).map_err(internal)?;
             if d.num_bits() > 0 && d < max_exclusive {
-                break d;
+                sampled = Some(d);
+                break;
             }
-        };
+        }
         bytes.fill(0);
+        let d = sampled.ok_or(CryptoError::Internal)?;
 
         let mut point = EcPoint::new(&group).map_err(internal)?;
         point
@@ -577,10 +587,8 @@ pub struct OpensslEdwardsKey<const ID: c_int, const SIZE: usize> {
 
 impl<const ID: c_int, const SIZE: usize> OpensslEdwardsKey<ID, SIZE> {
     fn from_secret(secret: &[u8; SIZE]) -> Result<Option<Self>, CryptoError> {
-        let priv_key = match PKey::private_key_from_raw_bytes(secret, Id::from_raw(ID)) {
-            Ok(k) => k,
-            Err(_) => return Ok(None),
-        };
+        let priv_key = PKey::private_key_from_raw_bytes(secret, Id::from_raw(ID))
+            .map_err(|_| CryptoError::Unsupported)?;
         let pub_bytes = priv_key
             .raw_public_key()
             .map_err(|_| CryptoError::Internal)?;
@@ -602,7 +610,7 @@ impl<const ID: c_int, const SIZE: usize> PrivateKey<SIZE, SIZE, OpensslBackend>
         }
         PKey::public_key_from_raw_bytes(point, Id::from_raw(ID))
             .map(Some)
-            .or(Ok(None))
+            .map_err(|_| CryptoError::Unsupported)
     }
 
     fn store_public(public: &Self::PublicKey, out: &mut [u8; SIZE]) -> Result<(), CryptoError> {
@@ -693,16 +701,19 @@ impl<const ID: c_int, const SIZE: usize> EdwardsCurve<SIZE, OpensslBackend>
             let prehash_alg = EdwardsParams::new(ID)?.prehash_alg;
             let sig_fetch = EVP_SIGNATURE_fetch(ptr::null_mut(), prehash_alg.as_ptr(), ptr::null());
             if sig_fetch.is_null() {
+                ffi::ERR_clear_error();
                 return Err(CryptoError::Unsupported);
             }
             let pctx = openssl_sys::EVP_PKEY_CTX_new(self.priv_key.as_ptr(), ptr::null_mut());
             if pctx.is_null() {
                 EVP_SIGNATURE_free(sig_fetch);
+                ffi::ERR_clear_error();
                 return Err(CryptoError::Internal);
             }
             if EVP_PKEY_sign_init_ex2(pctx, sig_fetch, ptr::null()) != 1 {
                 openssl_sys::EVP_PKEY_CTX_free(pctx);
                 EVP_SIGNATURE_free(sig_fetch);
+                ffi::ERR_clear_error();
                 return Err(CryptoError::Internal);
             }
             EVP_SIGNATURE_free(sig_fetch);
@@ -718,6 +729,7 @@ impl<const ID: c_int, const SIZE: usize> EdwardsCurve<SIZE, OpensslBackend>
             ) != 1
             {
                 openssl_sys::EVP_PKEY_CTX_free(pctx);
+                ffi::ERR_clear_error();
                 return Err(CryptoError::Internal);
             }
             openssl_sys::EVP_PKEY_CTX_free(pctx);
@@ -760,16 +772,19 @@ impl<const ID: c_int, const SIZE: usize> EdwardsCurve<SIZE, OpensslBackend>
             let prehash_alg = EdwardsParams::new(ID)?.prehash_alg;
             let sig_fetch = EVP_SIGNATURE_fetch(ptr::null_mut(), prehash_alg.as_ptr(), ptr::null());
             if sig_fetch.is_null() {
+                ffi::ERR_clear_error();
                 return Err(CryptoError::Unsupported);
             }
             let pctx = openssl_sys::EVP_PKEY_CTX_new(public.as_ptr(), ptr::null_mut());
             if pctx.is_null() {
                 EVP_SIGNATURE_free(sig_fetch);
+                ffi::ERR_clear_error();
                 return Err(CryptoError::Internal);
             }
             if EVP_PKEY_verify_init_ex2(pctx, sig_fetch, ptr::null()) != 1 {
                 openssl_sys::EVP_PKEY_CTX_free(pctx);
                 EVP_SIGNATURE_free(sig_fetch);
+                ffi::ERR_clear_error();
                 return Err(CryptoError::Internal);
             }
             EVP_SIGNATURE_free(sig_fetch);
@@ -787,8 +802,14 @@ impl<const ID: c_int, const SIZE: usize> EdwardsCurve<SIZE, OpensslBackend>
             openssl_sys::EVP_PKEY_CTX_free(pctx);
             match res {
                 1 => Ok(true),
-                0 => Ok(false),
-                _ => Err(CryptoError::Internal),
+                0 => {
+                    ffi::ERR_clear_error();
+                    Ok(false)
+                }
+                _ => {
+                    ffi::ERR_clear_error();
+                    Err(CryptoError::Internal)
+                }
             }
         }
     }
@@ -802,10 +823,8 @@ pub struct OpensslMontgomeryKey<const ID: c_int, const SIZE: usize> {
 
 impl<const ID: c_int, const SIZE: usize> OpensslMontgomeryKey<ID, SIZE> {
     fn from_scalar(scalar: &[u8; SIZE]) -> Result<Option<Self>, CryptoError> {
-        let priv_key = match PKey::private_key_from_raw_bytes(scalar, Id::from_raw(ID)) {
-            Ok(k) => k,
-            Err(_) => return Ok(None),
-        };
+        let priv_key = PKey::private_key_from_raw_bytes(scalar, Id::from_raw(ID))
+            .map_err(|_| CryptoError::Unsupported)?;
         let pub_bytes = priv_key
             .raw_public_key()
             .map_err(|_| CryptoError::Internal)?;
@@ -823,7 +842,7 @@ impl<const ID: c_int, const SIZE: usize> PrivateKey<SIZE, SIZE, OpensslBackend>
     fn load_public(_: (), point: &[u8; SIZE]) -> Result<Option<Self::PublicKey>, CryptoError> {
         PKey::public_key_from_raw_bytes(point, Id::from_raw(ID))
             .map(Some)
-            .or(Ok(None))
+            .map_err(|_| CryptoError::Unsupported)
     }
 
     fn store_public(public: &Self::PublicKey, out_u: &mut [u8; SIZE]) -> Result<(), CryptoError> {
@@ -899,5 +918,73 @@ impl<const ID: c_int, const SIZE: usize> MontgomeryCurve<SIZE, OpensslBackend>
         }
         out_ss.copy_from_slice(&ss);
         Ok(Some(()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unsupported_weierstrass_curve_returns_unsupported() {
+        type UndefCurve = OpensslEccKey<{ ffi::NID_undef }, 32, 64>;
+
+        assert_eq!(
+            UndefCurve::load_public((), &[0u8; 64]).err(),
+            Some(CryptoError::Unsupported)
+        );
+        assert_eq!(
+            UndefCurve::generate(&mut OpensslRng, ()).err(),
+            Some(CryptoError::Unsupported)
+        );
+
+        let p256 = <OpensslBackend as Ecc>::NistP256::generate(&mut OpensslRng, ())
+            .expect("P-256 key generation");
+        assert_eq!(
+            UndefCurve::load(p256.as_public().clone(), &[1u8; 32]).err(),
+            Some(CryptoError::Unsupported)
+        );
+    }
+
+    #[test]
+    fn unsupported_edwards_and_montgomery_return_unsupported() {
+        type UndefEdwards = OpensslEdwardsKey<{ ffi::NID_undef }, 32>;
+        type UndefMontgomery = OpensslMontgomeryKey<{ ffi::NID_undef }, 32>;
+
+        assert_eq!(
+            UndefEdwards::load_public((), &[0u8; 32]).err(),
+            Some(CryptoError::Unsupported)
+        );
+        assert_eq!(
+            UndefEdwards::generate(&mut OpensslRng, ()).err(),
+            Some(CryptoError::Unsupported)
+        );
+        assert_eq!(
+            UndefMontgomery::load_public((), &[0u8; 32]).err(),
+            Some(CryptoError::Unsupported)
+        );
+        assert_eq!(
+            UndefMontgomery::generate(&mut OpensslRng, ()).err(),
+            Some(CryptoError::Unsupported)
+        );
+    }
+
+    #[test]
+    fn invalid_ed25519_prehash_signature_clears_error_queue() {
+        let _ = openssl::error::ErrorStack::get();
+        let key = OpensslEdwardsKey::<{ ffi::EVP_PKEY_ED25519 }, 32>::from_secret(&[0x11; 32])
+            .unwrap()
+            .unwrap();
+        let res = OpensslEdwardsKey::<{ ffi::EVP_PKEY_ED25519 }, 32>::verify_prehash(
+            key.as_public(),
+            &[0x22; 64],
+            &[0xff; 32],
+            &[0xff; 32],
+        );
+        assert!(matches!(res, Ok(false) | Err(CryptoError::Unsupported)));
+        assert!(
+            openssl::error::ErrorStack::get().errors().is_empty(),
+            "OpenSSL error queue must be empty after rejected Ed25519ph verification"
+        );
     }
 }

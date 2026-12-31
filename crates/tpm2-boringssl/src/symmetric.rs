@@ -12,7 +12,10 @@ use tpm2::crypto::{
 };
 
 use crate::bssl_sys::{self, AES_KEY};
-use crate::{BoringSsl, util::Secret};
+use crate::{
+    BoringSsl,
+    util::{Secret, clear_error},
+};
 
 /// Pre-expanded AES encryption and decryption key schedules.
 pub struct BoringSslAesKey<const KEY_SIZE: usize> {
@@ -41,6 +44,7 @@ impl<const KEY_SIZE: usize> SymmetricState<KEY_SIZE> for BoringSslAesKey<KEY_SIZ
                 && bssl_sys::AES_set_decrypt_key(key.as_ptr(), bits, &mut this.dec_key.0) == 0
         };
         if !ok {
+            clear_error();
             return Err(CryptoError::Unsupported);
         }
         Ok(this)

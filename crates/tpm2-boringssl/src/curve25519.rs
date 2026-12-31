@@ -9,7 +9,7 @@ use tpm2::crypto::{
 use crate::bssl_sys;
 use crate::{
     BoringSsl, BoringSslDrbg, BoringSslRng,
-    util::{Bn, Secret, bn_ctx},
+    util::{Bn, Secret, bn_ctx, check, check_bool, clear_error},
 };
 
 /// Maximum total length of a multi-slice `EdDSA` message, which BoringSSL needs
@@ -125,6 +125,7 @@ fn is_valid_point(point: &[u8; 32]) -> Result<bool, CryptoError> {
             && bssl_sys::BN_mod_mul(t, t, u, p, ctx) == 1 // t = (y^2 - 1)(d y^2 + 1)
             && bssl_sys::BN_mod_exp(u, t, e, p, ctx) == 1; // u = t^((p - 1) / 2)
         if !ok {
+            clear_error();
             return Err(CryptoError::Internal);
         }
         Ok(if bssl_sys::BN_cmp(y, p) >= 0 {
@@ -267,9 +268,7 @@ impl EdwardsCurve<32, BoringSsl> for BoringSslEd25519PrivateKey {
                 self.keypair.0.as_ptr(),
             )
         })?;
-        if ok != 1 {
-            return Err(CryptoError::Internal);
-        }
+        check(ok)?;
         split_sig(&sig, out_r, out_s);
         Ok(())
     }
@@ -285,7 +284,7 @@ impl EdwardsCurve<32, BoringSsl> for BoringSslEd25519PrivateKey {
         let ok = with_contiguous(msg, |m| unsafe {
             bssl_sys::ED25519_verify(m.as_ptr(), m.len(), sig.as_ptr(), public.point.as_ptr())
         })?;
-        Ok(ok == 1)
+        Ok(check_bool(ok))
     }
 
     #[inline(never)]
@@ -296,7 +295,7 @@ impl EdwardsCurve<32, BoringSsl> for BoringSslEd25519PrivateKey {
         out_s: &mut [u8; 32],
     ) -> Result<(), CryptoError> {
         let mut sig = [0u8; 64];
-        let ok = unsafe {
+        check(unsafe {
             bssl_sys::ED25519_sign_prehashed(
                 sig.as_mut_ptr(),
                 core::ptr::null(),
@@ -304,10 +303,7 @@ impl EdwardsCurve<32, BoringSsl> for BoringSslEd25519PrivateKey {
                 prehash.as_ptr(),
                 self.keypair.0.as_ptr(),
             )
-        };
-        if ok != 1 {
-            return Err(CryptoError::Internal);
-        }
+        })?;
         split_sig(&sig, out_r, out_s);
         Ok(())
     }
@@ -329,7 +325,7 @@ impl EdwardsCurve<32, BoringSsl> for BoringSslEd25519PrivateKey {
                 public.point.as_ptr(),
             )
         };
-        Ok(ok == 1)
+        Ok(check_bool(ok))
     }
 }
 
@@ -416,7 +412,7 @@ impl MontgomeryCurve<32, BoringSsl> for BoringSslX25519PrivateKey {
                 peer_public.u.as_ptr(),
             )
         };
-        if ok != 1 {
+        if !check_bool(ok) {
             return Ok(None);
         }
         Ok(Some(()))

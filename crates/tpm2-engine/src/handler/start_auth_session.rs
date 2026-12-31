@@ -34,7 +34,7 @@ fn sym_family_supported<C: Crypto>(alg: Alg) -> Result<bool, CryptoError> {
             match SymmetricContext::<C>::new(key) {
                 Ok(_) => return Ok(true),
                 Err(CryptoError::Unsupported) => {}
-                Err(CryptoError::Internal) => return Err(CryptoError::Internal),
+                Err(e) => return Err(e),
             }
         }
     }
@@ -95,7 +95,9 @@ pub(crate) fn start_auth_session<P: Platform>(
                         };
                         return Err(rc.with(Position::parameter(4)));
                     }
-                    Err(CryptoError::Internal) => return Err(TpmRc::FAILURE),
+                    Err(CryptoError::Internal | CryptoError::NoResult) => {
+                        return Err(TpmRc::FAILURE);
+                    }
                 }
                 if matches!(sym_obj.mode, Some(TpmiAlgSymMode::Cmac)) {
                     return Err(TpmRc::MODE.with(Position::parameter(4)));
@@ -238,8 +240,11 @@ pub(crate) fn start_auth_session<P: Platform>(
     let nonce_tpm_slice = &nonce_tpm_bytes[..nonce_caller.len()];
 
     // Derive `sessionKey` for non-trial salted or bound sessions (Part 1 §16.6.8).
+    // Match `tcgtpm` (`Session.c:476`, `bind != TPM_RH_NULL || seed->t.size != 0`)
+    // so an unbound session whose RSA-OAEP `encryptedSalt` decrypts to zero bytes
+    // leaves `sessionKey` empty rather than deriving from an empty key.
     let mut session_key = AuthBuf::default();
-    if cmd.session_type != TpmSe::Trial && (tpm_key != Handle::RH_NULL || bind != Handle::RH_NULL) {
+    if cmd.session_type != TpmSe::Trial && (bind != Handle::RH_NULL || decrypted_salt_len != 0) {
         let mut secret = Zeroizing::new([0u8; 2 * TpmiAlgHash::MAX_DIGEST_BYTES]);
         let secret_len = bind_auth_len + decrypted_salt_len;
         secret[..bind_auth_len].copy_from_slice(&bind_auth_buf[..bind_auth_len]);

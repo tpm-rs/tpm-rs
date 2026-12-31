@@ -17,7 +17,7 @@ use tpm2::{
 use crate::bssl_sys::{self, BIGNUM, BN_CTX, EVP_MD, EVP_PKEY_CTX, RSA};
 use crate::{
     BoringSsl, BoringSslDrbg, BoringSslRng,
-    util::{Bn, Owned, Secret, bn_ctx, check},
+    util::{Bn, Owned, Secret, bn_ctx, check, check_bool, clear_error},
 };
 
 /// Validated RSA public key backed by BoringSSL `RSA`.
@@ -86,7 +86,7 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> BoringSslRsaPrivateKey<MOD_
                 padding,
             )
         };
-        if ok != 1 {
+        if !check_bool(ok) {
             return Ok(None);
         }
         if out_len > MOD_SIZE {
@@ -138,10 +138,13 @@ fn oaep_ctx(
     if !label.is_empty() {
         let copy = unsafe { bssl_sys::OPENSSL_memdup(label.as_ptr().cast(), label.len()) };
         if copy.is_null() {
+            clear_error();
             return Err(CryptoError::Internal);
         }
         // On success, `EVP_PKEY_CTX_set0_rsa_oaep_label` takes ownership of `copy`.
-        if unsafe { bssl_sys::EVP_PKEY_CTX_set0_rsa_oaep_label(c, copy.cast(), label.len()) } != 1 {
+        if !check_bool(unsafe {
+            bssl_sys::EVP_PKEY_CTX_set0_rsa_oaep_label(c, copy.cast(), label.len())
+        }) {
             unsafe { bssl_sys::OPENSSL_free(copy) };
             return Err(CryptoError::Internal);
         }
@@ -182,6 +185,7 @@ fn generate_prime<const PRIME_SIZE: usize>(
         buf.0[PRIME_SIZE - 1] |= 0x01;
         unsafe {
             if bssl_sys::BN_bin2bn(buf.0.as_ptr(), PRIME_SIZE, p.as_ptr()).is_null() {
+                clear_error();
                 return Err(CryptoError::Internal);
             }
             if let Some(q) = other {
@@ -235,11 +239,13 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> BoringSslRsaPrivateKey<MOD_
             check(bssl_sys::BN_sub(qm1, q, one))?;
             check(bssl_sys::BN_mul(phi, pm1, qm1, ctx))?;
             if bssl_sys::BN_mod_inverse(d, e, phi, ctx).is_null() {
+                clear_error();
                 return Ok(None);
             }
             check(bssl_sys::BN_nnmod(dmp1, d, pm1, ctx))?;
             check(bssl_sys::BN_nnmod(dmq1, d, qm1, ctx))?;
             if bssl_sys::BN_mod_inverse(iqmp, q, p, ctx).is_null() {
+                clear_error();
                 return Ok(None);
             }
             let rsa = bssl_sys::RSA_new_private_key(n, e, d, p, q, dmp1, dmq1, iqmp);
@@ -467,7 +473,7 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> RsaKey<MOD_SIZE, PRIME_SIZE
             )
         };
         // `c < n`, so only invalid padding can fail.
-        if ok != 1 {
+        if !check_bool(ok) {
             return Ok(None);
         }
         if out_len > MOD_SIZE {
@@ -550,7 +556,7 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> RsaKey<MOD_SIZE, PRIME_SIZE
                 public.rsa.as_ptr(),
             )
         };
-        Ok(ok == 1)
+        Ok(check_bool(ok))
     }
 
     #[inline(never)]
@@ -607,7 +613,7 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> RsaKey<MOD_SIZE, PRIME_SIZE
                 MOD_SIZE,
             )
         };
-        Ok(ok == 1)
+        Ok(check_bool(ok))
     }
 }
 
@@ -616,4 +622,40 @@ impl Rsa for BoringSsl {
     type Rsa2048 = BoringSslRsaPrivateKey<256, 128>;
     type Rsa3072 = BoringSslRsaPrivateKey<384, 192>;
     type Rsa4096 = BoringSslRsaPrivateKey<512, 256>;
+}
+
+#[cfg(all(test, not(docsrs)))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn invalid_signatures_clear_error_queue() {
+        clear_error();
+        let mut modulus = [0xaa; 128];
+        modulus[0] |= 0x80;
+        modulus[127] |= 0x01;
+        let pub_key =
+            <BoringSslRsaPrivateKey<128, 64> as PrivateKey<128, 64, BoringSsl, u32>>::load_public(
+                65537, &modulus,
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(unsafe { bssl_sys::ERR_peek_error() }, 0);
+
+        let digest = TpmtHa::Sha256(&[0x22; 32]);
+        let bad_sig = [0x11; 128];
+        let ok = <BoringSslRsaPrivateKey<128, 64> as RsaKey<128, 64, BoringSsl>>::rsassa_verify(
+            &pub_key, digest, &bad_sig,
+        )
+        .unwrap();
+        assert!(!ok);
+        assert_eq!(unsafe { bssl_sys::ERR_peek_error() }, 0);
+
+        let ok = <BoringSslRsaPrivateKey<128, 64> as RsaKey<128, 64, BoringSsl>>::rsapss_verify(
+            &pub_key, digest, &bad_sig,
+        )
+        .unwrap();
+        assert!(!ok);
+        assert_eq!(unsafe { bssl_sys::ERR_peek_error() }, 0);
+    }
 }

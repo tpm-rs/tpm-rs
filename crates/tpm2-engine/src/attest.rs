@@ -92,7 +92,7 @@ where
     match K::load_public(params, zero) {
         Ok(_) => Ok(true),
         Err(CryptoError::Unsupported) => Ok(false),
-        Err(CryptoError::Internal) => Err(CryptoError::Internal),
+        Err(e) => Err(e),
     }
 }
 
@@ -101,7 +101,7 @@ fn any_hmac_supported<C: Crypto>() -> Result<bool, TpmRc> {
         match HmacContext::<C>::new(cand, &[]) {
             Ok(_) => return Ok(true),
             Err(CryptoError::Unsupported) => {}
-            Err(CryptoError::Internal) => return Err(TpmRc::FAILURE),
+            Err(CryptoError::Internal | CryptoError::NoResult) => return Err(TpmRc::FAILURE),
         }
     }
     Ok(false)
@@ -136,10 +136,10 @@ fn ecdsa_scheme_supported<C: Crypto>() -> Result<bool, TpmRc> {
             Ok(Some(pk)) => match C::SM2P256::verify(&pk, &[0u8; 32], &[0u8; 32], &[0u8; 32]) {
                 Ok(_) => Ok(true),
                 Err(CryptoError::Unsupported) => Ok(false),
-                Err(CryptoError::Internal) => Err(CryptoError::Internal),
+                Err(e) => Err(e),
             },
             Ok(None) | Err(CryptoError::Unsupported) => Ok(false),
-            Err(CryptoError::Internal) => Err(CryptoError::Internal),
+            Err(e) => Err(e),
         }
     })()
     .map_err(|_| TpmRc::FAILURE)
@@ -150,10 +150,10 @@ fn sm2_scheme_supported<C: Crypto>() -> Result<bool, TpmRc> {
         Ok(Some(pk)) => match C::SM2P256::sm2_verify(&pk, &[0u8; 32], &[0u8; 32], &[0u8; 32]) {
             Ok(_) => Ok(true),
             Err(CryptoError::Unsupported) => Ok(false),
-            Err(CryptoError::Internal) => Err(TpmRc::FAILURE),
+            Err(CryptoError::Internal | CryptoError::NoResult) => Err(TpmRc::FAILURE),
         },
         Ok(None) | Err(CryptoError::Unsupported) => Ok(false),
-        Err(CryptoError::Internal) => Err(TpmRc::FAILURE),
+        Err(CryptoError::Internal | CryptoError::NoResult) => Err(TpmRc::FAILURE),
     }
 }
 
@@ -172,7 +172,7 @@ fn hash_eddsa_scheme_supported<C: Crypto>() -> Result<bool, TpmRc> {
     match check_hash_supported::<C>(TpmiAlgHash::Sha512) {
         Ok(()) => Ok(true),
         Err(CryptoError::Unsupported) => Ok(false),
-        Err(CryptoError::Internal) => Err(TpmRc::FAILURE),
+        Err(CryptoError::Internal | CryptoError::NoResult) => Err(TpmRc::FAILURE),
     }
 }
 
@@ -288,7 +288,7 @@ pub(crate) fn validate_in_scheme<C: Crypto>(
             Ok(_) => {
                 check_hash_supported::<C>(h).map_err(|e| e.map_unsupported(hash_err))?;
             }
-            Err(CryptoError::Internal) => return Err(TpmRc::FAILURE),
+            Err(CryptoError::Internal | CryptoError::NoResult) => return Err(TpmRc::FAILURE),
             Err(CryptoError::Unsupported) => {
                 return Err(if any_hmac_supported::<C>()? {
                     hash_err

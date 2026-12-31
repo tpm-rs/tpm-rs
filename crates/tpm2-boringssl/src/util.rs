@@ -11,12 +11,32 @@ use tpm2::crypto::CryptoError;
 
 use crate::bssl_sys;
 
-/// Converts the result of a BoringSSL function returning one on success.
+/// Clears the thread-local BoringSSL error queue.
+#[inline]
+pub(crate) fn clear_error() {
+    unsafe { bssl_sys::ERR_clear_error() };
+}
+
+/// Converts the result of a BoringSSL function returning one on success,
+/// clearing the thread-local BoringSSL error queue on failure.
 pub(crate) fn check(ret: c_int) -> Result<(), CryptoError> {
     if ret == 1 {
         Ok(())
     } else {
+        clear_error();
         Err(CryptoError::Internal)
+    }
+}
+
+/// Converts the result of a BoringSSL predicate/verification function returning
+/// one on success, clearing the thread-local BoringSSL error queue otherwise.
+#[inline]
+pub(crate) fn check_bool(ret: c_int) -> bool {
+    if ret == 1 {
+        true
+    } else {
+        clear_error();
+        false
     }
 }
 
@@ -49,13 +69,21 @@ impl_free! {
     BIGNUM => BN_clear_free;
     BN_CTX => BN_CTX_free;
     CMAC_CTX => CMAC_CTX_free;
-    CTR_DRBG_STATE => CTR_DRBG_free;
     EC_KEY => EC_KEY_free, EC_KEY_up_ref;
     EC_POINT => EC_POINT_free;
     EVP_PKEY => EVP_PKEY_free;
     EVP_PKEY_CTX => EVP_PKEY_CTX_free;
     HMAC_CTX => HMAC_CTX_free;
     RSA => RSA_free, RSA_up_ref;
+}
+
+impl Free for bssl_sys::CTR_DRBG_STATE {
+    unsafe fn free(ptr: *mut Self) {
+        unsafe {
+            bssl_sys::CTR_DRBG_clear(ptr);
+            bssl_sys::CTR_DRBG_free(ptr);
+        }
+    }
 }
 
 /// An owned BoringSSL object: freed on drop, and (if reference-counted)
@@ -69,10 +97,16 @@ unsafe impl<T: Free> Send for Owned<T> {}
 unsafe impl<T: Free> Sync for Owned<T> {}
 
 impl<T: Free> Owned<T> {
-    /// Takes ownership of the result of a BoringSSL constructor, or returns
-    /// `None` if it's NULL.
+    /// Takes ownership of the result of a BoringSSL constructor, or clears
+    /// the thread-local BoringSSL error queue and returns `None` if it's NULL.
     pub(crate) fn from_ptr(ptr: *mut T) -> Option<Self> {
-        NonNull::new(ptr).map(Self)
+        match NonNull::new(ptr) {
+            Some(ptr) => Some(Self(ptr)),
+            None => {
+                clear_error();
+                None
+            }
+        }
     }
 
     /// Like [`Owned::from_ptr`], but treats NULL as an internal error.
@@ -155,6 +189,7 @@ pub(crate) fn marshal<const N: usize>(
         let ok = marshal(cbb.as_mut_ptr()) == 1 && bssl_sys::CBB_len(cbb.as_ptr()) == N;
         bssl_sys::CBB_cleanup(cbb.as_mut_ptr());
         if !ok {
+            clear_error();
             return Err(CryptoError::Internal);
         }
     }
@@ -168,7 +203,12 @@ pub(crate) fn parse(bytes: &[u8], parse: impl FnOnce(*mut bssl_sys::CBS) -> c_in
         data: bytes.as_ptr(),
         len: bytes.len(),
     };
-    parse(&raw mut cbs) == 1 && cbs.len == 0
+    if parse(&raw mut cbs) == 1 && cbs.len == 0 {
+        true
+    } else {
+        clear_error();
+        false
+    }
 }
 
 /// Heap-allocated BoringSSL structure backed by `OPENSSL_malloc` and
@@ -189,16 +229,24 @@ impl<T> BsslBox<T> {
     pub(crate) fn try_init(
         init: impl FnOnce(*mut T) -> Result<bool, CryptoError>,
     ) -> Result<Option<Self>, CryptoError> {
+        const { assert!(align_of::<T>() <= align_of::<u64>()) };
         let raw = unsafe { bssl_sys::OPENSSL_malloc(size_of::<T>()) }.cast::<T>();
         let Some(ptr) = NonNull::new(raw) else {
+            clear_error();
             return Err(CryptoError::Internal);
         };
         // Constructed before `init` runs, so `Drop` cleans up on failure.
         let this = Self { ptr };
         match init(ptr.as_ptr()) {
             Ok(true) => Ok(Some(this)),
-            Ok(false) => Ok(None),
-            Err(e) => Err(e),
+            Ok(false) => {
+                clear_error();
+                Ok(None)
+            }
+            Err(e) => {
+                clear_error();
+                Err(e)
+            }
         }
     }
 
@@ -208,14 +256,28 @@ impl<T> BsslBox<T> {
     }
 }
 
-impl<T: Copy> Clone for BsslBox<T> {
-    fn clone(&self) -> Self {
+impl<T: Copy> BsslBox<T> {
+    /// Fallibly clones the allocation, returning [`CryptoError::Internal`] on
+    /// allocation failure instead of panicking.
+    #[allow(dead_code)]
+    pub(crate) fn try_clone(&self) -> Result<Self, CryptoError> {
+        const { assert!(align_of::<T>() <= align_of::<u64>()) };
         let raw = unsafe { bssl_sys::OPENSSL_malloc(size_of::<T>()) }.cast::<T>();
-        let ptr = NonNull::new(raw).expect("OPENSSL_malloc failed in BsslBox::clone");
+        let Some(ptr) = NonNull::new(raw) else {
+            clear_error();
+            return Err(CryptoError::Internal);
+        };
         unsafe {
             ptr::copy_nonoverlapping(self.ptr.as_ptr(), ptr.as_ptr(), 1);
         }
-        Self { ptr }
+        Ok(Self { ptr })
+    }
+}
+
+impl<T: Copy> Clone for BsslBox<T> {
+    fn clone(&self) -> Self {
+        self.try_clone()
+            .expect("OPENSSL_malloc failed in BsslBox::clone")
     }
 }
 

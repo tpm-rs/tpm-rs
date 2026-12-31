@@ -1,7 +1,10 @@
 //! Random number generation: BoringSSL's zero-sized system RNG (`RAND_bytes`),
 //! and a deterministic AES-256-CTR DRBG (`CTR_DRBG_STATE`, NIST SP 800-90A).
 
-use core::{mem::MaybeUninit, ptr};
+use core::{
+    mem::{MaybeUninit, size_of},
+    ptr,
+};
 
 use tpm2::crypto::{CryptoError, Drbg, Rng, backend::Random};
 
@@ -23,6 +26,7 @@ fn sha384(input: &[u8]) -> Secret<[u8; ENTROPY_LEN]> {
         bssl_sys::SHA384_Init(ctx.as_mut_ptr());
         bssl_sys::SHA384_Update(ctx.as_mut_ptr(), input.as_ptr().cast(), input.len());
         bssl_sys::SHA384_Final(out.0.as_mut_ptr(), ctx.as_mut_ptr());
+        bssl_sys::OPENSSL_cleanse(ctx.as_mut_ptr().cast(), size_of::<bssl_sys::SHA512_CTX>());
     }
     out
 }

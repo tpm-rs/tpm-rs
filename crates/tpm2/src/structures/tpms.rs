@@ -481,13 +481,13 @@ impl<'a> TpmsAttest<'a> {
     ) -> Result<(), crate::crypto::CryptoError> {
         let mut signer_name_buf = [0u8; Name::MAX_BYTES];
         let signer_name = signer_qn.to_bytes(&mut signer_name_buf);
-        let mut obfuscation = [0u8; 16];
+        let mut obfuscation = zeroize::Zeroizing::new([0u8; 16]);
         crate::crypto::kdfa::<H>(
             hash_alg,
             sh_proof,
             c"OBFUSCATE",
             (signer_name, &[]),
-            &mut obfuscation,
+            obfuscation.as_mut(),
         )?;
         let obf0 = u64::from_le_bytes(obfuscation[..8].try_into().unwrap());
         let obf1 = u64::from_le_bytes(obfuscation[8..].try_into().unwrap());

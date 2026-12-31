@@ -13,6 +13,7 @@ use tpm2::crypto::{
     CryptoError,
     backend::{EccCurve, PrivateKey, Random},
 };
+use zeroize::Zeroizing;
 
 use crate::RustCrypto;
 
@@ -132,7 +133,7 @@ where
     C::AffinePoint: FromSec1Point<C> + ToSec1Point<C>,
     FieldBytesSize<C>: ModulusSize,
 {
-    let pt = point.to_sec1_point(false);
+    let pt = Zeroizing::new(point.to_sec1_point(false));
     let (Some(x), Some(y)) = (pt.x(), pt.y()) else {
         return Err(CryptoError::Internal);
     };
@@ -153,20 +154,14 @@ where
     type PublicKey = PublicKey<C>;
 
     fn generate(rng: &mut <RustCrypto as Random>::Rng, _: ()) -> Result<Self, CryptoError> {
-        let private =
-            SecretKey::<C>::try_generate_from_rng(&mut rng.0).map_err(|_| CryptoError::Internal)?;
-        let public = private.public_key();
-        Ok(EccKeyPair { private, public })
+        Self::generate_from_try_rng(&mut rng.0)
     }
 
     fn generate_deterministic(
         drbg: &mut <RustCrypto as Random>::Drbg,
         _: (),
     ) -> Result<Self, CryptoError> {
-        let private = SecretKey::<C>::try_generate_from_rng(&mut drbg.0)
-            .map_err(|_| CryptoError::Internal)?;
-        let public = private.public_key();
-        Ok(EccKeyPair { private, public })
+        Self::generate_from_try_rng(&mut drbg.0)
     }
 
     fn load_public(
@@ -202,7 +197,8 @@ where
     }
 
     fn store(&self, out: &mut [u8; SIZE]) -> Result<(), CryptoError> {
-        out.copy_from_slice(&self.private.to_bytes());
+        let bytes = Zeroizing::new(self.private.to_bytes());
+        out.copy_from_slice(bytes.as_slice());
         Ok(())
     }
 
@@ -210,6 +206,28 @@ where
         &self.public
     }
 }
+
+impl<C: CurveArithmetic> EccKeyPair<C> {
+    /// Generates a keypair whose private scalar is guaranteed non-zero
+    /// (`1 <= d < n`, TPM 2.0 Part 1 / FIPS 186-5).
+    ///
+    /// `SecretKey::try_generate_from_rng` delegates to `ScalarValue` which can
+    /// sample zero; drawing a [`NonZeroScalar`] directly rejects zero.
+    fn generate_from_try_rng<R: rand_core::TryCryptoRng + ?Sized>(
+        rng: &mut R,
+    ) -> Result<Self, CryptoError> {
+        let scalar = Zeroizing::new(
+            NonZeroScalar::<C>::try_generate_from_rng(rng).map_err(|_| CryptoError::Internal)?,
+        );
+        let private = SecretKey::from(&*scalar);
+        let public = private.public_key();
+        Ok(EccKeyPair { private, public })
+    }
+}
+
+/// Maximum nonce draws for ECDSA signing before reporting failure if `r == 0`
+/// or `s == 0` repeats (FIPS 186-5 §6.4.1 / TPM 2.0 Part 1 §C.2.1).
+const MAX_ECDSA_SIGN_ATTEMPTS: usize = 64;
 
 impl<C, const SIZE: usize, const POINT_SIZE: usize> EccCurve<SIZE, POINT_SIZE, RustCrypto>
     for EccKeyPair<C>
@@ -228,7 +246,8 @@ where
         out_x: &mut [u8; SIZE],
         out_y: &mut [u8; SIZE],
     ) -> Result<Option<()>, CryptoError> {
-        let shared = peer_public.to_projective() * *self.private.to_nonzero_scalar();
+        let d = Zeroizing::new(self.private.to_nonzero_scalar());
+        let shared = peer_public.to_projective() * **d;
         // Fails for the point at infinity.
         let Ok(shared) = PublicKey::<C>::from_affine(shared.to_affine()) else {
             return Ok(None);
@@ -243,12 +262,7 @@ where
         out_r: &mut [u8; SIZE],
         out_s: &mut [u8; SIZE],
     ) -> Result<(), CryptoError> {
-        let k = NonZeroScalar::<C>::try_generate_from_rng(&mut rng.0)
-            .map_err(|_| CryptoError::Internal)?;
-        let (r, s) = C::Impl::sign(&self.private.to_nonzero_scalar(), &k, digest)?;
-        out_r.copy_from_slice(&r);
-        out_s.copy_from_slice(&s);
-        Ok(())
+        self.sign_with_try_rng(&mut rng.0, digest, out_r, out_s)
     }
 
     fn verify(
@@ -258,5 +272,156 @@ where
         sig_s: &[u8; SIZE],
     ) -> Result<bool, CryptoError> {
         C::Impl::verify(public, digest, (*sig_r).into(), (*sig_s).into())
+    }
+}
+
+impl<C: Ecdsa> EccKeyPair<C> {
+    fn sign_with_try_rng<R: rand_core::TryCryptoRng + ?Sized, const SIZE: usize>(
+        &self,
+        rng: &mut R,
+        digest: &[u8],
+        out_r: &mut [u8; SIZE],
+        out_s: &mut [u8; SIZE],
+    ) -> Result<(), CryptoError>
+    where
+        FieldBytesSize<C>: ArraySize<ArrayType<u8> = [u8; SIZE]>,
+    {
+        if !C::Impl::SUPPORTED {
+            return Err(CryptoError::Unsupported);
+        }
+        let d = Zeroizing::new(self.private.to_nonzero_scalar());
+        for _ in 0..MAX_ECDSA_SIGN_ATTEMPTS {
+            let k = Zeroizing::new(
+                NonZeroScalar::<C>::try_generate_from_rng(rng)
+                    .map_err(|_| CryptoError::Internal)?,
+            );
+            match C::Impl::sign(&d, &k, digest) {
+                Ok((r, s)) => {
+                    out_r.copy_from_slice(&r);
+                    out_s.copy_from_slice(&s);
+                    return Ok(());
+                }
+                Err(CryptoError::Unsupported) => return Err(CryptoError::Unsupported),
+                // `hazmat::sign_prehashed` returns `Err` when `r == 0` or `s == 0`;
+                // draw a fresh nonce per FIPS 186-5 §6.4.1 / TPM 2.0 Part 1 §C.2.1.
+                Err(_) => continue,
+            }
+        }
+        Err(CryptoError::Internal)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::convert::Infallible;
+    use rand_core::{TryCryptoRng, TryRng};
+
+    /// Scripted `TryCryptoRng` returning fixed chunks in sequence.
+    struct ScriptedRng<'a> {
+        chunks: &'a [&'a [u8]],
+        idx: usize,
+    }
+
+    impl TryRng for ScriptedRng<'_> {
+        type Error = Infallible;
+
+        fn try_next_u32(&mut self) -> Result<u32, Self::Error> {
+            let mut b = [0u8; 4];
+            self.try_fill_bytes(&mut b)?;
+            Ok(u32::from_le_bytes(b))
+        }
+
+        fn try_next_u64(&mut self) -> Result<u64, Self::Error> {
+            let mut b = [0u8; 8];
+            self.try_fill_bytes(&mut b)?;
+            Ok(u64::from_le_bytes(b))
+        }
+
+        fn try_fill_bytes(&mut self, dst: &mut [u8]) -> Result<(), Self::Error> {
+            let chunk = self.chunks[self.idx];
+            self.idx += 1;
+            dst.copy_from_slice(&chunk[..dst.len()]);
+            Ok(())
+        }
+    }
+
+    impl TryCryptoRng for ScriptedRng<'_> {}
+
+    #[test]
+    fn keygen_rejects_zero_scalar_and_accepts_next_nonzero() {
+        let zero = [0u8; 32];
+        let mut seven = [0u8; 32];
+        seven[31] = 7;
+        let mut rng = ScriptedRng {
+            chunks: &[&zero, &seven],
+            idx: 0,
+        };
+        let kp = EccKeyPair::<p256::NistP256>::generate_from_try_rng(&mut rng).unwrap();
+        let mut stored = [0u8; 32];
+        kp.store(&mut stored).unwrap();
+        assert_eq!(stored, seven);
+        assert_eq!(rng.idx, 2);
+    }
+
+    #[test]
+    fn ecdsa_sign_retries_when_first_nonce_yields_zero_s() {
+        use elliptic_curve::ops::Reduce;
+
+        // Pick private key `d = 2` and first nonce `k = 1`, so `R = [1]G = G`
+        // and `r = G.x mod n`. Choose `z = -(r * d) mod n` so `s = k^-1 (z + r*d) = 0`.
+        let mut d_bytes = [0u8; 32];
+        d_bytes[31] = 2;
+        let mut k1_bytes = [0u8; 32];
+        k1_bytes[31] = 1;
+        let mut k2_bytes = [0u8; 32];
+        k2_bytes[31] = 3;
+
+        let d_sk = SecretKey::<p256::NistP256>::from_slice(&d_bytes).unwrap();
+        let public = d_sk.public_key();
+        let kp = EccKeyPair {
+            private: d_sk,
+            public,
+        };
+        let k1_sk = SecretKey::<p256::NistP256>::from_slice(&k1_bytes).unwrap();
+        let mut gx = [0u8; 32];
+        let mut gy = [0u8; 32];
+        write_point(&k1_sk.public_key(), &mut gx, &mut gy).unwrap();
+
+        let r_scalar = <p256::Scalar as Reduce<p256::FieldBytes>>::reduce(&gx.into());
+        let d_scalar = *kp.private.to_nonzero_scalar();
+        let z_scalar = -(r_scalar * d_scalar);
+        assert_eq!(z_scalar + r_scalar * d_scalar, p256::Scalar::ZERO);
+        let z_bytes: [u8; 32] = z_scalar.to_bytes().into();
+
+        // Confirm `k1` alone fails inside `EcdsaSupported::sign` (s == 0).
+        assert!(
+            <p256::NistP256 as Ecdsa>::Impl::sign(
+                &kp.private.to_nonzero_scalar(),
+                &k1_sk.to_nonzero_scalar(),
+                &z_bytes,
+            )
+            .is_err()
+        );
+
+        // `sign_with_try_rng` must reject `k1`, draw `k2`, and produce a valid signature.
+        let mut rng = ScriptedRng {
+            chunks: &[&k1_bytes, &k2_bytes],
+            idx: 0,
+        };
+        let mut out_r = [0u8; 32];
+        let mut out_s = [0u8; 32];
+        kp.sign_with_try_rng(&mut rng, &z_bytes, &mut out_r, &mut out_s)
+            .unwrap();
+        assert_eq!(rng.idx, 2);
+        assert!(
+            <EccKeyPair<p256::NistP256> as EccCurve<32, 64, RustCrypto>>::verify(
+                kp.as_public(),
+                &z_bytes,
+                &out_r,
+                &out_s,
+            )
+            .unwrap()
+        );
     }
 }

@@ -545,3 +545,21 @@ fn startup_clears_clock_safe_on_disorderly_reset_and_flushes_volatile_stores() {
         assert!(engine.state().sessions.get(sess_handle).is_none());
     }
 }
+
+#[test]
+fn persistent_data_is_provisioned_guard() {
+    let default_data = PersistentData::default();
+    assert!(!default_data.is_provisioned());
+
+    let mut rng = common::TestRng::default();
+    let provisioned = PersistentData::provision(&mut rng).unwrap();
+    assert!(provisioned.is_provisioned());
+
+    let mut partial = provisioned.clone();
+    partial.sp_seed = [0u8; PRIMARY_SEED_SIZE];
+    assert!(!partial.is_provisioned());
+
+    let mut partial_proof = provisioned;
+    partial_proof.ph_proof = [0u8; PROOF_SIZE];
+    assert!(!partial_proof.is_provisioned());
+}

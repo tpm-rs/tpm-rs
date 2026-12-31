@@ -14,6 +14,20 @@ use crate::dispatch::MAX_RESPONSE_BODY;
 use crate::handler::{marshal_response, to_entity_handles, unmarshal_command};
 use crate::platform::Platform;
 
+/// Attaches `pos` to unpositioned `TPM_RC_FW_LIMITED`, `TPM_RC_SVN_LIMITED`,
+/// and `TPM_RC_VALUE` errors returned by [`Engine::resolve_hierarchy_proof`].
+fn position_ticket_hierarchy(rc: TpmRc, pos: Position) -> TpmRc {
+    if rc == TpmRc::FW_LIMITED.to_rc() {
+        TpmRc::FW_LIMITED.with(pos)
+    } else if rc == TpmRc::SVN_LIMITED.to_rc() {
+        TpmRc::SVN_LIMITED.with(pos)
+    } else if rc == TpmRc::VALUE.to_rc() {
+        TpmRc::VALUE.with(pos)
+    } else {
+        rc
+    }
+}
+
 /// Handles `TPM2_CertifyCreation` (Part 3, Section 18.3).
 pub(crate) fn certify_creation<P: Platform>(
     engine: &mut Engine<'_, P>,
@@ -66,8 +80,11 @@ pub(crate) fn certify_creation<P: Platform>(
     // Part 1 §11.5 ("Hierarchy Proofs"): a ticket cannot be used when its
     // associated hierarchy is disabled. Checked after `resolve_hierarchy_proof`
     // so unsupported FW/SVN-limited hierarchies still fail consistently with
-    // `FW_LIMITED`/`SVN_LIMITED` even when the base hierarchy is disabled.
-    let _ = engine.resolve_hierarchy_proof(ticket_hierarchy)?;
+    // `FW_LIMITED`/`SVN_LIMITED` on parameter 4 even when the base hierarchy is
+    // disabled.
+    let _ = engine
+        .resolve_hierarchy_proof(ticket_hierarchy)
+        .map_err(|rc| position_ticket_hierarchy(rc, Position::parameter(4)))?;
     if !engine.state.is_hierarchy_enabled(ticket_hierarchy) {
         return Err(TpmRc::TICKET.with(Position::parameter(4)));
     }

@@ -13,6 +13,7 @@ use tpm2::crypto::{
     CryptoError, Rng,
     backend::{MlkemKey, PrivateKey, Random},
 };
+use zeroize::Zeroize;
 
 use crate::RustCrypto;
 
@@ -65,13 +66,16 @@ where
     R: Rng,
 {
     let mut adapter = FallibleRng { rng, err: None };
-    let (ct, ss) = public.encapsulate_with_rng(&mut adapter);
-    if let Some(err) = adapter.err {
-        return Err(err);
-    }
-    *out_ct = ct.into();
-    *out_ss = ss.into();
-    Ok(())
+    let (ct, mut ss) = public.encapsulate_with_rng(&mut adapter);
+    let res = if let Some(err) = adapter.err {
+        Err(err)
+    } else {
+        *out_ct = ct.into();
+        out_ss.copy_from_slice(ss.as_slice());
+        Ok(())
+    };
+    ss.as_mut_slice().zeroize();
+    res
 }
 
 /// ML-KEM private key, wrapping `ml-kem`'s decapsulation key (which retains
@@ -116,7 +120,9 @@ where
     }
 
     fn store(&self, out: &mut [u8; 64]) -> Result<(), CryptoError> {
-        out.copy_from_slice(&self.0.to_bytes());
+        let mut seed = self.0.to_bytes();
+        out.copy_from_slice(seed.as_slice());
+        seed.as_mut_slice().zeroize();
         Ok(())
     }
 
@@ -143,7 +149,9 @@ where
     }
 
     fn decapsulate(&self, ct: &[u8; CT_SIZE], out_ss: &mut [u8; 32]) -> Result<(), CryptoError> {
-        *out_ss = self.0.decapsulate(ct.into()).into();
+        let mut ss = self.0.decapsulate(ct.into());
+        out_ss.copy_from_slice(ss.as_slice());
+        ss.as_mut_slice().zeroize();
         Ok(())
     }
 }
@@ -151,9 +159,8 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::DrbgWrapper;
+    use crate::CtrDrbg;
     use ml_kem::MlKem512;
-    use rand_chacha::ChaCha20Rng;
     use tpm2::crypto::Drbg;
 
     struct FailingRng;
@@ -170,14 +177,14 @@ mod tests {
 
     #[test]
     fn encapsulate_uses_passed_rng_and_propagates_errors() {
-        let mut key_drbg = DrbgWrapper::<ChaCha20Rng>::from_seed(b"mlkem-rng-test-key").unwrap();
+        let mut key_drbg = CtrDrbg::from_seed(b"mlkem-rng-test-key").unwrap();
         let key = MlkemKeyWrapper::<MlKem512>::generate_deterministic(&mut key_drbg, ()).unwrap();
 
         // Two encapsulations driven by identically seeded RNGs must produce the
         // exact same ciphertext and shared secret, proving that the passed RNG
         // is used rather than ambient OS `getrandom`.
-        let mut rng1 = DrbgWrapper::<ChaCha20Rng>::from_seed(b"mlkem-encap-seed").unwrap();
-        let mut rng2 = DrbgWrapper::<ChaCha20Rng>::from_seed(b"mlkem-encap-seed").unwrap();
+        let mut rng1 = CtrDrbg::from_seed(b"mlkem-encap-seed").unwrap();
+        let mut rng2 = CtrDrbg::from_seed(b"mlkem-encap-seed").unwrap();
         let (mut ct1, mut ss1) = ([0u8; 768], [0u8; 32]);
         let (mut ct2, mut ss2) = ([0u8; 768], [0u8; 32]);
         encapsulate_with::<MlKem512, _, 768>(key.as_public(), &mut rng1, &mut ct1, &mut ss1)

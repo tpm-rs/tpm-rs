@@ -320,6 +320,39 @@ impl TpmEccCurve {
     pub const fn key_bytes(self) -> usize {
         bits_to_bytes(self.key_bits())
     }
+
+    /// Security strength (in bits) of this ECC curve per NIST SP 800-57 Part 1
+    /// Table 2, RFC 7748, and `tcgtpm` `TpmCalculatedAttributes.h`.
+    pub(crate) const fn security_strength_bits(self) -> usize {
+        match self {
+            #[cfg(feature = "nist_p192")]
+            Self::NistP192 => 96,
+            #[cfg(feature = "nist_p224")]
+            Self::NistP224 => 112,
+            #[cfg(feature = "nist_p256")]
+            Self::NistP256 => 128,
+            #[cfg(feature = "bn_p256")]
+            Self::BNP256 => 128,
+            #[cfg(feature = "sm2_p256")]
+            Self::SM2P256 => 128,
+            #[cfg(feature = "bp_p256_r1")]
+            Self::BpP256R1 => 128,
+            #[cfg(feature = "curve25519")]
+            Self::Curve25519 => 128,
+            #[cfg(feature = "nist_p384")]
+            Self::NistP384 => 192,
+            #[cfg(feature = "bp_p384_r1")]
+            Self::BpP384R1 => 192,
+            #[cfg(feature = "curve448")]
+            Self::Curve448 => 224,
+            #[cfg(feature = "bp_p512_r1")]
+            Self::BpP512R1 => 256,
+            #[cfg(feature = "nist_p521")]
+            Self::NistP521 => 256,
+            #[cfg(feature = "bn_p638")]
+            Self::BNP638 => 256,
+        }
+    }
 }
 
 impl TryFrom<u16> for TpmEccCurve {

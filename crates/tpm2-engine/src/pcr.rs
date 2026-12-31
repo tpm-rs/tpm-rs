@@ -713,10 +713,7 @@ impl<B: PcClientBankSet> PcrState for PcClientPcrs<B> {
 pub type PcClientSha256Pcrs = PcClientPcrs<Sha256Bank>;
 
 pub(crate) const fn map_hash_err(err: CryptoError, pos: Position) -> TpmRc {
-    match err {
-        CryptoError::Unsupported => TpmRc::HASH.with(pos),
-        CryptoError::Internal => TpmRc::FAILURE,
-    }
+    err.map_unsupported(TpmRc::HASH.with(pos))
 }
 
 /// Validates that `alg` is implemented by `P::Crypto`.

@@ -23,7 +23,7 @@ pub(crate) fn get_random<P: Platform>(
     let cmd: GetRandom = unmarshal_command(&[], body)?;
     let count = usize::from(cmd.bytes_requested).min(Tpm2bDigest::CAP);
 
-    let mut random_buf = [0u8; Tpm2bDigest::CAP];
+    let mut random_buf = zeroize::Zeroizing::new([0u8; Tpm2bDigest::CAP]);
     let out = &mut random_buf[..count];
     engine
         .state

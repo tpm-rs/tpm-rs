@@ -14,7 +14,7 @@ use tpm2::crypto::{
 use crate::bssl_sys::{self, EC_GROUP, EC_KEY, EC_POINT};
 use crate::{
     BoringSsl, BoringSslDrbg, BoringSslRng,
-    util::{Owned, Secret, check},
+    util::{Owned, Secret, check, check_bool, clear_error},
 };
 
 /// Largest X9.62 uncompressed point (`0x04 || x || y`, for P-521).
@@ -38,6 +38,7 @@ fn encode_point(
         )
     };
     if len != 1 + out.len() {
+        clear_error();
         return Err(CryptoError::Internal);
     }
     out.copy_from_slice(&buf.0[1..len]);
@@ -86,7 +87,7 @@ impl<const COORD_SIZE: usize, const POINT_SIZE: usize>
     fn from_scalar(scalar: &[u8; COORD_SIZE]) -> Result<Option<Self>, CryptoError> {
         let key = Self::new_key()?;
         let ok = unsafe { bssl_sys::EC_KEY_oct2priv(key.as_ptr(), scalar.as_ptr(), COORD_SIZE) };
-        if ok != 1 {
+        if !check_bool(ok) {
             return Ok(None);
         }
         let group = unsafe { bssl_sys::EC_KEY_get0_group(key.as_ptr()) };
@@ -154,7 +155,10 @@ impl<const COORD_SIZE: usize, const POINT_SIZE: usize> PrivateKey<POINT_SIZE, CO
         } {
             0 => Ok(Some(private)),
             1 => Ok(None),
-            _ => Err(CryptoError::Internal),
+            _ => {
+                clear_error();
+                Err(CryptoError::Internal)
+            }
         }
     }
 
@@ -162,6 +166,7 @@ impl<const COORD_SIZE: usize, const POINT_SIZE: usize> PrivateKey<POINT_SIZE, CO
         let written =
             unsafe { bssl_sys::EC_KEY_priv2oct(self.0.0.as_ptr(), out.as_mut_ptr(), COORD_SIZE) };
         if written != COORD_SIZE {
+            clear_error();
             return Err(CryptoError::Internal);
         }
         Ok(())
@@ -184,7 +189,7 @@ impl<const COORD_SIZE: usize, const POINT_SIZE: usize> PrivateKey<POINT_SIZE, CO
         let ok = unsafe {
             bssl_sys::EC_KEY_oct2key(key.as_ptr(), buf.as_ptr(), buf.len(), ptr::null_mut())
         };
-        Ok((ok == 1).then_some(BoringSslEccPublicKey(key)))
+        Ok(check_bool(ok).then_some(BoringSslEccPublicKey(key)))
     }
 
     fn store_public(
@@ -217,7 +222,9 @@ impl<const COORD_SIZE: usize, const POINT_SIZE: usize> EccCurve<COORD_SIZE, POIN
                 ptr::null_mut(),
             )
         };
-        if ok != 1 || unsafe { bssl_sys::EC_POINT_is_at_infinity(group, shared.as_ptr()) } != 0 {
+        if !check_bool(ok)
+            || unsafe { bssl_sys::EC_POINT_is_at_infinity(group, shared.as_ptr()) } != 0
+        {
             return Ok(None);
         }
         let mut xy = Secret([0u8; POINT_SIZE]);
@@ -275,7 +282,7 @@ impl<const COORD_SIZE: usize, const POINT_SIZE: usize> EccCurve<COORD_SIZE, POIN
                 public.0.as_ptr(),
             )
         };
-        Ok(ok == 1)
+        Ok(check_bool(ok))
     }
 }
 
@@ -295,4 +302,40 @@ impl Ecc for BoringSsl {
     type Ed448 = !;
     type X25519 = crate::curve25519::BoringSslX25519PrivateKey;
     type X448 = !;
+}
+
+#[cfg(all(test, not(docsrs)))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejected_inputs_clear_error_queue() {
+        clear_error();
+
+        let res = <BoringSslEccPrivateKey<32, 64> as PrivateKey<64, 32, BoringSsl>>::load_public(
+            (),
+            &[0u8; 64],
+        );
+        assert!(matches!(res, Ok(None)));
+        assert_eq!(unsafe { bssl_sys::ERR_peek_error() }, 0);
+
+        let res = BoringSslEccPrivateKey::<32, 64>::from_scalar(&[0u8; 32]);
+        assert!(matches!(res, Ok(None)));
+        assert_eq!(unsafe { bssl_sys::ERR_peek_error() }, 0);
+
+        let mut scalar = [0u8; 32];
+        scalar[31] = 1;
+        let key = BoringSslEccPrivateKey::<32, 64>::from_scalar(&scalar)
+            .unwrap()
+            .unwrap();
+        let ok = <BoringSslEccPrivateKey<32, 64> as EccCurve<32, 64, BoringSsl>>::verify(
+            key.as_public(),
+            &[0xab; 32],
+            &[0x01; 32],
+            &[0x02; 32],
+        )
+        .unwrap();
+        assert!(!ok);
+        assert_eq!(unsafe { bssl_sys::ERR_peek_error() }, 0);
+    }
 }

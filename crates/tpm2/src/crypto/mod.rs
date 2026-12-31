@@ -88,16 +88,24 @@ pub enum CryptoError {
     /// The requested algorithm, mode, scheme, exponent, or key size is
     /// unsupported.
     Unsupported,
+    /// The operation could not produce a valid result within its iteration
+    /// limit (e.g. ML-DSA rejection-sampling exhaustion, mapped to
+    /// `TPM_RC_NO_RESULT` per TPM 2.0 Errata v1).
+    NoResult,
     /// An internal error, which puts the TPM into failure mode.
     Internal,
 }
 
 impl CryptoError {
-    /// Maps [`CryptoError::Unsupported`] to `unsupported` and
-    /// [`CryptoError::Internal`] to [`TpmRc::FAILURE`](crate::errors::TpmRc::FAILURE).
+    /// Maps [`CryptoError::Unsupported`] to `unsupported`,
+    /// [`CryptoError::NoResult`] to
+    /// [`TpmRc::NO_RESULT`](crate::errors::TpmRc::NO_RESULT), and
+    /// [`CryptoError::Internal`] to
+    /// [`TpmRc::FAILURE`](crate::errors::TpmRc::FAILURE).
     pub const fn map_unsupported(self, unsupported: crate::errors::TpmRc) -> crate::errors::TpmRc {
         match self {
             Self::Unsupported => unsupported,
+            Self::NoResult => crate::errors::TpmRc::NO_RESULT,
             Self::Internal => crate::errors::TpmRc::FAILURE,
         }
     }
@@ -109,6 +117,7 @@ impl core::fmt::Display for CryptoError {
             Self::Unsupported => {
                 write!(f, "unsupported cryptographic algorithm, mode, or key size")
             }
+            Self::NoResult => write!(f, "cryptographic operation produced no result"),
             Self::Internal => write!(f, "internal cryptographic error"),
         }
     }
@@ -144,11 +153,11 @@ pub trait Crypto:
 #[cfg(feature = "ecc")]
 // Unused if `ecc` is enabled without any Weierstrass curve.
 #[allow(dead_code)]
-pub(crate) fn left_pad_be<const N: usize>(src: &[u8]) -> Option<[u8; N]> {
+pub(crate) fn left_pad_be<const N: usize>(src: &[u8]) -> Option<zeroize::Zeroizing<[u8; N]>> {
     if src.is_empty() || src.len() > N {
         return None;
     }
-    let mut out = [0u8; N];
+    let mut out = zeroize::Zeroizing::new([0u8; N]);
     out[N - src.len()..].copy_from_slice(src);
     Some(out)
 }

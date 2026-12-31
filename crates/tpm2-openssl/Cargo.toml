@@ -19,4 +19,5 @@ tpm2 = { workspace = true }
 openssl = "0.10"
 openssl-sys = "0.9.117"
 foreign-types = "0.3"
+zeroize = { workspace = true }
 

@@ -1692,9 +1692,10 @@ fn context_wire_errors_tampering_and_failure_mode() {
         load_context(&mut engine, &wrong_mac_len),
         Err(ClientError::Tpm(TpmRc::SIZE.with(Position::parameter(1))))
     );
+    let integrity_len = ContextPlatform::CONTEXT_INTEGRITY_HASH_ALG.digest_size();
     let mut short_fp = valid_ctx.clone();
-    short_fp.blob = vec![0x00, 0x20];
-    short_fp.blob.extend_from_slice(&[0u8; 32 + 7]);
+    short_fp.blob = (integrity_len as u16).to_be_bytes().to_vec();
+    short_fp.blob.resize(2 + integrity_len + 7, 0);
     assert_eq!(
         load_context(&mut engine, &short_fp),
         Err(ClientError::Tpm(TpmRc::SIZE.with(Position::parameter(1))))
@@ -1770,11 +1771,14 @@ fn context_wire_errors_tampering_and_failure_mode() {
 
         let key_bytes = ContextPlatform::CONTEXT_ENCRYPT_ALG.key_bytes();
         let mut kdf_out = [0u8; AlgSym::MAX_KEY_BYTES + AlgSym::BLOCK_SIZE];
+        let mut context_u = [0u8; 16];
+        context_u[..8].copy_from_slice(&total_reset);
+        context_u[8..].copy_from_slice(&seq_b);
         kdfa::<CryptoBackend>(
             ContextPlatform::CONTEXT_INTEGRITY_HASH_ALG,
             &proof,
             c"CONTEXT_ENCRYPT",
-            (&seq_b[..], &sh_b[..]),
+            (&context_u[..], &sh_b[..]),
             &mut kdf_out[..key_bytes + AlgSym::BLOCK_SIZE],
         )
         .unwrap();
@@ -1955,9 +1959,14 @@ fn context_encrypt_alg_auto_selects_backend_supported_cipher() {
         }
     }
 
-    // Default `Platform::CONTEXT_ENCRYPT_ALG` must inspect `Self::Crypto` and
-    // pick `Aes128` rather than failing at runtime with `Aes256`!
+    // Default `Platform::CONTEXT_ENCRYPT_ALG` and `CONTEXT_INTEGRITY_HASH_ALG`
+    // must inspect `Self::Crypto` and pick `Aes128` / `Sha256` rather than
+    // failing at runtime with unsupported algorithms!
     assert_eq!(Aes128OnlyPlatform::CONTEXT_ENCRYPT_ALG, AlgSym::Aes128);
+    assert_eq!(
+        Aes128OnlyPlatform::CONTEXT_INTEGRITY_HASH_ALG,
+        TpmiAlgHash::Sha256
+    );
 
     let mut rng = <CryptoBackend as Random>::Rng::default();
     let mut state = State::<Aes128OnlyPlatform>::new(Nv {
@@ -2042,6 +2051,14 @@ fn get_capability_reports_saved_sessions_and_context_properties() {
     assert_eq!(
         get_pt(&mut engine, TpmPt::ActiveSessionsMax),
         MAX_ACTIVE_SESSIONS as u32
+    );
+    assert_eq!(
+        ContextPlatform::CONTEXT_INTEGRITY_HASH_ALG,
+        TpmiAlgHash::Sha512
+    );
+    assert_eq!(
+        get_pt(&mut engine, TpmPt::ContextHash),
+        u16::from(Alg::from(ContextPlatform::CONTEXT_INTEGRITY_HASH_ALG)) as u32
     );
     assert_eq!(
         get_pt(&mut engine, TpmPt::ContextSym),

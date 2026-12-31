@@ -20,14 +20,28 @@ pub const PROOF_SIZE: usize = if TpmiAlgHash::MAX_DIGEST_BYTES >= 2 * AlgSym::MA
     2 * AlgSym::MAX_KEY_BYTES
 };
 
-/// Byte length of primary seeds (`SPSeed`, `EPSeed`, `PPSeed`), sized to
-/// [`PROOF_SIZE`] (`max(TpmiAlgHash::MAX_DIGEST_BYTES, 2 * AlgSym::MAX_KEY_BYTES)`,
-/// Part 1 §11.4.1).
-pub const PRIMARY_SEED_SIZE: usize = PROOF_SIZE;
+/// Minimum primary seed byte length required to provide twice the security
+/// strength of the strongest enabled asymmetric or post-quantum algorithm
+/// (Part 1 §11.4.1 / §14.3.1).
+const MIN_ASYM_PRIMARY_SEED_SIZE: usize =
+    (tpm2::limits::MAX_ASYM_SECURITY_STRENGTH_BITS * 2).div_ceil(8);
+
+/// Byte length of primary seeds (`SPSeed`, `EPSeed`, `PPSeed`, `nullSeed`),
+/// sized to at least twice the security strength of the strongest enabled hash,
+/// symmetric, asymmetric, or post-quantum algorithm
+/// (`max(PROOF_SIZE, ceil(2 * MAX_ASYM_SECURITY_STRENGTH_BITS / 8))`,
+/// Part 1 §11.4.1 / §14.3.1).
+pub const PRIMARY_SEED_SIZE: usize = if PROOF_SIZE >= MIN_ASYM_PRIMARY_SEED_SIZE {
+    PROOF_SIZE
+} else {
+    MIN_ASYM_PRIMARY_SEED_SIZE
+};
 
 const _: () = assert!(
-    PRIMARY_SEED_SIZE >= TpmiAlgHash::MAX_DIGEST_BYTES
+    PRIMARY_SEED_SIZE >= PROOF_SIZE
+        && PRIMARY_SEED_SIZE >= TpmiAlgHash::MAX_DIGEST_BYTES
         && PRIMARY_SEED_SIZE >= 2 * AlgSym::MAX_KEY_BYTES
+        && PRIMARY_SEED_SIZE >= MIN_ASYM_PRIMARY_SEED_SIZE
 );
 
 pub(crate) const SESSION_INDEX_MASK: u32 = 0x00FF_FFFF;
@@ -1078,7 +1092,7 @@ impl PersistentData {
 /// Because `tpm2-engine` is `no_std` with no global RNG, `Default` cannot draw
 /// random primary seeds or hierarchy proofs; platforms must provision them via
 /// [`PersistentData::provision`] (or load provisioned NV state) before
-/// production use.
+/// production use, and can assert [`PersistentData::is_provisioned`] at startup.
 impl Default for PersistentData {
     fn default() -> Self {
         Self {
@@ -1108,6 +1122,23 @@ impl Default for PersistentData {
 }
 
 impl PersistentData {
+    /// Returns `true` if all primary seeds (`sp_seed`, `ep_seed`, `pp_seed`)
+    /// and persistent hierarchy proofs (`sh_proof`, `eh_proof`, `ph_proof`)
+    /// contain at least one non-zero byte.
+    ///
+    /// Platforms should verify `is_provisioned()` before serving production
+    /// commands to guard against accidentally booting an unprovisioned
+    /// [`PersistentData::default()`].
+    pub fn is_provisioned(&self) -> bool {
+        let non_zero = |slice: &[u8]| slice.iter().any(|&b| b != 0);
+        non_zero(&self.sp_seed)
+            && non_zero(&self.ep_seed)
+            && non_zero(&self.pp_seed)
+            && non_zero(&self.sh_proof)
+            && non_zero(&self.eh_proof)
+            && non_zero(&self.ph_proof)
+    }
+
     /// Returns the active slice of `ownerAuth`.
     pub fn owner_auth(&self) -> &[u8] {
         &self.owner_auth[..self.owner_auth_len.min(self.owner_auth.len())]
@@ -1174,5 +1205,23 @@ impl Drop for PersistentData {
         self.endorsement_auth_len = 0;
         self.lockout_auth.zeroize();
         self.lockout_auth_len = 0;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn primary_seed_size_covers_proof_and_asym_security_strength() {
+        let proof_size = core::hint::black_box(PROOF_SIZE);
+        let seed_size = core::hint::black_box(PRIMARY_SEED_SIZE);
+        let max_asym_bits = core::hint::black_box(tpm2::limits::MAX_ASYM_SECURITY_STRENGTH_BITS);
+
+        assert!(seed_size >= proof_size);
+        assert!(seed_size >= TpmiAlgHash::MAX_DIGEST_BYTES);
+        assert!(seed_size >= 2 * AlgSym::MAX_KEY_BYTES);
+        assert!(seed_size * 8 >= 2 * max_asym_bits);
+        assert_eq!(seed_size, proof_size.max((max_asym_bits * 2).div_ceil(8)));
     }
 }

@@ -153,18 +153,14 @@ macro_rules! impl_mlkem {
                 ct: &[u8; $ct_size],
                 out_ss: &mut [u8; 32],
             ) -> Result<(), CryptoError> {
-                let ok = unsafe {
+                util::check(unsafe {
                     bssl_sys::$decap(
                         out_ss.as_mut_ptr(),
                         ct.as_ptr(),
                         ct.len(),
                         self.key.as_ptr(),
                     )
-                };
-                if ok != 1 {
-                    return Err(CryptoError::Internal);
-                }
-                Ok(())
+                })
             }
         }
     };
@@ -204,4 +200,17 @@ impl Mlkem for BoringSsl {
     type Mlkem512 = !;
     type Mlkem768 = BoringSslMlkem768PrivateKey;
     type Mlkem1024 = BoringSslMlkem1024PrivateKey;
+}
+
+#[cfg(all(test, not(docsrs)))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejected_public_key_clears_error_queue() {
+        util::clear_error();
+        let res = BoringSslMlkem768PrivateKey::load_public((), &[0xff; 1184]);
+        assert!(matches!(res, Ok(None)));
+        assert_eq!(unsafe { bssl_sys::ERR_peek_error() }, 0);
+    }
 }
