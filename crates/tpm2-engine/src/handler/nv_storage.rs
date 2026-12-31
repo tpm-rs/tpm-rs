@@ -737,15 +737,15 @@ pub(crate) fn nv_certify<P: Platform>(
     let digest;
     let attested = if cmd.size != 0 || cmd.offset != 0 {
         // TPM_ST_ATTEST_NV: the selected range of the index data.
+        let read_off = header
+            .metadata_size
+            .checked_add(cmd.offset)
+            .ok_or(TpmRc::FAILURE)?;
         engine
             .state
             .nv
             .index
-            .read_item(
-                nv_index,
-                header.metadata_size + cmd.offset,
-                &mut nv_data[..cmd.size as usize],
-            )
+            .read_item(nv_index, read_off, &mut nv_data[..cmd.size as usize])
             .map_err(|_| TpmRc::FAILURE)?;
         TpmuAttest::Nv(TpmsNvCertifyInfo {
             index_name: nv_name.as_name(),
@@ -872,15 +872,15 @@ pub(crate) fn nv_read<P: Platform>(
     }
 
     let mut read_data = [0u8; tpm2::TPM2_MAX_NV_BUFFER_SIZE as usize];
+    let read_off = header
+        .metadata_size
+        .checked_add(cmd.offset)
+        .ok_or(TpmRc::FAILURE)?;
     engine
         .state
         .nv
         .index
-        .read_item(
-            nv_index,
-            header.metadata_size + cmd.offset,
-            &mut read_data[..cmd.size as usize],
-        )
+        .read_item(nv_index, read_off, &mut read_data[..cmd.size as usize])
         .map_err(|_| TpmRc::FAILURE)?;
 
     let rsp = responses::NVRead {
@@ -1399,6 +1399,11 @@ impl<P: Platform> Engine<'_, P> {
             .read_item(nv_index, 0, &mut read_buf[..read_len])
             .map_err(|_| TpmRc::FAILURE)?;
         let (metadata_size, public, auth, _) = unmarshal_nv_header(&read_buf[..read_len])?;
+        if metadata_size.checked_add(usize::from(public.data_size))
+            != Some(usize::from(metadata.data_size))
+        {
+            return Err(TpmRc::FAILURE);
+        }
         Ok(NvIndexHeader {
             metadata_size: metadata_size as u16,
             public,

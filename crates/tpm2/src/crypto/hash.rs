@@ -76,6 +76,14 @@ impl<H: Hash> HashContext<H> {
     }
 }
 
+/// Returns whether `alg` is supported by `H` at compile time (`false` when the
+/// backend binds its associated type to [`!`]).
+pub const fn hash_supported<H: Hash>(alg: TpmiAlgHash) -> bool {
+    match_hash_alg!(match alg {
+        TpmiAlgHash::$Alg => { H::$Alg::IS_SUPPORTED },
+    })
+}
+
 /// Checks whether `alg` is supported by `H`, returning `Ok(())` if supported,
 /// [`CryptoError::Unsupported`] if not implemented, or [`CryptoError::Internal`]
 /// on an internal cryptographic error.

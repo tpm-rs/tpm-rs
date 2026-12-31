@@ -700,6 +700,8 @@ impl EccCurve<32, 64, TestBackend> for ToyP256 {
         Self::toy_verify(public, 1, digest, sig_r, sig_s)
     }
 
+    const SM2_SUPPORTED: bool = true;
+
     fn sm2_sign(
         &self,
         rng: &mut TestRng,

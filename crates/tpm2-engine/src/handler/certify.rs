@@ -204,13 +204,19 @@ pub(crate) fn certify_creation<P: Platform>(
     //    validated when unmarshaling `TPMT_TK_CREATION`. The ticket's proof is obtained
     //    first, so a firmware-limited/SVN-limited ticket hierarchy whose additional secret is
     //    unavailable fails with its error (`TPM_RC_FW_LIMITED`/`TPM_RC_SVN_LIMITED`) before
-    //    that.
-    if crate::hierarchy::is_limited(cmd.creation_ticket.hierarchy().0) {
-        engine.resolve_hierarchy_proof(cmd.creation_ticket.hierarchy().0)?;
+    //    that. Part 1 §11.5 ("Hierarchy Proofs"): a ticket cannot be used when its associated
+    //    hierarchy is disabled.
+    let ticket_hierarchy = cmd.creation_ticket.hierarchy().0;
+    if crate::hierarchy::is_limited(ticket_hierarchy) {
+        engine.resolve_hierarchy_proof(ticket_hierarchy)?;
+    }
+    let (ticket_base, _) = crate::hierarchy::decompose(ticket_hierarchy);
+    if engine.base_hierarchy_enabled(ticket_base) == Some(false) {
+        return Err(TpmRc::TICKET.with(Position::parameter(4)));
     }
     let certified_obj = engine.resolve_object(object_handle.0, Position::handle(2))?;
     let expected_digest = engine.compute_creation_ticket(
-        cmd.creation_ticket.hierarchy().0,
+        ticket_hierarchy,
         &certified_obj.name,
         &cmd.creation_hash,
     )?;

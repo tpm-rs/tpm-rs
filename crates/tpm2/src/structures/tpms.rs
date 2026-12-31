@@ -1516,8 +1516,8 @@ pub struct TpmsTaggedPolicy<'a> {
     pub policy_hash: Option<TpmtHa<'a>>,
 }
 
-impl<'a> Marshal for TpmsTaggedPolicy<'a> {
-    const MAX_SIZE: usize = Handle::MAX_SIZE + <Option<TpmtHa>>::MAX_SIZE;
+impl Marshal for TpmsTaggedPolicy<'_> {
+    const MAX_SIZE: usize = Handle::MAX_SIZE + <Option<TpmtHa<'_>>>::MAX_SIZE;
     type MaxBuffer = [u8; TpmsTaggedPolicy::MAX_SIZE];
 
     fn marshal(&self, dst: &mut [u8; TpmsTaggedPolicy::MAX_SIZE]) -> usize {
