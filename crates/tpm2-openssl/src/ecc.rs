@@ -134,8 +134,20 @@ impl<const NID: c_int, const COORD_SIZE: usize, const POINT_SIZE: usize>
             .order(&mut order, &mut ctx)
             .map_err(|_| CryptoError::Internal)?;
 
-        // `0 < d < n`
-        if d == BigNum::new().unwrap() || d >= order {
+        // `0 < d < n` (or `0 < d < n - 1` for SM2, since SM2 signing inverts
+        // `1 + d mod n` per Part 1 §45.2.2 and OpenSSL's `sm2_sig_gen` loops
+        // infinitely when `d == n - 1`).
+        let max_exclusive = if NID == ffi::NID_sm2 {
+            let one = BigNum::from_u32(1).map_err(|_| CryptoError::Internal)?;
+            let mut limit = BigNum::new().map_err(|_| CryptoError::Internal)?;
+            limit
+                .checked_sub(&order, &one)
+                .map_err(|_| CryptoError::Internal)?;
+            limit
+        } else {
+            order
+        };
+        if d == BigNum::new().unwrap() || d >= max_exclusive {
             return Ok(None);
         }
 
@@ -200,13 +212,21 @@ impl<const NID: c_int, const COORD_SIZE: usize, const POINT_SIZE: usize>
         let mut order = BigNum::new().map_err(internal)?;
         group.order(&mut order, &mut ctx).map_err(internal)?;
         let excess_bits = COORD_SIZE * 8 - group.order_bits() as usize;
+        let max_exclusive = if NID == ffi::NID_sm2 {
+            let one = BigNum::from_u32(1).map_err(internal)?;
+            let mut limit = BigNum::new().map_err(internal)?;
+            limit.checked_sub(&order, &one).map_err(internal)?;
+            limit
+        } else {
+            order
+        };
 
         let mut bytes = [0u8; COORD_SIZE];
         let d = loop {
             rng.fill_bytes(&mut bytes)?;
             bytes[0] &= 0xff >> excess_bits;
             let d = BigNum::from_slice(&bytes).map_err(internal)?;
-            if d.num_bits() > 0 && d < order {
+            if d.num_bits() > 0 && d < max_exclusive {
                 break d;
             }
         };
@@ -290,7 +310,8 @@ impl<const NID: c_int, const COORD_SIZE: usize, const POINT_SIZE: usize>
         Ok(sig.verify(digest, public).unwrap_or(false))
     }
 
-    // OpenSSL only implements `SM2` signatures on the `SM2` curve.
+    // OpenSSL only implements `SM2` signatures on the `SM2` curve with 32-byte
+    // digests (`SM3-256` / `SHA-256`).
     const SM2_SUPPORTED: bool = NID == ffi::NID_sm2;
 
     fn sm2_sign(
@@ -300,7 +321,7 @@ impl<const NID: c_int, const COORD_SIZE: usize, const POINT_SIZE: usize>
         out_r: &mut [u8; COORD_SIZE],
         out_s: &mut [u8; COORD_SIZE],
     ) -> Result<(), CryptoError> {
-        if NID != ffi::NID_sm2 {
+        if NID != ffi::NID_sm2 || e.len() != 32 {
             return Err(CryptoError::Unsupported);
         }
         let pkey = PKey::from_ec_key(self.priv_key.clone()).map_err(|_| CryptoError::Internal)?;
@@ -319,7 +340,7 @@ impl<const NID: c_int, const COORD_SIZE: usize, const POINT_SIZE: usize>
         sig_r: &[u8; COORD_SIZE],
         sig_s: &[u8; COORD_SIZE],
     ) -> Result<bool, CryptoError> {
-        if NID != ffi::NID_sm2 {
+        if NID != ffi::NID_sm2 || e.len() != 32 {
             return Err(CryptoError::Unsupported);
         }
         let sig = load_sig(sig_r, sig_s)?;

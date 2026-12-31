@@ -68,7 +68,7 @@ impl MontgomeryCurve<32, RustCrypto> for KeyPair {
         out_u: &mut [u8; 32],
     ) -> Result<Option<()>, CryptoError> {
         let shared_secret = self.private.diffie_hellman(peer_public);
-        if shared_secret.as_bytes().iter().all(|&b| b == 0) {
+        if !shared_secret.was_contributory() {
             return Ok(None);
         }
         out_u.copy_from_slice(shared_secret.as_bytes());
