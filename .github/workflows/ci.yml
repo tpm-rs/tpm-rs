@@ -74,6 +74,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustc --version
+      - run: cargo clippy -p tpm2 --lib --no-default-features --features "$FEATURES" -- -D warnings
       - run: cargo clippy -p tpm2 --all-targets --no-default-features --features "$FEATURES" -- -D warnings
       - run: cargo test -p tpm2 --no-default-features --features "$FEATURES"
 

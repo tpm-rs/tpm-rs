@@ -393,7 +393,7 @@ impl<'a> Unmarshal<'a> for TpmaCc {
 /// This bitfield indicates an object's use, its authorization types, and its relationship to other objects.
 /// It controls duplication (`fixedTPM`, `fixedParent`, `encryptedDuplication`), hierarchy restrictions
 /// (`firmwareLimited`, `svnLimited`), authorization (`userWithAuth`, `adminWithPolicy`, `noDA`), and key usage
-/// (`restricted`, `decrypt`, `sign`).
+/// (`restricted`, `decrypt`, `sign`, `x509sign`).
 /// It is set in the `objectAttributes` field of [`TpmtPublic`] when the object is created and is never changed by the TPM.
 #[doc(alias = "TPMA_OBJECT")]
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -427,6 +427,12 @@ bitflags! {
         const DECRYPT = 1 << 17;
         /// Whether the private portion of the key may be used to encrypt (for symmetric cipher objects) or sign.
         const SIGN_ENCRYPT = 1 << 18;
+        /// Whether this is an asymmetric key that may not be used to sign with `TPM2_Sign`,
+        /// `TPM2_SignDigest`, or `TPM2_SignSequenceComplete`.
+        ///
+        /// Note: This attribute is useless without the deprecated `TPM2_CertifyX509` command and
+        /// should not be set.
+        const X509_SIGN = 1 << 19;
     }
 }
 impl Marshal for TpmaObject {

@@ -669,6 +669,32 @@ fn mldsa_sign_and_verify_digest_error_cases() {
         exec_verify_digest(&mut engine, h_restricted, b"", &mu, valid_sig.as_tpmt()),
         Err(TpmRc::ATTRIBUTES.with(Position::handle(1)))
     );
+
+    // X509_SIGN key -> ATTRIBUTES + H1 on SignDigest and VerifyDigestSignature (#364).
+    let h_x509 = Handle(0x8000_0003);
+    let (x509_obj, _) = make_mldsa(
+        h_x509,
+        Handle::RH_OWNER,
+        TpmaObject::X509_SIGN | TpmaObject::SIGN_ENCRYPT | TpmaObject::USER_WITH_AUTH,
+        TpmiAlgHash::Sha256,
+        b"",
+        TpmsMldsaParms {
+            parameter_set: TpmiMldsaParms::Mldsa44,
+            allow_external_mu: true,
+        },
+        true,
+    );
+    engine.state_mut().objects.insert(x509_obj).unwrap();
+    assert_eq!(
+        exec_sign_digest(&mut engine, h_x509, b"", b"", &mu, null_hashcheck()),
+        Err(ClientError::Tpm(
+            TpmRc::ATTRIBUTES.with(Position::handle(1))
+        ))
+    );
+    assert_eq!(
+        exec_verify_digest(&mut engine, h_x509, b"", &mu, valid_sig.as_tpmt()),
+        Err(TpmRc::ATTRIBUTES.with(Position::handle(1)))
+    );
 }
 
 #[test]
@@ -2628,7 +2654,12 @@ fn verify_digest_signature_validates_signature_hash_alg_before_command_actions()
     let mldsa_bytes = [0x44u8; 16];
     let eddsa_bytes = [0x55u8; 64];
 
-    let hashed_sigs = [
+    // `common::TestPlatform` binds every crypto trait to `!`, so all signature
+    // schemes (both hashed and hashless) must fail `TPMI_ALG_SIG_SCHEME`
+    // parameter unmarshaling with `TPM_RC_SCHEME + P3` before inspecting
+    // embedded hashes or running command actions (Part 2 §9.37 & §11.3.6,
+    // Part 3 §5.8.2).
+    let all_sigs = [
         TpmtSignature::Hmac(TpmtHa::Sha256(&hmac_bytes)),
         TpmtSignature::Rsassa(TpmsSignatureRsa {
             hash: TpmiAlgHash::Sha3_256,
@@ -2647,37 +2678,78 @@ fn verify_digest_signature_validates_signature_hash_alg_before_command_actions()
             hash: TpmiAlgHash::Sha3_512,
             signature: Tpm2bSignatureMldsa::new(&mldsa_bytes).unwrap(),
         }),
-    ];
-
-    for handle in [h_no_sign, h_sym, h_kh] {
-        for sig in hashed_sigs {
-            assert_eq!(
-                exec_verify_digest(&mut engine, handle, b"ctx", &[0u8; 1], sig),
-                Err(TpmRc::HASH.with(Position::parameter(3))),
-                "expected HASH + P3 for {sig:?} on {handle:?}"
-            );
-        }
-    }
-
-    // Hashless signature variants bypass the `TPMI_ALG_HASH` check and reach
-    // the object checks normally.
-    let hashless_sigs = [
         TpmtSignature::Mldsa(Tpm2bSignatureMldsa::new(&mldsa_bytes).unwrap()),
         TpmtSignature::Eddsa(Tpm2bSignatureEddsa::new(&eddsa_bytes).unwrap()),
         TpmtSignature::HashEddsa(Tpm2bSignatureEddsa::new(&eddsa_bytes).unwrap()),
     ];
-    for sig in hashless_sigs {
+
+    for handle in [h_no_sign, h_sym, h_kh] {
+        for sig in all_sigs {
+            assert_eq!(
+                exec_verify_digest(&mut engine, handle, b"ctx", &[0u8; 1], sig),
+                Err(TpmRc::SCHEME.with(Position::parameter(3))),
+                "expected SCHEME + P3 for {sig:?} on {handle:?}"
+            );
+        }
+    }
+
+    // On `CryptoPlatform` (BoringSSL: supports HMAC, RSA, ECDSA, and
+    // HashML-DSA, but not SHA3-256), supported signature schemes carrying an
+    // unsupported embedded hash must fail with `TPM_RC_HASH + P3` before
+    // command actions.
+    let mut crypto_platform = CryptoPlatform;
+    let mut crypto_state = State::default();
+    let mut crypto_engine = Engine::init(&mut crypto_platform, &mut crypto_state);
+    startup(&mut crypto_engine, TpmSu::Clear);
+    let h_key = Handle(0x8000_0001);
+    crypto_engine
+        .state_mut()
+        .objects
+        .insert(LoadedObject {
+            handle: h_key,
+            hierarchy: Handle::RH_OWNER,
+            object_attributes: TpmaObject::DECRYPT | TpmaObject::USER_WITH_AUTH,
+            name_alg: TpmiAlgHash::Sha256,
+            name: NameBuf::default(),
+            qualified_name: NameBuf::Empty,
+            auth_value: AuthBuf::default(),
+            auth_policy: Default::default(),
+            seed_value: Default::default(),
+            st_clear: false,
+            is_external: false,
+            is_evict_copy: false,
+            sequence: None,
+            key: ObjectKey::KeyedHash {
+                scheme: None,
+                unique: Default::default(),
+                secret: Some(KeyedHashSecret::new(b"secret").unwrap()),
+            },
+        })
+        .unwrap();
+    for sig in [
+        TpmtSignature::Hmac(TpmtHa::Sha3_256(&hmac_bytes)),
+        TpmtSignature::Rsassa(TpmsSignatureRsa {
+            hash: TpmiAlgHash::Sha3_256,
+            sig: Tpm2bPublicKeyRsa::new(&rsa_bytes).unwrap(),
+        }),
+        TpmtSignature::Rsapss(TpmsSignatureRsa {
+            hash: TpmiAlgHash::Sha3_256,
+            sig: Tpm2bPublicKeyRsa::new(&rsa_bytes).unwrap(),
+        }),
+        TpmtSignature::Ecdsa(TpmsSignatureEcc {
+            hash: TpmiAlgHash::Sha3_256,
+            signature_r: Tpm2bEccParameter::new(&ecc_coord).unwrap(),
+            signature_s: Tpm2bEccParameter::new(&ecc_coord).unwrap(),
+        }),
+        TpmtSignature::HashMldsa(TpmsSignatureHashMldsa {
+            hash: TpmiAlgHash::Sha3_256,
+            signature: Tpm2bSignatureMldsa::new(&mldsa_bytes).unwrap(),
+        }),
+    ] {
         assert_eq!(
-            exec_verify_digest(&mut engine, h_no_sign, b"", &[0u8; 32], sig),
-            Err(TpmRc::ATTRIBUTES.with(Position::handle(1)))
-        );
-        assert_eq!(
-            exec_verify_digest(&mut engine, h_sym, b"", &[0u8; 32], sig),
-            Err(TpmRc::KEY.with(Position::handle(1)))
-        );
-        assert_eq!(
-            exec_verify_digest(&mut engine, h_kh, b"", &[0u8; 32], sig),
-            Err(TpmRc::SCHEME.with(Position::handle(1)))
+            exec_verify_digest(&mut crypto_engine, h_key, b"ctx", &[0u8; 1], sig),
+            Err(TpmRc::HASH.with(Position::parameter(3))),
+            "expected HASH + P3 for supported scheme with unsupported hash: {sig:?}"
         );
     }
 }

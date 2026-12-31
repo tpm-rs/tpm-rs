@@ -224,11 +224,10 @@ fn pcr_read_initial_values_filtering_and_pagination() {
     assert_eq!(read_pcr_sha256(&mut engine, 22).1, [0xFF; 32]);
     assert_eq!(read_pcr_sha256(&mut engine, 23).1, [0x00; 32]);
 
-    // Request unallocated SHA-384 and SHA3-256 banks (SHA-384 is supported by
-    // BoringSsl without a PCR bank; SHA3-256 is unsupported by BoringSsl) plus
-    // all 24 SHA-256 PCRs:
-    // - Both unallocated banks stay in `pcr_selection_out` with all bits cleared
-    //   (no error and no failure mode).
+    // Request unallocated supported banks (SHA-384 and SHA-512 are supported by
+    // BoringSsl without allocated PCR banks) plus all 24 SHA-256 PCRs:
+    // - Both unallocated supported banks stay in `pcr_selection_out` with all
+    //   bits cleared (no error and no failure mode).
     // - SHA-256 bank is capped at 8 digests (PCRs 0..=7).
     let sel = TpmlPcrSelection::new(&[
         TpmsPcrSelection {
@@ -236,7 +235,7 @@ fn pcr_read_initial_values_filtering_and_pagination() {
             selection: TpmsPcrSelect::new(&[0xFF, 0xFF, 0xFF]).unwrap(),
         },
         TpmsPcrSelection {
-            hash: TpmiAlgHash::Sha3_256,
+            hash: TpmiAlgHash::Sha512,
             selection: TpmsPcrSelect::new(&[0xFF, 0xFF, 0xFF]).unwrap(),
         },
         TpmsPcrSelection {
@@ -269,6 +268,24 @@ fn pcr_read_initial_values_filtering_and_pagination() {
     assert_eq!(
         rsp.pcr_selection_out.as_slice()[2].selection.pcrs(),
         &[0xFF, 0x00, 0x00]
+    );
+
+    // Backend-unsupported hash algorithm (`SHA3-256` on BoringSsl) must fail
+    // `TPMI_ALG_HASH` parameter unmarshaling with `TPM_RC_HASH + P1`.
+    let unsupported_sel = TpmlPcrSelection::new(&[TpmsPcrSelection {
+        hash: TpmiAlgHash::Sha3_256,
+        selection: TpmsPcrSelect::new(&[0x01, 0x00, 0x00]).unwrap(),
+    }])
+    .unwrap();
+    assert_eq!(
+        run_command(
+            &PCRRead {
+                pcr_selection_in: unsupported_sel,
+            },
+            &mut engine,
+            &mut rsp_buf,
+        ),
+        Err(ClientError::Tpm(TpmRc::HASH.with(Position::parameter(1))))
     );
 }
 
@@ -686,7 +703,7 @@ fn pcr_unsupported_hash_counter_overflow_and_startup_locality() {
     }
 
     // Platform with no crypto hash support (`TestCrypto`) but a SHA-256 PCR bank:
-    // - PCR_Read reads directly from the bank without checking crypto support.
+    // - PCR_Read rejects unsupported hashes with HASH + P1 (`TPMI_ALG_HASH`).
     // - PCR_Extend rejects unsupported hashes with HASH + P1 (including TPM_RH_NULL).
     // - PCR_Event enters FAILURE without clearing orderly_state.
     {
@@ -695,7 +712,21 @@ fn pcr_unsupported_hash_counter_overflow_and_startup_locality() {
         let mut no_hash_engine =
             start_engine(&mut no_hash_platform, &mut no_hash_state, TpmSu::Clear);
 
-        assert_eq!(read_pcr_sha256(&mut no_hash_engine, 0), (20, [0x00; 32]));
+        let sel = TpmlPcrSelection::new(&[TpmsPcrSelection {
+            hash: TpmiAlgHash::Sha256,
+            selection: TpmsPcrSelect::new(&[0x01, 0x00, 0x00]).unwrap(),
+        }])
+        .unwrap();
+        assert_eq!(
+            run_command(
+                &PCRRead {
+                    pcr_selection_in: sel,
+                },
+                &mut no_hash_engine,
+                &mut rsp_buf,
+            ),
+            Err(ClientError::Tpm(TpmRc::HASH.with(Position::parameter(1))))
+        );
 
         let d = [0x22u8; 32];
         let sha256_digests = TpmlDigestValues::new(&[TpmtHa::Sha256(&d)]).unwrap();
@@ -987,11 +1018,11 @@ fn custom_platform_pcr_count_and_attributes() {
 }
 
 #[test]
-fn quad_bank_event_order_and_resume() {
+fn tri_bank_event_order_and_resume() {
     let mut platform = TriBankPlatform;
     let mut state = State::default();
     let mut rsp_buf = [0u8; MAX_RESPONSE_SIZE];
-    let event = b"quad-bank-measurement";
+    let event = b"tri-bank-measurement";
 
     let (pcr1_sha256, pcr1_sha384, pcr1_sha512) = {
         let mut engine = start_engine(&mut platform, &mut state, TpmSu::Clear);

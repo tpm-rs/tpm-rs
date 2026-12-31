@@ -13,8 +13,7 @@ use crate::{Handle, Marshal, TpmtHa, TpmtHaBuf, Unmarshal, errors::UnmarshalErro
 #[doc(alias = "TPMU_NAME")]
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Name<'a> {
-    /// No Name: a sequence object, or an object whose `nameAlg` is
-    /// `TPM_ALG_NULL`.
+    /// No Name (such as a sequence object).
     #[default]
     Empty,
     /// The handle itself: PCRs, sessions, and permanent handles.
@@ -109,8 +108,7 @@ impl<'a> Unmarshal<'a> for Name<'a> {
 #[doc(alias = "TPMU_NAME")]
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub enum NameBuf {
-    /// No Name: a sequence object, or an object whose `nameAlg` is
-    /// `TPM_ALG_NULL`.
+    /// No Name (such as a sequence object).
     #[default]
     Empty,
     /// The handle itself: PCRs, sessions, and permanent handles.

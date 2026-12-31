@@ -8,10 +8,11 @@
 //! `TPM_ALG_KDF1_SP800_108` and `TPM_ALG_MGF1` are never valid in a
 //! `TPMT_KDF_SCHEME` (`TPM_ALG_MGF1` is implicit in RSA-OAEP and RSAPSS).
 
-use crate::{
-    Alg, Marshal, TpmiAlgHash, Unmarshal, errors::UnmarshalError, marshal::marshal_helper,
-};
+#[cfg(feature = "ecc")]
+use crate::TpmiAlgHash;
+use crate::{Alg, Marshal, Unmarshal, errors::UnmarshalError, marshal::marshal_helper};
 
+#[cfg(feature = "ecc")]
 macro_rules! impl_kdf_scheme {
     ($name:ident, $alg:expr) => {
         impl Marshal for Option<$name> {
@@ -86,10 +87,38 @@ impl<'a> Unmarshal<'a> for Option<Hkdf> {
 ///
 /// Used in [`TpmsAlgorithmDetailEcc`](crate::TpmsAlgorithmDetailEcc) (returned
 /// by `TPM2_ECC_Parameters`, deprecated in v185).
+/// Uninhabited when the `ecc` feature is disabled.
 #[doc(alias = "TPMT_KDF_SCHEME")]
 #[doc(alias = "TPMU_KDF_SCHEME")]
 #[doc(alias = "TPMS_KDF_SCHEME_KDF1_SP800_56A")]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct Kdf1Sp800_56a(pub TpmiAlgHash);
+pub struct Kdf1Sp800_56a(
+    #[cfg(feature = "ecc")] pub TpmiAlgHash,
+    #[cfg(not(feature = "ecc"))] pub !,
+);
 
+#[cfg(feature = "ecc")]
 impl_kdf_scheme!(Kdf1Sp800_56a, Alg::KDF1_SP800_56A);
+
+#[cfg(not(feature = "ecc"))]
+impl Marshal for Option<Kdf1Sp800_56a> {
+    const MAX_SIZE: usize = Alg::MAX_SIZE;
+    type MaxBuffer = [u8; Self::MAX_SIZE];
+
+    fn marshal(&self, dst: &mut Self::MaxBuffer) -> usize {
+        match *self {
+            None => marshal_helper(&Alg::NULL, dst, 0),
+            Some(Kdf1Sp800_56a(never)) => never,
+        }
+    }
+}
+
+#[cfg(not(feature = "ecc"))]
+impl<'a> Unmarshal<'a> for Option<Kdf1Sp800_56a> {
+    fn unmarshal(src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
+        match Alg::unmarshal(src)? {
+            Alg::NULL => Ok(None),
+            _ => Err(UnmarshalError::Kdf),
+        }
+    }
+}

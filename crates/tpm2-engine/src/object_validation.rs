@@ -2,19 +2,26 @@
 //! key generation shared across `TPM2_CreatePrimary`, `TPM2_Create`,
 //! `TPM2_Load`, `TPM2_LoadExternal`, and `TPM2_Import`.
 
-use tpm2::crypto::backend::{EccCurve, PrivateKey, Random, Symmetric, SymmetricState};
+use tpm2::crypto::backend::{PrivateKey, Random, Symmetric, SymmetricState};
 use tpm2::crypto::{
     Crypto, CryptoError, EccCoordBuffer, EccPrivateKey, EccPublicKey, HmacContext,
     MAX_ECC_COORD_BYTES, MldsaPrivateKey, MldsaPubKeyBuffer, MldsaPublicKey, MlkemPrivateKey,
     MlkemPubKeyBuffer, MlkemPublicKey, Rng, RsaModulusBuffer, RsaPrivateKey, RsaPublicKey,
-    check_hash_supported, hash, mldsa_prehash_supported,
+    any_ecdsa_supported, any_hash_mldsa_supported, any_weierstrass_ecc_supported,
+    check_hash_supported, ecc_curve_supported, ecdsa_supported, eddsa_supported, hash,
+    hash_supported, hmac_supported, mldsa_ext_mu_supported, mldsa_prehash_supported,
+    montgomery_supported,
 };
 use tpm2::errors::{Position, TpmRc};
 use tpm2::limits::{SensitiveData, Tag};
 use tpm2::{
-    Alg, AlgSym, Handle, PublicParmsAndId, TpmEccCurve, TpmaObject, TpmiAlgCipherMode, TpmiAlgHash,
-    TpmiMldsaParms, TpmiMlkemParms, TpmiRsaKeyBits, TpmtEccScheme, TpmtKeyedHashScheme, TpmtPublic,
-    TpmtRsaScheme, TpmtSensitive, TpmtSymDefObject, TpmuSensitiveComposite,
+    Alg, AlgSym, Handle, PublicParmsAndId, Tpm2b, Tpm2bDigest, Tpm2bPublic, Tpm2bPublicKeyMldsa,
+    Tpm2bPublicKeyMlkem, Tpm2bPublicKeyRsa, Tpm2bSensitive, TpmEccCurve, TpmaObject,
+    TpmiAlgCipherMode, TpmiAlgHash, TpmiMldsaParms, TpmiMlkemParms, TpmiRsaKeyBits,
+    TpmlDigestValues, TpmlElement, TpmlPcrSelection, TpmsEccParms, TpmsEccPoint,
+    TpmsHashMldsaParms, TpmsMldsaParms, TpmsMlkemParms, TpmsPcrSelect, TpmsPcrSelection,
+    TpmsRsaParms, TpmtEccScheme, TpmtHa, TpmtKeyedHashScheme, TpmtPublic, TpmtRsaScheme,
+    TpmtSensitive, TpmtSymDef, TpmtSymDefObject, TpmuSensitiveComposite, Unmarshal,
 };
 use zeroize::Zeroizing;
 
@@ -112,29 +119,20 @@ pub(crate) const fn check_sym_alg_supported<C: Crypto>(alg: AlgSym) -> Result<()
     }
 }
 
+/// Returns whether `C` supports at least one hash algorithm for both `Hash`
+/// and `Hmac`.
+pub(crate) fn any_hash_and_hmac_supported<C: Crypto>() -> bool {
+    TpmiAlgHash::ALL
+        .iter()
+        .copied()
+        .any(|alg| hash_supported::<C>(alg) && hmac_supported::<C>(alg))
+}
+
 const fn rsa_key_bits_supported<C: Crypto>(key_bits: TpmiRsaKeyBits) -> bool {
     match key_bits {
         TpmiRsaKeyBits::Rsa2048 => C::Rsa2048::IS_SUPPORTED,
         TpmiRsaKeyBits::Rsa3072 => C::Rsa3072::IS_SUPPORTED,
         TpmiRsaKeyBits::Rsa4096 => C::Rsa4096::IS_SUPPORTED,
-    }
-}
-
-const fn ecc_weierstrass_supported<C: Crypto>(curve: TpmEccCurve) -> bool {
-    match curve {
-        TpmEccCurve::NistP256 => C::NistP256::IS_SUPPORTED,
-        TpmEccCurve::NistP384 => C::NistP384::IS_SUPPORTED,
-        TpmEccCurve::NistP521 => C::NistP521::IS_SUPPORTED,
-        TpmEccCurve::Curve25519 | TpmEccCurve::Curve448 => false,
-    }
-}
-
-const fn ecc_curve_supports_ecdsa<C: Crypto>(curve: TpmEccCurve) -> bool {
-    match curve {
-        TpmEccCurve::NistP256 => C::NistP256::ECDSA_SUPPORTED,
-        TpmEccCurve::NistP384 => C::NistP384::ECDSA_SUPPORTED,
-        TpmEccCurve::NistP521 => C::NistP521::ECDSA_SUPPORTED,
-        TpmEccCurve::Curve25519 | TpmEccCurve::Curve448 => false,
     }
 }
 
@@ -156,7 +154,7 @@ const fn mlkem_parms_supported<C: Crypto>(parms: TpmiMlkemParms) -> bool {
 
 /// Returns whether `C` supports at least one instantiation of the public
 /// algorithm family `alg` (`TPMI_ALG_PUBLIC`, Part 2 §12.2.2).
-pub(crate) const fn public_type_supported<C: Crypto>(alg: Alg) -> bool {
+pub(crate) fn public_type_supported<C: Crypto>(alg: Alg) -> bool {
     match alg {
         Alg::KEYEDHASH => true,
         Alg::SYMCIPHER => sym_family_supported::<C>(Alg::AES),
@@ -172,9 +170,10 @@ pub(crate) const fn public_type_supported<C: Crypto>(alg: Alg) -> bool {
                 || C::X25519::IS_SUPPORTED
                 || C::X448::IS_SUPPORTED
         }
-        Alg::MLDSA | Alg::HASH_MLDSA => {
+        Alg::MLDSA => {
             C::Mldsa44::IS_SUPPORTED || C::Mldsa65::IS_SUPPORTED || C::Mldsa87::IS_SUPPORTED
         }
+        Alg::HASH_MLDSA => any_hash_mldsa_supported::<C>(),
         Alg::MLKEM => {
             C::Mlkem512::IS_SUPPORTED || C::Mlkem768::IS_SUPPORTED || C::Mlkem1024::IS_SUPPORTED
         }
@@ -182,65 +181,266 @@ pub(crate) const fn public_type_supported<C: Crypto>(alg: Alg) -> bool {
     }
 }
 
-/// Validates that `sensitive`'s `sensitiveType` (`TPMI_ALG_PUBLIC`, Part 2
-/// §12.3.2.4) has at least one supported instantiation in `C` before command
-/// actions execute (Part 3 §5.8.2).
-pub(crate) fn validate_sensitive_backend_support<C: Crypto>(
-    sensitive: &TpmtSensitive<'_>,
+/// Unmarshals a `TPM2B` length-prefixed structure using streaming parser `f`,
+/// preserving `Tpm2b::unmarshal`'s `Insufficient -> Size` mapping and trailing
+/// byte rejection.
+pub(crate) fn unmarshal_tpm2b<'a, T>(
+    src: &mut &'a [u8],
+    pos: Position,
+    f: impl FnOnce(&mut &'a [u8]) -> Result<T, TpmRc>,
+) -> Result<Tpm2b<T>, TpmRc> {
+    let len: usize = u16::unmarshal(src).map_err(|e| e.with(pos))?.into();
+    let mut buf: &'a [u8];
+    (buf, *src) = src
+        .split_at_checked(len)
+        .ok_or_else(|| TpmRc::INSUFFICIENT.with(pos))?;
+    let val = f(&mut buf).map_err(|rc| match rc.to_fmt1() {
+        Some((TpmRc::INSUFFICIENT, _)) => TpmRc::SIZE.with(pos),
+        _ => rc,
+    })?;
+    if !buf.is_empty() {
+        return Err(TpmRc::SIZE.with(pos));
+    }
+    Ok(Tpm2b(val))
+}
+
+/// Unmarshals and validates `TPMT_SYM_DEF_OBJECT` in strict wire order
+/// (Part 2 §9.34 & §11.1.7): validates `algorithm` (`TPM_RC_SYMMETRIC`), then
+/// `keyBits` (`TPM_RC_VALUE`), then `mode` (`TPM_RC_MODE`).
+pub(crate) fn unmarshal_and_validate_sym_def_object<C: Crypto>(
+    src: &mut &[u8],
+    pos: Position,
+    allow_null: bool,
+) -> Result<Option<TpmtSymDefObject>, TpmRc> {
+    let alg = Alg::unmarshal(src).map_err(|e| e.with(pos))?;
+    if alg == Alg::NULL {
+        return if allow_null {
+            Ok(None)
+        } else {
+            Err(TpmRc::SYMMETRIC.with(pos))
+        };
+    }
+    if alg != Alg::AES || !sym_family_supported::<C>(alg) {
+        return Err(TpmRc::SYMMETRIC.with(pos));
+    }
+    let bits = u16::unmarshal(src).map_err(|e| e.with(pos))?;
+    let alg_sym = match bits {
+        128 => AlgSym::Aes128,
+        256 => AlgSym::Aes256,
+        _ => return Err(TpmRc::VALUE.with(pos)),
+    };
+    if !sym_alg_supported::<C>(alg_sym) {
+        return Err(TpmRc::VALUE.with(pos));
+    }
+    let mode = Option::<TpmiAlgCipherMode>::unmarshal(src).map_err(|e| e.with(pos))?;
+    Ok(Some(TpmtSymDefObject { alg: alg_sym, mode }))
+}
+
+/// Unmarshals and validates `TPMT_SYM_DEF+` in strict wire order
+/// (Part 2 §9.33 & §11.1.6): validates `algorithm` (`TPM_RC_SYMMETRIC`), then
+/// `keyBits` (`TPM_RC_VALUE`) or `XOR` hash (`TPM_RC_HASH`), then `mode`
+/// (`TPM_RC_MODE`).
+pub(crate) fn unmarshal_and_validate_sym_def<C: Crypto>(
+    src: &mut &[u8],
+    pos: Position,
+) -> Result<Option<TpmtSymDef>, TpmRc> {
+    let alg = Alg::unmarshal(src).map_err(|e| e.with(pos))?;
+    match alg {
+        Alg::NULL => Ok(None),
+        Alg::XOR => {
+            if !any_hash_and_hmac_supported::<C>() {
+                return Err(TpmRc::SYMMETRIC.with(pos));
+            }
+            let h = TpmiAlgHash::unmarshal(src).map_err(|e| e.with(pos))?;
+            check_hash_and_hmac_supported::<C>(h).map_err(|rc| attach_position(rc, pos))?;
+            Ok(Some(TpmtSymDef::Xor(h)))
+        }
+        Alg::AES => {
+            if !sym_family_supported::<C>(alg) {
+                return Err(TpmRc::SYMMETRIC.with(pos));
+            }
+            let bits = u16::unmarshal(src).map_err(|e| e.with(pos))?;
+            let alg_sym = match bits {
+                128 => AlgSym::Aes128,
+                256 => AlgSym::Aes256,
+                _ => return Err(TpmRc::VALUE.with(pos)),
+            };
+            if !sym_alg_supported::<C>(alg_sym) {
+                return Err(TpmRc::VALUE.with(pos));
+            }
+            let mode = Option::<TpmiAlgCipherMode>::unmarshal(src).map_err(|e| e.with(pos))?;
+            Ok(Some(TpmtSymDef::Obj(TpmtSymDefObject {
+                alg: alg_sym,
+                mode,
+            })))
+        }
+        _ => Err(TpmRc::SYMMETRIC.with(pos)),
+    }
+}
+
+/// Unmarshals and validates `TPMT_ECC_SCHEME+` in strict wire order
+/// (Part 2 §11.2.5.4 & §11.2.5.7): validates scheme selector (`TPM_RC_SCHEME`)
+/// before any embedded `TPMI_ALG_HASH` (`TPM_RC_HASH`).
+pub(crate) fn unmarshal_and_validate_ecc_scheme<C: Crypto>(
+    src: &mut &[u8],
+    pos: Position,
+) -> Result<Option<TpmtEccScheme>, TpmRc> {
+    let scheme = match Alg::unmarshal(src).map_err(|e| e.with(pos))? {
+        Alg::NULL => return Ok(None),
+        Alg::ECDSA => {
+            if !any_ecdsa_supported::<C>() {
+                return Err(TpmRc::SCHEME.with(pos));
+            }
+            let h = TpmiAlgHash::unmarshal(src).map_err(|e| e.with(pos))?;
+            check_hash_supported::<C>(h).map_err(|e| e.map_unsupported(TpmRc::HASH.with(pos)))?;
+            TpmtEccScheme::Ecdsa(h)
+        }
+        Alg::ECDH => {
+            let any_montgomery = TpmEccCurve::ALL
+                .iter()
+                .copied()
+                .any(montgomery_supported::<C>);
+            if !any_weierstrass_ecc_supported::<C>() && !any_montgomery {
+                return Err(TpmRc::SCHEME.with(pos));
+            }
+            let h = TpmiAlgHash::unmarshal(src).map_err(|e| e.with(pos))?;
+            check_hash_supported::<C>(h).map_err(|e| e.map_unsupported(TpmRc::HASH.with(pos)))?;
+            TpmtEccScheme::Ecdh(h)
+        }
+        Alg::EDDSA => {
+            if !TpmEccCurve::ALL.iter().copied().any(eddsa_supported::<C>) {
+                return Err(TpmRc::SCHEME.with(pos));
+            }
+            TpmtEccScheme::Eddsa
+        }
+        Alg::HASH_EDDSA => {
+            // Spec Bug 2: Curve25519 HashEdDSA requires SHA-512; Curve448
+            // HashEdDSA is currently rejected until SHAKE256-512 is exposed.
+            if !eddsa_supported::<C>(TpmEccCurve::Curve25519)
+                || !hash_supported::<C>(TpmiAlgHash::Sha512)
+            {
+                return Err(TpmRc::SCHEME.with(pos));
+            }
+            TpmtEccScheme::HashEddsa
+        }
+        _ => return Err(TpmRc::SCHEME.with(pos)),
+    };
+    Ok(Some(scheme))
+}
+
+/// Validates ECC `curve_id` (`TPM_RC_CURVE`) and per-curve `scheme`
+/// compatibility (`TPM_RC_SCHEME`).
+pub(crate) fn validate_ecc_curve_and_scheme<C: Crypto>(
+    curve_id: TpmEccCurve,
+    scheme: Option<TpmtEccScheme>,
     pos: Position,
 ) -> Result<(), TpmRc> {
-    if !public_type_supported::<C>(sensitive.sensitive.sensitive_type()) {
-        return Err(TpmRc::TYPE.with(pos));
+    if !ecc_curve_supported::<C>(curve_id) {
+        return Err(TpmRc::CURVE.with(pos));
+    }
+
+    // Spec Bug 2: Curve25519/Curve448 only allow EdDSA, HashEdDSA, ECDH, or
+    // TPM_ALG_NULL (Storage Keys, Montgomery form); Weierstrass curves reject
+    // EdDSA / HashEdDSA and require per-curve ECDSA support.
+    if matches!(curve_id, TpmEccCurve::Curve25519 | TpmEccCurve::Curve448) {
+        match scheme {
+            None => {
+                if !montgomery_supported::<C>(curve_id) {
+                    return Err(TpmRc::SCHEME.with(pos));
+                }
+            }
+            Some(TpmtEccScheme::Eddsa) => {
+                if !eddsa_supported::<C>(curve_id) {
+                    return Err(TpmRc::SCHEME.with(pos));
+                }
+            }
+            Some(TpmtEccScheme::HashEddsa) => {
+                if curve_id == TpmEccCurve::Curve448
+                    || !eddsa_supported::<C>(curve_id)
+                    || !hash_supported::<C>(TpmiAlgHash::Sha512)
+                {
+                    return Err(TpmRc::SCHEME.with(pos));
+                }
+            }
+            Some(TpmtEccScheme::Ecdh(_)) => {
+                if !montgomery_supported::<C>(curve_id) {
+                    return Err(TpmRc::SCHEME.with(pos));
+                }
+            }
+            Some(_) => return Err(TpmRc::SCHEME.with(pos)),
+        }
+    } else {
+        match scheme {
+            Some(TpmtEccScheme::Eddsa | TpmtEccScheme::HashEddsa) => {
+                return Err(TpmRc::SCHEME.with(pos));
+            }
+            Some(TpmtEccScheme::Ecdsa(_)) if !ecdsa_supported::<C>(curve_id) => {
+                return Err(TpmRc::SCHEME.with(pos));
+            }
+            _ => {}
+        }
     }
     Ok(())
 }
 
-/// Validates that every algorithm, key size, curve, parameter set, and scheme
-/// referenced in `public` is supported by `C` (and not excluded by `#364`),
-/// before any command actions execute (Part 3 §5.8.2).
-pub(crate) fn validate_public_backend_support<C: Crypto>(
-    public: &TpmtPublic<'_>,
+/// Unmarshals and validates `TPMT_PUBLIC` in strict wire order (Part 2 §12.2.4,
+/// Part 3 §5.8.2): validates every `TPMI_*` algorithm, hash, symmetric cipher,
+/// scheme, curve, parameter set, `allowExternalMu`, and KDF selector against
+/// `C` immediately as bytes are read.
+pub(crate) fn unmarshal_and_validate_public<'a, C: Crypto>(
+    src: &mut &'a [u8],
     pos: Position,
-) -> Result<(), TpmRc> {
-    // Part 2 §12.2.2 (`TPMI_ALG_PUBLIC`) & §12.2.4 (`TPMT_PUBLIC`): `type`
-    // precedes `nameAlg` and `parameters` in wire order (`TPM_RC_TYPE`).
-    let public_alg = match public.parms_and_id {
-        PublicParmsAndId::KeyedHash(..) => Alg::KEYEDHASH,
-        PublicParmsAndId::Sym(..) => Alg::SYMCIPHER,
-        PublicParmsAndId::Rsa(..) => Alg::RSA,
-        PublicParmsAndId::Ecc(..) => Alg::ECC,
-        PublicParmsAndId::Mldsa(..) => Alg::MLDSA,
-        PublicParmsAndId::HashMldsa(..) => Alg::HASH_MLDSA,
-        PublicParmsAndId::Mlkem(..) => Alg::MLKEM,
-    };
-    if !public_type_supported::<C>(public_alg) {
+) -> Result<TpmtPublic<'a>, TpmRc> {
+    let alg = Alg::unmarshal(src).map_err(|e| e.with(pos))?;
+    if !public_type_supported::<C>(alg) {
         return Err(TpmRc::TYPE.with(pos));
     }
 
-    // Part 2 / Conflict 1 / #364: `nameAlg` must be supported.
-    check_hash_supported::<C>(public.name_alg)
-        .map_err(|e| e.map_unsupported(TpmRc::HASH.with(pos)))?;
+    let name_alg = TpmiAlgHash::unmarshal(src).map_err(|e| e.with(pos))?;
+    check_hash_supported::<C>(name_alg).map_err(|e| e.map_unsupported(TpmRc::HASH.with(pos)))?;
 
-    let attrs = public.object_attributes;
-    let check_sym = |sym: TpmtSymDefObject| -> Result<(), TpmRc> {
-        check_sym_alg_supported::<C>(sym.alg).map_err(|rc| attach_position(rc, pos))?;
-        Ok(())
-    };
+    let object_attributes = TpmaObject::unmarshal(src).map_err(|e| e.with(pos))?;
+    let auth_policy = Tpm2bDigest::unmarshal(src).map_err(|e| e.with(pos))?;
 
-    match public.parms_and_id {
-        PublicParmsAndId::Sym(sym, _) => check_sym(sym)?,
-        PublicParmsAndId::KeyedHash(scheme, _) => match scheme {
-            None => {}
-            Some(TpmtKeyedHashScheme::Hmac(h)) => {
-                check_hash_and_hmac_supported::<C>(h).map_err(|rc| attach_position(rc, pos))?;
-            }
-        },
-        PublicParmsAndId::Rsa(parms, _) => {
-            if let Some(sym) = parms.symmetric {
-                check_sym(sym)?;
-            }
-            if let Some(scheme) = parms.scheme {
-                match scheme {
+    let parms_and_id = match alg {
+        Alg::KEYEDHASH => {
+            let scheme = match Alg::unmarshal(src).map_err(|e| e.with(pos))? {
+                Alg::NULL => None,
+                Alg::HMAC => {
+                    if !any_hash_and_hmac_supported::<C>() {
+                        return Err(TpmRc::VALUE.with(pos));
+                    }
+                    let h = TpmiAlgHash::unmarshal(src).map_err(|e| e.with(pos))?;
+                    check_hash_and_hmac_supported::<C>(h).map_err(|rc| attach_position(rc, pos))?;
+                    Some(TpmtKeyedHashScheme::Hmac(h))
+                }
+                Alg::XOR => {
+                    if !any_hash_and_hmac_supported::<C>() {
+                        return Err(TpmRc::VALUE.with(pos));
+                    }
+                    let h = TpmiAlgHash::unmarshal(src).map_err(|e| e.with(pos))?;
+                    check_hash_and_hmac_supported::<C>(h).map_err(|rc| attach_position(rc, pos))?;
+                    if Alg::unmarshal(src).map_err(|e| e.with(pos))? != Alg::KDF1_SP800_108 {
+                        return Err(TpmRc::KDF.with(pos));
+                    }
+                    Some(TpmtKeyedHashScheme::Xor(h))
+                }
+                _ => return Err(TpmRc::VALUE.with(pos)),
+            };
+            let unique = Tpm2bDigest::unmarshal(src).map_err(|e| e.with(pos))?;
+            PublicParmsAndId::KeyedHash(scheme, unique)
+        }
+        Alg::SYMCIPHER => {
+            let sym = unmarshal_and_validate_sym_def_object::<C>(src, pos, false)?
+                .ok_or_else(|| TpmRc::SYMMETRIC.with(pos))?;
+            let unique = Tpm2bDigest::unmarshal(src).map_err(|e| e.with(pos))?;
+            PublicParmsAndId::Sym(sym, unique)
+        }
+        Alg::RSA => {
+            let symmetric = unmarshal_and_validate_sym_def_object::<C>(src, pos, true)?;
+            let scheme = Option::<TpmtRsaScheme>::unmarshal(src).map_err(|e| e.with(pos))?;
+            if let Some(s) = scheme {
+                match s {
                     TpmtRsaScheme::Rsassa(h)
                     | TpmtRsaScheme::Rsapss(h)
                     | TpmtRsaScheme::Oaep(h) => {
@@ -249,107 +449,199 @@ pub(crate) fn validate_public_backend_support<C: Crypto>(
                     }
                 }
             }
-            if !rsa_key_bits_supported::<C>(parms.key_bits) {
+            let key_bits = TpmiRsaKeyBits::unmarshal(src).map_err(|e| e.with(pos))?;
+            if !rsa_key_bits_supported::<C>(key_bits) {
                 return Err(TpmRc::VALUE.with(pos));
             }
+            let exponent = u32::unmarshal(src).map_err(|e| e.with(pos))?;
+            let unique = Tpm2bPublicKeyRsa::unmarshal(src).map_err(|e| e.with(pos))?;
+            PublicParmsAndId::Rsa(
+                TpmsRsaParms {
+                    symmetric,
+                    scheme,
+                    key_bits,
+                    exponent,
+                },
+                unique,
+            )
         }
-        PublicParmsAndId::Ecc(parms, _) => {
-            // Wire order (Part 2 Table 196 `TPMS_ECC_PARMS`):
-            // `symmetric` -> `scheme` -> `curveID` -> `kdf`.
-            if let Some(sym) = parms.symmetric {
-                check_sym(sym)?;
+        Alg::ECC => {
+            let symmetric = unmarshal_and_validate_sym_def_object::<C>(src, pos, true)?;
+            let scheme = unmarshal_and_validate_ecc_scheme::<C>(src, pos)?;
+            let curve_id = TpmEccCurve::unmarshal(src).map_err(|e| e.with(pos))?;
+            validate_ecc_curve_and_scheme::<C>(curve_id, scheme, pos)?;
+            // Spec Bug 6: ECC key encapsulation is not implemented yet; reject
+            // any non-null `kdf` selector immediately (`TPM_RC_KDF`).
+            if Alg::unmarshal(src).map_err(|e| e.with(pos))? != Alg::NULL {
+                return Err(TpmRc::KDF.with(pos));
             }
-            if let Some(scheme) = parms.scheme {
-                match scheme {
-                    TpmtEccScheme::Ecdsa(h) | TpmtEccScheme::Ecdh(h) => {
-                        check_hash_supported::<C>(h)
-                            .map_err(|e| e.map_unsupported(TpmRc::HASH.with(pos)))?;
-                    }
-                    TpmtEccScheme::Eddsa | TpmtEccScheme::HashEddsa => {}
-                }
-            }
-            let curve_ok = match parms.curve_id {
-                TpmEccCurve::Curve25519 => {
-                    if attrs.contains(TpmaObject::SIGN_ENCRYPT)
-                        || matches!(
-                            parms.scheme,
-                            Some(TpmtEccScheme::Eddsa | TpmtEccScheme::HashEddsa)
-                        )
-                    {
-                        C::Ed25519::IS_SUPPORTED
-                    } else if attrs.contains(TpmaObject::DECRYPT)
-                        || matches!(parms.scheme, Some(TpmtEccScheme::Ecdh(_)))
-                    {
-                        C::X25519::IS_SUPPORTED
-                    } else {
-                        C::Ed25519::IS_SUPPORTED || C::X25519::IS_SUPPORTED
-                    }
-                }
-                TpmEccCurve::Curve448 => {
-                    if attrs.contains(TpmaObject::SIGN_ENCRYPT)
-                        || matches!(
-                            parms.scheme,
-                            Some(TpmtEccScheme::Eddsa | TpmtEccScheme::HashEddsa)
-                        )
-                    {
-                        C::Ed448::IS_SUPPORTED
-                    } else if attrs.contains(TpmaObject::DECRYPT)
-                        || matches!(parms.scheme, Some(TpmtEccScheme::Ecdh(_)))
-                    {
-                        C::X448::IS_SUPPORTED
-                    } else {
-                        C::Ed448::IS_SUPPORTED || C::X448::IS_SUPPORTED
-                    }
-                }
-                c => ecc_weierstrass_supported::<C>(c),
-            };
-            if !curve_ok {
-                return Err(TpmRc::CURVE.with(pos));
-            }
-            // Per-curve scheme backend support checks.
-            if let Some(scheme) = parms.scheme {
-                match scheme {
-                    TpmtEccScheme::Ecdsa(_) => {
-                        if !ecc_curve_supports_ecdsa::<C>(parms.curve_id) {
-                            return Err(TpmRc::SCHEME.with(pos));
-                        }
-                    }
-                    TpmtEccScheme::HashEddsa => match parms.curve_id {
-                        TpmEccCurve::Curve25519 => {
-                            check_hash_supported::<C>(TpmiAlgHash::Sha512)
-                                .map_err(|e| e.map_unsupported(TpmRc::HASH.with(pos)))?;
-                        }
-                        _ => return Err(TpmRc::SCHEME.with(pos)),
-                    },
-                    _ => {}
-                }
-            }
+            let unique = TpmsEccPoint::unmarshal(src).map_err(|e| e.with(pos))?;
+            PublicParmsAndId::Ecc(
+                TpmsEccParms {
+                    symmetric,
+                    scheme,
+                    curve_id,
+                    kdf: None,
+                },
+                unique,
+            )
         }
-        PublicParmsAndId::Mldsa(parms, _) => {
-            if !mldsa_parms_supported::<C>(parms.parameter_set) {
+        Alg::MLDSA => {
+            let parameter_set = TpmiMldsaParms::unmarshal(src).map_err(|e| e.with(pos))?;
+            if !mldsa_parms_supported::<C>(parameter_set) {
                 return Err(TpmRc::PARMS.with(pos));
             }
+            let allow_external_mu = bool::unmarshal(src).map_err(|e| e.with(pos))?;
+            if allow_external_mu && !mldsa_ext_mu_supported::<C>(parameter_set) {
+                return Err(TpmRc::EXT_MU.with(pos));
+            }
+            let unique = Tpm2bPublicKeyMldsa::unmarshal(src).map_err(|e| e.with(pos))?;
+            PublicParmsAndId::Mldsa(
+                TpmsMldsaParms {
+                    parameter_set,
+                    allow_external_mu,
+                },
+                unique,
+            )
         }
-        PublicParmsAndId::HashMldsa(parms, _) => {
-            if !mldsa_parms_supported::<C>(parms.parameter_set) {
+        Alg::HASH_MLDSA => {
+            let parameter_set = TpmiMldsaParms::unmarshal(src).map_err(|e| e.with(pos))?;
+            if !mldsa_parms_supported::<C>(parameter_set) {
                 return Err(TpmRc::PARMS.with(pos));
             }
-            check_hash_supported::<C>(parms.hash_alg)
+            let hash_alg = TpmiAlgHash::unmarshal(src).map_err(|e| e.with(pos))?;
+            check_hash_supported::<C>(hash_alg)
                 .map_err(|e| e.map_unsupported(TpmRc::HASH.with(pos)))?;
-            if !mldsa_prehash_supported::<C>(parms.parameter_set, parms.hash_alg) {
+            if !mldsa_prehash_supported::<C>(parameter_set, hash_alg) {
                 return Err(TpmRc::HASH.with(pos));
             }
+            let unique = Tpm2bPublicKeyMldsa::unmarshal(src).map_err(|e| e.with(pos))?;
+            PublicParmsAndId::HashMldsa(
+                TpmsHashMldsaParms {
+                    parameter_set,
+                    hash_alg,
+                },
+                unique,
+            )
         }
-        PublicParmsAndId::Mlkem(parms, _) => {
-            if let Some(sym) = parms.symmetric {
-                check_sym(sym)?;
-            }
-            if !mlkem_parms_supported::<C>(parms.parameter_set) {
+        Alg::MLKEM => {
+            let symmetric = unmarshal_and_validate_sym_def_object::<C>(src, pos, true)?;
+            let parameter_set = TpmiMlkemParms::unmarshal(src).map_err(|e| e.with(pos))?;
+            if !mlkem_parms_supported::<C>(parameter_set) {
                 return Err(TpmRc::PARMS.with(pos));
             }
+            let unique = Tpm2bPublicKeyMlkem::unmarshal(src).map_err(|e| e.with(pos))?;
+            PublicParmsAndId::Mlkem(
+                TpmsMlkemParms {
+                    symmetric,
+                    parameter_set,
+                },
+                unique,
+            )
         }
+        _ => return Err(TpmRc::TYPE.with(pos)),
+    };
+
+    Ok(TpmtPublic {
+        name_alg,
+        object_attributes,
+        auth_policy,
+        parms_and_id,
+    })
+}
+
+/// Unmarshals and validates `TPM2B_PUBLIC` in strict wire order.
+pub(crate) fn unmarshal_and_validate_tpm2b_public<'a, C: Crypto>(
+    src: &mut &'a [u8],
+    pos: Position,
+) -> Result<Tpm2bPublic<'a>, TpmRc> {
+    unmarshal_tpm2b(src, pos, |buf| unmarshal_and_validate_public::<C>(buf, pos))
+}
+
+/// Unmarshals and validates `Option<TPM2B_SENSITIVE>` (`TPM2_LoadExternal` P1)
+/// in strict wire order, checking `sensitiveType` (`TPM_RC_TYPE`) before
+/// reading the remaining sensitive fields.
+pub(crate) fn unmarshal_and_validate_tpm2b_sensitive<'a, C: Crypto>(
+    src: &mut &'a [u8],
+    pos: Position,
+) -> Result<Option<Tpm2bSensitive<'a>>, TpmRc> {
+    let len: usize = u16::unmarshal(src).map_err(|e| e.with(pos))?.into();
+    if len == 0 {
+        return Ok(None);
     }
-    Ok(())
+    let mut buf: &'a [u8];
+    (buf, *src) = src
+        .split_at_checked(len)
+        .ok_or_else(|| TpmRc::INSUFFICIENT.with(pos))?;
+    let mut peek = buf;
+    let sensitive_type = Alg::unmarshal(&mut peek).map_err(|e| match e {
+        tpm2::errors::UnmarshalError::Insufficient => TpmRc::SIZE.with(pos),
+        other => other.with(pos),
+    })?;
+    if !public_type_supported::<C>(sensitive_type) {
+        return Err(TpmRc::TYPE.with(pos));
+    }
+    let sens = TpmtSensitive::unmarshal(&mut buf).map_err(|e| match e {
+        tpm2::errors::UnmarshalError::Insufficient => TpmRc::SIZE.with(pos),
+        other => other.with(pos),
+    })?;
+    if !buf.is_empty() {
+        return Err(TpmRc::SIZE.with(pos));
+    }
+    Ok(Some(Tpm2b(sens)))
+}
+
+/// Unmarshals and validates `TPML_PCR_SELECTION` in strict wire order
+/// (Part 2 §9.31 & §10.5.2, Part 3 §5.8.2): validates each bank's
+/// `TPMI_ALG_HASH` against `C` (`TPM_RC_HASH + pos`) before reading
+/// `sizeofSelect` and `pcrSelect`.
+pub(crate) fn unmarshal_and_validate_pcr_selection<C: Crypto>(
+    src: &mut &[u8],
+    pos: Position,
+) -> Result<TpmlPcrSelection, TpmRc> {
+    let count: usize = u32::unmarshal(src)
+        .map_err(|e| e.with(pos))?
+        .try_into()
+        .map_err(|_| TpmRc::SIZE.with(pos))?;
+    if count > TpmlPcrSelection::CAP {
+        return Err(TpmRc::SIZE.with(pos));
+    }
+    let mut arr = [TpmsPcrSelection::DEFAULT; TpmlPcrSelection::CAP];
+    for slot in &mut arr[..count] {
+        let hash = TpmiAlgHash::unmarshal(src).map_err(|e| e.with(pos))?;
+        check_hash_supported::<C>(hash).map_err(|e| e.map_unsupported(TpmRc::HASH.with(pos)))?;
+        let selection = TpmsPcrSelect::unmarshal(src).map_err(|e| e.with(pos))?;
+        *slot = TpmsPcrSelection { hash, selection };
+    }
+    TpmlPcrSelection::new(&arr[..count]).ok_or(TpmRc::FAILURE)
+}
+
+/// Unmarshals and validates `TPML_DIGEST_VALUES` in strict wire order
+/// (Part 2 §9.31 & §10.5.7, Part 3 §5.8.2): validates each digest's
+/// `TPMI_ALG_HASH` against `C` (`TPM_RC_HASH + pos`) before reading its
+/// digest bytes.
+pub(crate) fn unmarshal_and_validate_digest_values<'a, C: Crypto>(
+    src: &mut &'a [u8],
+    pos: Position,
+) -> Result<TpmlDigestValues<'a>, TpmRc> {
+    let count: usize = u32::unmarshal(src)
+        .map_err(|e| e.with(pos))?
+        .try_into()
+        .map_err(|_| TpmRc::SIZE.with(pos))?;
+    if count > TpmlDigestValues::CAP {
+        return Err(TpmRc::SIZE.with(pos));
+    }
+    let mut arr = [TpmtHa::DEFAULT; TpmlDigestValues::CAP];
+    for slot in &mut arr[..count] {
+        let hash = TpmiAlgHash::unmarshal(src).map_err(|e| e.with(pos))?;
+        check_hash_supported::<C>(hash).map_err(|e| e.map_unsupported(TpmRc::HASH.with(pos)))?;
+        let (digest, rest) = src
+            .split_at_checked(hash.digest_size())
+            .ok_or_else(|| TpmRc::INSUFFICIENT.with(pos))?;
+        *src = rest;
+        *slot = TpmtHa::new(hash, digest).ok_or(TpmRc::FAILURE)?;
+    }
+    TpmlDigestValues::new(&arr[..count]).ok_or(TpmRc::FAILURE)
 }
 
 /// Validates that `C` supports both hashing and HMAC for `alg`.
@@ -392,10 +684,13 @@ pub(crate) fn validate_scheme_checks<C: Crypto>(
 ) -> Result<(), TpmRc> {
     let attrs = public.object_attributes;
 
-    // #364 & Part 0 (v185): prohibit dual-use (`sign | decrypt`) keys on all
-    // non-`SYMCIPHER` object types (unrestricted `TPM_ALG_SYMCIPHER` keys may
-    // set both `sign` and `decrypt` to encrypt and decrypt; restricted
-    // symmetric keys cannot set both).
+    // #364 & Part 0 (v185): prohibit deprecated `x509sign`, and prohibit
+    // dual-use (`sign | decrypt`) keys on all non-`SYMCIPHER` object types
+    // (unrestricted `TPM_ALG_SYMCIPHER` keys may set both `sign` and `decrypt`
+    // to encrypt and decrypt; restricted symmetric keys cannot set both).
+    if attrs.contains(TpmaObject::X509_SIGN) {
+        return Err(TpmRc::ATTRIBUTES.to_rc());
+    }
     let is_sym = matches!(public.parms_and_id, PublicParmsAndId::Sym(..));
     if attrs.contains(TpmaObject::SIGN_ENCRYPT | TpmaObject::DECRYPT)
         && (!is_sym || attrs.contains(TpmaObject::RESTRICTED))
@@ -418,6 +713,10 @@ pub(crate) fn validate_scheme_checks<C: Crypto>(
             sym_algs = Some(sym);
         }
         PublicParmsAndId::KeyedHash(scheme, _) => {
+            // #364: derivation parents / XOR scheme are excluded.
+            if matches!(scheme, Some(TpmtKeyedHashScheme::Xor(_))) {
+                return Err(TpmRc::SCHEME.to_rc());
+            }
             if is_decrypt {
                 return Err(TpmRc::ATTRIBUTES.to_rc());
             }
@@ -615,6 +914,9 @@ pub(crate) fn validate_public_attributes<C: Crypto>(
     }
 
     let attrs = public.object_attributes;
+    if attrs.contains(TpmaObject::X509_SIGN) {
+        return Err(TpmRc::ATTRIBUTES.to_rc());
+    }
     if attrs.contains(TpmaObject::SIGN_ENCRYPT | TpmaObject::DECRYPT)
         && !matches!(public.parms_and_id, PublicParmsAndId::Sym(..))
     {
@@ -993,6 +1295,9 @@ pub(crate) fn load_object_key<C: Crypto>(
                 let max_len = match scheme {
                     Some(TpmtKeyedHashScheme::Hmac(h)) => h.block_size().min(SensitiveData::CAP),
                     None => SensitiveData::CAP,
+                    Some(TpmtKeyedHashScheme::Xor(_)) => {
+                        return Err(TpmRc::SCHEME.with(blame_public));
+                    }
                 };
                 if bits.as_slice().len() > max_len {
                     return Err(TpmRc::KEY_SIZE.with(blame_sensitive));
@@ -1434,7 +1739,20 @@ mod tests {
     fn issue_364_bans_enforced_across_types() {
         let base_sign = TpmaObject::SIGN_ENCRYPT | TpmaObject::SENSITIVE_DATA_ORIGIN;
 
-        // 1. Dual-use SIGN_ENCRYPT | DECRYPT rejected for asymmetric keys,
+        // 1. X509_SIGN rejected.
+        let p = ecc_pub(
+            base_sign | TpmaObject::X509_SIGN,
+            TpmEccCurve::NistP256,
+            Some(TpmtEccScheme::Ecdsa(TpmiAlgHash::Sha256)),
+            None,
+            None,
+        );
+        assert_eq!(
+            validate_public_attributes::<ValCrypto>(None, Some(Handle::RH_OWNER), &p),
+            Err(TpmRc::ATTRIBUTES.to_rc())
+        );
+
+        // 2. Dual-use SIGN_ENCRYPT | DECRYPT rejected for asymmetric keys,
         //    allowed for unrestricted `TPM_ALG_SYMCIPHER` (Part 0 v185), and
         //    rejected for restricted `TPM_ALG_SYMCIPHER`.
         let p = ecc_pub(
@@ -1500,7 +1818,24 @@ mod tests {
             Err(TpmRc::SCHEME.to_rc())
         );
 
-        // 3. Derivation parent (`KeyedHash` with `DECRYPT`) rejected.
+        // 4. Derivation parent (`KeyedHash` with `XOR` scheme) rejected.
+        let p_kh_xor = TpmtPublic {
+            name_alg: TpmiAlgHash::Sha256,
+            object_attributes: TpmaObject::RESTRICTED
+                | TpmaObject::DECRYPT
+                | TpmaObject::SENSITIVE_DATA_ORIGIN,
+            auth_policy: Tpm2bDigest::default(),
+            parms_and_id: PublicParmsAndId::KeyedHash(
+                Some(TpmtKeyedHashScheme::Xor(TpmiAlgHash::Sha256)),
+                Tpm2bDigest::default(),
+            ),
+        };
+        assert_eq!(
+            validate_public_attributes::<ValCrypto>(None, Some(Handle::RH_OWNER), &p_kh_xor),
+            Err(TpmRc::SCHEME.to_rc())
+        );
+
+        // 5. Derivation parent (`KeyedHash` with `DECRYPT`) rejected.
         let p_kh_decrypt = TpmtPublic {
             name_alg: TpmiAlgHash::Sha256,
             object_attributes: TpmaObject::RESTRICTED

@@ -40,22 +40,45 @@ fn test_marshal_enum_override() {
 
 #[test]
 #[cfg(feature = "sha256")]
-fn test_keyedhash_scheme_rejects_xor() {
-    let wire = [
-        Alg::XOR.id().to_be_bytes(),
-        Alg::SHA256.id().to_be_bytes(),
-        Alg::KDF1_SP800_108.id().to_be_bytes(),
-    ]
-    .concat();
+fn test_keyedhash_scheme_xor() {
+    let scheme = Some(TpmtKeyedHashScheme::Xor(TpmiAlgHash::Sha256));
+    let mut buf = [0u8; <Option<TpmtKeyedHashScheme>>::MAX_SIZE];
+    let n = scheme.marshal(&mut buf);
+    assert_eq!(n, 6);
     assert_eq!(
-        Option::<TpmtKeyedHashScheme>::unmarshal(&mut wire.as_slice()),
-        Err(UnmarshalError::Value)
+        &buf[..n],
+        [
+            Alg::XOR.id().to_be_bytes(),
+            Alg::SHA256.id().to_be_bytes(),
+            Alg::KDF1_SP800_108.id().to_be_bytes(),
+        ]
+        .concat()
+        .as_slice()
     );
+    assert_eq!(
+        Option::<TpmtKeyedHashScheme>::unmarshal(&mut &buf[..n]),
+        Ok(scheme)
+    );
+
+    // Reject non-KDF1_SP800_108 KDFs with UnmarshalError::Kdf.
+    for bad_kdf in [Alg::NULL, Alg::KDF1_SP800_56A, Alg::HKDF] {
+        let bad = [
+            Alg::XOR.id().to_be_bytes(),
+            Alg::SHA256.id().to_be_bytes(),
+            bad_kdf.id().to_be_bytes(),
+        ]
+        .concat();
+        assert_eq!(
+            Option::<TpmtKeyedHashScheme>::unmarshal(&mut bad.as_slice()),
+            Err(UnmarshalError::Kdf)
+        );
+    }
 }
 
 #[test]
 #[cfg(feature = "sha256")]
 fn test_kdf_schemes() {
+    #[cfg(feature = "ecc")]
     fn check<T>(val: T, expected_alg: Alg, bad_algs: &[Alg])
     where
         T: Copy + Eq + core::fmt::Debug,
@@ -133,11 +156,29 @@ fn test_kdf_schemes() {
             );
         }
     }
+    #[cfg(feature = "ecc")]
     check(
         Kdf1Sp800_56a(TpmiAlgHash::Sha256),
         Alg::KDF1_SP800_56A,
         &[Alg::HKDF, Alg::KDF1_SP800_108, Alg::MGF1, Alg::SHA256],
     );
+    #[cfg(not(feature = "ecc"))]
+    {
+        assert_eq!(<Option<Kdf1Sp800_56a>>::MAX_SIZE, Alg::MAX_SIZE);
+        let mut buf = [0u8; <Option<Kdf1Sp800_56a>>::MAX_SIZE];
+        let none: Option<Kdf1Sp800_56a> = None;
+        let n = none.marshal(&mut buf);
+        assert_eq!(n, 2);
+        assert_eq!(&buf[..n], &Alg::NULL.id().to_be_bytes());
+        let None = Option::<Kdf1Sp800_56a>::unmarshal(&mut &buf[..n]).unwrap();
+        for bad_alg in [Alg::KDF1_SP800_56A, Alg::HKDF, Alg::SHA256] {
+            let wire = [bad_alg.id().to_be_bytes(), Alg::SHA256.id().to_be_bytes()].concat();
+            assert_eq!(
+                Option::<Kdf1Sp800_56a>::unmarshal(&mut wire.as_slice()),
+                Err(UnmarshalError::Kdf)
+            );
+        }
+    }
 }
 
 #[test]
@@ -405,10 +446,9 @@ fn test_tpmt_nv_public_2_marshalling() {
 
 #[test]
 fn test_unmarshal_tpma_reserved_bits() {
-    // Reserved bits of TPM 2.0 Part 2: Structures (v185), Table 37 (TPMA_OBJECT,
-    // with unsupported bit 19 `x509sign` treated as reserved), Table 249
-    // (TPMA_NV) and Table 250 (TPMA_NV_EXP).
-    const TPMA_OBJECT_RESERVED: u32 = 0xFFF8_F009;
+    // Reserved bits of TPM 2.0 Part 2: Structures (v185), Table 37 (TPMA_OBJECT),
+    // Table 249 (TPMA_NV) and Table 250 (TPMA_NV_EXP).
+    const TPMA_OBJECT_RESERVED: u32 = 0xFFF0_F009;
     const TPMA_NV_RESERVED: u32 = 0x01F0_0300;
     const TPMA_NV_EXP_RESERVED: u64 = 0xFFFF_FFF8_01F0_0300;
 

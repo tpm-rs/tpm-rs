@@ -3336,6 +3336,34 @@ fn policy_signed_asymmetric_keys_tickets_and_364_restrictions() {
         Err(TpmRc::ATTRIBUTES.with(Position::handle(1)))
     );
 
+    //    - Deprecated `X509_SIGN` -> ATTRIBUTES + H1.
+    let h_x509 = Handle(0x8000_0007);
+    let (x509_obj, _) = make_ecdsa_key(
+        h_x509,
+        Handle::RH_OWNER,
+        TpmEccCurve::NistP256,
+        Some(TpmtEccScheme::Ecdsa(TpmiAlgHash::Sha256)),
+        TpmaObject::SIGN_ENCRYPT | TpmaObject::X509_SIGN,
+        false,
+        b"",
+    );
+    engine.state_mut().objects.insert(x509_obj).unwrap();
+    assert_eq!(
+        exec_policy_signed(
+            &mut engine,
+            &PolicySigned {
+                auth_object: obj_handle(h_x509),
+                policy_session: h_policy,
+                nonce_tpm: Tpm2bNonce::default(),
+                cp_hash_a: Tpm2bDigest::default(),
+                policy_ref: Tpm2bNonce::default(),
+                expiration: 0,
+                auth: dummy_sig,
+            },
+        ),
+        Err(TpmRc::ATTRIBUTES.with(Position::handle(1)))
+    );
+
     //    - Wildcard asymmetric scheme (`scheme == None`) -> SCHEME + H1.
     let h_wild = Handle(0x8000_0008);
     let (wild_obj, _) = make_ecdsa_key(

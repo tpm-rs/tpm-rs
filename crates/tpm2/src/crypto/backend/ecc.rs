@@ -88,6 +88,8 @@ pub trait EccCurve<const COORD_SIZE: usize, const POINT_SIZE: usize, R: Random +
 impl<const COORD_SIZE: usize, const POINT_SIZE: usize, R: Random + ?Sized>
     EccCurve<COORD_SIZE, POINT_SIZE, R> for !
 {
+    const ECDSA_SUPPORTED: bool = false;
+
     fn ecdh(
         &self,
         _: &Self::PublicKey,

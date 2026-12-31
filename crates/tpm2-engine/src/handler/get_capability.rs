@@ -347,7 +347,7 @@ fn cap_algs<'a, C: Crypto>(
         (
             Alg::MGF1,
             TpmaAlgorithm::HASH | TpmaAlgorithm::METHOD,
-            any_hash,
+            any_rsa && any_hash,
         ),
         (
             Alg::KEYEDHASH,
@@ -393,7 +393,7 @@ fn cap_algs<'a, C: Crypto>(
         (
             Alg::KDF1_SP800_56A,
             TpmaAlgorithm::HASH | TpmaAlgorithm::METHOD,
-            any_hash,
+            (any_weierstrass || any_montgomery) && any_hash,
         ),
         (
             Alg::KDF1_SP800_108,

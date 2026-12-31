@@ -785,6 +785,11 @@ fn test_parms_partial_backend_and_364_rules() {
 
     // Rejected cases: #364, Spec Bugs 2 & 6, and unsupported backend algorithms.
     let invalid_cases = [
+        // #364: Derivation Parent (KEYEDHASH + XOR)
+        (
+            TpmtPublicParms::KeyedHash(Some(TpmtKeyedHashScheme::Xor(TpmiAlgHash::Sha256))),
+            TpmRc::VALUE.with(p1),
+        ),
         // Unsupported HMAC hash
         (
             TpmtPublicParms::KeyedHash(Some(TpmtKeyedHashScheme::Hmac(TpmiAlgHash::Sha512))),

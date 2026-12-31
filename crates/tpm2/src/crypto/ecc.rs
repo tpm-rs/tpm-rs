@@ -30,6 +30,7 @@ pub const fn eddsa_supported<E: Ecc>(curve: TpmEccCurve) -> bool {
         TpmEccCurve::Curve25519 => E::Ed25519::IS_SUPPORTED,
         #[cfg(all(feature = "curve448", feature = "eddsa"))]
         TpmEccCurve::Curve448 => E::Ed448::IS_SUPPORTED,
+        #[allow(unreachable_patterns)]
         _ => false,
     }
 }
@@ -41,6 +42,7 @@ pub const fn montgomery_supported<E: Ecc>(curve: TpmEccCurve) -> bool {
         TpmEccCurve::Curve25519 => E::X25519::IS_SUPPORTED,
         #[cfg(feature = "curve448")]
         TpmEccCurve::Curve448 => E::X448::IS_SUPPORTED,
+        #[allow(unreachable_patterns)]
         _ => false,
     }
 }
@@ -79,6 +81,7 @@ pub const fn any_weierstrass_ecc_supported<E: Ecc>() -> bool {
             TpmEccCurve::Curve25519 => false,
             #[cfg(feature = "curve448")]
             TpmEccCurve::Curve448 => false,
+            #[allow(unreachable_patterns)]
             _ => true,
         };
         if is_weierstrass && ecc_curve_supported::<E>(curve) {
@@ -857,7 +860,10 @@ impl<E: Ecc> EccPrivateKey<E> {
                 })
             },
             #[allow(unreachable_patterns)]
-            _ => Err(CryptoError::Unsupported),
+            _ => {
+                let _ = (rng, out);
+                Err(CryptoError::Unsupported)
+            }
         })
     }
 

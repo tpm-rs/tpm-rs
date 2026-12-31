@@ -44,7 +44,7 @@ pub(crate) fn make_credential<P: Platform>(
     {
         return Err(TpmRc::TYPE.with(Position::handle(1)));
     }
-    if attrs.contains(TpmaObject::SIGN_ENCRYPT) {
+    if attrs.contains(TpmaObject::SIGN_ENCRYPT) || attrs.contains(TpmaObject::X509_SIGN) {
         return Err(TpmRc::ATTRIBUTES.with(Position::handle(1)));
     }
     if let ObjectKey::Rsa { parms, .. } = &protector.key

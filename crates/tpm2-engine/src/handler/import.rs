@@ -3,22 +3,22 @@
 use tpm2::commands::{Import, responses};
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{
-    Locality, Marshal, Name, Tpm2bPrivate, TpmaObject, TpmiAlgHash, TpmiStCommandTag,
-    TpmtSensitive, Unmarshal, UnmarshalCommand,
+    Locality, Marshal, Name, PublicParmsAndId, Tpm2bData, Tpm2bEncryptedSecret, Tpm2bPrivate,
+    TpmaObject, TpmiAlgHash, TpmiStCommandTag, TpmtKeyedHashScheme, TpmtSensitive, Unmarshal,
+    UnmarshalCommand,
 };
 use zeroize::Zeroizing;
 
 use crate::Engine;
 use crate::dispatch::MAX_RESPONSE_BODY;
 use crate::handler::crypto_ops::authorize_object_user;
-use crate::handler::{to_entity_handles, unmarshal_command};
 use crate::object::ObjectKey;
 use crate::object_protection::{
     ParentProtection, compute_public_name, duplicate_to_sensitive_bytes, sensitive_to_private,
 };
 use crate::object_validation::{
-    attach_position, check_sym_alg_supported, load_object_key, validate_public_attributes,
-    validate_public_backend_support,
+    attach_position, load_object_key, unmarshal_and_validate_sym_def_object,
+    unmarshal_and_validate_tpm2b_public, validate_public_attributes,
 };
 use crate::platform::Platform;
 use crate::session::{
@@ -41,18 +41,36 @@ pub(crate) fn import<P: Platform>(
     let sessions = parse_sessions(tag, &mut body, 1, &engine.state.sessions)?;
     let auth = require_single_auth(&sessions)?;
     authorize_object_user::<P>(parent, auth)?;
-    let handles = to_entity_handles(raw_handles);
-    let cmd: Import<'_> = unmarshal_command(&handles, body)?;
 
-    // Part 3 §5.8.2: validate all backend-supported parameter algorithms in wire
-    // order (`objectPublic` P2, then `symmetricAlg` P5) before command actions.
-    let public = &cmd.object_public.0;
-    validate_public_backend_support::<P::Crypto>(public, Position::parameter(2))?;
-    if let Some(sym_def) = cmd.symmetric_alg {
-        check_sym_alg_supported::<P::Crypto>(sym_def.alg)
-            .map_err(|rc| attach_position(rc, Position::parameter(5)))?;
+    // Unmarshal and validate command parameters in strict wire order
+    // (P1: `encryptionKey`, P2: `objectPublic`, P3: `duplicate`,
+    // P4: `inSymSeed`, P5: `symmetricAlg`, Part 3 §5.8.2).
+    let encryption_key =
+        Tpm2bData::unmarshal(&mut body).map_err(|e| e.with(Position::parameter(1)))?;
+    let object_public =
+        unmarshal_and_validate_tpm2b_public::<P::Crypto>(&mut body, Position::parameter(2))?;
+    let duplicate =
+        Tpm2bPrivate::unmarshal(&mut body).map_err(|e| e.with(Position::parameter(3)))?;
+    let in_sym_seed =
+        Tpm2bEncryptedSecret::unmarshal(&mut body).map_err(|e| e.with(Position::parameter(4)))?;
+    let symmetric_alg = unmarshal_and_validate_sym_def_object::<P::Crypto>(
+        &mut body,
+        Position::parameter(5),
+        true,
+    )?;
+    if !body.is_empty() {
+        return Err(TpmRc::SIZE.to_rc());
     }
 
+    let public = &object_public.0;
+    // #364: Derivation Parents (`KEYEDHASH` + `XOR`) are prohibited in
+    // `tpm2-engine`, including under non-`fixedTPM` parents.
+    if matches!(
+        public.parms_and_id,
+        PublicParmsAndId::KeyedHash(Some(TpmtKeyedHashScheme::Xor(_)), _)
+    ) {
+        return Err(TpmRc::SCHEME.with(Position::parameter(2)));
+    }
     let attrs = public.object_attributes;
 
     // 1. `fixedTPM` and `fixedParent` must be CLEAR in `objectPublic` (Part 3 §13.3).
@@ -68,13 +86,13 @@ pub(crate) fn import<P: Platform>(
     // 3. Validate inner wrapper parameters (`symmetricAlg` P5 and `encryptionKey` P1).
     //    Part 2 Table 152 allows `None` or any cipher mode on `symmetricAlg`;
     //    inner wrapper encryption/decryption unconditionally uses CFB.
-    let inner_sym = if let Some(sym_def) = cmd.symmetric_alg {
-        if cmd.encryption_key.as_slice().len() != sym_def.alg.key_bytes() {
+    let inner_sym = if let Some(sym_def) = symmetric_alg {
+        if encryption_key.as_slice().len() != sym_def.alg.key_bytes() {
             return Err(TpmRc::SIZE.with(Position::parameter(1)));
         }
-        Some((sym_def, cmd.encryption_key.as_slice()))
+        Some((sym_def, encryption_key.as_slice()))
     } else {
-        if !cmd.encryption_key.as_slice().is_empty() {
+        if !encryption_key.as_slice().is_empty() {
             return Err(TpmRc::SIZE.with(Position::parameter(1)));
         }
         if attrs.contains(TpmaObject::ENCRYPTED_DUPLICATION) {
@@ -93,7 +111,7 @@ pub(crate) fn import<P: Platform>(
     let parent_is_sym = matches!(parent.key, ObjectKey::Sym { .. });
     let parent_seed = parent.seed_value.clone();
 
-    let has_outer = !cmd.in_sym_seed.as_slice().is_empty();
+    let has_outer = !in_sym_seed.as_slice().is_empty();
     let mut outer_seed = Zeroizing::new([0u8; TpmiAlgHash::MAX_DIGEST_BYTES]);
     let outer_seed_len = if has_outer {
         // Symmetric storage parents cannot perform asymmetric key exchange (`Import.c`).
@@ -104,7 +122,7 @@ pub(crate) fn import<P: Platform>(
             .crypt_secret_decrypt(
                 parent_handle,
                 c"DUPLICATE",
-                cmd.in_sym_seed.as_slice(),
+                in_sym_seed.as_slice(),
                 &mut outer_seed,
             )
             .map_err(|e| {
@@ -127,7 +145,7 @@ pub(crate) fn import<P: Platform>(
         0
     };
 
-    // 5. Compute `objectName` (`nameAlg` was validated by `validate_public_backend_support`).
+    // 5. Compute `objectName` (`nameAlg` was validated during streaming unmarshal).
     let name_alg = public.name_alg;
 
     let obj_name = compute_public_name::<P::Crypto>(public, name_alg)?;
@@ -144,7 +162,7 @@ pub(crate) fn import<P: Platform>(
     });
     let mut plain_buf = Zeroizing::new([0u8; TpmtSensitive::MAX_SIZE]);
     let plain_len = duplicate_to_sensitive_bytes::<P::Crypto>(
-        cmd.duplicate.as_slice(),
+        duplicate.as_slice(),
         name_alg,
         obj_name_bytes,
         parent_outer,

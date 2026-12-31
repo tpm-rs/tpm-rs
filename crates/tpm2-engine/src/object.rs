@@ -466,6 +466,7 @@ impl<C: Crypto> LoadedObject<C> {
             && self.object_attributes.contains(TpmaObject::RESTRICTED)
             && self.object_attributes.contains(TpmaObject::DECRYPT)
             && !self.object_attributes.contains(TpmaObject::SIGN_ENCRYPT)
+            && !self.object_attributes.contains(TpmaObject::X509_SIGN)
             && matches!(
                 self.key,
                 ObjectKey::Rsa { .. }

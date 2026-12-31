@@ -2431,7 +2431,7 @@ fn quote_pcr_filtering_digest_and_pqc_signing() {
     match attest.attested {
         TpmuAttest::Quote(info) => {
             assert_eq!(info.pcr_select.as_slice().len(), 2);
-            // Unallocated SHA-1 bank was filtered to all zeros.
+            // Unallocated SHA-384 bank was filtered to all zeros.
             assert_eq!(info.pcr_select.as_slice()[0].selection.pcrs(), &[0, 0, 0]);
             // Allocated SHA-256 bank kept PCRs 0 and 7 (bit 0 and bit 7 = 0x81).
             assert_eq!(

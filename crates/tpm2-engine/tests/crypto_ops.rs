@@ -507,25 +507,27 @@ fn hmac_rejects_invalid_objects_and_handles() {
         ))
     );
 
-    // #364: dual-use (`SIGN_ENCRYPT | DECRYPT`) -> ATTRIBUTES + H1.
-    engine
-        .state_mut()
-        .objects
-        .insert(make_keyed_hash(
-            h_restricted,
-            Handle::RH_OWNER,
-            TpmaObject::SIGN_ENCRYPT | TpmaObject::USER_WITH_AUTH | TpmaObject::DECRYPT,
-            b"",
-            Some(TpmtKeyedHashScheme::Hmac(TpmiAlgHash::Sha256)),
-            Some(b"secret"),
-        ))
-        .unwrap();
-    assert_eq!(
-        exec_hmac(&mut engine, h_restricted, b"", msg, None),
-        Err(ClientError::Tpm(
-            TpmRc::ATTRIBUTES.with(Position::handle(1))
-        ))
-    );
+    // #364: dual-use (`SIGN_ENCRYPT | DECRYPT`) and deprecated `X509_SIGN` -> ATTRIBUTES + H1.
+    for bad_attr in [TpmaObject::DECRYPT, TpmaObject::X509_SIGN] {
+        engine
+            .state_mut()
+            .objects
+            .insert(make_keyed_hash(
+                h_restricted,
+                Handle::RH_OWNER,
+                TpmaObject::SIGN_ENCRYPT | TpmaObject::USER_WITH_AUTH | bad_attr,
+                b"",
+                Some(TpmtKeyedHashScheme::Hmac(TpmiAlgHash::Sha256)),
+                Some(b"secret"),
+            ))
+            .unwrap();
+        assert_eq!(
+            exec_hmac(&mut engine, h_restricted, b"", msg, None),
+            Err(ClientError::Tpm(
+                TpmRc::ATTRIBUTES.with(Position::handle(1))
+            ))
+        );
+    }
 
     // Keyed hash without SIGN_ENCRYPT -> KEY + H1.
     let h_no_sign = Handle(0x8000_0003);
@@ -725,12 +727,13 @@ fn unseal_round_trip_and_validations() {
         Err(ClientError::Tpm(TpmRc::BAD_AUTH.with(Position::session(1))))
     );
 
-    // Restricted, decrypt, and sign attributes are each rejected with
-    // ATTRIBUTES + H1.
+    // Restricted, decrypt, sign, and deprecated x509sign attributes are each
+    // rejected with ATTRIBUTES + H1.
     for bad_attr in [
         TpmaObject::RESTRICTED,
         TpmaObject::DECRYPT,
         TpmaObject::SIGN_ENCRYPT,
+        TpmaObject::X509_SIGN,
     ] {
         let h_bad = Handle(0x8000_0001);
         engine
@@ -755,7 +758,10 @@ fn unseal_round_trip_and_validations() {
 
     // #364: Sealed Data must have `scheme == None`; non-null schemes are rejected
     // with ATTRIBUTES + H1.
-    {
+    for bad_scheme in [
+        TpmtKeyedHashScheme::Hmac(TpmiAlgHash::Sha256),
+        TpmtKeyedHashScheme::Xor(TpmiAlgHash::Sha256),
+    ] {
         let h_bad = Handle(0x8000_0001);
         engine
             .state_mut()
@@ -765,7 +771,7 @@ fn unseal_round_trip_and_validations() {
                 Handle::RH_OWNER,
                 TpmaObject::USER_WITH_AUTH,
                 b"",
-                Some(TpmtKeyedHashScheme::Hmac(TpmiAlgHash::Sha256)),
+                Some(bad_scheme),
                 Some(b"data"),
             ))
             .unwrap();
@@ -1029,13 +1035,13 @@ fn encapsulate_and_decapsulate_error_cases() {
         ))
     );
 
-    // #364: dual-use (`DECRYPT | SIGN_ENCRYPT`) -> ATTRIBUTES + H1
+    // #364: dual-use (`DECRYPT | SIGN_ENCRYPT`) and `X509_SIGN` -> ATTRIBUTES + H1
     // on Decapsulate (Encapsulate ignores objectAttributes per Part 3 §14.10).
-    {
+    for bad_attr in [TpmaObject::SIGN_ENCRYPT, TpmaObject::X509_SIGN] {
         let (bad_obj, _, _) = make_mlkem(
             h_no_dec,
             Handle::RH_OWNER,
-            TpmaObject::DECRYPT | TpmaObject::USER_WITH_AUTH | TpmaObject::SIGN_ENCRYPT,
+            TpmaObject::DECRYPT | TpmaObject::USER_WITH_AUTH | bad_attr,
             b"",
             TpmiMlkemParms::Mlkem768,
             true,

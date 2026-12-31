@@ -1,6 +1,6 @@
 use crate::{errors::UnmarshalError, *};
 
-/// `TPMI_ALG_CIPHER_MODE` / `TPMI_ALG_SYM_MODE` interface type defined in TPM 2.0 Part 2: Structures, Sections 9.25–9.26 (Tables 56–57).
+/// `TPMI_ALG_CIPHER_MODE` / `TPMI_ALG_SYM_MODE` interface type defined in TPM 2.0 Part 2: Structures, Sections 9.35 and 9.41.
 ///
 /// Selects a symmetric block cipher encryption mode of operation (CTR, OFB, CBC, CFB, or ECB).
 /// Note: `TPM_ALG_NULL` is represented as `Option<TpmiAlgCipherMode>::None`.

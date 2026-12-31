@@ -241,7 +241,6 @@ impl Marshal for ReadPublicRsp<'_> {
 impl<'a> UnmarshalResponse<'a> for ReadPublicRsp<'a> {
     fn unmarshal((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(Self {
-            // The public area may have a `TPM_ALG_NULL` name algorithm.
             out_public: Unmarshal::unmarshal(src)?,
             name: Unmarshal::unmarshal(src)?,
             qualified_name: Unmarshal::unmarshal(src)?,

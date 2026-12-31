@@ -185,10 +185,10 @@ impl fmt::Debug for Alg {
     }
 }
 
-/// `TPM_ECC_CURVE` and `TPMI_ECC_CURVE` defined in TPM 2.0 Part 2: Structures, Section 6.4 (Table 10) and Section 9.7 (Table 38).
+/// `TPM_ECC_CURVE` and `TPMI_ECC_CURVE` defined in TPM 2.0 Part 2: Structures, Section 6.4 (Table 10) and Section 11.2.5.5.
 ///
 /// Defines ECC curve identifiers supported by the TPM (NIST P-256/384/521 and Curve25519/448).
-/// Used in ECC parameter definitions, ephemeral key generation, and curve capability queries (`TPML_ECC_CURVE`).
+/// Used in ECC parameter definitions and curve capability queries (`TPML_ECC_CURVE`).
 ///
 /// Note: `TPM_ECC_NONE` is omitted as it is not used in the TPM 2.0 specification.
 #[doc(alias = "TPM_ECC_CURVE")]

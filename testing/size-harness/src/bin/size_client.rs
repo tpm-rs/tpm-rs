@@ -109,7 +109,7 @@ fn measure_client() -> usize {
             primary_handle: black_box(Handle::RH_OWNER),
             in_sensitive: Tpm2b(TpmsSensitiveCreate::default()),
             in_public: Tpm2b(TpmtPublic {
-                name_alg: Some(TpmiAlgHash::Sha256),
+                name_alg: TpmiAlgHash::Sha256,
                 object_attributes: TpmaObject::empty(),
                 auth_policy: Tpm2bDigest::default(),
                 parms_and_id: PublicParmsAndId::KeyedHash(None, Tpm2bDigest::default()),

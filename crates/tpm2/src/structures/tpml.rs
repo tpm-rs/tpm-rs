@@ -131,7 +131,7 @@ pub type TpmlPcrSelection = Tpml<TpmsPcrSelection, { TpmiAlgHash::HASH_COUNT }>;
 impl_marshal!(TpmlPcrSelection);
 impl TpmlElement for TpmsPcrSelection {
     const DEFAULT: Self = Self {
-        hash: TpmiAlgHash::Sha256,
+        hash: TpmiAlgHash::ALL[0],
         selection: TpmsPcrSelect::new(&[0; TpmsPcrSelect::MIN]).unwrap(),
     };
 }
@@ -288,5 +288,48 @@ impl<'a> TpmlElement for Tpm2bDigest<'a> {
 pub type TpmlDigestValues<'a> = Tpml<TpmtHa<'a>, { TpmiAlgHash::HASH_COUNT }>;
 impl_marshal!(TpmlDigestValues<'_>);
 impl<'a> TpmlElement for TpmtHa<'a> {
-    const DEFAULT: Self = Self::Sha256(&[0; TpmiAlgHash::Sha256.digest_size()]);
+    const DEFAULT: Self = {
+        #[cfg(feature = "sha256")]
+        {
+            Self::Sha256(&[0; TpmiAlgHash::Sha256.digest_size()])
+        }
+        #[cfg(all(not(feature = "sha256"), feature = "sha384"))]
+        {
+            Self::Sha384(&[0; TpmiAlgHash::Sha384.digest_size()])
+        }
+        #[cfg(all(not(feature = "sha256"), not(feature = "sha384"), feature = "sha512"))]
+        {
+            Self::Sha512(&[0; TpmiAlgHash::Sha512.digest_size()])
+        }
+        #[cfg(all(
+            not(feature = "sha256"),
+            not(feature = "sha384"),
+            not(feature = "sha512"),
+            feature = "sha3_256"
+        ))]
+        {
+            Self::Sha3_256(&[0; TpmiAlgHash::Sha3_256.digest_size()])
+        }
+        #[cfg(all(
+            not(feature = "sha256"),
+            not(feature = "sha384"),
+            not(feature = "sha512"),
+            not(feature = "sha3_256"),
+            feature = "sha3_384"
+        ))]
+        {
+            Self::Sha3_384(&[0; TpmiAlgHash::Sha3_384.digest_size()])
+        }
+        #[cfg(all(
+            not(feature = "sha256"),
+            not(feature = "sha384"),
+            not(feature = "sha512"),
+            not(feature = "sha3_256"),
+            not(feature = "sha3_384"),
+            feature = "sha3_512"
+        ))]
+        {
+            Self::Sha3_512(&[0; TpmiAlgHash::Sha3_512.digest_size()])
+        }
+    };
 }

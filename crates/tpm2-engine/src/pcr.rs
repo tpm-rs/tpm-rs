@@ -2,7 +2,7 @@
 
 use core::marker::PhantomData;
 
-use tpm2::crypto::{CryptoError, HashContext, hash};
+use tpm2::crypto::{CryptoError, hash};
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{Handle, Locality, TpmaLocality, TpmiAlgHash, TpmsPcrSelect, TpmtHa};
 
@@ -671,16 +671,6 @@ pub(crate) const fn map_hash_err(err: CryptoError, pos: Position) -> TpmRc {
         CryptoError::Unsupported => TpmRc::HASH.with(pos),
         CryptoError::Internal => TpmRc::FAILURE,
     }
-}
-
-/// Validates that `alg` is implemented by `P::Crypto`.
-pub(crate) fn check_hash_supported<P: Platform>(
-    alg: TpmiAlgHash,
-    pos: Position,
-) -> Result<(), TpmRc> {
-    HashContext::<P::Crypto>::new(alg)
-        .map(|_| ())
-        .map_err(|e| map_hash_err(e, pos))
 }
 
 /// Validates a `TPMI_DH_PCR+` handle: either `TPM_RH_NULL` (`Ok(None)`) or an

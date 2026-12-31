@@ -1,8 +1,8 @@
 use crate::{errors::UnmarshalError, marshal::marshal_helper, *};
 
-/// `TPMT_KEYEDHASH_SCHEME` structure defined in TPM 2.0 Part 2: Structures, Section 11.1.10 (Table 164).
+/// `TPMT_KEYEDHASH_SCHEME` structure defined in TPM 2.0 Part 2: Structures, Section 11.1.23 (Table 168).
 ///
-/// Tagged structure selecting a scheme for a keyed hash object (HMAC; XOR/derivation parents are excluded per #364).
+/// Tagged structure selecting a scheme for a keyed hash object (HMAC or XOR).
 #[doc(alias = "TPMT_KEYEDHASH_SCHEME")]
 #[doc(alias = "TPMU_SCHEME_KEYEDHASH")]
 #[doc(alias = "TPMS_KEYEDHASH_PARMS")]
@@ -11,6 +11,12 @@ pub enum TpmtKeyedHashScheme {
     /// HMAC signing scheme (`TPMS_SCHEME_HMAC`).
     #[doc(alias = "TPMS_SCHEME_HMAC")]
     Hmac(TpmiAlgHash),
+    /// XOR scheme (`TPMS_SCHEME_XOR`) for Derivation Parents.
+    ///
+    /// Omits `kdf`: always marshals [`Alg::KDF1_SP800_108`] ([`kdfa`](crypto::kdfa))
+    /// and rejects any other value with [`UnmarshalError::Kdf`] on unmarshal.
+    #[doc(alias = "TPMS_SCHEME_XOR")]
+    Xor(TpmiAlgHash),
 }
 
 impl TpmtKeyedHashScheme {
@@ -18,12 +24,13 @@ impl TpmtKeyedHashScheme {
     pub const fn scheme(self) -> Alg {
         match self {
             Self::Hmac(_) => Alg::HMAC,
+            Self::Xor(_) => Alg::XOR,
         }
     }
 }
 
 impl Marshal for Option<TpmtKeyedHashScheme> {
-    const MAX_SIZE: usize = Alg::MAX_SIZE + TpmiAlgHash::MAX_SIZE;
+    const MAX_SIZE: usize = Alg::MAX_SIZE + TpmiAlgHash::MAX_SIZE + Alg::MAX_SIZE;
     type MaxBuffer = [u8; Self::MAX_SIZE];
 
     fn marshal(&self, dst: &mut Self::MaxBuffer) -> usize {
@@ -33,6 +40,10 @@ impl Marshal for Option<TpmtKeyedHashScheme> {
         let count = marshal_helper(&s.scheme(), dst, 0);
         match s {
             TpmtKeyedHashScheme::Hmac(hash) => marshal_helper(hash, dst, count),
+            TpmtKeyedHashScheme::Xor(hash) => {
+                let count = marshal_helper(hash, dst, count);
+                marshal_helper(&Alg::KDF1_SP800_108, dst, count)
+            }
         }
     }
 }
@@ -45,6 +56,13 @@ impl<'a> Unmarshal<'a> for Option<TpmtKeyedHashScheme> {
         }
         Ok(Some(match alg {
             Alg::HMAC => TpmtKeyedHashScheme::Hmac(Unmarshal::unmarshal(src)?),
+            Alg::XOR => {
+                let hash = Unmarshal::unmarshal(src)?;
+                match Alg::unmarshal(src)? {
+                    Alg::KDF1_SP800_108 => TpmtKeyedHashScheme::Xor(hash),
+                    _ => return Err(UnmarshalError::Kdf),
+                }
+            }
             _ => return Err(UnmarshalError::Value),
         }))
     }
@@ -582,6 +600,7 @@ impl<'a> Unmarshal<'a> for Option<TpmtRsaScheme> {
 #[doc(alias = "TPMT_RSA_DECRYPT")]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum TpmtRsaDecrypt {
+    #[cfg(feature = "rsa")]
     Oaep(TpmiAlgHash),
 }
 
@@ -589,33 +608,47 @@ impl TpmtRsaDecrypt {
     #[doc(alias = "TPMI_ALG_RSA_DECRYPT")]
     pub const fn scheme(self) -> Alg {
         match self {
+            #[cfg(feature = "rsa")]
             Self::Oaep(_) => Alg::OAEP,
         }
     }
 }
 
 impl Marshal for Option<TpmtRsaDecrypt> {
-    const MAX_SIZE: usize = Alg::MAX_SIZE + TpmiAlgHash::MAX_SIZE;
+    const MAX_SIZE: usize = Alg::MAX_SIZE
+        + if cfg!(feature = "rsa") {
+            TpmiAlgHash::MAX_SIZE
+        } else {
+            0
+        };
     type MaxBuffer = [u8; Self::MAX_SIZE];
 
+    // If `rsa` is disabled, `TpmtRsaDecrypt` is empty.
+    #[cfg_attr(not(feature = "rsa"), allow(unused_variables))]
     fn marshal(&self, dst: &mut Self::MaxBuffer) -> usize {
         let Some(s) = self else {
             return marshal_helper(&Alg::NULL, dst, 0);
         };
         let count = marshal_helper(&s.scheme(), dst, 0);
-        match s {
-            TpmtRsaDecrypt::Oaep(x) => marshal_helper(x, dst, count),
+        // Match on the value (not the reference) so that this compiles even if
+        // `rsa` is disabled (i.e. `TpmtRsaDecrypt` is empty).
+        match *s {
+            #[cfg(feature = "rsa")]
+            TpmtRsaDecrypt::Oaep(x) => marshal_helper(&x, dst, count),
         }
     }
 }
 
 impl<'a> Unmarshal<'a> for Option<TpmtRsaDecrypt> {
+    // If `rsa` is disabled, `TpmtRsaDecrypt` is empty.
+    #[cfg_attr(not(feature = "rsa"), allow(unreachable_code))]
     fn unmarshal(src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         let alg = Alg::unmarshal(src)?;
         if alg == Alg::NULL {
             return Ok(None);
         }
         Ok(Some(match alg {
+            #[cfg(feature = "rsa")]
             Alg::OAEP => TpmtRsaDecrypt::Oaep(Unmarshal::unmarshal(src)?),
             _ => return Err(UnmarshalError::Value),
         }))
