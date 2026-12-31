@@ -116,6 +116,9 @@ fn is_valid_point(point: &[u8; 32]) -> Result<bool, CryptoError> {
     );
     let mut ctx = bn_ctx()?;
     let ctx = ctx.as_mut_ptr();
+    // SAFETY: All `BIGNUM` handles and `ctx` are live `Owned` allocations for
+    // the duration of this block, `y_le` is 32 readable bytes, and
+    // `BN_value_one()` returns a static read-only `BIGNUM`.
     unsafe {
         let one = bssl_sys::BN_value_one();
         let ok = !bssl_sys::BN_le2bn(y_le.as_ptr(), y_le.len(), y).is_null()
@@ -179,6 +182,8 @@ impl BoringSslEd25519PrivateKey {
     fn from_secret(secret: &[u8; 32]) -> Self {
         let mut point = [0u8; 32];
         let mut keypair = Secret([0u8; 64]);
+        // SAFETY: `point` (32 bytes) and `keypair.0` (64 bytes) are valid for
+        // writes, and `secret` (32 bytes) is valid for reads.
         unsafe {
             bssl_sys::ED25519_keypair_from_seed(
                 point.as_mut_ptr(),
@@ -260,13 +265,17 @@ impl EdwardsCurve<32, BoringSsl> for BoringSslEd25519PrivateKey {
         out_s: &mut [u8; 32],
     ) -> Result<(), CryptoError> {
         let mut sig = [0u8; 64];
-        let ok = with_contiguous(msg, |m| unsafe {
-            bssl_sys::ED25519_sign(
-                sig.as_mut_ptr(),
-                m.as_ptr(),
-                m.len(),
-                self.keypair.0.as_ptr(),
-            )
+        let ok = with_contiguous(msg, |m| {
+            // SAFETY: `sig` is 64 writable bytes, `m` is valid for `m.len()`
+            // reads, and `self.keypair.0` is a 64-byte BoringSSL keypair.
+            unsafe {
+                bssl_sys::ED25519_sign(
+                    sig.as_mut_ptr(),
+                    m.as_ptr(),
+                    m.len(),
+                    self.keypair.0.as_ptr(),
+                )
+            }
         })?;
         if ok != 1 {
             return Err(CryptoError::Internal);
@@ -283,8 +292,12 @@ impl EdwardsCurve<32, BoringSsl> for BoringSslEd25519PrivateKey {
         sig_s: &[u8; 32],
     ) -> Result<bool, CryptoError> {
         let sig = join_sig(sig_r, sig_s);
-        let ok = with_contiguous(msg, |m| unsafe {
-            bssl_sys::ED25519_verify(m.as_ptr(), m.len(), sig.as_ptr(), public.point.as_ptr())
+        let ok = with_contiguous(msg, |m| {
+            // SAFETY: `m` is valid for `m.len()` reads, `sig` is 64 readable
+            // bytes, and `public.point` is 32 readable bytes.
+            unsafe {
+                bssl_sys::ED25519_verify(m.as_ptr(), m.len(), sig.as_ptr(), public.point.as_ptr())
+            }
         })?;
         Ok(ok == 1)
     }
@@ -297,6 +310,9 @@ impl EdwardsCurve<32, BoringSsl> for BoringSslEd25519PrivateKey {
         out_s: &mut [u8; 32],
     ) -> Result<(), CryptoError> {
         let mut sig = [0u8; 64];
+        // SAFETY: `sig` is 64 writable bytes, NULL context with length 0 is
+        // permitted, `prehash` is 64 readable bytes, and `self.keypair.0` is
+        // a 64-byte BoringSSL keypair.
         let ok = unsafe {
             bssl_sys::ED25519_sign_prehashed(
                 sig.as_mut_ptr(),
@@ -321,6 +337,8 @@ impl EdwardsCurve<32, BoringSsl> for BoringSslEd25519PrivateKey {
         sig_s: &[u8; 32],
     ) -> Result<bool, CryptoError> {
         let sig = join_sig(sig_r, sig_s);
+        // SAFETY: NULL context with length 0 is permitted, `prehash` and `sig`
+        // are 64 readable bytes each, and `public.point` is 32 readable bytes.
         let ok = unsafe {
             bssl_sys::ED25519_verify_prehashed(
                 core::ptr::null(),
@@ -352,6 +370,7 @@ impl BoringSslX25519PrivateKey {
     /// `scalar`.
     fn from_scalar(scalar: &[u8; 32]) -> Self {
         let mut u = [0u8; 32];
+        // SAFETY: `u` is 32 writable bytes and `scalar` is 32 readable bytes.
         unsafe { bssl_sys::X25519_public_from_private(u.as_mut_ptr(), scalar.as_ptr()) };
         Self {
             scalar: Secret(*scalar),
@@ -410,6 +429,8 @@ impl MontgomeryCurve<32, BoringSsl> for BoringSslX25519PrivateKey {
         peer_public: &Self::PublicKey,
         out_u: &mut [u8; 32],
     ) -> Result<Option<()>, CryptoError> {
+        // SAFETY: `out_u` is 32 writable bytes, and `self.scalar.0` and
+        // `peer_public.u` are 32 readable bytes each.
         let ok = unsafe {
             bssl_sys::X25519(
                 out_u.as_mut_ptr(),

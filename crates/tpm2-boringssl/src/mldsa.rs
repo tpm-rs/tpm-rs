@@ -69,6 +69,9 @@ fn shake256(parts: &[&[u8]]) -> Result<[u8; 64], CryptoError> {
     let mut out = [0u8; 64];
     let mut ctx = MaybeUninit::<bssl_sys::EVP_MD_CTX>::uninit();
     let ctx = ctx.as_mut_ptr();
+    // SAFETY: `ctx` is initialized in place by `EVP_MD_CTX_init` and cleaned
+    // up before returning, each `p` in `parts` is valid for `p.len()` reads,
+    // and `out` is valid for 64 bytes of writes.
     unsafe {
         bssl_sys::EVP_MD_CTX_init(ctx);
         let ok = bssl_sys::EVP_DigestInit_ex(ctx, bssl_sys::EVP_shake256(), null_mut()) == 1
@@ -137,22 +140,27 @@ macro_rules! impl_mldsa {
             #[inline(never)]
             fn from_seed(seed: &[u8; 32]) -> Result<Self, CryptoError> {
                 let _err = ErrorGuard::new();
-                // SAFETY: `$from_seed` initializes `ptr` whenever it returns 1.
+                // SAFETY: `$from_seed` initializes `ptr` whenever it returns 1,
+                // and `seed` is a 32-byte slice valid for reads.
                 let key = unsafe {
                     BsslBox::<bssl_sys::$priv_ty>::try_init(|ptr| {
                         Ok(bssl_sys::$from_seed(ptr, seed.as_ptr(), seed.len()) == 1)
                     })
                 }?
                 .ok_or(CryptoError::Internal)?;
-                // SAFETY: `$pub_from_priv` initializes `ptr` whenever it returns 1.
+                // SAFETY: `$pub_from_priv` initializes `ptr` whenever it returns 1,
+                // and `key.as_ptr()` points to an initialized `$priv_ty`.
                 let pub_key = unsafe {
                     BsslBox::<bssl_sys::$pub_ty>::try_init(|ptr| {
                         Ok(bssl_sys::$pub_from_priv(ptr, key.as_ptr()) == 1)
                     })
                 }?
                 .ok_or(CryptoError::Internal)?;
-                let encoded =
-                    util::marshal(|cbb| unsafe { bssl_sys::$marshal_pub(cbb, pub_key.as_ptr()) })?;
+                let encoded = util::marshal(|cbb| {
+                    // SAFETY: `cbb` is an initialized fixed-size `CBB` of
+                    // `$pub_size` bytes and `pub_key.as_ptr()` is initialized.
+                    unsafe { bssl_sys::$marshal_pub(cbb, pub_key.as_ptr()) }
+                })?;
                 Ok(Self {
                     key,
                     seed: Secret(*seed),
@@ -174,6 +182,10 @@ macro_rules! impl_mldsa {
                 let mut prehash = MaybeUninit::<bssl_sys::$prehash_ty>::uninit();
                 let prehash = prehash.as_mut_ptr();
                 let mut mu = [0u8; 64];
+                // SAFETY: `prehash` points to writable `$prehash_ty` storage
+                // initialized by `$prehash_init` before update/finalize,
+                // `public.key`, `context`, and `msg` slices are valid for
+                // reads, and `mu` is 64 writable bytes.
                 unsafe {
                     let ok = bssl_sys::$prehash_init(
                         prehash,
@@ -235,7 +247,8 @@ macro_rules! impl_mldsa {
                 public: &[u8; $pub_size],
             ) -> Result<Option<Self::PublicKey>, CryptoError> {
                 let _err = ErrorGuard::new();
-                // SAFETY: `$parse_pub` initializes `ptr` whenever `util::parse` returns true.
+                // SAFETY: `$parse_pub` initializes `ptr` whenever `util::parse`
+                // returns true, and `cbs` is an initialized `CBS` over `public`.
                 let key = unsafe {
                     BsslBox::<bssl_sys::$pub_ty>::try_init(|ptr| {
                         Ok(util::parse(public, |cbs| bssl_sys::$parse_pub(ptr, cbs)))
@@ -291,6 +304,8 @@ macro_rules! impl_mldsa {
                 mu: &[u8; 64],
                 out_sig: &mut [u8; $sig_size],
             ) -> Result<(), CryptoError> {
+                // SAFETY: `out_sig` has `$sig_size` writable bytes, `self.key`
+                // is an initialized `$priv_ty`, and `mu` is 64 readable bytes.
                 let ok = unsafe {
                     bssl_sys::$sign_mu(out_sig.as_mut_ptr(), self.key.as_ptr(), mu.as_ptr())
                 };
@@ -306,6 +321,8 @@ macro_rules! impl_mldsa {
                 mu: &[u8; 64],
                 sig: &[u8; $sig_size],
             ) -> Result<bool, CryptoError> {
+                // SAFETY: `public.key` is an initialized `$pub_ty`, `sig` has
+                // `$sig_size` readable bytes, and `mu` is 64 readable bytes.
                 let ok = unsafe {
                     bssl_sys::$verify_mu(public.key.as_ptr(), sig.as_ptr(), sig.len(), mu.as_ptr())
                 };

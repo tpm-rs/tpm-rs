@@ -25,6 +25,8 @@ impl<const DIGEST_SIZE: usize> HmacState<DIGEST_SIZE> for BoringSslHmacState<DIG
     #[inline(never)]
     fn init(key: &[u8]) -> Result<Self, CryptoError> {
         let _err = ErrorGuard::new();
+        // SAFETY: `EVP_sha*` return pointers to static immutable digest
+        // descriptors valid for the lifetime of the process.
         let md = unsafe {
             match DIGEST_SIZE {
                 20 => bssl_sys::EVP_sha1(),
@@ -34,8 +36,13 @@ impl<const DIGEST_SIZE: usize> HmacState<DIGEST_SIZE> for BoringSslHmacState<DIG
                 _ => return Err(CryptoError::Unsupported),
             }
         };
+        // SAFETY: `HMAC_CTX_new` takes no arguments and returns an owned
+        // pointer or NULL, which `Owned::new` checks.
         let mut ctx = Owned::new(unsafe { bssl_sys::HMAC_CTX_new() })?;
         // `key` is never NULL (which would reuse the previous key), even if empty.
+        // SAFETY: `ctx` is a valid, uniquely owned `HMAC_CTX`, `key` is
+        // non-null and valid for reads of `key.len()` bytes, `md` is a valid
+        // digest descriptor, and NULL `engine` uses the default implementation.
         check(unsafe {
             bssl_sys::HMAC_Init_ex(
                 ctx.as_mut_ptr(),
@@ -51,6 +58,8 @@ impl<const DIGEST_SIZE: usize> HmacState<DIGEST_SIZE> for BoringSslHmacState<DIG
     fn update(&mut self, data: &[u8]) -> Result<(), CryptoError> {
         let _err = ErrorGuard::new();
         let ctx = self.0.as_mut().ok_or(CryptoError::Internal)?;
+        // SAFETY: `ctx` is an initialized, exclusively borrowed `HMAC_CTX`
+        // and `data` is valid for reads of `data.len()` bytes.
         check(unsafe { bssl_sys::HMAC_Update(ctx.as_mut_ptr(), data.as_ptr(), data.len()) })
     }
 
@@ -62,6 +71,9 @@ impl<const DIGEST_SIZE: usize> HmacState<DIGEST_SIZE> for BoringSslHmacState<DIG
         // SHA-256/512 or abort on an assertion for SHA-384.
         let mut ctx = self.0.take().ok_or(CryptoError::Internal)?;
         let mut out_len: c_uint = 0;
+        // SAFETY: `ctx` is a live, uniquely owned `HMAC_CTX` taken once from
+        // `self.0`, `out` has capacity `DIGEST_SIZE` matching the initialized
+        // digest, and `out_len` is valid for writes.
         check(unsafe {
             bssl_sys::HMAC_Final(ctx.as_mut_ptr(), out.as_mut_ptr(), &raw mut out_len)
         })?;

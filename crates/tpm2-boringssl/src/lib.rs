@@ -38,6 +38,8 @@
 //! `ML-KEM-512`.
 #![no_std]
 #![cfg_attr(docsrs, feature(doc_cfg))]
+#![deny(unsafe_op_in_unsafe_fn)]
+#![deny(clippy::undocumented_unsafe_blocks)]
 
 // docs.rs can't build BoringSSL (or patch `bssl-sys`), so it documents the
 // crate against checked-in bindings for just the items rustdoc needs instead
@@ -53,7 +55,8 @@ extern crate bssl_sys;
     dead_code,
     unsafe_op_in_unsafe_fn,
     clippy::all,
-    clippy::pedantic
+    clippy::pedantic,
+    clippy::undocumented_unsafe_blocks
 )]
 mod bssl_sys;
 
@@ -102,6 +105,9 @@ impl Crypto for BoringSsl {
         if a.len() != b.len() {
             return false;
         }
+        // SAFETY: `a` and `b` are valid for reads of `a.len()` bytes (checked
+        // equal above), and `CRYPTO_memcmp` handles length 0 without
+        // dereferencing either pointer.
         unsafe { bssl_sys::CRYPTO_memcmp(a.as_ptr().cast(), b.as_ptr().cast(), a.len()) == 0 }
     }
 }

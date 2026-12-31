@@ -47,6 +47,9 @@ impl<const MOD_SIZE: usize> BoringSslRsaPublicKey<MOD_SIZE> {
     ) -> Result<(), CryptoError> {
         let _err = ErrorGuard::new();
         let mut out_len: usize = 0;
+        // SAFETY: `self.rsa` is a validated `RSA` public key of size
+        // `MOD_SIZE`, `out` has capacity `MOD_SIZE`, `input` is valid for
+        // `input.len()` reads, and `out_len` is valid for writes.
         check(unsafe {
             bssl_sys::RSA_encrypt(
                 self.rsa.as_ptr(),
@@ -77,6 +80,9 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> BoringSslRsaPrivateKey<MOD_
     ) -> Result<Option<usize>, CryptoError> {
         let _err = ErrorGuard::new();
         let mut out_len: usize = 0;
+        // SAFETY: `self.rsa` is a validated `RSA` private key of size
+        // `MOD_SIZE`, `c` and `out` are `MOD_SIZE`-byte buffers, and `out_len`
+        // is valid for writes.
         let ok = unsafe {
             bssl_sys::RSA_decrypt(
                 self.rsa.as_ptr(),
@@ -99,6 +105,8 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> BoringSslRsaPrivateKey<MOD_
 }
 
 fn hash_alg_to_md(alg: TpmiAlgHash) -> Result<*const EVP_MD, CryptoError> {
+    // SAFETY: `EVP_sha*` return pointers to static immutable digest
+    // descriptors valid for the lifetime of the process.
     unsafe {
         Ok(match Alg::from(alg) {
             Alg::SHA1 => bssl_sys::EVP_sha1(),
@@ -119,12 +127,19 @@ fn oaep_ctx(
     label: &[u8],
     encrypt: bool,
 ) -> Result<Owned<EVP_PKEY_CTX>, CryptoError> {
+    // SAFETY: `EVP_PKEY_new` takes no arguments and `Owned::new` checks NULL.
     let mut pkey = Owned::new(unsafe { bssl_sys::EVP_PKEY_new() })?;
+    // SAFETY: `pkey` is uniquely owned and `rsa` is a valid `RSA` key whose
+    // reference count is incremented by `EVP_PKEY_set1_RSA`.
     check(unsafe { bssl_sys::EVP_PKEY_set1_RSA(pkey.as_mut_ptr(), rsa.as_ptr()) })?;
     // `EVP_PKEY_CTX_new` takes its own reference to `pkey`.
+    // SAFETY: `pkey` is valid, NULL `engine` uses the default implementation,
+    // and `Owned::new` checks for a NULL return.
     let mut ctx =
         Owned::new(unsafe { bssl_sys::EVP_PKEY_CTX_new(pkey.as_mut_ptr(), ptr::null_mut()) })?;
     let c = ctx.as_mut_ptr();
+    // SAFETY: `c` is a newly created, uniquely owned `EVP_PKEY_CTX` bound to an
+    // RSA key, and `md` is a valid static `EVP_MD` descriptor.
     unsafe {
         check(if encrypt {
             bssl_sys::EVP_PKEY_encrypt_init(c)
@@ -139,12 +154,17 @@ fn oaep_ctx(
         check(bssl_sys::EVP_PKEY_CTX_set_rsa_mgf1_md(c, md))?;
     }
     if !label.is_empty() {
+        // SAFETY: `label` is non-empty and valid for reads of `label.len()`
+        // bytes; NULL is checked immediately below.
         let copy = unsafe { bssl_sys::OPENSSL_memdup(label.as_ptr().cast(), label.len()) };
         if copy.is_null() {
             return Err(CryptoError::Internal);
         }
         // On success, `EVP_PKEY_CTX_set0_rsa_oaep_label` takes ownership of `copy`.
+        // SAFETY: `c` is an OAEP `EVP_PKEY_CTX` and `copy` is a live
+        // `OPENSSL_malloc` buffer of `label.len()` bytes.
         if unsafe { bssl_sys::EVP_PKEY_CTX_set0_rsa_oaep_label(c, copy.cast(), label.len()) } != 1 {
+            // SAFETY: Ownership was not transferred on error, so free `copy`.
             unsafe { bssl_sys::OPENSSL_free(copy) };
             return Err(CryptoError::Internal);
         }
@@ -156,6 +176,8 @@ fn oaep_ctx(
 /// (after trial division).
 fn is_prime(bn: *const BIGNUM, checks: c_int, ctx: *mut BN_CTX) -> Result<bool, CryptoError> {
     let mut is_prime: c_int = 0;
+    // SAFETY: Caller passes valid `bn` and `ctx` handles, `is_prime` is valid
+    // for writes, and a NULL `BN_GENCB` disables callbacks.
     check(unsafe {
         bssl_sys::BN_primality_test(&raw mut is_prime, bn, checks, ctx, 1, ptr::null_mut())
     })?;
@@ -183,6 +205,9 @@ fn generate_prime<const PRIME_SIZE: usize>(
         // and bottom bit (odd), matching FIPS 186-5 Appendix A.1.3.
         buf.0[0] |= 0xc0;
         buf.0[PRIME_SIZE - 1] |= 0x01;
+        // SAFETY: All `BIGNUM` handles and `ctx` are valid for this block,
+        // `buf.0` has `PRIME_SIZE` readable bytes, and `BN_value_one()` returns
+        // a static read-only `BIGNUM`.
         unsafe {
             if bssl_sys::BN_bin2bn(buf.0.as_ptr(), PRIME_SIZE, p.as_mut_ptr()).is_null() {
                 return Err(CryptoError::Internal);
@@ -242,6 +267,9 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> BoringSslRsaPrivateKey<MOD_
             dmq1.as_mut_ptr(),
             iqmp.as_mut_ptr(),
         );
+        // SAFETY: `public.rsa`, all `BIGNUM` handles, and `ctx` are live for
+        // the duration of this block; `RSA_new_private_key` copies its inputs
+        // and returns an owned `RSA` or NULL (checked by `Owned::from_ptr`).
         unsafe {
             let n = bssl_sys::RSA_get0_n(public.rsa.as_ptr());
             let e = bssl_sys::RSA_get0_e(public.rsa.as_ptr());
@@ -280,6 +308,8 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> BoringSslRsaPrivateKey<MOD_
         }
         let n = Bn::from_be(modulus)?;
         let e = Bn::from_u32(exponent)?;
+        // SAFETY: `n` and `e` are valid `BIGNUM`s, `RSA_new_public_key` copies
+        // them, and `Owned::from_ptr` checks for NULL.
         let rsa = Owned::from_ptr(unsafe {
             bssl_sys::RSA_new_public_key(n.as_const_ptr(), e.as_const_ptr())
         });
@@ -301,6 +331,7 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> BoringSslRsaPrivateKey<MOD_
         let p = generate_prime::<PRIME_SIZE>(rng, &e, None, ctx.as_mut_ptr())?;
         let q = generate_prime::<PRIME_SIZE>(rng, &e, Some(&p), ctx.as_mut_ptr())?;
         let mut n = Bn::zero()?;
+        // SAFETY: `n`, `p`, `q`, and `ctx` are all valid `Owned` allocations.
         check(unsafe {
             bssl_sys::BN_mul(
                 n.as_mut_ptr(),
@@ -350,6 +381,9 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize>
         let ctx = ctx.as_mut_ptr();
         let (p, mut q, mut rem, mut sq) =
             (Bn::from_be(prime_p)?, Bn::zero()?, Bn::zero()?, Bn::zero()?);
+        // SAFETY: `public.rsa`, `p`, `q`, `rem`, `sq`, and `ctx` are live
+        // `Owned` allocations, and `p` is non-zero (top and low bits checked
+        // above).
         unsafe {
             // `q = n / p` must be an odd `PRIME_SIZE`-byte integer.
             let n = bssl_sys::RSA_get0_n(public.rsa.as_ptr());
@@ -458,6 +492,7 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> RsaKey<MOD_SIZE, PRIME_SIZE
         let _err = ErrorGuard::new();
         let md = hash_alg_to_md(hash)?;
         // `RSAES-OAEP` requires `mLen <= k - 2 * hLen - 2`.
+        // SAFETY: `md` is a valid static `EVP_MD` descriptor from `hash_alg_to_md`.
         let h_len = unsafe { bssl_sys::EVP_MD_size(md) };
         if m.len() + 2 * h_len + 2 > MOD_SIZE {
             return Ok(None);
@@ -465,6 +500,9 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> RsaKey<MOD_SIZE, PRIME_SIZE
         // The OAEP seed comes from BoringSSL's system RNG.
         let mut ctx = oaep_ctx(&public.rsa, md, label, true)?;
         let mut out_len: usize = MOD_SIZE;
+        // SAFETY: `ctx` is an initialized OAEP encrypt context for a `MOD_SIZE`
+        // RSA key, `out` has capacity `out_len = MOD_SIZE`, and `m` is valid
+        // for `m.len()` reads.
         check(unsafe {
             bssl_sys::EVP_PKEY_encrypt(
                 ctx.as_mut_ptr(),
@@ -496,6 +534,9 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> RsaKey<MOD_SIZE, PRIME_SIZE
         let md = hash_alg_to_md(hash)?;
         let mut ctx = oaep_ctx(&self.rsa, md, label, false)?;
         let mut out_len: usize = MOD_SIZE;
+        // SAFETY: `ctx` is an initialized OAEP decrypt context for a `MOD_SIZE`
+        // RSA key, `out` has capacity `out_len = MOD_SIZE`, and `c` is valid
+        // for `MOD_SIZE` reads.
         let ok = unsafe {
             bssl_sys::EVP_PKEY_decrypt(
                 ctx.as_mut_ptr(),
@@ -554,8 +595,13 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> RsaKey<MOD_SIZE, PRIME_SIZE
     ) -> Result<(), CryptoError> {
         let _err = ErrorGuard::new();
         let bytes = digest.digest();
-        let nid = unsafe { bssl_sys::EVP_MD_type(hash_alg_to_md(digest.hash_alg())?) };
+        let md = hash_alg_to_md(digest.hash_alg())?;
+        // SAFETY: `md` is a valid static `EVP_MD` descriptor from `hash_alg_to_md`.
+        let nid = unsafe { bssl_sys::EVP_MD_type(md) };
         let mut out_len: c_uint = 0;
+        // SAFETY: `bytes` is valid for reads, `out` has capacity `MOD_SIZE`
+        // matching `self.rsa`, `out_len` is valid for writes, and `self.rsa`
+        // is a validated RSA private key.
         check(unsafe {
             bssl_sys::RSA_sign(
                 nid,
@@ -580,7 +626,11 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> RsaKey<MOD_SIZE, PRIME_SIZE
     ) -> Result<bool, CryptoError> {
         let _err = ErrorGuard::new();
         let bytes = digest.digest();
-        let nid = unsafe { bssl_sys::EVP_MD_type(hash_alg_to_md(digest.hash_alg())?) };
+        let md = hash_alg_to_md(digest.hash_alg())?;
+        // SAFETY: `md` is a valid static `EVP_MD` descriptor from `hash_alg_to_md`.
+        let nid = unsafe { bssl_sys::EVP_MD_type(md) };
+        // SAFETY: `bytes` and `sig` are valid for reads of their lengths and
+        // `public.rsa` is a validated RSA public key.
         let ok = unsafe {
             bssl_sys::RSA_verify(
                 nid,
@@ -609,6 +659,9 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> RsaKey<MOD_SIZE, PRIME_SIZE
         // size (`emLen - hLen - 2` for small keys).
         let salt_len = bytes.len().min(MOD_SIZE - bytes.len() - 2);
         let mut out_len: usize = 0;
+        // SAFETY: `self.rsa` is a validated RSA private key of size `MOD_SIZE`,
+        // `out` has capacity `MOD_SIZE`, `out_len` is valid for writes,
+        // `bytes` is valid for reads, and `md` is a valid static `EVP_MD`.
         check(unsafe {
             bssl_sys::RSA_sign_pss_mgf1(
                 self.rsa.as_ptr(),
@@ -638,6 +691,9 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> RsaKey<MOD_SIZE, PRIME_SIZE
         let bytes = digest.digest();
         let md = hash_alg_to_md(digest.hash_alg())?;
         // TPM 2.0 `PssDecode`: accept any salt length.
+        // SAFETY: `public.rsa` is a validated RSA public key of size
+        // `MOD_SIZE`, `bytes` and `sig` are valid for reads of their lengths,
+        // and `md` is a valid static `EVP_MD`.
         let ok = unsafe {
             bssl_sys::RSA_verify_pss_mgf1(
                 public.rsa.as_ptr(),

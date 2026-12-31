@@ -47,14 +47,16 @@ macro_rules! impl_mlkem {
             #[inline(never)]
             fn from_seed(seed: &[u8; 64]) -> Result<Self, CryptoError> {
                 let _err = ErrorGuard::new();
-                // SAFETY: `$from_seed` initializes `ptr` whenever it returns 1.
+                // SAFETY: `$from_seed` initializes `ptr` whenever it returns 1,
+                // and `seed` is a 64-byte slice valid for reads.
                 let key = unsafe {
                     BsslBox::<bssl_sys::$priv_ty>::try_init(|ptr| {
                         Ok(bssl_sys::$from_seed(ptr, seed.as_ptr(), seed.len()) == 1)
                     })
                 }?
                 .ok_or(CryptoError::Internal)?;
-                // SAFETY: `$pub_from_priv` always initializes `ptr` from `key`.
+                // SAFETY: `$pub_from_priv` always initializes `ptr` from the
+                // initialized `$priv_ty` in `key`.
                 let pub_key = unsafe {
                     BsslBox::<bssl_sys::$pub_ty>::try_init(|ptr| {
                         bssl_sys::$pub_from_priv(ptr, key.as_ptr());
@@ -62,8 +64,11 @@ macro_rules! impl_mlkem {
                     })
                 }?
                 .ok_or(CryptoError::Internal)?;
-                let encoded =
-                    util::marshal(|cbb| unsafe { bssl_sys::$marshal_pub(cbb, pub_key.as_ptr()) })?;
+                let encoded = util::marshal(|cbb| {
+                    // SAFETY: `cbb` is an initialized fixed-size `CBB` of
+                    // `$pub_size` bytes and `pub_key.as_ptr()` is initialized.
+                    unsafe { bssl_sys::$marshal_pub(cbb, pub_key.as_ptr()) }
+                })?;
                 Ok(Self {
                     key,
                     seed: Secret(*seed),
@@ -117,7 +122,8 @@ macro_rules! impl_mlkem {
                 public: &[u8; $pub_size],
             ) -> Result<Option<Self::PublicKey>, CryptoError> {
                 let _err = ErrorGuard::new();
-                // SAFETY: `$parse_pub` initializes `ptr` whenever `util::parse` returns true.
+                // SAFETY: `$parse_pub` initializes `ptr` whenever `util::parse`
+                // returns true, and `cbs` is an initialized `CBS` over `public`.
                 let key = unsafe {
                     BsslBox::<bssl_sys::$pub_ty>::try_init(|ptr| {
                         Ok(util::parse(public, |cbs| bssl_sys::$parse_pub(ptr, cbs)))
@@ -146,6 +152,9 @@ macro_rules! impl_mlkem {
                 out_ct: &mut [u8; $ct_size],
                 out_ss: &mut [u8; 32],
             ) -> Result<(), CryptoError> {
+                // SAFETY: `out_ct` has `$ct_size` writable bytes, `out_ss` has
+                // 32 writable bytes, and `public.key` is an initialized
+                // `$pub_ty`.
                 unsafe {
                     bssl_sys::$encap(
                         out_ct.as_mut_ptr(),
@@ -162,6 +171,8 @@ macro_rules! impl_mlkem {
                 ct: &[u8; $ct_size],
                 out_ss: &mut [u8; 32],
             ) -> Result<(), CryptoError> {
+                // SAFETY: `out_ss` has 32 writable bytes, `ct` has `$ct_size`
+                // readable bytes, and `self.key` is an initialized `$priv_ty`.
                 let ok = unsafe {
                     bssl_sys::$decap(
                         out_ss.as_mut_ptr(),

@@ -65,11 +65,15 @@ macro_rules! impl_free {
     ($($ty:ident => $free:ident $(, $up_ref:ident)?;)*) => {$(
         impl Free for bssl_sys::$ty {
             unsafe fn free(ptr: *mut Self) {
+                // SAFETY: Caller guarantees `ptr` is an owned BoringSSL `$ty`
+                // allocation not freed elsewhere.
                 unsafe { bssl_sys::$free(ptr) }
             }
         }
         $(impl UpRef for bssl_sys::$ty {
             unsafe fn up_ref(ptr: *mut Self) {
+                // SAFETY: Caller guarantees `ptr` is a live BoringSSL `$ty`
+                // with an active reference count.
                 unsafe { bssl_sys::$up_ref(ptr) };
             }
         })?
@@ -153,12 +157,15 @@ impl<T: ThreadSafe> Owned<T> {
 
 impl<T: Free> Drop for Owned<T> {
     fn drop(&mut self) {
+        // SAFETY: `self.0` was created by the matching BoringSSL constructor
+        // and this `Drop` runs at most once.
         unsafe { T::free(self.0.as_ptr()) }
     }
 }
 
 impl<T: UpRef> Clone for Owned<T> {
     fn clone(&self) -> Self {
+        // SAFETY: `self.0` is a live reference-counted BoringSSL object.
         unsafe { T::up_ref(self.0.as_ptr()) };
         Self(self.0)
     }
@@ -169,21 +176,28 @@ pub(crate) type Bn = Owned<bssl_sys::BIGNUM>;
 
 impl Bn {
     pub(crate) fn zero() -> Result<Self, CryptoError> {
+        // SAFETY: `BN_new` takes no arguments and returns an owned `BIGNUM` or
+        // NULL, which `Self::new` checks.
         Self::new(unsafe { bssl_sys::BN_new() })
     }
 
     pub(crate) fn from_be(bytes: &[u8]) -> Result<Self, CryptoError> {
+        // SAFETY: `bytes` is valid for reads of `bytes.len()` bytes, and
+        // passing NULL allocates and returns a fresh owned `BIGNUM` (or NULL).
         Self::new(unsafe { bssl_sys::BN_bin2bn(bytes.as_ptr(), bytes.len(), ptr::null_mut()) })
     }
 
     pub(crate) fn from_u32(val: u32) -> Result<Self, CryptoError> {
         let mut bn = Self::zero()?;
         // `BN_ULONG` is `u32` or `u64`, depending on the target.
+        // SAFETY: `bn` is a valid, uniquely owned `BIGNUM`.
         check(unsafe { bssl_sys::BN_set_word(bn.as_mut_ptr(), val.into()) })?;
         Ok(bn)
     }
 
     pub(crate) fn to_be_padded(&self, out: &mut [u8]) -> Result<(), CryptoError> {
+        // SAFETY: `self` is a valid `BIGNUM` and `out` is valid for writes of
+        // `out.len()` bytes.
         check(unsafe {
             bssl_sys::BN_bn2bin_padded(out.as_mut_ptr(), out.len(), self.as_const_ptr())
         })
@@ -193,6 +207,8 @@ impl Bn {
 /// Returns a new `BN_CTX`. Despite `bn.h`, most `BN_*` functions don't accept
 /// a NULL `BN_CTX` (the `EC_*` functions ignore it, so they get NULL).
 pub(crate) fn bn_ctx() -> Result<Owned<bssl_sys::BN_CTX>, CryptoError> {
+    // SAFETY: `BN_CTX_new` takes no arguments and returns an owned `BN_CTX` or
+    // NULL, which `Owned::new` checks.
     Owned::new(unsafe { bssl_sys::BN_CTX_new() })
 }
 
@@ -228,6 +244,8 @@ pub(crate) fn marshal<const N: usize>(
 ) -> Result<[u8; N], CryptoError> {
     let mut out = [0u8; N];
     let mut cbb = MaybeUninit::<bssl_sys::CBB>::uninit();
+    // SAFETY: `CBB_init_fixed` initializes `cbb` against the `N`-byte `out`
+    // buffer (which outlives `cbb`), and `CBB_cleanup` runs before returning.
     unsafe {
         check(bssl_sys::CBB_init_fixed(
             cbb.as_mut_ptr(),
@@ -262,6 +280,8 @@ pub(crate) struct BsslBox<T> {
 
 // SAFETY: `BsslBox<T>` uniquely owns its `T`, like `Box<T>`.
 unsafe impl<T: Send> Send for BsslBox<T> {}
+// SAFETY: `BsslBox<T>` uniquely owns its `T` and only shares `&T` across
+// threads when `T: Sync`, like `Box<T>`.
 unsafe impl<T: Sync> Sync for BsslBox<T> {}
 
 impl<T> BsslBox<T> {

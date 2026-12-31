@@ -47,6 +47,9 @@ macro_rules! impl_hash {
                 let HashCtx::$variant(ctx) = &mut self.ctx else {
                     return Err(CryptoError::Internal);
                 };
+                // SAFETY: `ctx` is an exclusively borrowed initialized context
+                // matching `$update`, and `data` is valid for reads of
+                // `data.len()` bytes.
                 unsafe { bssl_sys::$update(ctx, data.as_ptr().cast(), data.len()) };
                 Ok(())
             }
@@ -55,6 +58,9 @@ macro_rules! impl_hash {
                 let HashCtx::$variant(ctx) = &mut self.ctx else {
                     return Err(CryptoError::Internal);
                 };
+                // SAFETY: `ctx` is an exclusively borrowed initialized context
+                // matching `$final`, and `out` has the exact `$size`-byte
+                // digest length expected by `$final`.
                 unsafe {
                     bssl_sys::$final(out.as_mut_ptr(), ctx);
                 }

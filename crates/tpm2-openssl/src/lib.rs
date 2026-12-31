@@ -24,6 +24,8 @@
 //! | X25519/X448 | Yes | |
 //! | ML-DSA, ML-KEM | Yes | |
 #![cfg_attr(docsrs, feature(doc_cfg))]
+#![deny(unsafe_op_in_unsafe_fn)]
+#![deny(clippy::undocumented_unsafe_blocks)]
 
 /// OpenSSL 3 declarations missing from `openssl-sys`, which declares
 /// everything else this crate uses.
@@ -55,6 +57,8 @@ mod sys {
     /// verifying.
     pub(crate) const RSA_PSS_SALTLEN_AUTO: c_int = -2;
 
+    // SAFETY: Declarations match OpenSSL 3 `evp.h`, `rand.h`, and `err.h` C ABI
+    // signatures linked via `openssl-sys`.
     unsafe extern "C" {
         /// Initializes `ctx` to sign with an explicitly fetched `signature`
         /// algorithm (e.g. `Ed25519ph`, rather than the key's default).

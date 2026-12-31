@@ -27,6 +27,9 @@ fn encode_point(
     out: &mut [u8],
 ) -> Result<(), CryptoError> {
     let mut buf = Secret([0u8; MAX_ENCODED_POINT]);
+    // SAFETY: `group` and `point` are valid BoringSSL pointers owned by the
+    // caller's live `EC_KEY` / `Owned<EC_POINT>`, `buf.0` has capacity
+    // `MAX_ENCODED_POINT`, and BoringSSL ignores a NULL `BN_CTX`.
     let len = unsafe {
         bssl_sys::EC_POINT_point2oct(
             group,
@@ -57,10 +60,14 @@ pub struct BoringSslEccPrivateKey<const COORD_SIZE: usize, const POINT_SIZE: usi
 
 impl<const COORD_SIZE: usize> BoringSslEccPublicKey<COORD_SIZE> {
     fn group(&self) -> *const EC_GROUP {
+        // SAFETY: `self.0` is a valid `EC_KEY` constructed with a curve group;
+        // the returned pointer borrows from `self.0`.
         unsafe { bssl_sys::EC_KEY_get0_group(self.0.as_ptr()) }
     }
 
     fn point(&self) -> *const EC_POINT {
+        // SAFETY: `self.0` is a validated `EC_KEY` with a public point set;
+        // the returned pointer borrows from `self.0`.
         unsafe { bssl_sys::EC_KEY_get0_public_key(self.0.as_ptr()) }
     }
 }
@@ -77,6 +84,8 @@ impl<const COORD_SIZE: usize, const POINT_SIZE: usize>
             66 => bssl_sys::NID_secp521r1,
             _ => return Err(CryptoError::Unsupported),
         };
+        // SAFETY: `nid` is a supported NIST curve NID and `Owned::new` checks
+        // for a NULL allocation result.
         Owned::new(unsafe { bssl_sys::EC_KEY_new_by_curve_name(nid) })
     }
 
@@ -85,12 +94,20 @@ impl<const COORD_SIZE: usize, const POINT_SIZE: usize>
     #[inline(never)]
     fn from_scalar(scalar: &[u8; COORD_SIZE]) -> Result<Option<Self>, CryptoError> {
         let key = Self::new_key()?;
+        // SAFETY: `key` is uniquely owned and `scalar` is valid for reads of
+        // `COORD_SIZE` bytes.
         let ok = unsafe { bssl_sys::EC_KEY_oct2priv(key.as_ptr(), scalar.as_ptr(), COORD_SIZE) };
         if ok != 1 {
             return Ok(None);
         }
+        // SAFETY: `key` was created by `EC_KEY_new_by_curve_name` with a valid
+        // group, which outlives `point`.
         let group = unsafe { bssl_sys::EC_KEY_get0_group(key.as_ptr()) };
+        // SAFETY: `group` is non-null and valid, and `Owned::new` checks NULL.
         let mut point = Owned::new(unsafe { bssl_sys::EC_POINT_new(group) })?;
+        // SAFETY: `key` is uniquely owned with a valid private scalar set
+        // above, `point` belongs to `group`, and `EC_POINT_mul` accepts NULL
+        // for unused `q`, `m`, and `BN_CTX`.
         unsafe {
             check(bssl_sys::EC_POINT_mul(
                 group,
@@ -151,6 +168,8 @@ impl<const COORD_SIZE: usize, const POINT_SIZE: usize> PrivateKey<POINT_SIZE, CO
         };
         // The private key must match `public` (`[d]G == Q`).
         let (derived, group) = (&private.0, public.group());
+        // SAFETY: Both `derived` and `public` are validated keys on the same
+        // `COORD_SIZE` curve group, and BoringSSL ignores a NULL `BN_CTX`.
         match unsafe {
             bssl_sys::EC_POINT_cmp(group, derived.point(), public.point(), ptr::null_mut())
         } {
@@ -162,6 +181,8 @@ impl<const COORD_SIZE: usize, const POINT_SIZE: usize> PrivateKey<POINT_SIZE, CO
 
     fn store(&self, out: &mut [u8; COORD_SIZE]) -> Result<(), CryptoError> {
         let _err = ErrorGuard::new();
+        // SAFETY: `self.0.0` is a valid `EC_KEY` with a private key and `out`
+        // is valid for writes of `COORD_SIZE` bytes.
         let written =
             unsafe { bssl_sys::EC_KEY_priv2oct(self.0.0.as_ptr(), out.as_mut_ptr(), COORD_SIZE) };
         if written != COORD_SIZE {
@@ -185,6 +206,8 @@ impl<const COORD_SIZE: usize, const POINT_SIZE: usize> PrivateKey<POINT_SIZE, CO
         let buf = &mut buf[..1 + POINT_SIZE];
         buf[1..].copy_from_slice(point);
         let key = Self::new_key()?;
+        // SAFETY: `key` is uniquely owned, `buf` is valid for reads of
+        // `1 + POINT_SIZE` bytes, and BoringSSL ignores a NULL `BN_CTX`.
         let ok = unsafe {
             bssl_sys::EC_KEY_oct2key(key.as_ptr(), buf.as_ptr(), buf.len(), ptr::null_mut())
         };
@@ -212,7 +235,12 @@ impl<const COORD_SIZE: usize, const POINT_SIZE: usize> EccCurve<COORD_SIZE, POIN
     ) -> Result<Option<()>, CryptoError> {
         let _err = ErrorGuard::new();
         let group = self.0.group();
+        // SAFETY: `group` is a live `EC_GROUP` borrowed from `self`, and
+        // `Owned::new` checks for a NULL return.
         let mut shared = Owned::new(unsafe { bssl_sys::EC_POINT_new(group) })?;
+        // SAFETY: `self` and `peer_public` share the same `COORD_SIZE` curve
+        // group, `shared` belongs to `group`, and NULL `n` / `BN_CTX` are
+        // permitted by `EC_POINT_mul`.
         let ok = unsafe {
             bssl_sys::EC_POINT_mul(
                 group,
@@ -224,6 +252,7 @@ impl<const COORD_SIZE: usize, const POINT_SIZE: usize> EccCurve<COORD_SIZE, POIN
             )
         };
         if ok != 1
+            // SAFETY: `group` and `shared` are valid pointers on the same curve.
             || unsafe { bssl_sys::EC_POINT_is_at_infinity(group, shared.as_const_ptr()) } != 0
         {
             return Ok(None);
@@ -247,6 +276,9 @@ impl<const COORD_SIZE: usize, const POINT_SIZE: usize> EccCurve<COORD_SIZE, POIN
         // `ECDSA_sign_p1363` uses BoringSSL's system RNG.
         let mut sig = [0u8; POINT_SIZE];
         let mut sig_len: usize = 0;
+        // SAFETY: `digest` is valid for reads of `digest.len()` bytes, `sig`
+        // has capacity `POINT_SIZE`, `sig_len` is valid for writes, and
+        // `self.0.0` is a validated `EC_KEY` with a private key.
         check(unsafe {
             bssl_sys::ECDSA_sign_p1363(
                 digest.as_ptr(),
@@ -276,6 +308,8 @@ impl<const COORD_SIZE: usize, const POINT_SIZE: usize> EccCurve<COORD_SIZE, POIN
         let mut sig = [0u8; POINT_SIZE];
         sig[..COORD_SIZE].copy_from_slice(sig_r);
         sig[COORD_SIZE..].copy_from_slice(sig_s);
+        // SAFETY: `digest` and `sig` are valid for reads of their lengths and
+        // `public.0` is a validated `EC_KEY`.
         let ok = unsafe {
             bssl_sys::ECDSA_verify_p1363(
                 digest.as_ptr(),

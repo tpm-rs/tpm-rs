@@ -69,6 +69,10 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> OpensslMldsaKey<PUB_SIZE, SIG
 
     fn from_seed(seed: &[u8; 32]) -> Result<Option<Self>, CryptoError> {
         let _err = crate::ErrorGuard::new();
+        // SAFETY: `seed` is 32 readable bytes that outlive `params`, `Self::ALG`
+        // and `c"seed"` are static NUL-terminated C strings, OpenSSL handles are
+        // wrapped in `Owned` (checked for NULL and freed on drop), and
+        // `EvpPkey::new` takes ownership of `pkey_ptr` on success.
         unsafe {
             let params = {
                 let bld = Owned::new(OSSL_PARAM_BLD_new())?;
@@ -118,6 +122,10 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> PrivateKey<PUB_SIZE, 32, Open
         encoded: &[u8; PUB_SIZE],
     ) -> Result<Option<Self::PublicKey>, CryptoError> {
         let _err = crate::ErrorGuard::new();
+        // SAFETY: `encoded` is `PUB_SIZE` readable bytes outliving `params`,
+        // `Self::ALG` and `c"pub"` are static NUL-terminated C strings,
+        // OpenSSL handles are wrapped in `Owned` (checked for NULL and freed
+        // on drop), and `EvpPkey::new` takes ownership of `pkey_ptr` on success.
         unsafe {
             let params = {
                 let bld = Owned::new(OSSL_PARAM_BLD_new())?;
@@ -158,6 +166,9 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> PrivateKey<PUB_SIZE, 32, Open
 
     fn store_public(public: &Self::PublicKey, out: &mut [u8; PUB_SIZE]) -> Result<(), CryptoError> {
         let _err = crate::ErrorGuard::new();
+        // SAFETY: `public.0` is a valid `EVP_PKEY`, the first call queries the
+        // length with a NULL output buffer, and the second writes `PUB_SIZE`
+        // bytes into `out` after verifying `size == PUB_SIZE`.
         unsafe {
             let mut size: usize = 0;
             if EVP_PKEY_get_octet_string_param(
@@ -220,6 +231,9 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> PrivateKey<PUB_SIZE, 32, Open
 
     fn store(&self, out: &mut [u8; 32]) -> Result<(), CryptoError> {
         let _err = crate::ErrorGuard::new();
+        // SAFETY: `self.0.0` is a valid `EVP_PKEY`, the first call queries the
+        // length with a NULL output buffer, and the second writes 32 bytes
+        // into `out` after verifying `size == 32`.
         unsafe {
             let mut size: usize = 0;
             if EVP_PKEY_get_octet_string_param(
@@ -283,6 +297,11 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> MldsaKey<PUB_SIZE, SIG_SIZE, 
             full_msg.extend_from_slice(m);
         }
         let _err = crate::ErrorGuard::new();
+        // SAFETY: `self.0.0` is a valid ML-DSA `EVP_PKEY`, `mctx` is wrapped
+        // in `Owned` (checked for NULL and freed on drop), `params` is
+        // terminated and only built when `context` is non-empty, `out_sig` has
+        // capacity `SIG_SIZE`, and `non_dangling_ptr(&full_msg)` is valid for
+        // reads of `full_msg.len()` bytes.
         unsafe {
             let mctx = Owned::new(EVP_MD_CTX_new())?;
 
@@ -355,6 +374,10 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> MldsaKey<PUB_SIZE, SIG_SIZE, 
             full_msg.extend_from_slice(m);
         }
         let _err = crate::ErrorGuard::new();
+        // SAFETY: `public.0` is a valid ML-DSA `EVP_PKEY`, `mctx` is wrapped
+        // in `Owned` (checked for NULL and freed on drop), `params` is
+        // terminated and only built when `context` is non-empty, and `sig` and
+        // `non_dangling_ptr(&full_msg)` are valid for reads of their lengths.
         unsafe {
             let mctx = Owned::new(EVP_MD_CTX_new())?;
 
@@ -414,6 +437,10 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> MldsaKey<PUB_SIZE, SIG_SIZE, 
         out_sig: &mut [u8; SIG_SIZE],
     ) -> Result<(), CryptoError> {
         let _err = crate::ErrorGuard::new();
+        // SAFETY: `self.0.0` is a valid ML-DSA `EVP_PKEY`, `mctx` is wrapped
+        // in `Owned` (checked for NULL and freed on drop), `params` points to
+        // `one` for the duration of `EVP_PKEY_CTX_set_params`, `out_sig` has
+        // capacity `SIG_SIZE`, and `mu` is 64 readable bytes.
         unsafe {
             let mctx = Owned::new(EVP_MD_CTX_new())?;
             let one: core::ffi::c_int = 1;
@@ -474,6 +501,10 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> MldsaKey<PUB_SIZE, SIG_SIZE, 
         sig: &[u8; SIG_SIZE],
     ) -> Result<bool, CryptoError> {
         let _err = crate::ErrorGuard::new();
+        // SAFETY: `public.0` is a valid ML-DSA `EVP_PKEY`, `mctx` is wrapped
+        // in `Owned` (checked for NULL and freed on drop), `params` points to
+        // `one` for the duration of `EVP_PKEY_CTX_set_params`, `sig` has
+        // `SIG_SIZE` readable bytes, and `mu` is 64 readable bytes.
         unsafe {
             let mctx = Owned::new(EVP_MD_CTX_new())?;
             let one: core::ffi::c_int = 1;
@@ -552,6 +583,11 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> MldsaKey<PUB_SIZE, SIG_SIZE, 
         m_prime.extend_from_slice(d);
 
         let _err = crate::ErrorGuard::new();
+        // SAFETY: `self.0.0` is a valid ML-DSA `EVP_PKEY`, `mctx` is wrapped
+        // in `Owned` (checked for NULL and freed on drop), `params` points to
+        // `zero` for the duration of `EVP_PKEY_CTX_set_params`, `out_sig` has
+        // capacity `SIG_SIZE`, and `m_prime` is non-empty and valid for reads
+        // of its length.
         unsafe {
             let mctx = Owned::new(EVP_MD_CTX_new())?;
             let zero: core::ffi::c_int = 0;
@@ -632,6 +668,10 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> MldsaKey<PUB_SIZE, SIG_SIZE, 
         m_prime.extend_from_slice(d);
 
         let _err = crate::ErrorGuard::new();
+        // SAFETY: `public.0` is a valid ML-DSA `EVP_PKEY`, `mctx` is wrapped
+        // in `Owned` (checked for NULL and freed on drop), `params` points to
+        // `zero` for the duration of `EVP_PKEY_CTX_set_params`, and `sig` and
+        // `m_prime` are valid for reads of their lengths.
         unsafe {
             let mctx = Owned::new(EVP_MD_CTX_new())?;
             let zero: core::ffi::c_int = 0;

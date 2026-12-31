@@ -692,6 +692,10 @@ impl<const ID: c_int, const SIZE: usize> EdwardsCurve<SIZE, OpensslBackend>
         let prehash_alg = EdwardsParams::new(ID)?.prehash_alg;
         let mut sig_len = 2 * SIZE;
         let mut sig = vec![0u8; sig_len];
+        // SAFETY: `prehash_alg` is a static NUL-terminated algorithm name,
+        // `self.priv_key` is a valid `EVP_PKEY`, OpenSSL handles are wrapped
+        // in `Owned` (checked for NULL and freed on drop), `sig` has capacity
+        // `2 * SIZE`, and `prehash` is 64 readable bytes.
         unsafe {
             let sig_fetch = Owned::new_or(
                 EVP_SIGNATURE_fetch(ptr::null_mut(), prehash_alg.as_ptr(), ptr::null()),
@@ -756,6 +760,10 @@ impl<const ID: c_int, const SIZE: usize> EdwardsCurve<SIZE, OpensslBackend>
         let mut sig = Vec::with_capacity(2 * SIZE);
         sig.extend_from_slice(sig_r);
         sig.extend_from_slice(sig_s);
+        // SAFETY: `prehash_alg` is a static NUL-terminated algorithm name,
+        // `public` is a valid `EVP_PKEY`, OpenSSL handles are wrapped in
+        // `Owned` (checked for NULL and freed on drop), and `sig` and
+        // `prehash` are valid for reads of their lengths.
         let res = unsafe {
             let sig_fetch = Owned::new_or(
                 EVP_SIGNATURE_fetch(ptr::null_mut(), prehash_alg.as_ptr(), ptr::null()),
