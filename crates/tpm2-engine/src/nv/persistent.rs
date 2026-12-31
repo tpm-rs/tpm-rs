@@ -698,12 +698,14 @@ mod tests {
         // 5. KeyedHash + SymCipher.
         let seed = [0x66u8; 32];
         let secret = b"my-hmac-key";
+        let kh_attrs = TpmaObject::SIGN_ENCRYPT | TpmaObject::USER_WITH_AUTH;
         let kh_unique =
-            compute_symmetric_unique::<CryptoBackend>(TpmiAlgHash::Sha256, &seed, secret).unwrap();
+            compute_symmetric_unique::<CryptoBackend>(TpmiAlgHash::Sha256, kh_attrs, &seed, secret)
+                .unwrap();
         let mut obj_kh = LoadedObject {
             handle: Handle(0x8000_0004),
             hierarchy: Handle::RH_OWNER,
-            object_attributes: TpmaObject::SIGN_ENCRYPT | TpmaObject::USER_WITH_AUTH,
+            object_attributes: kh_attrs,
             name_alg: TpmiAlgHash::Sha256,
             name: NameBuf::Empty,
             qualified_name: NameBuf::Empty,
@@ -724,13 +726,18 @@ mod tests {
         roundtrip_and_assert(&obj_kh, Handle(0x8100_0004));
 
         let sym_key = [0x99u8; 16];
-        let sym_unique =
-            compute_symmetric_unique::<CryptoBackend>(TpmiAlgHash::Sha256, &seed, &sym_key)
-                .unwrap();
+        let sym_attrs = TpmaObject::DECRYPT | TpmaObject::USER_WITH_AUTH;
+        let sym_unique = compute_symmetric_unique::<CryptoBackend>(
+            TpmiAlgHash::Sha256,
+            sym_attrs,
+            &seed,
+            &sym_key,
+        )
+        .unwrap();
         let mut obj_sym = LoadedObject {
             handle: Handle(0x8000_0005),
             hierarchy: Handle::RH_OWNER,
-            object_attributes: TpmaObject::DECRYPT | TpmaObject::USER_WITH_AUTH,
+            object_attributes: sym_attrs,
             name_alg: TpmiAlgHash::Sha256,
             name: NameBuf::Empty,
             qualified_name: NameBuf::Empty,
