@@ -18,19 +18,33 @@ use tpm2::{
 
 type CRng = <C as Random>::Rng;
 
-/// BoringSSL hash states can be cloned mid-stream.
+/// BoringSSL hash states can be cloned both immediately after `init` and
+/// mid-stream (including SHA-384 and SHA-512, whose BoringSSL init functions
+/// leave the internal staging buffer unwritten).
 #[test]
 fn hash_state_clone() {
-    let mut a = <C as Hash>::Sha256::init().unwrap();
-    a.update(b"a").unwrap();
-    let mut b = a.clone();
-    a.update(b"bc").unwrap();
-    b.update(b"bc").unwrap();
-    let (mut out_a, mut out_b) = ([0; 32], [0; 32]);
-    a.finalize(&mut out_a).unwrap();
-    b.finalize(&mut out_b).unwrap();
-    let sha256_abc = testing_crypto::vectors::hash::SHA256[1].1;
-    assert_eq!((&out_a[..], &out_b[..]), (sha256_abc, sha256_abc));
+    fn check<const N: usize, H: HashState<N> + Clone>(expected: &[u8]) {
+        let mut fresh = H::init().unwrap();
+        let mut from_fresh = fresh.clone();
+        fresh.update(b"a").unwrap();
+        let mut mid = fresh.clone();
+        fresh.update(b"bc").unwrap();
+        mid.update(b"bc").unwrap();
+        from_fresh.update(b"abc").unwrap();
+
+        let (mut out_fresh, mut out_mid, mut out_from_fresh) = ([0; N], [0; N], [0; N]);
+        fresh.finalize(&mut out_fresh).unwrap();
+        mid.finalize(&mut out_mid).unwrap();
+        from_fresh.finalize(&mut out_from_fresh).unwrap();
+        assert_eq!(&out_fresh[..], expected);
+        assert_eq!(&out_mid[..], expected);
+        assert_eq!(&out_from_fresh[..], expected);
+    }
+
+    check::<20, <C as Hash>::Sha1>(testing_crypto::vectors::hash::SHA1[1].1);
+    check::<32, <C as Hash>::Sha256>(testing_crypto::vectors::hash::SHA256[1].1);
+    check::<48, <C as Hash>::Sha384>(testing_crypto::vectors::hash::SHA384[1].1);
+    check::<64, <C as Hash>::Sha512>(testing_crypto::vectors::hash::SHA512[1].1);
 }
 
 #[test]

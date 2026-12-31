@@ -29,7 +29,12 @@ macro_rules! impl_hash {
     ($size:literal, $variant:ident, $ctx:ident, $init:ident, $update:ident, $final:ident) => {
         impl HashState<$size> for BoringSslHashState<$size> {
             fn init() -> Result<Self, CryptoError> {
-                let mut ctx = MaybeUninit::<bssl_sys::$ctx>::uninit();
+                // Zero-initialize so all bytes (including `SHA512_CTX::p`, which
+                // BoringSSL's `SHA384_Init` and `SHA512_Init` leave unwritten)
+                // are initialized before `assume_init()`.
+                let mut ctx = MaybeUninit::<bssl_sys::$ctx>::zeroed();
+                // SAFETY: `ctx` is zero-initialized and valid for writes by `$init`;
+                // every byte of `bssl_sys::$ctx` is initialized before `assume_init`.
                 unsafe {
                     bssl_sys::$init(ctx.as_mut_ptr());
                     Ok(Self {
