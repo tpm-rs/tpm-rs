@@ -1200,10 +1200,11 @@ fn ecc_key_round_trip() {
         let other = EccPrivateKey::<C>::generate(&mut rng, curve, None).unwrap();
         let len = key.key_bytes();
 
-        // Point not on the curve.
+        // Point not on the curve (full-length canonical coordinates).
+        let one = left_pad(&[1], len);
         let point = TpmsEccPoint {
-            x: ecc_param(&[1]),
-            y: ecc_param(&[1]),
+            x: ecc_param(&one),
+            y: ecc_param(&one),
         };
         let loaded = EccPublicKey::<C>::load(curve, None, point).unwrap();
         assert!(loaded.is_none(), "{curve:?}");
@@ -1236,6 +1237,104 @@ fn ecc_key_round_trip() {
         let reloaded = EccPrivateKey::load(load_public(), d).unwrap().unwrap();
         let mut d2 = [0; MAX_ECC_COORD_BYTES];
         assert_eq!(reloaded.scalar(&mut d2).unwrap(), d, "{curve:?}");
+    }
+}
+
+/// Non-canonical ECC public points must be rejected:
+/// - Unpadded short coordinates (Part 1 §44.5.3).
+/// - Unreduced coordinates `x >= p` or `y >= p` (SP 800-56A §5.6.2.3.3).
+#[test]
+fn ecc_rejects_non_canonical_public_points() {
+    fn add_be<const N: usize>(a: &[u8], b: &[u8; N]) -> [u8; N] {
+        assert_eq!(a.len(), N);
+        let mut out = [0u8; N];
+        let mut carry = 0u16;
+        for i in (0..N).rev() {
+            let sum = u16::from(a[i]) + u16::from(b[i]) + carry;
+            out[i] = (sum & 0xff) as u8;
+            carry = sum >> 8;
+        }
+        assert_eq!(carry, 0, "sum overflowed fixed width");
+        out
+    }
+
+    // NIST P-521 prime `p = 2^521 - 1` (66 bytes, big-endian).
+    let mut p521_p = [0xffu8; 66];
+    p521_p[0] = 0x01;
+
+    let kat = vectors::ecc::ECDSA
+        .iter()
+        .find(|k| k.curve == TpmEccCurve::NistP521)
+        .expect("NistP521 ECDSA KAT");
+    assert_eq!(kat.q.0.len(), 66);
+    assert_eq!(kat.q.0[0], 0x00);
+
+    // Baseline: canonical 66-byte point loads cleanly.
+    let canon = TpmsEccPoint {
+        x: ecc_param(kat.q.0),
+        y: ecc_param(kat.q.1),
+    };
+    let Some(loaded) = supported(EccPublicKey::<C>::load(TpmEccCurve::NistP521, None, canon))
+    else {
+        return;
+    };
+    assert!(loaded.is_some());
+
+    // 1. Unpadded short `x` (leading `0x00` stripped to 65 bytes) must fail.
+    let short_x = TpmsEccPoint {
+        x: ecc_param(&kat.q.0[1..]),
+        y: ecc_param(kat.q.1),
+    };
+    assert!(
+        EccPublicKey::<C>::load(TpmEccCurve::NistP521, None, short_x)
+            .unwrap()
+            .is_none(),
+        "unpadded short x coordinate must be rejected"
+    );
+
+    // 2. Unpadded short `y` (leading `0x00` stripped to 65 bytes) must fail.
+    let ecdh_kat = vectors::ecc::ECDH
+        .iter()
+        .find(|k| k.curve == TpmEccCurve::NistP521)
+        .expect("NistP521 ECDH KAT");
+    assert_eq!(ecdh_kat.peer.1[0], 0x00);
+    let short_y = TpmsEccPoint {
+        x: ecc_param(ecdh_kat.peer.0),
+        y: ecc_param(&ecdh_kat.peer.1[1..]),
+    };
+    assert!(
+        EccPublicKey::<C>::load(TpmEccCurve::NistP521, None, short_y)
+            .unwrap()
+            .is_none(),
+        "unpadded short y coordinate must be rejected"
+    );
+
+    // 3. Unreduced `(x + p, y)` and `(x, y + p)` (equivalent mod `p`, fitting in
+    // 66 bytes) must be rejected instead of silently reducing modulo `p`.
+    let x_plus_p = add_be::<66>(kat.q.0, &p521_p);
+    let y_plus_p = add_be::<66>(kat.q.1, &p521_p);
+    for (label, bad_pt) in [
+        (
+            "x + p",
+            TpmsEccPoint {
+                x: ecc_param(&x_plus_p),
+                y: ecc_param(kat.q.1),
+            },
+        ),
+        (
+            "y + p",
+            TpmsEccPoint {
+                x: ecc_param(kat.q.0),
+                y: ecc_param(&y_plus_p),
+            },
+        ),
+    ] {
+        assert!(
+            EccPublicKey::<C>::load(TpmEccCurve::NistP521, None, bad_pt)
+                .unwrap()
+                .is_none(),
+            "unreduced coordinate ({label}) must be rejected"
+        );
     }
 }
 
@@ -1444,6 +1543,49 @@ fn eddsa_rejects_invalid_public_keys() {
     }
     for pk in &ED448_INVALID_PKS {
         check_rejects_public_key::<Ed448, 57>(pk);
+    }
+}
+
+/// Identity and small-order torsion points on Ed25519 and Ed448 must be
+/// rejected during public-key loading (TPM 2.0 Part 1 §44.5.1, Errata v1 §3.1)
+/// because they allow trivial signature forgeries (e.g. `R = O, S = 0` for
+/// `A = O` on every arbitrary message).
+#[test]
+fn eddsa_rejects_small_order_public_keys() {
+    use vectors::asym::*;
+    for pk in &ED25519_SMALL_ORDER_PKS {
+        check_rejects_public_key::<Ed25519, 32>(pk);
+        let point = TpmsEccPoint {
+            x: ecc_param(pk),
+            y: ecc_param(&[]),
+        };
+        if let Some(loaded) = supported(EccPublicKey::<C>::load(
+            TpmEccCurve::Curve25519,
+            Some(TpmtEccScheme::Eddsa),
+            point,
+        )) {
+            assert!(
+                loaded.is_none(),
+                "Ed25519 small-order public key {pk:02x?} must be rejected"
+            );
+        }
+    }
+    for pk in &ED448_SMALL_ORDER_PKS {
+        check_rejects_public_key::<Ed448, 57>(pk);
+        let point = TpmsEccPoint {
+            x: ecc_param(pk),
+            y: ecc_param(&[]),
+        };
+        if let Some(loaded) = supported(EccPublicKey::<C>::load(
+            TpmEccCurve::Curve448,
+            Some(TpmtEccScheme::Eddsa),
+            point,
+        )) {
+            assert!(
+                loaded.is_none(),
+                "Ed448 small-order public key must be rejected"
+            );
+        }
     }
 }
 
