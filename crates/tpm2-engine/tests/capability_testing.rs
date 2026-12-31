@@ -48,6 +48,20 @@ impl HashState<32> for FakeHash32 {
     }
 }
 
+struct FakeHash48;
+impl HashState<48> for FakeHash48 {
+    fn init() -> Result<Self, CryptoError> {
+        Ok(Self)
+    }
+    fn update(&mut self, _: &[u8]) -> Result<(), CryptoError> {
+        Ok(())
+    }
+    fn finalize(&mut self, out: &mut [u8; 48]) -> Result<(), CryptoError> {
+        out.fill(0xA5);
+        Ok(())
+    }
+}
+
 struct FakeHmac32;
 impl HmacState<32> for FakeHmac32 {
     fn init(_: &[u8]) -> Result<Self, CryptoError> {
@@ -323,7 +337,8 @@ impl<R: Random + ?Sized> MlkemKey<1184, 1088, R> for FakeKey {
 }
 
 /// Partial crypto backend supporting a specific subset:
-/// SHA-256, HMAC-SHA256, AES-128, RSA-2048, NIST P-256, Ed25519, ML-DSA-65, ML-KEM-768.
+/// SHA-256, SHA3-384, HMAC-SHA256, AES-128, RSA-2048, NIST P-256, Ed25519,
+/// ML-DSA-65, ML-KEM-768.
 struct PartialCrypto;
 
 impl Random for PartialCrypto {
@@ -337,7 +352,7 @@ impl Hash for PartialCrypto {
     type Sha512 = !;
     type Sm3_256 = !;
     type Sha3_256 = !;
-    type Sha3_384 = !;
+    type Sha3_384 = FakeHash48;
     type Sha3_512 = !;
 }
 impl Hmac for PartialCrypto {
@@ -812,7 +827,7 @@ fn test_parms_partial_backend_and_364_rules() {
         }),
         TpmtPublicParms::HashMldsa(TpmsHashMldsaParms {
             parameter_set: TpmiMldsaParms::Mldsa65,
-            hash_alg: TpmiAlgHash::Sha256,
+            hash_alg: TpmiAlgHash::Sha3_384,
         }),
         TpmtPublicParms::Mlkem(TpmsMlkemParms {
             symmetric: Some(TpmtSymDefObject {
@@ -961,6 +976,14 @@ fn test_parms_partial_backend_and_364_rules() {
             }),
             TpmRc::PARMS.with(p1),
         ),
+        // FIPS 204 §5.4: SHA-256 is too weak for ML-DSA-65
+        (
+            TpmtPublicParms::HashMldsa(TpmsHashMldsaParms {
+                parameter_set: TpmiMldsaParms::Mldsa65,
+                hash_alg: TpmiAlgHash::Sha256,
+            }),
+            TpmRc::HASH.with(p1),
+        ),
         // Unsupported HashML-DSA hash
         (
             TpmtPublicParms::HashMldsa(TpmsHashMldsaParms {
@@ -1054,11 +1077,13 @@ fn get_capability_algs_curves_and_commands() {
     assert!(ids.windows(2).all(|w| u16::from(w[0]) < u16::from(w[1])));
     assert!(ids.contains(&Alg::RSA));
     assert!(ids.contains(&Alg::SHA256));
+    assert!(ids.contains(&Alg::SHA3_384));
     assert!(ids.contains(&Alg::HMAC));
     assert!(ids.contains(&Alg::AES));
     assert!(ids.contains(&Alg::ECC));
     assert!(ids.contains(&Alg::EDDSA));
     assert!(ids.contains(&Alg::MLDSA));
+    assert!(ids.contains(&Alg::HASH_MLDSA));
     assert!(ids.contains(&Alg::MLKEM));
     assert!(!ids.contains(&Alg::SHA1));
     assert!(!ids.contains(&Alg::SHA512));
@@ -1161,7 +1186,7 @@ fn get_capability_tpm_properties_pcrs_handles_and_auth_policies() {
         Some(engine.platform().manufacturer)
     );
     assert_eq!(find_pt(fs, TpmPt::PCRCount), Some(24));
-    assert_eq!(find_pt(fs, TpmPt::MaxDigest), Some(32));
+    assert_eq!(find_pt(fs, TpmPt::MaxDigest), Some(48));
     assert_eq!(
         find_pt(fs, TpmPt::MaxCommandSize),
         Some(MAX_COMMAND_SIZE as u32)

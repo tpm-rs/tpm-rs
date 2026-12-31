@@ -8,7 +8,7 @@
 //! | HMAC | Yes | Supported for all available hashes |
 //! | CMAC | Yes | AES |
 //! | Symmetric | Yes | AES (128, 192, 256) in CTR, OFB, CBC, CFB, ECB modes. SM4/Camellia supported. |
-//! | RSA | Yes (Opt-in) | RSA 1024, 2048, 3072, 4096 (requires `rsa` feature). `RSAES-PKCS1-v1_5` decryption uses implicit rejection, which doesn't conform to TPM 2.0 Part 3 (see [`RsaKey::rsaes_decrypt`](tpm2::crypto::backend::RsaKey::rsaes_decrypt)). |
+//! | RSA | Yes (Opt-in) | RSA 1024, 2048, 3072, 4096 (requires `rsa` feature). `RSAES-PKCS1-v1_5` decryption is unsupported (returns [`CryptoError::Unsupported`](tpm2::crypto::CryptoError::Unsupported)) because `rsa` uses implicit rejection rather than the explicit rejection required by TPM 2.0 Part 3. |
 //! | ECC Curves | Yes | NIST P-192, P-224, P-256, P-384, P-521, SM2. |
 //! | ECC Schemes | Partial | ECDSA, ECDH. SM2 is currently unsupported. |
 //! | BN Curves | No | Bound to `!` (Not available in RustCrypto) |

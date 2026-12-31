@@ -299,7 +299,7 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize>
         }
         let ctx = bn_ctx()?;
         let ctx = ctx.as_ptr();
-        let (p, q, rem) = (Bn::from_be(prime_p)?, Bn::zero()?, Bn::zero()?);
+        let (p, q, rem, sq) = (Bn::from_be(prime_p)?, Bn::zero()?, Bn::zero()?, Bn::zero()?);
         unsafe {
             // `q = n / p` must be an odd `PRIME_SIZE`-byte integer.
             let n = bssl_sys::RSA_get0_n(public.rsa.as_ptr());
@@ -314,6 +314,16 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize>
                 || bssl_sys::BN_num_bits(q.as_ptr()) != (PRIME_SIZE * 8) as c_uint
                 || bssl_sys::BN_is_odd(q.as_ptr()) != 1
             {
+                return Ok(None);
+            }
+            // TPM 2.0 Part 1 §43.1: `floor(log2(p^2)) == floor(log2(q^2)) == k - 1`.
+            let mod_bits = (MOD_SIZE * 8) as c_uint;
+            check(bssl_sys::BN_sqr(sq.as_ptr(), p.as_ptr(), ctx))?;
+            if bssl_sys::BN_num_bits(sq.as_ptr()) != mod_bits {
+                return Ok(None);
+            }
+            check(bssl_sys::BN_sqr(sq.as_ptr(), q.as_ptr(), ctx))?;
+            if bssl_sys::BN_num_bits(sq.as_ptr()) != mod_bits {
                 return Ok(None);
             }
         }
