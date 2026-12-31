@@ -11,7 +11,10 @@ use tpm2::{
     crypto::{
         CipherInput, CmacContext, CryptoError, Direction, EccPrivateKey, MAX_SIGNATURE_BYTES,
         MldsaPrivateKey, MlkemPrivateKey, SymmetricKey,
-        backend::{Ecc, EdwardsCurve, Hash, HashState, PrivateKey, Random, Rsa, RsaKey},
+        backend::{
+            Ecc, EdwardsCurve, Hash, HashState, PrivateKey, Random, Rsa, RsaKey, Symmetric,
+            SymmetricState,
+        },
         hash, hmac,
     },
 };
@@ -151,4 +154,56 @@ fn eddsa_long_multi_part_messages() {
     let whole = [a.as_slice(), b.as_slice()].concat();
     key.sign_message(&[&whole], &mut r, &mut s).unwrap();
     assert!(Ed25519::verify_message(key.as_public(), &[&whole], &r, &s).unwrap());
+}
+
+/// All five in-place AES modes round-trip cleanly without split-reborrow aliasing UB.
+#[test]
+fn aes_in_place_all_modes() {
+    let key = <C as Symmetric>::Aes128::init(&[0x11; 16]).unwrap();
+    let iv_init = [0x22; 16];
+    let plain_bytes = *b"0123456789abcdef0123456789abcdef!";
+
+    // CTR
+    let mut buf = plain_bytes;
+    let mut iv = iv_init;
+    key.ctr(&mut iv, &mut buf).unwrap();
+    assert_ne!(buf, plain_bytes);
+    let mut iv = iv_init;
+    key.ctr(&mut iv, &mut buf).unwrap();
+    assert_eq!(buf, plain_bytes);
+
+    // OFB
+    let mut buf = plain_bytes;
+    let mut iv = iv_init;
+    key.ofb(&mut iv, &mut buf).unwrap();
+    assert_ne!(buf, plain_bytes);
+    let mut iv = iv_init;
+    key.ofb(&mut iv, &mut buf).unwrap();
+    assert_eq!(buf, plain_bytes);
+
+    // CFB
+    let mut buf = plain_bytes;
+    let mut iv = iv_init;
+    key.cfb(Direction::Encrypt, &mut iv, &mut buf).unwrap();
+    assert_ne!(buf, plain_bytes);
+    let mut iv = iv_init;
+    key.cfb(Direction::Decrypt, &mut iv, &mut buf).unwrap();
+    assert_eq!(buf, plain_bytes);
+
+    // CBC
+    let plain_blocks = [[0x33; 16], [0x44; 16]];
+    let mut blocks = plain_blocks;
+    let mut iv = iv_init;
+    key.cbc(Direction::Encrypt, &mut iv, &mut blocks).unwrap();
+    assert_ne!(blocks, plain_blocks);
+    let mut iv = iv_init;
+    key.cbc(Direction::Decrypt, &mut iv, &mut blocks).unwrap();
+    assert_eq!(blocks, plain_blocks);
+
+    // ECB
+    let mut blocks = plain_blocks;
+    key.ecb(Direction::Encrypt, &mut blocks).unwrap();
+    assert_ne!(blocks, plain_blocks);
+    key.ecb(Direction::Decrypt, &mut blocks).unwrap();
+    assert_eq!(blocks, plain_blocks);
 }
