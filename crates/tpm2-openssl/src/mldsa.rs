@@ -1,7 +1,7 @@
 use openssl_sys::*;
 
 use crate::sys::{EVP_MD_CTX_get_pkey_ctx, OSSL_PARAM_INTEGER, OSSL_PARAM_OCTET_STRING};
-use std::ffi::{CStr, CString};
+use std::ffi::CStr;
 use std::ptr;
 use tpm2::crypto::backend::{MldsaKey, PrivateKey};
 use tpm2::crypto::{CryptoError, Rng};
@@ -9,6 +9,7 @@ use tpm2::{Alg, TpmiAlgHash, TpmtHa};
 
 use crate::OpensslBackend;
 use crate::rng::{OpensslDrbg, OpensslRng};
+use crate::util::Owned;
 
 /// Returns the ASN.1 DER `OBJECT IDENTIFIER` TLV for a FIPS 204 §5.4 approved
 /// `HashML-DSA` pre-hash algorithm (`SHA-256/384/512`, `SHA3-256/384/512`), or
@@ -76,45 +77,36 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> OpensslMldsaKey<PUB_SIZE, SIG
     fn from_seed(seed: &[u8; 32]) -> Result<Option<Self>, CryptoError> {
         let _err = crate::ErrorGuard::new();
         unsafe {
-            let bld = OSSL_PARAM_BLD_new();
-            if bld.is_null() {
-                return Err(CryptoError::Internal);
-            }
-            let key_name = CString::new("seed").unwrap();
-            if OSSL_PARAM_BLD_push_octet_string(
-                bld,
-                key_name.as_ptr(),
-                seed.as_ptr() as *const _,
-                32,
-            ) != 1
-            {
-                OSSL_PARAM_BLD_free(bld);
-                return Err(CryptoError::Internal);
-            }
-            let params = OSSL_PARAM_BLD_to_param(bld);
-            OSSL_PARAM_BLD_free(bld);
-            if params.is_null() {
-                return Err(CryptoError::Internal);
-            }
+            let params = {
+                let bld = Owned::new(OSSL_PARAM_BLD_new())?;
+                if OSSL_PARAM_BLD_push_octet_string(
+                    bld.as_ptr(),
+                    c"seed".as_ptr(),
+                    seed.as_ptr().cast(),
+                    32,
+                ) != 1
+                {
+                    return Err(CryptoError::Internal);
+                }
+                Owned::new(OSSL_PARAM_BLD_to_param(bld.as_ptr()))?
+            };
 
-            let alg = Self::ALG;
-            let pctx = EVP_PKEY_CTX_new_from_name(ptr::null_mut(), alg.as_ptr(), ptr::null_mut());
-            if pctx.is_null() {
-                OSSL_PARAM_free(params);
-                return Err(CryptoError::Internal);
-            }
-
-            if EVP_PKEY_fromdata_init(pctx) != 1 {
-                EVP_PKEY_CTX_free(pctx);
-                OSSL_PARAM_free(params);
+            let pctx = Owned::new(EVP_PKEY_CTX_new_from_name(
+                ptr::null_mut(),
+                Self::ALG.as_ptr(),
+                ptr::null_mut(),
+            ))?;
+            if EVP_PKEY_fromdata_init(pctx.as_ptr()) != 1 {
                 return Err(CryptoError::Internal);
             }
 
             let mut pkey_ptr = ptr::null_mut();
-            let res = EVP_PKEY_fromdata(pctx, &mut pkey_ptr, EVP_PKEY_KEYPAIR, params);
-            EVP_PKEY_CTX_free(pctx);
-            OSSL_PARAM_free(params);
-
+            let res = EVP_PKEY_fromdata(
+                pctx.as_ptr(),
+                &mut pkey_ptr,
+                EVP_PKEY_KEYPAIR,
+                params.as_ptr(),
+            );
             if res != 1 {
                 return Ok(None);
             }
@@ -134,45 +126,36 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> PrivateKey<PUB_SIZE, 32, Open
     ) -> Result<Option<Self::PublicKey>, CryptoError> {
         let _err = crate::ErrorGuard::new();
         unsafe {
-            let bld = OSSL_PARAM_BLD_new();
-            if bld.is_null() {
-                return Err(CryptoError::Internal);
-            }
-            let key_name = CString::new("pub").unwrap();
-            if OSSL_PARAM_BLD_push_octet_string(
-                bld,
-                key_name.as_ptr(),
-                encoded.as_ptr() as *const _,
-                PUB_SIZE,
-            ) != 1
-            {
-                OSSL_PARAM_BLD_free(bld);
-                return Err(CryptoError::Internal);
-            }
-            let params = OSSL_PARAM_BLD_to_param(bld);
-            OSSL_PARAM_BLD_free(bld);
-            if params.is_null() {
-                return Err(CryptoError::Internal);
-            }
+            let params = {
+                let bld = Owned::new(OSSL_PARAM_BLD_new())?;
+                if OSSL_PARAM_BLD_push_octet_string(
+                    bld.as_ptr(),
+                    c"pub".as_ptr(),
+                    encoded.as_ptr().cast(),
+                    PUB_SIZE,
+                ) != 1
+                {
+                    return Err(CryptoError::Internal);
+                }
+                Owned::new(OSSL_PARAM_BLD_to_param(bld.as_ptr()))?
+            };
 
-            let alg = Self::ALG;
-            let pctx = EVP_PKEY_CTX_new_from_name(ptr::null_mut(), alg.as_ptr(), ptr::null_mut());
-            if pctx.is_null() {
-                OSSL_PARAM_free(params);
-                return Err(CryptoError::Internal);
-            }
-
-            if EVP_PKEY_fromdata_init(pctx) != 1 {
-                EVP_PKEY_CTX_free(pctx);
-                OSSL_PARAM_free(params);
+            let pctx = Owned::new(EVP_PKEY_CTX_new_from_name(
+                ptr::null_mut(),
+                Self::ALG.as_ptr(),
+                ptr::null_mut(),
+            ))?;
+            if EVP_PKEY_fromdata_init(pctx.as_ptr()) != 1 {
                 return Err(CryptoError::Internal);
             }
 
             let mut pkey_ptr = ptr::null_mut();
-            let res = EVP_PKEY_fromdata(pctx, &mut pkey_ptr, EVP_PKEY_PUBLIC_KEY, params);
-            EVP_PKEY_CTX_free(pctx);
-            OSSL_PARAM_free(params);
-
+            let res = EVP_PKEY_fromdata(
+                pctx.as_ptr(),
+                &mut pkey_ptr,
+                EVP_PKEY_PUBLIC_KEY,
+                params.as_ptr(),
+            );
             if res != 1 {
                 return Ok(None);
             }
@@ -186,8 +169,8 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> PrivateKey<PUB_SIZE, 32, Open
             let mut size: usize = 0;
             if EVP_PKEY_get_octet_string_param(
                 public.as_ptr(),
-                CString::new("pub").unwrap().as_ptr(),
-                std::ptr::null_mut(),
+                c"pub".as_ptr(),
+                ptr::null_mut(),
                 0,
                 &mut size,
             ) != 1
@@ -197,7 +180,7 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> PrivateKey<PUB_SIZE, 32, Open
             }
             if EVP_PKEY_get_octet_string_param(
                 public.as_ptr(),
-                CString::new("pub").unwrap().as_ptr(),
+                c"pub".as_ptr(),
                 out.as_mut_ptr(),
                 PUB_SIZE,
                 &mut size,
@@ -248,8 +231,8 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> PrivateKey<PUB_SIZE, 32, Open
             let mut size: usize = 0;
             if EVP_PKEY_get_octet_string_param(
                 self.0.as_ptr(),
-                CString::new("seed").unwrap().as_ptr(),
-                std::ptr::null_mut(),
+                c"seed".as_ptr(),
+                ptr::null_mut(),
                 0,
                 &mut size,
             ) != 1
@@ -259,7 +242,7 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> PrivateKey<PUB_SIZE, 32, Open
             }
             if EVP_PKEY_get_octet_string_param(
                 self.0.as_ptr(),
-                CString::new("seed").unwrap().as_ptr(),
+                c"seed".as_ptr(),
                 out.as_mut_ptr(),
                 32,
                 &mut size,
@@ -302,22 +285,22 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> MldsaKey<PUB_SIZE, SIG_SIZE, 
         if context.len() > 255 {
             return Err(CryptoError::Internal);
         }
+        let mut full_msg = Vec::new();
+        for m in msg {
+            full_msg.extend_from_slice(m);
+        }
         let _err = crate::ErrorGuard::new();
         unsafe {
-            let mctx = EVP_MD_CTX_new();
-            if mctx.is_null() {
-                return Err(CryptoError::Internal);
-            }
+            let mctx = Owned::new(EVP_MD_CTX_new())?;
 
             if EVP_DigestSignInit(
-                mctx,
+                mctx.as_ptr(),
                 ptr::null_mut(),
                 ptr::null(),
                 ptr::null_mut(),
                 self.0.as_ptr(),
             ) != 1
             {
-                EVP_MD_CTX_free(mctx);
                 return Err(CryptoError::Internal);
             }
 
@@ -334,37 +317,30 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> MldsaKey<PUB_SIZE, SIG_SIZE, 
                         return_size: 0,
                     },
                     OSSL_PARAM {
-                        key: std::ptr::null(),
+                        key: ptr::null(),
                         data_type: 0,
-                        data: std::ptr::null_mut(),
+                        data: ptr::null_mut(),
                         data_size: 0,
                         return_size: 0,
                     },
                 ];
-                let pctx = EVP_MD_CTX_get_pkey_ctx(mctx);
+                let pctx = EVP_MD_CTX_get_pkey_ctx(mctx.as_ptr());
                 if pctx.is_null() || EVP_PKEY_CTX_set_params(pctx, params.as_mut_ptr()) != 1 {
-                    EVP_MD_CTX_free(mctx);
                     return Err(CryptoError::Internal);
                 }
             }
 
-            let mut full_msg = Vec::new();
-            for m in msg {
-                full_msg.extend_from_slice(m);
-            }
             let mut sig_len = out_sig.len();
             if EVP_DigestSign(
-                mctx,
+                mctx.as_ptr(),
                 out_sig.as_mut_ptr(),
                 &mut sig_len,
                 non_dangling_ptr(&full_msg),
                 full_msg.len(),
             ) != 1
             {
-                EVP_MD_CTX_free(mctx);
                 return Err(CryptoError::Internal);
             }
-            EVP_MD_CTX_free(mctx);
             if sig_len != SIG_SIZE {
                 return Err(CryptoError::Internal);
             }
@@ -381,22 +357,22 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> MldsaKey<PUB_SIZE, SIG_SIZE, 
         if context.len() > 255 {
             return Err(CryptoError::Internal);
         }
+        let mut full_msg = Vec::new();
+        for m in msg {
+            full_msg.extend_from_slice(m);
+        }
         let _err = crate::ErrorGuard::new();
         unsafe {
-            let mctx = EVP_MD_CTX_new();
-            if mctx.is_null() {
-                return Err(CryptoError::Internal);
-            }
+            let mctx = Owned::new(EVP_MD_CTX_new())?;
 
             if EVP_DigestVerifyInit(
-                mctx,
+                mctx.as_ptr(),
                 ptr::null_mut(),
                 ptr::null(),
                 ptr::null_mut(),
                 public.as_ptr(),
             ) != 1
             {
-                EVP_MD_CTX_free(mctx);
                 return Err(CryptoError::Internal);
             }
 
@@ -410,33 +386,26 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> MldsaKey<PUB_SIZE, SIG_SIZE, 
                         return_size: 0,
                     },
                     OSSL_PARAM {
-                        key: std::ptr::null(),
+                        key: ptr::null(),
                         data_type: 0,
-                        data: std::ptr::null_mut(),
+                        data: ptr::null_mut(),
                         data_size: 0,
                         return_size: 0,
                     },
                 ];
-                let pctx = EVP_MD_CTX_get_pkey_ctx(mctx);
+                let pctx = EVP_MD_CTX_get_pkey_ctx(mctx.as_ptr());
                 if pctx.is_null() || EVP_PKEY_CTX_set_params(pctx, params.as_mut_ptr()) != 1 {
-                    EVP_MD_CTX_free(mctx);
                     return Err(CryptoError::Internal);
                 }
             }
 
-            let mut full_msg = Vec::new();
-            for m in msg {
-                full_msg.extend_from_slice(m);
-            }
             let res = EVP_DigestVerify(
-                mctx,
+                mctx.as_ptr(),
                 sig.as_ptr(),
                 sig.len(),
                 non_dangling_ptr(&full_msg),
                 full_msg.len(),
             );
-            EVP_MD_CTX_free(mctx);
-
             match res {
                 1 => Ok(true),
                 0 => Ok(false),
@@ -453,61 +422,52 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> MldsaKey<PUB_SIZE, SIG_SIZE, 
     ) -> Result<(), CryptoError> {
         let _err = crate::ErrorGuard::new();
         unsafe {
-            let mctx = EVP_MD_CTX_new();
-            if mctx.is_null() {
-                return Err(CryptoError::Internal);
-            }
-
-            let key_str = std::ffi::CString::new("mu").unwrap();
+            let mctx = Owned::new(EVP_MD_CTX_new())?;
             let one: core::ffi::c_int = 1;
             let mut params = [
                 OSSL_PARAM {
-                    key: key_str.as_ptr(),
+                    key: c"mu".as_ptr(),
                     data_type: OSSL_PARAM_INTEGER,
                     data: &one as *const _ as *mut core::ffi::c_void,
-                    data_size: std::mem::size_of::<core::ffi::c_int>(),
+                    data_size: size_of::<core::ffi::c_int>(),
                     return_size: 0,
                 },
                 OSSL_PARAM {
-                    key: std::ptr::null(),
+                    key: ptr::null(),
                     data_type: 0,
-                    data: std::ptr::null_mut(),
+                    data: ptr::null_mut(),
                     data_size: 0,
                     return_size: 0,
                 },
             ];
 
             if EVP_DigestSignInit(
-                mctx,
+                mctx.as_ptr(),
                 ptr::null_mut(),
                 ptr::null(),
                 ptr::null_mut(),
                 self.0.as_ptr(),
             ) != 1
             {
-                EVP_MD_CTX_free(mctx);
                 return Err(CryptoError::Internal);
             }
 
-            let pctx = EVP_MD_CTX_get_pkey_ctx(mctx);
+            let pctx = EVP_MD_CTX_get_pkey_ctx(mctx.as_ptr());
             if pctx.is_null() || EVP_PKEY_CTX_set_params(pctx, params.as_mut_ptr()) != 1 {
-                EVP_MD_CTX_free(mctx);
                 return Err(CryptoError::Internal);
             }
 
             let mut sig_len = out_sig.len();
             if EVP_DigestSign(
-                mctx,
+                mctx.as_ptr(),
                 out_sig.as_mut_ptr(),
                 &mut sig_len,
                 mu.as_ptr(),
                 mu.len(),
             ) != 1
             {
-                EVP_MD_CTX_free(mctx);
                 return Err(CryptoError::Internal);
             }
-            EVP_MD_CTX_free(mctx);
             if sig_len != SIG_SIZE {
                 return Err(CryptoError::Internal);
             }
@@ -522,51 +482,48 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> MldsaKey<PUB_SIZE, SIG_SIZE, 
     ) -> Result<bool, CryptoError> {
         let _err = crate::ErrorGuard::new();
         unsafe {
-            let mctx = EVP_MD_CTX_new();
-            if mctx.is_null() {
-                return Err(CryptoError::Internal);
-            }
-
-            let key_str = std::ffi::CString::new("mu").unwrap();
+            let mctx = Owned::new(EVP_MD_CTX_new())?;
             let one: core::ffi::c_int = 1;
             let mut params = [
                 OSSL_PARAM {
-                    key: key_str.as_ptr(),
+                    key: c"mu".as_ptr(),
                     data_type: OSSL_PARAM_INTEGER,
                     data: &one as *const _ as *mut core::ffi::c_void,
-                    data_size: std::mem::size_of::<core::ffi::c_int>(),
+                    data_size: size_of::<core::ffi::c_int>(),
                     return_size: 0,
                 },
                 OSSL_PARAM {
-                    key: std::ptr::null(),
+                    key: ptr::null(),
                     data_type: 0,
-                    data: std::ptr::null_mut(),
+                    data: ptr::null_mut(),
                     data_size: 0,
                     return_size: 0,
                 },
             ];
 
             if EVP_DigestVerifyInit(
-                mctx,
+                mctx.as_ptr(),
                 ptr::null_mut(),
                 ptr::null(),
                 ptr::null_mut(),
                 public.as_ptr(),
             ) != 1
             {
-                EVP_MD_CTX_free(mctx);
                 return Err(CryptoError::Internal);
             }
 
-            let pctx = EVP_MD_CTX_get_pkey_ctx(mctx);
+            let pctx = EVP_MD_CTX_get_pkey_ctx(mctx.as_ptr());
             if pctx.is_null() || EVP_PKEY_CTX_set_params(pctx, params.as_mut_ptr()) != 1 {
-                EVP_MD_CTX_free(mctx);
                 return Err(CryptoError::Internal);
             }
 
-            let res = EVP_DigestVerify(mctx, sig.as_ptr(), sig.len(), mu.as_ptr(), mu.len());
-            EVP_MD_CTX_free(mctx);
-
+            let res = EVP_DigestVerify(
+                mctx.as_ptr(),
+                sig.as_ptr(),
+                sig.len(),
+                mu.as_ptr(),
+                mu.len(),
+            );
             match res {
                 1 => Ok(true),
                 0 => Ok(false),
@@ -603,61 +560,52 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> MldsaKey<PUB_SIZE, SIG_SIZE, 
 
         let _err = crate::ErrorGuard::new();
         unsafe {
-            let mctx = EVP_MD_CTX_new();
-            if mctx.is_null() {
-                return Err(CryptoError::Internal);
-            }
-
-            let key_str = std::ffi::CString::new("message-encoding").unwrap();
+            let mctx = Owned::new(EVP_MD_CTX_new())?;
             let zero: core::ffi::c_int = 0;
             let mut params = [
                 OSSL_PARAM {
-                    key: key_str.as_ptr(),
+                    key: c"message-encoding".as_ptr(),
                     data_type: OSSL_PARAM_INTEGER,
                     data: &zero as *const _ as *mut core::ffi::c_void,
-                    data_size: std::mem::size_of::<core::ffi::c_int>(),
+                    data_size: size_of::<core::ffi::c_int>(),
                     return_size: 0,
                 },
                 OSSL_PARAM {
-                    key: std::ptr::null(),
+                    key: ptr::null(),
                     data_type: 0,
-                    data: std::ptr::null_mut(),
+                    data: ptr::null_mut(),
                     data_size: 0,
                     return_size: 0,
                 },
             ];
 
             if EVP_DigestSignInit(
-                mctx,
+                mctx.as_ptr(),
                 ptr::null_mut(),
                 ptr::null(),
                 ptr::null_mut(),
                 self.0.as_ptr(),
             ) != 1
             {
-                EVP_MD_CTX_free(mctx);
                 return Err(CryptoError::Internal);
             }
 
-            let pctx = EVP_MD_CTX_get_pkey_ctx(mctx);
+            let pctx = EVP_MD_CTX_get_pkey_ctx(mctx.as_ptr());
             if pctx.is_null() || EVP_PKEY_CTX_set_params(pctx, params.as_mut_ptr()) != 1 {
-                EVP_MD_CTX_free(mctx);
                 return Err(CryptoError::Internal);
             }
 
             let mut sig_len = out_sig.len();
             if EVP_DigestSign(
-                mctx,
+                mctx.as_ptr(),
                 out_sig.as_mut_ptr(),
                 &mut sig_len,
                 m_prime.as_ptr(),
                 m_prime.len(),
             ) != 1
             {
-                EVP_MD_CTX_free(mctx);
                 return Err(CryptoError::Internal);
             }
-            EVP_MD_CTX_free(mctx);
             if sig_len != SIG_SIZE {
                 return Err(CryptoError::Internal);
             }
@@ -692,57 +640,48 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> MldsaKey<PUB_SIZE, SIG_SIZE, 
 
         let _err = crate::ErrorGuard::new();
         unsafe {
-            let mctx = EVP_MD_CTX_new();
-            if mctx.is_null() {
-                return Err(CryptoError::Internal);
-            }
-
-            let key_str = std::ffi::CString::new("message-encoding").unwrap();
+            let mctx = Owned::new(EVP_MD_CTX_new())?;
             let zero: core::ffi::c_int = 0;
             let mut params = [
                 OSSL_PARAM {
-                    key: key_str.as_ptr(),
+                    key: c"message-encoding".as_ptr(),
                     data_type: OSSL_PARAM_INTEGER,
                     data: &zero as *const _ as *mut core::ffi::c_void,
-                    data_size: std::mem::size_of::<core::ffi::c_int>(),
+                    data_size: size_of::<core::ffi::c_int>(),
                     return_size: 0,
                 },
                 OSSL_PARAM {
-                    key: std::ptr::null(),
+                    key: ptr::null(),
                     data_type: 0,
-                    data: std::ptr::null_mut(),
+                    data: ptr::null_mut(),
                     data_size: 0,
                     return_size: 0,
                 },
             ];
 
             if EVP_DigestVerifyInit(
-                mctx,
+                mctx.as_ptr(),
                 ptr::null_mut(),
                 ptr::null(),
                 ptr::null_mut(),
                 public.as_ptr(),
             ) != 1
             {
-                EVP_MD_CTX_free(mctx);
                 return Err(CryptoError::Internal);
             }
 
-            let pctx = EVP_MD_CTX_get_pkey_ctx(mctx);
+            let pctx = EVP_MD_CTX_get_pkey_ctx(mctx.as_ptr());
             if pctx.is_null() || EVP_PKEY_CTX_set_params(pctx, params.as_mut_ptr()) != 1 {
-                EVP_MD_CTX_free(mctx);
                 return Err(CryptoError::Internal);
             }
 
             let res = EVP_DigestVerify(
-                mctx,
+                mctx.as_ptr(),
                 sig.as_ptr(),
                 sig.len(),
                 m_prime.as_ptr(),
                 m_prime.len(),
             );
-            EVP_MD_CTX_free(mctx);
-
             match res {
                 1 => Ok(true),
                 0 => Ok(false),

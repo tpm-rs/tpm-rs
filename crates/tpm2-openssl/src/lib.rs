@@ -156,6 +156,7 @@ pub mod mlkem;
 pub mod rng;
 pub mod rsa;
 pub mod symmetric;
+mod util;
 
 /// OpenSSL cryptography backend implementing [`tpm2::crypto::Crypto`].
 pub struct OpensslBackend;

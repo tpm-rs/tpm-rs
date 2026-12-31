@@ -1,11 +1,12 @@
 use openssl_sys::*;
-use std::ffi::{CStr, CString};
+use std::ffi::CStr;
 use std::ptr;
 use tpm2::crypto::backend::{MlkemKey, PrivateKey};
 use tpm2::crypto::{CryptoError, Rng};
 
 use crate::OpensslBackend;
 use crate::rng::{OpensslDrbg, OpensslRng};
+use crate::util::Owned;
 
 pub struct EvpPkey(*mut EVP_PKEY);
 impl Drop for EvpPkey {
@@ -35,45 +36,36 @@ impl<const PUB_SIZE: usize, const CT_SIZE: usize> OpensslMlkemKey<PUB_SIZE, CT_S
     fn from_seed(seed: &[u8; 64]) -> Result<Option<Self>, CryptoError> {
         let _err = crate::ErrorGuard::new();
         unsafe {
-            let bld = OSSL_PARAM_BLD_new();
-            if bld.is_null() {
-                return Err(CryptoError::Internal);
-            }
-            let key_name = CString::new("seed").unwrap();
-            if OSSL_PARAM_BLD_push_octet_string(
-                bld,
-                key_name.as_ptr(),
-                seed.as_ptr() as *const _,
-                64,
-            ) != 1
-            {
-                OSSL_PARAM_BLD_free(bld);
-                return Err(CryptoError::Internal);
-            }
-            let params = OSSL_PARAM_BLD_to_param(bld);
-            OSSL_PARAM_BLD_free(bld);
-            if params.is_null() {
-                return Err(CryptoError::Internal);
-            }
+            let params = {
+                let bld = Owned::new(OSSL_PARAM_BLD_new())?;
+                if OSSL_PARAM_BLD_push_octet_string(
+                    bld.as_ptr(),
+                    c"seed".as_ptr(),
+                    seed.as_ptr().cast(),
+                    64,
+                ) != 1
+                {
+                    return Err(CryptoError::Internal);
+                }
+                Owned::new(OSSL_PARAM_BLD_to_param(bld.as_ptr()))?
+            };
 
-            let alg = Self::ALG;
-            let pctx = EVP_PKEY_CTX_new_from_name(ptr::null_mut(), alg.as_ptr(), ptr::null_mut());
-            if pctx.is_null() {
-                OSSL_PARAM_free(params);
-                return Err(CryptoError::Internal);
-            }
-
-            if EVP_PKEY_fromdata_init(pctx) != 1 {
-                EVP_PKEY_CTX_free(pctx);
-                OSSL_PARAM_free(params);
+            let pctx = Owned::new(EVP_PKEY_CTX_new_from_name(
+                ptr::null_mut(),
+                Self::ALG.as_ptr(),
+                ptr::null_mut(),
+            ))?;
+            if EVP_PKEY_fromdata_init(pctx.as_ptr()) != 1 {
                 return Err(CryptoError::Internal);
             }
 
             let mut pkey_ptr = ptr::null_mut();
-            let res = EVP_PKEY_fromdata(pctx, &mut pkey_ptr, EVP_PKEY_KEYPAIR, params);
-            EVP_PKEY_CTX_free(pctx);
-            OSSL_PARAM_free(params);
-
+            let res = EVP_PKEY_fromdata(
+                pctx.as_ptr(),
+                &mut pkey_ptr,
+                EVP_PKEY_KEYPAIR,
+                params.as_ptr(),
+            );
             if res != 1 {
                 return Ok(None);
             }
@@ -93,45 +85,36 @@ impl<const PUB_SIZE: usize, const CT_SIZE: usize> PrivateKey<PUB_SIZE, 64, Opens
     ) -> Result<Option<Self::PublicKey>, CryptoError> {
         let _err = crate::ErrorGuard::new();
         unsafe {
-            let bld = OSSL_PARAM_BLD_new();
-            if bld.is_null() {
-                return Err(CryptoError::Internal);
-            }
-            let key_name = CString::new("pub").unwrap();
-            if OSSL_PARAM_BLD_push_octet_string(
-                bld,
-                key_name.as_ptr(),
-                encoded.as_ptr() as *const _,
-                PUB_SIZE,
-            ) != 1
-            {
-                OSSL_PARAM_BLD_free(bld);
-                return Err(CryptoError::Internal);
-            }
-            let params = OSSL_PARAM_BLD_to_param(bld);
-            OSSL_PARAM_BLD_free(bld);
-            if params.is_null() {
-                return Err(CryptoError::Internal);
-            }
+            let params = {
+                let bld = Owned::new(OSSL_PARAM_BLD_new())?;
+                if OSSL_PARAM_BLD_push_octet_string(
+                    bld.as_ptr(),
+                    c"pub".as_ptr(),
+                    encoded.as_ptr().cast(),
+                    PUB_SIZE,
+                ) != 1
+                {
+                    return Err(CryptoError::Internal);
+                }
+                Owned::new(OSSL_PARAM_BLD_to_param(bld.as_ptr()))?
+            };
 
-            let alg = Self::ALG;
-            let pctx = EVP_PKEY_CTX_new_from_name(ptr::null_mut(), alg.as_ptr(), ptr::null_mut());
-            if pctx.is_null() {
-                OSSL_PARAM_free(params);
-                return Err(CryptoError::Internal);
-            }
-
-            if EVP_PKEY_fromdata_init(pctx) != 1 {
-                EVP_PKEY_CTX_free(pctx);
-                OSSL_PARAM_free(params);
+            let pctx = Owned::new(EVP_PKEY_CTX_new_from_name(
+                ptr::null_mut(),
+                Self::ALG.as_ptr(),
+                ptr::null_mut(),
+            ))?;
+            if EVP_PKEY_fromdata_init(pctx.as_ptr()) != 1 {
                 return Err(CryptoError::Internal);
             }
 
             let mut pkey_ptr = ptr::null_mut();
-            let res = EVP_PKEY_fromdata(pctx, &mut pkey_ptr, EVP_PKEY_PUBLIC_KEY, params);
-            EVP_PKEY_CTX_free(pctx);
-            OSSL_PARAM_free(params);
-
+            let res = EVP_PKEY_fromdata(
+                pctx.as_ptr(),
+                &mut pkey_ptr,
+                EVP_PKEY_PUBLIC_KEY,
+                params.as_ptr(),
+            );
             if res != 1 {
                 return Ok(None);
             }
@@ -145,8 +128,8 @@ impl<const PUB_SIZE: usize, const CT_SIZE: usize> PrivateKey<PUB_SIZE, 64, Opens
             let mut size: usize = 0;
             if EVP_PKEY_get_octet_string_param(
                 public.as_ptr(),
-                CString::new("pub").unwrap().as_ptr(),
-                std::ptr::null_mut(),
+                c"pub".as_ptr(),
+                ptr::null_mut(),
                 0,
                 &mut size,
             ) != 1
@@ -156,7 +139,7 @@ impl<const PUB_SIZE: usize, const CT_SIZE: usize> PrivateKey<PUB_SIZE, 64, Opens
             }
             if EVP_PKEY_get_octet_string_param(
                 public.as_ptr(),
-                CString::new("pub").unwrap().as_ptr(),
+                c"pub".as_ptr(),
                 out.as_mut_ptr(),
                 PUB_SIZE,
                 &mut size,
@@ -207,8 +190,8 @@ impl<const PUB_SIZE: usize, const CT_SIZE: usize> PrivateKey<PUB_SIZE, 64, Opens
             let mut size: usize = 0;
             if EVP_PKEY_get_octet_string_param(
                 self.0.as_ptr(),
-                CString::new("seed").unwrap().as_ptr(),
-                std::ptr::null_mut(),
+                c"seed".as_ptr(),
+                ptr::null_mut(),
                 0,
                 &mut size,
             ) != 1
@@ -218,7 +201,7 @@ impl<const PUB_SIZE: usize, const CT_SIZE: usize> PrivateKey<PUB_SIZE, 64, Opens
             }
             if EVP_PKEY_get_octet_string_param(
                 self.0.as_ptr(),
-                CString::new("seed").unwrap().as_ptr(),
+                c"seed".as_ptr(),
                 out.as_mut_ptr(),
                 64,
                 &mut size,
@@ -242,12 +225,8 @@ impl<const PUB_SIZE: usize, const CT_SIZE: usize> MlkemKey<PUB_SIZE, CT_SIZE, Op
     ) -> Result<(), CryptoError> {
         let _err = crate::ErrorGuard::new();
         unsafe {
-            let pctx = EVP_PKEY_CTX_new(public.as_ptr(), ptr::null_mut());
-            if pctx.is_null() {
-                return Err(CryptoError::Internal);
-            }
-            if EVP_PKEY_encapsulate_init(pctx, ptr::null()) != 1 {
-                EVP_PKEY_CTX_free(pctx);
+            let pctx = Owned::new(EVP_PKEY_CTX_new(public.as_ptr(), ptr::null_mut()))?;
+            if EVP_PKEY_encapsulate_init(pctx.as_ptr(), ptr::null()) != 1 {
                 return Err(CryptoError::Internal);
             }
 
@@ -255,17 +234,15 @@ impl<const PUB_SIZE: usize, const CT_SIZE: usize> MlkemKey<PUB_SIZE, CT_SIZE, Op
             let mut ss_len = out_ss.len();
 
             if EVP_PKEY_encapsulate(
-                pctx,
+                pctx.as_ptr(),
                 out_ct.as_mut_ptr(),
                 &mut ct_len,
                 out_ss.as_mut_ptr(),
                 &mut ss_len,
             ) != 1
             {
-                EVP_PKEY_CTX_free(pctx);
                 return Err(CryptoError::Internal);
             }
-            EVP_PKEY_CTX_free(pctx);
             if ct_len != CT_SIZE || ss_len != 32 {
                 return Err(CryptoError::Internal);
             }
@@ -276,28 +253,22 @@ impl<const PUB_SIZE: usize, const CT_SIZE: usize> MlkemKey<PUB_SIZE, CT_SIZE, Op
     fn decapsulate(&self, ct: &[u8; CT_SIZE], out_ss: &mut [u8; 32]) -> Result<(), CryptoError> {
         let _err = crate::ErrorGuard::new();
         unsafe {
-            let pctx = EVP_PKEY_CTX_new(self.0.as_ptr(), ptr::null_mut());
-            if pctx.is_null() {
-                return Err(CryptoError::Internal);
-            }
-            if EVP_PKEY_decapsulate_init(pctx, ptr::null()) != 1 {
-                EVP_PKEY_CTX_free(pctx);
+            let pctx = Owned::new(EVP_PKEY_CTX_new(self.0.as_ptr(), ptr::null_mut()))?;
+            if EVP_PKEY_decapsulate_init(pctx.as_ptr(), ptr::null()) != 1 {
                 return Err(CryptoError::Internal);
             }
 
             let mut ss_len = out_ss.len();
             if EVP_PKEY_decapsulate(
-                pctx,
+                pctx.as_ptr(),
                 out_ss.as_mut_ptr(),
                 &mut ss_len,
                 ct.as_ptr(),
                 ct.len(),
             ) != 1
             {
-                EVP_PKEY_CTX_free(pctx);
                 return Err(CryptoError::Internal);
             }
-            EVP_PKEY_CTX_free(pctx);
             if ss_len != 32 {
                 return Err(CryptoError::Internal);
             }

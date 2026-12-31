@@ -13,14 +13,13 @@ use tpm2::crypto::{
 
 use crate::OpensslBackend;
 use crate::rng::{OpensslDrbg, OpensslRng};
+use crate::util::Owned;
 
 use foreign_types::ForeignType;
 use std::ffi::CStr;
 
 use core::ffi::c_int;
-use openssl_sys::{
-    self as ffi, EVP_PKEY_sign, EVP_PKEY_verify, EVP_SIGNATURE_fetch, EVP_SIGNATURE_free,
-};
+use openssl_sys::{self as ffi, EVP_PKEY_sign, EVP_PKEY_verify, EVP_SIGNATURE_fetch};
 
 use crate::sys::{EVP_PKEY_sign_init_ex2, EVP_PKEY_verify_init_ex2};
 use std::ptr;
@@ -690,45 +689,40 @@ impl<const ID: c_int, const SIZE: usize> EdwardsCurve<SIZE, OpensslBackend>
         out_s: &mut [u8; SIZE],
     ) -> Result<(), CryptoError> {
         let _err = crate::ErrorGuard::new();
+        let prehash_alg = EdwardsParams::new(ID)?.prehash_alg;
+        let mut sig_len = 2 * SIZE;
+        let mut sig = vec![0u8; sig_len];
         unsafe {
-            let prehash_alg = EdwardsParams::new(ID)?.prehash_alg;
-            let sig_fetch = EVP_SIGNATURE_fetch(ptr::null_mut(), prehash_alg.as_ptr(), ptr::null());
-            if sig_fetch.is_null() {
-                return Err(CryptoError::Unsupported);
-            }
-            let pctx = openssl_sys::EVP_PKEY_CTX_new(self.priv_key.as_ptr(), ptr::null_mut());
-            if pctx.is_null() {
-                EVP_SIGNATURE_free(sig_fetch);
+            let sig_fetch = Owned::new_or(
+                EVP_SIGNATURE_fetch(ptr::null_mut(), prehash_alg.as_ptr(), ptr::null()),
+                CryptoError::Unsupported,
+            )?;
+            let pctx = Owned::new(openssl_sys::EVP_PKEY_CTX_new(
+                self.priv_key.as_ptr(),
+                ptr::null_mut(),
+            ))?;
+            if EVP_PKEY_sign_init_ex2(pctx.as_ptr(), sig_fetch.as_ptr(), ptr::null()) != 1 {
                 return Err(CryptoError::Internal);
             }
-            if EVP_PKEY_sign_init_ex2(pctx, sig_fetch, ptr::null()) != 1 {
-                openssl_sys::EVP_PKEY_CTX_free(pctx);
-                EVP_SIGNATURE_free(sig_fetch);
-                return Err(CryptoError::Internal);
-            }
-            EVP_SIGNATURE_free(sig_fetch);
+            drop(sig_fetch);
 
-            let mut sig_len = 2 * SIZE;
-            let mut sig = vec![0u8; sig_len];
             if EVP_PKEY_sign(
-                pctx,
+                pctx.as_ptr(),
                 sig.as_mut_ptr(),
                 &mut sig_len,
                 prehash.as_ptr(),
                 prehash.len(),
             ) != 1
             {
-                openssl_sys::EVP_PKEY_CTX_free(pctx);
                 return Err(CryptoError::Internal);
             }
-            openssl_sys::EVP_PKEY_CTX_free(pctx);
-            if sig_len != 2 * SIZE {
-                return Err(CryptoError::Internal);
-            }
-            out_r.copy_from_slice(&sig[..SIZE]);
-            out_s.copy_from_slice(&sig[SIZE..]);
-            Ok(())
         }
+        if sig_len != 2 * SIZE {
+            return Err(CryptoError::Internal);
+        }
+        out_r.copy_from_slice(&sig[..SIZE]);
+        out_s.copy_from_slice(&sig[SIZE..]);
+        Ok(())
     }
 
     fn verify_message(
@@ -758,40 +752,36 @@ impl<const ID: c_int, const SIZE: usize> EdwardsCurve<SIZE, OpensslBackend>
         sig_s: &[u8; SIZE],
     ) -> Result<bool, CryptoError> {
         let _err = crate::ErrorGuard::new();
-        unsafe {
-            let prehash_alg = EdwardsParams::new(ID)?.prehash_alg;
-            let sig_fetch = EVP_SIGNATURE_fetch(ptr::null_mut(), prehash_alg.as_ptr(), ptr::null());
-            if sig_fetch.is_null() {
-                return Err(CryptoError::Unsupported);
-            }
-            let pctx = openssl_sys::EVP_PKEY_CTX_new(public.as_ptr(), ptr::null_mut());
-            if pctx.is_null() {
-                EVP_SIGNATURE_free(sig_fetch);
+        let prehash_alg = EdwardsParams::new(ID)?.prehash_alg;
+        let mut sig = Vec::with_capacity(2 * SIZE);
+        sig.extend_from_slice(sig_r);
+        sig.extend_from_slice(sig_s);
+        let res = unsafe {
+            let sig_fetch = Owned::new_or(
+                EVP_SIGNATURE_fetch(ptr::null_mut(), prehash_alg.as_ptr(), ptr::null()),
+                CryptoError::Unsupported,
+            )?;
+            let pctx = Owned::new(openssl_sys::EVP_PKEY_CTX_new(
+                public.as_ptr(),
+                ptr::null_mut(),
+            ))?;
+            if EVP_PKEY_verify_init_ex2(pctx.as_ptr(), sig_fetch.as_ptr(), ptr::null()) != 1 {
                 return Err(CryptoError::Internal);
             }
-            if EVP_PKEY_verify_init_ex2(pctx, sig_fetch, ptr::null()) != 1 {
-                openssl_sys::EVP_PKEY_CTX_free(pctx);
-                EVP_SIGNATURE_free(sig_fetch);
-                return Err(CryptoError::Internal);
-            }
-            EVP_SIGNATURE_free(sig_fetch);
+            drop(sig_fetch);
 
-            let mut sig = Vec::with_capacity(2 * SIZE);
-            sig.extend_from_slice(sig_r);
-            sig.extend_from_slice(sig_s);
-            let res = EVP_PKEY_verify(
-                pctx,
+            EVP_PKEY_verify(
+                pctx.as_ptr(),
                 sig.as_ptr(),
                 sig.len(),
                 prehash.as_ptr(),
                 prehash.len(),
-            );
-            openssl_sys::EVP_PKEY_CTX_free(pctx);
-            match res {
-                1 => Ok(true),
-                0 => Ok(false),
-                _ => Err(CryptoError::Internal),
-            }
+            )
+        };
+        match res {
+            1 => Ok(true),
+            0 => Ok(false),
+            _ => Err(CryptoError::Internal),
         }
     }
 }
