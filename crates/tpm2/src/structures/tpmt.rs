@@ -969,6 +969,7 @@ impl TryFrom<TpmtEccScheme> for TpmtSigScheme {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum TpmtPublicParms {
     KeyedHash(Option<TpmtKeyedHashScheme>),
+    #[cfg(feature = "symcipher")]
     Sym(TpmtSymDefObject),
     #[cfg(feature = "rsa")]
     Rsa(TpmsRsaParms),
@@ -1013,6 +1014,7 @@ impl TpmtPublicParms {
     pub const fn algorithm(self) -> Alg {
         match self {
             Self::KeyedHash(_) => Alg::KEYEDHASH,
+            #[cfg(feature = "symcipher")]
             Self::Sym(_) => Alg::SYMCIPHER,
             #[cfg(feature = "rsa")]
             Self::Rsa(_) => Alg::RSA,
@@ -1032,6 +1034,7 @@ impl Marshal for TpmtPublicParms {
     const MAX_SIZE: usize = Alg::MAX_SIZE
         + max!(
             <Option<TpmtKeyedHashScheme>>::MAX_SIZE,
+            #[cfg(feature = "symcipher")]
             TpmtSymDefObject::MAX_SIZE,
             #[cfg(feature = "rsa")]
             TpmsRsaParms::MAX_SIZE,
@@ -1050,6 +1053,7 @@ impl Marshal for TpmtPublicParms {
         let count = marshal_helper(&self.algorithm(), dst, 0);
         match self {
             Self::KeyedHash(x) => marshal_helper(x, dst, count),
+            #[cfg(feature = "symcipher")]
             Self::Sym(x) => marshal_helper(x, dst, count),
             #[cfg(feature = "rsa")]
             Self::Rsa(x) => marshal_helper(x, dst, count),
@@ -1069,6 +1073,7 @@ impl<'a> Unmarshal<'a> for TpmtPublicParms {
     fn unmarshal(src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(match Alg::unmarshal(src)? {
             Alg::KEYEDHASH => Self::KeyedHash(Unmarshal::unmarshal(src)?),
+            #[cfg(feature = "symcipher")]
             Alg::SYMCIPHER => Self::Sym(Unmarshal::unmarshal(src)?),
             #[cfg(feature = "rsa")]
             Alg::RSA => Self::Rsa(Unmarshal::unmarshal(src)?),
