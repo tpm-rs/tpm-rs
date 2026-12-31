@@ -8,6 +8,7 @@
 
 mod attest;
 mod context;
+mod da;
 mod dispatch;
 mod handler;
 pub mod nv;
@@ -68,6 +69,8 @@ impl<'a, P: Platform> Engine<'a, P> {
         state.clock_ms = state.nv.orderly.clock;
         state.last_timer_ms = platform.time_ms();
         state.timer_stopped = true;
+        state.self_heal_timer_ms = 0;
+        state.lockout_timer_ms = 0;
         Self { platform, state }
     }
 
@@ -115,6 +118,7 @@ impl<'a, P: Platform> Engine<'a, P> {
             self.state.nv.orderly.clock = new_clock;
             self.state.nv.orderly.clock_safe = true;
         }
+        self.da_self_heal();
     }
 
     /// Returns the current [`TpmsClockInfo`] snapshot.

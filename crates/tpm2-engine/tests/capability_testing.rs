@@ -1126,8 +1126,23 @@ fn get_capability_algs_curves_and_commands() {
         TpmCc::GetCapability,
         TpmCc::GetTestResult,
         TpmCc::TestParms,
+        TpmCc::DictionaryAttackLockReset,
+        TpmCc::DictionaryAttackParameters,
     ] {
         assert!(codes.contains(&(expected.code() as u16)));
+    }
+    for da_cc in [
+        TpmCc::DictionaryAttackLockReset,
+        TpmCc::DictionaryAttackParameters,
+    ] {
+        let attr = cmds
+            .as_slice()
+            .iter()
+            .find(|c| c.get_command_index() == da_cc.code() as u16)
+            .unwrap();
+        assert!(attr.contains(TpmaCc::NV));
+        assert!(!attr.contains(TpmaCc::R_HANDLE));
+        assert_eq!(attr.get_c_handles(), 1);
     }
     // Check StartAuthSession has R_HANDLE and 2 command handles.
     let sas = cmds
@@ -1236,6 +1251,10 @@ fn get_capability_tpm_properties_pcrs_handles_and_auth_policies() {
     assert_eq!(find_pt(vs, TpmPt::LoadedCurves), Some(2));
     assert_eq!(find_pt(vs, TpmPt::HRLoaded), Some(0));
     assert_eq!(find_pt(vs, TpmPt::HRLoadedAvail), Some(4));
+    assert_eq!(find_pt(vs, TpmPt::LockoutCounter), Some(0));
+    assert_eq!(find_pt(vs, TpmPt::MaxAuthFail), Some(3));
+    assert_eq!(find_pt(vs, TpmPt::LockoutInterval), Some(1000));
+    assert_eq!(find_pt(vs, TpmPt::LockoutRecovery), Some(1000));
 
     // Start an HMAC session and verify Handles(LOADED_SESSION) + HRLoaded.
     let mut sas_buf = [0u8; MAX_RESPONSE_SIZE];

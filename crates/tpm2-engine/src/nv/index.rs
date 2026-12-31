@@ -204,7 +204,7 @@ impl<P: Platform> Engine<'_, P> {
     /// When `auth_handle` is an NV Index, `auth_header` must be that index's
     /// accessible header.
     pub(crate) fn authorize_nv_handle(
-        &self,
+        &mut self,
         sessions: &ParsedSessions<'_>,
         session_idx: usize,
         auth_handle: Handle,
@@ -216,49 +216,54 @@ impl<P: Platform> Engine<'_, P> {
             return Err(TpmRc::AUTH_MISSING);
         };
         let session_pos = Position::session((session_idx + 1) as u8);
-        let (expected, da_exempt): (&[u8], bool) = if auth_handle == Handle::RH_OWNER {
-            (self.state.nv.persistent.owner_auth(), true)
-        } else if auth_handle == Handle::RH_PLATFORM {
+        if auth_handle == Handle::RH_OWNER {
+            if !verify_password_auth::<P::Crypto>(auth_cmd, self.state.nv.persistent.owner_auth()) {
+                return Err(TpmRc::BAD_AUTH.with(session_pos));
+            }
+            return Ok(());
+        }
+        if auth_handle == Handle::RH_PLATFORM {
             // TODO(Part 3 §5.6 item 2): verify physical presence (`TPM_RC_PP`)
             // for `TPM_RH_PLATFORM+{PP}` commands (e.g. `TPM2_NV_DefineSpace`)
             // once physical presence is modeled on `Platform`.
-            (self.state.nv.clear.platform_auth(), true)
-        } else if let Some(hdr) = auth_header
-            && auth_handle == hdr.nv_index
-        {
-            // PIN indices require `pinCount < pinLimit` validation and counter
-            // updates during session processing, which are not yet implemented.
-            if matches!(
-                hdr.attributes.get_index_type(),
-                Some(TpmNt::PinFail | TpmNt::PinPass)
-            ) {
-                return Err(TpmRc::AUTH_UNAVAILABLE);
+            if !verify_password_auth::<P::Crypto>(auth_cmd, self.state.nv.clear.platform_auth()) {
+                return Err(TpmRc::BAD_AUTH.with(session_pos));
             }
-            let attr_needed = if write {
-                TpmaNv::AUTHWRITE
-            } else {
-                TpmaNv::AUTHREAD
-            };
-            if !hdr.attributes.contains(attr_needed) {
-                return Err(TpmRc::AUTH_UNAVAILABLE);
-            }
-            (
-                &hdr.auth[..hdr.auth_len],
-                hdr.attributes.contains(TpmaNv::NO_DA),
-            )
-        } else {
+            return Ok(());
+        }
+        let Some(hdr) = auth_header else {
             return Err(TpmRc::VALUE.with(auth_pos));
         };
-        if !verify_password_auth::<P::Crypto>(auth_cmd, expected) {
-            let rc = if da_exempt {
-                TpmRc::BAD_AUTH
-            } else {
-                // TODO(Part 3 §5.6 item 3; Part 1 "Dictionary Attack Protection"):
-                // pre-check `TPM_RC_LOCKOUT` before verifying passwords and
-                // increment/persist `failedTries` here once DA lockout lands.
-                TpmRc::AUTH_FAIL
-            };
-            return Err(rc.with(session_pos));
+        if auth_handle != hdr.nv_index {
+            return Err(TpmRc::VALUE.with(auth_pos));
+        }
+        // PIN indices require `pinCount < pinLimit` validation and counter
+        // updates during session processing, which are not yet implemented.
+        if matches!(
+            hdr.attributes.get_index_type(),
+            Some(TpmNt::PinFail | TpmNt::PinPass)
+        ) {
+            return Err(TpmRc::AUTH_UNAVAILABLE);
+        }
+        let da_exempt = hdr.attributes.contains(TpmaNv::NO_DA);
+        // Part 3 §5.6 item 3: check DA lockout before verifying password.
+        if !da_exempt {
+            self.da_check_locked_out(false)?;
+        }
+        let attr_needed = if write {
+            TpmaNv::AUTHWRITE
+        } else {
+            TpmaNv::AUTHREAD
+        };
+        if !hdr.attributes.contains(attr_needed) {
+            return Err(TpmRc::AUTH_UNAVAILABLE);
+        }
+        if !verify_password_auth::<P::Crypto>(auth_cmd, hdr.auth_slice()) {
+            if da_exempt {
+                return Err(TpmRc::BAD_AUTH.with(session_pos));
+            }
+            self.da_register_failure(false);
+            return Err(TpmRc::AUTH_FAIL.with(session_pos));
         }
         Ok(())
     }

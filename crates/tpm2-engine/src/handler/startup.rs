@@ -37,6 +37,7 @@ pub(crate) fn startup<P: Platform>(
     }
 
     let prev_orderly = engine.state.nv.persistent.orderly_state;
+    let had_prior_boot = engine.state.nv.persistent.total_reset_count > 0;
     let kind = match (prev_orderly, cmd.startup_type) {
         (Some(OrderlyState::State { startup_locality }), TpmSu::State) => {
             if locality != startup_locality {
@@ -139,6 +140,7 @@ pub(crate) fn startup<P: Platform>(
     if prev_orderly.is_none() {
         engine.state.nv.orderly.clock_safe = false;
     }
+    engine.da_startup(prev_orderly, had_prior_boot);
     engine.update_time();
 
     engine.state.objects.clear();

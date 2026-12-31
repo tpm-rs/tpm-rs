@@ -9,7 +9,6 @@ use tpm2::{
 
 use crate::Engine;
 use crate::dispatch::MAX_RESPONSE_BODY;
-use crate::handler::crypto_ops::authorize_object_user;
 use crate::handler::{to_entity_handles, unmarshal_command};
 use crate::platform::Platform;
 use crate::policy::{
@@ -42,8 +41,7 @@ pub(crate) fn policy_secret<P: Platform>(
     let auth = require_single_auth(&sessions)?;
     match &resolved_entity {
         ResolvedEntity::Object(h) => {
-            let obj = engine.state.objects.get(*h).ok_or(TpmRc::FAILURE)?;
-            authorize_object_user::<P>(obj, auth)?;
+            engine.authorize_object_user_at(*h, auth, 1)?;
         }
         ResolvedEntity::NvIndex(hdr) => {
             engine.authorize_nv_handle(
@@ -61,28 +59,7 @@ pub(crate) fn policy_secret<P: Platform>(
             }
         }
         ResolvedEntity::Permanent(h) => {
-            let (expected, err_rc) = match *h {
-                Handle::RH_OWNER => (
-                    engine.state.nv.persistent.owner_auth(),
-                    TpmRc::BAD_AUTH.with(Position::session(1)),
-                ),
-                Handle::RH_ENDORSEMENT => (
-                    engine.state.nv.persistent.endorsement_auth(),
-                    TpmRc::BAD_AUTH.with(Position::session(1)),
-                ),
-                Handle::RH_PLATFORM => (
-                    engine.state.nv.clear.platform_auth(),
-                    TpmRc::BAD_AUTH.with(Position::session(1)),
-                ),
-                Handle::RH_LOCKOUT => (
-                    engine.state.nv.persistent.lockout_auth(),
-                    TpmRc::AUTH_FAIL.with(Position::session(1)),
-                ),
-                _ => return Err(TpmRc::HANDLE.with(Position::handle(1))),
-            };
-            if !verify_password_auth::<P::Crypto>(auth, expected) {
-                return Err(err_rc);
-            }
+            engine.authorize_hierarchy_password(*h, auth, 1)?;
         }
     }
 
