@@ -878,6 +878,79 @@ fn rsa_load_validates_keys() {
     assert!(Rsa1024::load(load_public(), &other_p).unwrap().is_none());
 }
 
+/// Validates TPM 2.0 Part 1 §43.1 RSA modulus and prime-factor bounds and
+/// ensures `p = 0` rejects cleanly with `Ok(None)` (not `CryptoError::Internal`).
+#[test]
+fn rsa_load_enforces_modulus_and_prime_bounds() {
+    use vectors::rsa::N1024;
+
+    // 1. Even modulus must be rejected (`n[MOD_SIZE - 1] & 1 == 1`).
+    if let Some(loaded) = supported(Rsa1024::load_public(65537, &N1024)) {
+        assert!(loaded.is_some());
+        let mut even_n = N1024;
+        even_n[127] &= 0xfe;
+        assert!(
+            Rsa1024::load_public(65537, &even_n).unwrap().is_none(),
+            "even RSA modulus must be rejected"
+        );
+    }
+
+    // 2. Zero-padded 1024-bit modulus in a 2048-bit key (`n[0] & 0x80 == 0`)
+    // must be rejected rather than silently downgrading key strength.
+    let mut short_n2048 = [0u8; 256];
+    short_n2048[128..].copy_from_slice(&N1024);
+    if let Some(loaded) = supported(Rsa2048::load_public(65537, &short_n2048)) {
+        assert!(
+            loaded.is_none(),
+            "zero-padded 1024-bit modulus must be rejected for RSA-2048"
+        );
+    }
+
+    // 3. `prime_p == 0` must return `Ok(None)`, never `Err(CryptoError::Internal)`
+    // (which would latch sticky `TPM_RC_FAILURE` via OpenSSL div-by-zero).
+    if let Some(Some(pub1024)) = supported(Rsa1024::load_public(65537, &N1024)) {
+        assert!(
+            Rsa1024::load(pub1024, &[0u8; 64]).unwrap().is_none(),
+            "zero prime factor must return Ok(None)"
+        );
+    }
+
+    // 4. Unbalanced 512-bit prime `p` where `p * q` is a valid 1024-bit modulus
+    // and both `p` and `q` are 512-bit primes, yet `floor(log2(p^2)) == 1022 != 1023`.
+    let unbalanced_p: [u8; 64] = hex_literal::hex!(
+        "a000000000000000000000000000000000000000000000000000000000000000"
+        "00000000000000000000000000000000000000000000000000000000000000b5"
+    );
+    let unbalanced_n: [u8; 128] = hex_literal::hex!(
+        "9fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+        "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff51"
+        "5fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+        "fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe6db3"
+    );
+    if let Some(Some(pub_unbal)) = supported(Rsa1024::load_public(65537, &unbalanced_n)) {
+        assert!(
+            Rsa1024::load(pub_unbal, &unbalanced_p).unwrap().is_none(),
+            "prime factor with floor(log2(p^2)) != k - 1 must be rejected"
+        );
+    }
+
+    // 5. Tiny prime `p = 3` paired with a 1022-bit prime `q` (`n = 3 * q`).
+    let mut tiny_p = [0u8; 64];
+    tiny_p[63] = 3;
+    let tiny_p_n: [u8; 128] = hex_literal::hex!(
+        "8000000000000000000000000000000000000000000000000000000000000000"
+        "0000000000000000000000000000000000000000000000000000000000000000"
+        "0000000000000000000000000000000000000000000000000000000000000000"
+        "0000000000000000000000000000000000000000000000000000000000000067"
+    );
+    if let Some(Some(pub_tiny)) = supported(Rsa1024::load_public(65537, &tiny_p_n)) {
+        assert!(
+            Rsa1024::load(pub_tiny, &tiny_p).unwrap().is_none(),
+            "tiny prime factor p = 3 must be rejected"
+        );
+    }
+}
+
 /// Raw RSA (`TPM_ALG_NULL`) encryption.
 #[test]
 fn rsa_raw_encryption() {
