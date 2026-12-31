@@ -3,13 +3,10 @@
 //! Every `TPMT_KDF_SCHEME` site in TPM 2.0 v185 allows at most one KDF (or
 //! `TPM_ALG_NULL`), so each is modeled as its own newtype over [`TpmiAlgHash`]:
 //! - [`Hkdf`] — `TpmsEccParms.kdf` (RFC 9180 DHKEM)
-//! - [`Kdf2`] — `TPM2_ECC_Encrypt` / `TPM2_ECC_Decrypt` `inScheme`
 //! - [`Kdf1Sp800_56a`] — `TpmsAlgorithmDetailEcc.kdf` (deprecated in v185)
 //!
 //! `TPM_ALG_KDF1_SP800_108` and `TPM_ALG_MGF1` are never valid in a
-//! `TPMT_KDF_SCHEME`; the former is fixed in
-//! [`TpmtKeyedHashScheme::Xor`](crate::TpmtKeyedHashScheme::Xor) and the latter
-//! is implicit in RSA-OAEP and RSAPSS.
+//! `TPMT_KDF_SCHEME` (`TPM_ALG_MGF1` is implicit in RSA-OAEP and RSAPSS).
 
 use crate::{
     Alg, Marshal, TpmiAlgHash, Unmarshal, errors::UnmarshalError, marshal::marshal_helper,
@@ -83,18 +80,6 @@ impl<'a> Unmarshal<'a> for Option<Hkdf> {
         }
     }
 }
-
-/// `TPMT_KDF_SCHEME` restricted to `TPM_ALG_KDF2` (`TPMS_KDF_SCHEME_KDF2`),
-/// defined in TPM 2.0 Part 2: Structures, Section 11.2.3.3 (Table 177).
-///
-/// Used in `TPM2_ECC_Encrypt` and `TPM2_ECC_Decrypt`.
-#[doc(alias = "TPMT_KDF_SCHEME")]
-#[doc(alias = "TPMU_KDF_SCHEME")]
-#[doc(alias = "TPMS_KDF_SCHEME_KDF2")]
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct Kdf2(pub TpmiAlgHash);
-
-impl_kdf_scheme!(Kdf2, Alg::KDF2);
 
 /// `TPMT_KDF_SCHEME` restricted to `TPM_ALG_KDF1_SP800_56A` (`TPMS_KDF_SCHEME_KDF1_SP800_56A`),
 /// defined in TPM 2.0 Part 2: Structures, Section 11.2.3.3 (Table 177).

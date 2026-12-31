@@ -15,17 +15,9 @@ use crate::crypto::CryptoError;
 ///
 /// See the [module documentation](super) for how to implement this trait.
 pub trait Ecc: Random {
-    type NistP192: EccCurve<24, 48, Self>;
-    type NistP224: EccCurve<28, 56, Self>;
     type NistP256: EccCurve<32, 64, Self>;
     type NistP384: EccCurve<48, 96, Self>;
     type NistP521: EccCurve<66, 132, Self>;
-    type BNP256: EccCurve<32, 64, Self>;
-    type BNP638: EccCurve<80, 160, Self>;
-    type SM2P256: EccCurve<32, 64, Self>;
-    type BpP256R1: EccCurve<32, 64, Self>;
-    type BpP384R1: EccCurve<48, 96, Self>;
-    type BpP512R1: EccCurve<64, 128, Self>;
     type Ed25519: EdwardsCurve<32, Self>;
     type Ed448: EdwardsCurve<57, Self>;
     type X25519: MontgomeryCurve<32, Self>;
@@ -89,51 +81,8 @@ pub trait EccCurve<const COORD_SIZE: usize, const POINT_SIZE: usize, R: Random +
     /// [`verify`](Self::verify)) are supported on this curve.
     ///
     /// Defaults to `true`. Backends that do not implement `ECDSA` on a curve
-    /// (for example, `SM2P256` when only `SM2` is supported) should override
-    /// this to `false`.
+    /// should override this to `false`.
     const ECDSA_SUPPORTED: bool = true;
-
-    /// Whether `SM2` signing and verification ([`sm2_sign`](Self::sm2_sign) /
-    /// [`sm2_verify`](Self::sm2_verify)) are supported on this curve.
-    ///
-    /// Defaults to `false`. Backends that implement `sm2_sign` and `sm2_verify`
-    /// should override this to `true` for the supported curve(s).
-    const SM2_SUPPORTED: bool = false;
-
-    /// Signs digest `e` using `SM2` (`TPM_ALG_SM2`, GB/T 32918.2), writing
-    /// big-endian `(r, s)` into `out_r` and `out_s`.
-    ///
-    /// `e` is the `SM2` message digest `H(Z_A || M)`, computed by the caller.
-    /// Per TPM 2.0 Part 1 ("SM2 Digital Signature Algorithm"), `SM2` may be
-    /// used with any curve.
-    ///
-    /// Defaults to `Err(`[`CryptoError::Unsupported`]`)`.
-    fn sm2_sign(
-        &self,
-        rng: &mut R::Rng,
-        e: &[u8],
-        out_r: &mut [u8; COORD_SIZE],
-        out_s: &mut [u8; COORD_SIZE],
-    ) -> Result<(), CryptoError> {
-        let _ = (rng, e, out_r, out_s);
-        Err(CryptoError::Unsupported)
-    }
-
-    /// Verifies big-endian `SM2` signature `(sig_r, sig_s)` over digest `e`
-    /// (as in [`sm2_sign`](Self::sm2_sign)) under `public`.
-    ///
-    /// Returns `Ok(true)` if valid, or `Ok(false)` if invalid (including `r` or
-    /// `s` outside `[1, n - 1]`). Defaults to
-    /// `Err(`[`CryptoError::Unsupported`]`)`.
-    fn sm2_verify(
-        public: &Self::PublicKey,
-        e: &[u8],
-        sig_r: &[u8; COORD_SIZE],
-        sig_s: &[u8; COORD_SIZE],
-    ) -> Result<bool, CryptoError> {
-        let _ = (public, e, sig_r, sig_s);
-        Err(CryptoError::Unsupported)
-    }
 }
 
 impl<const COORD_SIZE: usize, const POINT_SIZE: usize, R: Random + ?Sized>

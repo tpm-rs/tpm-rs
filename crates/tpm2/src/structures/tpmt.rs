@@ -2,7 +2,7 @@ use crate::{errors::UnmarshalError, marshal::marshal_helper, *};
 
 /// `TPMT_KEYEDHASH_SCHEME` structure defined in TPM 2.0 Part 2: Structures, Section 11.1.10 (Table 164).
 ///
-/// Tagged structure selecting a scheme for a keyed hash object (HMAC or XOR).
+/// Tagged structure selecting a scheme for a keyed hash object (HMAC; XOR/derivation parents are excluded per #364).
 #[doc(alias = "TPMT_KEYEDHASH_SCHEME")]
 #[doc(alias = "TPMU_SCHEME_KEYEDHASH")]
 #[doc(alias = "TPMS_KEYEDHASH_PARMS")]
@@ -11,12 +11,6 @@ pub enum TpmtKeyedHashScheme {
     /// HMAC signing scheme (`TPMS_SCHEME_HMAC`).
     #[doc(alias = "TPMS_SCHEME_HMAC")]
     Hmac(TpmiAlgHash),
-    /// XOR scheme (`TPMS_SCHEME_XOR`) for Derivation Parents.
-    ///
-    /// Omits `kdf`: always marshals [`Alg::KDF1_SP800_108`] ([`kdfa`](crypto::kdfa))
-    /// and rejects any other value with [`UnmarshalError::Kdf`] on unmarshal.
-    #[doc(alias = "TPMS_SCHEME_XOR")]
-    Xor(TpmiAlgHash),
 }
 
 impl TpmtKeyedHashScheme {
@@ -24,13 +18,12 @@ impl TpmtKeyedHashScheme {
     pub const fn scheme(self) -> Alg {
         match self {
             Self::Hmac(_) => Alg::HMAC,
-            Self::Xor(_) => Alg::XOR,
         }
     }
 }
 
 impl Marshal for Option<TpmtKeyedHashScheme> {
-    const MAX_SIZE: usize = Alg::MAX_SIZE + TpmiAlgHash::MAX_SIZE + Alg::MAX_SIZE;
+    const MAX_SIZE: usize = Alg::MAX_SIZE + TpmiAlgHash::MAX_SIZE;
     type MaxBuffer = [u8; Self::MAX_SIZE];
 
     fn marshal(&self, dst: &mut Self::MaxBuffer) -> usize {
@@ -40,10 +33,6 @@ impl Marshal for Option<TpmtKeyedHashScheme> {
         let count = marshal_helper(&s.scheme(), dst, 0);
         match s {
             TpmtKeyedHashScheme::Hmac(hash) => marshal_helper(hash, dst, count),
-            TpmtKeyedHashScheme::Xor(hash) => {
-                let count = marshal_helper(hash, dst, count);
-                marshal_helper(&Alg::KDF1_SP800_108, dst, count)
-            }
         }
     }
 }
@@ -56,35 +45,18 @@ impl<'a> Unmarshal<'a> for Option<TpmtKeyedHashScheme> {
         }
         Ok(Some(match alg {
             Alg::HMAC => TpmtKeyedHashScheme::Hmac(Unmarshal::unmarshal(src)?),
-            Alg::XOR => {
-                let hash = Unmarshal::unmarshal(src)?;
-                match Alg::unmarshal(src)? {
-                    Alg::KDF1_SP800_108 => TpmtKeyedHashScheme::Xor(hash),
-                    _ => return Err(UnmarshalError::Kdf),
-                }
-            }
             _ => return Err(UnmarshalError::Value),
         }))
     }
 }
 
-/// Symmetric block cipher algorithm and key size (AES, SM4, Camellia).
+/// Symmetric block cipher algorithm and key size (AES-128, AES-256).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum AlgSym {
     #[cfg(feature = "aes128")]
     Aes128,
-    #[cfg(feature = "aes192")]
-    Aes192,
     #[cfg(feature = "aes256")]
     Aes256,
-    #[cfg(feature = "sm4_128")]
-    Sm4_128,
-    #[cfg(feature = "camellia128")]
-    Camellia128,
-    #[cfg(feature = "camellia192")]
-    Camellia192,
-    #[cfg(feature = "camellia256")]
-    Camellia256,
 }
 
 impl AlgSym {
@@ -92,18 +64,8 @@ impl AlgSym {
     pub const ALL: &[Self] = &[
         #[cfg(feature = "aes128")]
         Self::Aes128,
-        #[cfg(feature = "aes192")]
-        Self::Aes192,
         #[cfg(feature = "aes256")]
         Self::Aes256,
-        #[cfg(feature = "sm4_128")]
-        Self::Sm4_128,
-        #[cfg(feature = "camellia128")]
-        Self::Camellia128,
-        #[cfg(feature = "camellia192")]
-        Self::Camellia192,
-        #[cfg(feature = "camellia256")]
-        Self::Camellia256,
     ];
 
     pub const MAX_KEY_BITS: u16 = max_by!(Self::ALL, Self::key_bits);
@@ -118,18 +80,8 @@ impl AlgSym {
         match self {
             #[cfg(feature = "aes128")]
             Self::Aes128 => (Alg::AES, 128),
-            #[cfg(feature = "aes192")]
-            Self::Aes192 => (Alg::AES, 192),
             #[cfg(feature = "aes256")]
             Self::Aes256 => (Alg::AES, 256),
-            #[cfg(feature = "sm4_128")]
-            Self::Sm4_128 => (Alg::SM4, 128),
-            #[cfg(feature = "camellia128")]
-            Self::Camellia128 => (Alg::CAMELLIA, 128),
-            #[cfg(feature = "camellia192")]
-            Self::Camellia192 => (Alg::CAMELLIA, 192),
-            #[cfg(feature = "camellia256")]
-            Self::Camellia256 => (Alg::CAMELLIA, 256),
         }
     }
 
@@ -139,8 +91,6 @@ impl AlgSym {
     }
     #[doc(alias = "TPMU_SYM_KEY_BITS")]
     #[doc(alias = "TPMI_AES_KEY_BITS")]
-    #[doc(alias = "TPMI_SM4_KEY_BITS")]
-    #[doc(alias = "TPMI_CAMELLIA_KEY_BITS")]
     pub const fn key_bits(self) -> u16 {
         self.info().1
     }
@@ -161,33 +111,12 @@ impl Marshal for AlgSym {
 impl<'a> Unmarshal<'a> for AlgSym {
     fn unmarshal(src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         match Alg::unmarshal(src)? {
-            #[cfg(any(feature = "aes128", feature = "aes192", feature = "aes256"))]
+            #[cfg(any(feature = "aes128", feature = "aes256"))]
             Alg::AES => match u16::unmarshal(src)? {
                 #[cfg(feature = "aes128")]
                 128 => Ok(Self::Aes128),
-                #[cfg(feature = "aes192")]
-                192 => Ok(Self::Aes192),
                 #[cfg(feature = "aes256")]
                 256 => Ok(Self::Aes256),
-                _ => Err(UnmarshalError::Value),
-            },
-            #[cfg(feature = "sm4_128")]
-            Alg::SM4 => match u16::unmarshal(src)? {
-                128 => Ok(Self::Sm4_128),
-                _ => Err(UnmarshalError::Value),
-            },
-            #[cfg(any(
-                feature = "camellia128",
-                feature = "camellia192",
-                feature = "camellia256"
-            ))]
-            Alg::CAMELLIA => match u16::unmarshal(src)? {
-                #[cfg(feature = "camellia128")]
-                128 => Ok(Self::Camellia128),
-                #[cfg(feature = "camellia192")]
-                192 => Ok(Self::Camellia192),
-                #[cfg(feature = "camellia256")]
-                256 => Ok(Self::Camellia256),
                 _ => Err(UnmarshalError::Value),
             },
             _ => Err(UnmarshalError::Symmetric),
@@ -197,18 +126,18 @@ impl<'a> Unmarshal<'a> for AlgSym {
 
 /// `TPMT_SYM_DEF_OBJECT` structure defined in TPM 2.0 Part 2: Structures, Section 11.1.5 (Table 152).
 ///
-/// Used to select a symmetric block cipher algorithm and key size (AES, SM4, Camellia, not XOR).
+/// Used to select a symmetric block cipher algorithm and key size (AES, not XOR).
 #[doc(alias = "TPMT_SYM_DEF_OBJECT")]
 #[doc(alias = "TPMU_SYM_DETAILS")]
 #[doc(alias = "TPMS_SYMCIPHER_PARMS")]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct TpmtSymDefObject {
     pub alg: AlgSym,
-    pub mode: Option<TpmiAlgSymMode>,
+    pub mode: Option<TpmiAlgCipherMode>,
 }
 
 impl Marshal for TpmtSymDefObject {
-    const MAX_SIZE: usize = AlgSym::MAX_SIZE + <Option<TpmiAlgSymMode>>::MAX_SIZE;
+    const MAX_SIZE: usize = AlgSym::MAX_SIZE + <Option<TpmiAlgCipherMode>>::MAX_SIZE;
     type MaxBuffer = [u8; Self::MAX_SIZE];
     fn marshal(&self, dst: &mut Self::MaxBuffer) -> usize {
         let count = marshal_helper(&self.alg, dst, 0);
@@ -317,12 +246,6 @@ pub enum TpmtSignature<'a> {
     Rsapss(TpmsSignatureRsa<'a>),
     #[cfg(feature = "ecdsa")]
     Ecdsa(TpmsSignatureEcc<'a>),
-    #[cfg(feature = "ecdaa")]
-    Ecdaa(TpmsSignatureEcc<'a>),
-    #[cfg(feature = "sm2")]
-    Sm2(TpmsSignatureEcc<'a>),
-    #[cfg(feature = "ecschnorr")]
-    Ecschnorr(TpmsSignatureEcc<'a>),
     #[cfg(feature = "eddsa")]
     Eddsa(Tpm2bSignatureEddsa<'a>),
     #[cfg(feature = "hash_eddsa")]
@@ -335,16 +258,10 @@ pub enum TpmtSignature<'a> {
 
 impl<'a> TpmtSignature<'a> {
     /// Maximum size of `TPMU_SIGNATURE_CTX` across the enabled signature
-    /// schemes: the 2-byte ECDAA commit count, implementation-dependent
-    /// `id[MAX_SM2_ID_BYTES]` SM2 user IDs (up to 255 bytes here), and 255-byte
-    /// ML-DSA/HashML-DSA context strings.
+    /// schemes: 255-byte ML-DSA/HashML-DSA context strings.
     #[doc(alias = "TPMU_SIGNATURE_CTX")]
     pub const MAX_CTX_BYTES: usize = max!(
         0,
-        #[cfg(feature = "ecdaa")]
-        2,
-        #[cfg(feature = "sm2")]
-        255,
         #[cfg(feature = "mldsa")]
         255,
     );
@@ -370,12 +287,6 @@ impl<'a> TpmtSignature<'a> {
             Self::Rsapss(_) => Alg::RSAPSS,
             #[cfg(feature = "ecdsa")]
             Self::Ecdsa(_) => Alg::ECDSA,
-            #[cfg(feature = "ecdaa")]
-            Self::Ecdaa(_) => Alg::ECDAA,
-            #[cfg(feature = "sm2")]
-            Self::Sm2(_) => Alg::SM2,
-            #[cfg(feature = "ecschnorr")]
-            Self::Ecschnorr(_) => Alg::ECSCHNORR,
             #[cfg(feature = "eddsa")]
             Self::Eddsa(_) => Alg::EDDSA,
             #[cfg(feature = "hash_eddsa")]
@@ -394,12 +305,7 @@ impl Marshal for TpmtSignature<'_> {
             TpmtHa::MAX_SIZE,
             #[cfg(any(feature = "rsassa", feature = "rsapss"))]
             TpmsSignatureRsa::MAX_SIZE,
-            #[cfg(any(
-                feature = "ecdsa",
-                feature = "ecdaa",
-                feature = "sm2",
-                feature = "ecschnorr"
-            ))]
+            #[cfg(feature = "ecdsa")]
             TpmsSignatureEcc::MAX_SIZE,
             #[cfg(feature = "eddsa")]
             Tpm2bSignatureEddsa::MAX_SIZE,
@@ -420,12 +326,6 @@ impl Marshal for TpmtSignature<'_> {
             Self::Rsapss(x) => marshal_helper(x, dst, count),
             #[cfg(feature = "ecdsa")]
             Self::Ecdsa(x) => marshal_helper(x, dst, count),
-            #[cfg(feature = "ecdaa")]
-            Self::Ecdaa(x) => marshal_helper(x, dst, count),
-            #[cfg(feature = "sm2")]
-            Self::Sm2(x) => marshal_helper(x, dst, count),
-            #[cfg(feature = "ecschnorr")]
-            Self::Ecschnorr(x) => marshal_helper(x, dst, count),
             #[cfg(feature = "eddsa")]
             Self::Eddsa(x) => marshal_helper(x, dst, count),
             #[cfg(feature = "hash_eddsa")]
@@ -448,12 +348,6 @@ impl<'a> Unmarshal<'a> for TpmtSignature<'a> {
             Alg::RSAPSS => Self::Rsapss(Unmarshal::unmarshal(src)?),
             #[cfg(feature = "ecdsa")]
             Alg::ECDSA => Self::Ecdsa(Unmarshal::unmarshal(src)?),
-            #[cfg(feature = "ecdaa")]
-            Alg::ECDAA => Self::Ecdaa(Unmarshal::unmarshal(src)?),
-            #[cfg(feature = "sm2")]
-            Alg::SM2 => Self::Sm2(Unmarshal::unmarshal(src)?),
-            #[cfg(feature = "ecschnorr")]
-            Alg::ECSCHNORR => Self::Ecschnorr(Unmarshal::unmarshal(src)?),
             #[cfg(feature = "eddsa")]
             Alg::EDDSA => Self::Eddsa(Unmarshal::unmarshal(src)?),
             #[cfg(feature = "hash_eddsa")]
@@ -506,12 +400,6 @@ pub enum TpmtSigScheme {
     Rsapss(TpmiAlgHash),
     #[cfg(feature = "ecdsa")]
     Ecdsa(TpmiAlgHash),
-    #[cfg(feature = "ecdaa")]
-    Ecdaa(TpmsSchemeEcdaa),
-    #[cfg(feature = "sm2")]
-    Sm2(TpmiAlgHash),
-    #[cfg(feature = "ecschnorr")]
-    Ecschnorr(TpmiAlgHash),
     #[cfg(feature = "eddsa")]
     Eddsa,
     #[cfg(feature = "hash_eddsa")]
@@ -533,12 +421,6 @@ impl TpmtSigScheme {
             Self::Rsapss(_) => Alg::RSAPSS,
             #[cfg(feature = "ecdsa")]
             Self::Ecdsa(_) => Alg::ECDSA,
-            #[cfg(feature = "ecdaa")]
-            Self::Ecdaa(_) => Alg::ECDAA,
-            #[cfg(feature = "sm2")]
-            Self::Sm2(_) => Alg::SM2,
-            #[cfg(feature = "ecschnorr")]
-            Self::Ecschnorr(_) => Alg::ECSCHNORR,
             #[cfg(feature = "eddsa")]
             Self::Eddsa => Alg::EDDSA,
             #[cfg(feature = "hash_eddsa")]
@@ -560,12 +442,6 @@ impl TpmtSigScheme {
             Self::Rsapss(h) => Some(h),
             #[cfg(feature = "ecdsa")]
             Self::Ecdsa(h) => Some(h),
-            #[cfg(feature = "ecdaa")]
-            Self::Ecdaa(s) => Some(s.hash_alg),
-            #[cfg(feature = "sm2")]
-            Self::Sm2(h) => Some(h),
-            #[cfg(feature = "ecschnorr")]
-            Self::Ecschnorr(h) => Some(h),
             #[cfg(feature = "eddsa")]
             Self::Eddsa => None,
             #[cfg(feature = "hash_eddsa")]
@@ -579,12 +455,7 @@ impl TpmtSigScheme {
 }
 
 impl Marshal for Option<TpmtSigScheme> {
-    const MAX_SIZE: usize = Alg::MAX_SIZE
-        + max!(
-            TpmiAlgHash::MAX_SIZE,
-            #[cfg(feature = "ecdaa")]
-            TpmsSchemeEcdaa::MAX_SIZE,
-        );
+    const MAX_SIZE: usize = Alg::MAX_SIZE + TpmiAlgHash::MAX_SIZE;
     type MaxBuffer = [u8; Self::MAX_SIZE];
 
     fn marshal(&self, dst: &mut Self::MaxBuffer) -> usize {
@@ -600,12 +471,6 @@ impl Marshal for Option<TpmtSigScheme> {
             TpmtSigScheme::Rsapss(x) => marshal_helper(x, dst, count),
             #[cfg(feature = "ecdsa")]
             TpmtSigScheme::Ecdsa(x) => marshal_helper(x, dst, count),
-            #[cfg(feature = "ecdaa")]
-            TpmtSigScheme::Ecdaa(x) => marshal_helper(x, dst, count),
-            #[cfg(feature = "sm2")]
-            TpmtSigScheme::Sm2(x) => marshal_helper(x, dst, count),
-            #[cfg(feature = "ecschnorr")]
-            TpmtSigScheme::Ecschnorr(x) => marshal_helper(x, dst, count),
             #[cfg(feature = "eddsa")]
             TpmtSigScheme::Eddsa => count,
             #[cfg(feature = "hash_eddsa")]
@@ -632,12 +497,6 @@ impl<'a> Unmarshal<'a> for Option<TpmtSigScheme> {
             Alg::RSAPSS => TpmtSigScheme::Rsapss(Unmarshal::unmarshal(src)?),
             #[cfg(feature = "ecdsa")]
             Alg::ECDSA => TpmtSigScheme::Ecdsa(Unmarshal::unmarshal(src)?),
-            #[cfg(feature = "ecdaa")]
-            Alg::ECDAA => TpmtSigScheme::Ecdaa(Unmarshal::unmarshal(src)?),
-            #[cfg(feature = "sm2")]
-            Alg::SM2 => TpmtSigScheme::Sm2(Unmarshal::unmarshal(src)?),
-            #[cfg(feature = "ecschnorr")]
-            Alg::ECSCHNORR => TpmtSigScheme::Ecschnorr(Unmarshal::unmarshal(src)?),
             #[cfg(feature = "eddsa")]
             Alg::EDDSA => TpmtSigScheme::Eddsa,
             #[cfg(feature = "hash_eddsa")]
@@ -653,7 +512,7 @@ impl<'a> Unmarshal<'a> for Option<TpmtSigScheme> {
 
 /// `TPMT_RSA_SCHEME` structure defined in TPM 2.0 Part 2: Structures, Section 11.2.1.3 (Table 182).
 ///
-/// Tagged RSA scheme structure specifying an RSA scheme (RSAPSS, RSASSA, OAEP, RSAES) and associated hash algorithm.
+/// Tagged RSA scheme structure specifying an RSA scheme (RSAPSS, RSASSA, OAEP) and associated hash algorithm.
 #[doc(alias = "TPMT_RSA_SCHEME")]
 #[doc(alias = "TPMU_RSA_SCHEME")]
 #[cfg(feature = "rsa")]
@@ -661,8 +520,6 @@ impl<'a> Unmarshal<'a> for Option<TpmtSigScheme> {
 pub enum TpmtRsaScheme {
     #[cfg(feature = "rsassa")]
     Rsassa(TpmiAlgHash),
-    #[cfg(feature = "rsaes")]
-    Rsaes,
     #[cfg(feature = "rsapss")]
     Rsapss(TpmiAlgHash),
     Oaep(TpmiAlgHash),
@@ -675,8 +532,6 @@ impl TpmtRsaScheme {
         match self {
             #[cfg(feature = "rsassa")]
             Self::Rsassa(_) => Alg::RSASSA,
-            #[cfg(feature = "rsaes")]
-            Self::Rsaes => Alg::RSAES,
             #[cfg(feature = "rsapss")]
             Self::Rsapss(_) => Alg::RSAPSS,
             Self::Oaep(_) => Alg::OAEP,
@@ -696,8 +551,6 @@ impl Marshal for Option<TpmtRsaScheme> {
         match s {
             #[cfg(feature = "rsassa")]
             TpmtRsaScheme::Rsassa(x) => marshal_helper(x, dst, count),
-            #[cfg(feature = "rsaes")]
-            TpmtRsaScheme::Rsaes => count,
             #[cfg(feature = "rsapss")]
             TpmtRsaScheme::Rsapss(x) => marshal_helper(x, dst, count),
             TpmtRsaScheme::Oaep(x) => marshal_helper(x, dst, count),
@@ -715,8 +568,6 @@ impl<'a> Unmarshal<'a> for Option<TpmtRsaScheme> {
         Ok(Some(match alg {
             #[cfg(feature = "rsassa")]
             Alg::RSASSA => TpmtRsaScheme::Rsassa(Unmarshal::unmarshal(src)?),
-            #[cfg(feature = "rsaes")]
-            Alg::RSAES => TpmtRsaScheme::Rsaes,
             #[cfg(feature = "rsapss")]
             Alg::RSAPSS => TpmtRsaScheme::Rsapss(Unmarshal::unmarshal(src)?),
             Alg::OAEP => TpmtRsaScheme::Oaep(Unmarshal::unmarshal(src)?),
@@ -727,12 +578,10 @@ impl<'a> Unmarshal<'a> for Option<TpmtRsaScheme> {
 
 /// `TPMT_RSA_DECRYPT` structure defined in TPM 2.0 Part 2: Structures
 ///
-/// Tagged RSA decryption scheme structure specifying an RSA decryption scheme (RSAES or OAEP) and associated hash algorithm.
+/// Tagged RSA decryption scheme structure specifying RSA-OAEP and its associated hash algorithm.
 #[doc(alias = "TPMT_RSA_DECRYPT")]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum TpmtRsaDecrypt {
-    #[cfg(feature = "rsaes")]
-    Rsaes,
     Oaep(TpmiAlgHash),
 }
 
@@ -740,8 +589,6 @@ impl TpmtRsaDecrypt {
     #[doc(alias = "TPMI_ALG_RSA_DECRYPT")]
     pub const fn scheme(self) -> Alg {
         match self {
-            #[cfg(feature = "rsaes")]
-            Self::Rsaes => Alg::RSAES,
             Self::Oaep(_) => Alg::OAEP,
         }
     }
@@ -758,8 +605,6 @@ impl Marshal for Option<TpmtRsaDecrypt> {
         let count = marshal_helper(&s.scheme(), dst, 0);
         match s {
             TpmtRsaDecrypt::Oaep(x) => marshal_helper(x, dst, count),
-            #[cfg(feature = "rsaes")]
-            TpmtRsaDecrypt::Rsaes => count,
         }
     }
 }
@@ -771,8 +616,6 @@ impl<'a> Unmarshal<'a> for Option<TpmtRsaDecrypt> {
             return Ok(None);
         }
         Ok(Some(match alg {
-            #[cfg(feature = "rsaes")]
-            Alg::RSAES => TpmtRsaDecrypt::Rsaes,
             Alg::OAEP => TpmtRsaDecrypt::Oaep(Unmarshal::unmarshal(src)?),
             _ => return Err(UnmarshalError::Value),
         }))
@@ -785,8 +628,6 @@ impl TryFrom<TpmtRsaScheme> for TpmtRsaDecrypt {
 
     fn try_from(scheme: TpmtRsaScheme) -> Result<Self, Self::Error> {
         match scheme {
-            #[cfg(feature = "rsaes")]
-            TpmtRsaScheme::Rsaes => Ok(Self::Rsaes),
             TpmtRsaScheme::Oaep(s) => Ok(Self::Oaep(s)),
             #[cfg(any(feature = "rsassa", feature = "rsapss"))]
             _ => Err(()),
@@ -798,8 +639,6 @@ impl TryFrom<TpmtRsaScheme> for TpmtRsaDecrypt {
 impl From<TpmtRsaDecrypt> for TpmtRsaScheme {
     fn from(scheme: TpmtRsaDecrypt) -> Self {
         match scheme {
-            #[cfg(feature = "rsaes")]
-            TpmtRsaDecrypt::Rsaes => Self::Rsaes,
             TpmtRsaDecrypt::Oaep(s) => Self::Oaep(s),
         }
     }
@@ -807,7 +646,7 @@ impl From<TpmtRsaDecrypt> for TpmtRsaScheme {
 
 /// `TPMT_ECC_SCHEME` structure defined in TPM 2.0 Part 2: Structures, Section 11.2.2.5 (Table 193).
 ///
-/// Tagged ECC scheme structure specifying an ECC scheme (ECDSA, ECDAA, SM2, ECSchnorr, ECDH, ECMQV, EdDSA, HashEdDSA) and associated parameters.
+/// Tagged ECC scheme structure specifying an ECC scheme (ECDSA, ECDH, EdDSA, HashEdDSA) and associated parameters.
 #[doc(alias = "TPMT_ECC_SCHEME")]
 #[doc(alias = "TPMU_ECC_SCHEME")]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -816,14 +655,6 @@ pub enum TpmtEccScheme {
     Ecdsa(TpmiAlgHash),
     #[cfg(feature = "ecc")]
     Ecdh(TpmiAlgHash),
-    #[cfg(feature = "ecdaa")]
-    Ecdaa(TpmsSchemeEcdaa),
-    #[cfg(feature = "sm2")]
-    Sm2(TpmiAlgHash),
-    #[cfg(feature = "ecschnorr")]
-    Ecschnorr(TpmiAlgHash),
-    #[cfg(feature = "ecmqv")]
-    Ecmqv(TpmiAlgHash),
     #[cfg(feature = "eddsa")]
     Eddsa,
     #[cfg(feature = "hash_eddsa")]
@@ -838,14 +669,6 @@ impl TpmtEccScheme {
             Self::Ecdsa(_) => Alg::ECDSA,
             #[cfg(feature = "ecc")]
             Self::Ecdh(_) => Alg::ECDH,
-            #[cfg(feature = "ecdaa")]
-            Self::Ecdaa(_) => Alg::ECDAA,
-            #[cfg(feature = "sm2")]
-            Self::Sm2(_) => Alg::SM2,
-            #[cfg(feature = "ecschnorr")]
-            Self::Ecschnorr(_) => Alg::ECSCHNORR,
-            #[cfg(feature = "ecmqv")]
-            Self::Ecmqv(_) => Alg::ECMQV,
             #[cfg(feature = "eddsa")]
             Self::Eddsa => Alg::EDDSA,
             #[cfg(feature = "hash_eddsa")]
@@ -855,12 +678,7 @@ impl TpmtEccScheme {
 }
 
 impl Marshal for Option<TpmtEccScheme> {
-    const MAX_SIZE: usize = Alg::MAX_SIZE
-        + max!(
-            TpmiAlgHash::MAX_SIZE,
-            #[cfg(feature = "ecdaa")]
-            TpmsSchemeEcdaa::MAX_SIZE,
-        );
+    const MAX_SIZE: usize = Alg::MAX_SIZE + TpmiAlgHash::MAX_SIZE;
     type MaxBuffer = [u8; Self::MAX_SIZE];
 
     // If `ecc` is disabled, `TpmtEccScheme` is empty.
@@ -877,14 +695,6 @@ impl Marshal for Option<TpmtEccScheme> {
             TpmtEccScheme::Ecdsa(x) => marshal_helper(&x, dst, count),
             #[cfg(feature = "ecc")]
             TpmtEccScheme::Ecdh(x) => marshal_helper(&x, dst, count),
-            #[cfg(feature = "ecdaa")]
-            TpmtEccScheme::Ecdaa(x) => marshal_helper(&x, dst, count),
-            #[cfg(feature = "sm2")]
-            TpmtEccScheme::Sm2(x) => marshal_helper(&x, dst, count),
-            #[cfg(feature = "ecschnorr")]
-            TpmtEccScheme::Ecschnorr(x) => marshal_helper(&x, dst, count),
-            #[cfg(feature = "ecmqv")]
-            TpmtEccScheme::Ecmqv(x) => marshal_helper(&x, dst, count),
             #[cfg(feature = "eddsa")]
             TpmtEccScheme::Eddsa => count,
             #[cfg(feature = "hash_eddsa")]
@@ -906,14 +716,6 @@ impl<'a> Unmarshal<'a> for Option<TpmtEccScheme> {
             Alg::ECDSA => TpmtEccScheme::Ecdsa(Unmarshal::unmarshal(src)?),
             #[cfg(feature = "ecc")]
             Alg::ECDH => TpmtEccScheme::Ecdh(Unmarshal::unmarshal(src)?),
-            #[cfg(feature = "ecdaa")]
-            Alg::ECDAA => TpmtEccScheme::Ecdaa(Unmarshal::unmarshal(src)?),
-            #[cfg(feature = "sm2")]
-            Alg::SM2 => TpmtEccScheme::Sm2(Unmarshal::unmarshal(src)?),
-            #[cfg(feature = "ecschnorr")]
-            Alg::ECSCHNORR => TpmtEccScheme::Ecschnorr(Unmarshal::unmarshal(src)?),
-            #[cfg(feature = "ecmqv")]
-            Alg::ECMQV => TpmtEccScheme::Ecmqv(Unmarshal::unmarshal(src)?),
             #[cfg(feature = "eddsa")]
             Alg::EDDSA => TpmtEccScheme::Eddsa,
             #[cfg(feature = "hash_eddsa")]
@@ -945,12 +747,6 @@ impl TryFrom<TpmtEccScheme> for TpmtSigScheme {
         match scheme {
             #[cfg(feature = "ecdsa")]
             TpmtEccScheme::Ecdsa(s) => Ok(Self::Ecdsa(s)),
-            #[cfg(feature = "ecdaa")]
-            TpmtEccScheme::Ecdaa(s) => Ok(Self::Ecdaa(s)),
-            #[cfg(feature = "sm2")]
-            TpmtEccScheme::Sm2(s) => Ok(Self::Sm2(s)),
-            #[cfg(feature = "ecschnorr")]
-            TpmtEccScheme::Ecschnorr(s) => Ok(Self::Ecschnorr(s)),
             #[cfg(feature = "eddsa")]
             TpmtEccScheme::Eddsa => Ok(Self::Eddsa),
             #[cfg(feature = "hash_eddsa")]
@@ -1354,7 +1150,7 @@ impl<'a> Unmarshal<'a> for TpmtTkHashcheck<'a> {
 #[doc(alias = "TPMT_PUBLIC")]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct TpmtPublic<'a> {
-    pub name_alg: Option<TpmiAlgHash>,
+    pub name_alg: TpmiAlgHash,
     pub object_attributes: TpmaObject,
     pub auth_policy: Tpm2bDigest<'a>,
     pub parms_and_id: PublicParmsAndId<'a>,
@@ -1372,7 +1168,7 @@ impl TpmtPublic<'_> {
 
 impl Marshal for TpmtPublic<'_> {
     const MAX_SIZE: usize = Alg::MAX_SIZE
-        + <Option<TpmiAlgHash>>::MAX_SIZE
+        + TpmiAlgHash::MAX_SIZE
         + TpmaObject::MAX_SIZE
         + Tpm2bDigest::MAX_SIZE
         + PublicParmsAndId::MAX_SIZE;

@@ -11,11 +11,9 @@ use crate::crypto::CryptoError;
 /// initialized with a key. See the [module documentation](super) for how to
 /// implement this trait.
 pub trait Hmac {
-    type Sha1: HmacState<20>;
     type Sha256: HmacState<32>;
     type Sha384: HmacState<48>;
     type Sha512: HmacState<64>;
-    type Sm3_256: HmacState<32>;
     type Sha3_256: HmacState<32>;
     type Sha3_384: HmacState<48>;
     type Sha3_512: HmacState<64>;

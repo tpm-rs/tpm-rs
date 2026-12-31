@@ -31,7 +31,7 @@ pub(crate) const TRANSIENT_FIRST: u32 = 0x8000_0000;
 pub enum SequenceType {
     /// Plain hash sequence (`TPM2_HashSequenceStart`).
     Hash,
-    /// HMAC/MAC sequence (`TPM2_HMAC_Start` / `TPM2_MAC_Start`).
+    /// HMAC sequence (`TPM2_HMAC_Start`).
     Hmac,
     /// PCR event sequence (`TPM2_HashSequenceStart` with `TPM_ALG_NULL`).
     Event,
@@ -457,7 +457,7 @@ impl<C: Crypto> LoadedObject<C> {
     /// Returns whether this object may act as a Storage Parent (`ObjectIsParent`)
     /// for `TPM2_Create`, `TPM2_Load`, and `TPM2_Import`.
     ///
-    /// Per `#364`, derivation parents (`KeyedHash`) and dual-use/X509 keys are
+    /// Per `#364`, derivation parents (`KeyedHash`) and dual-use keys are
     /// excluded, and external objects (`LoadExternal`) are never parents.
     pub const fn is_storage_parent(&self) -> bool {
         !self.is_external
@@ -466,7 +466,6 @@ impl<C: Crypto> LoadedObject<C> {
             && self.object_attributes.contains(TpmaObject::RESTRICTED)
             && self.object_attributes.contains(TpmaObject::DECRYPT)
             && !self.object_attributes.contains(TpmaObject::SIGN_ENCRYPT)
-            && !self.object_attributes.contains(TpmaObject::X509_SIGN)
             && matches!(
                 self.key,
                 ObjectKey::Rsa { .. }
@@ -537,7 +536,7 @@ impl<C: Crypto> LoadedObject<C> {
             }
         };
         Ok(TpmtPublic {
-            name_alg: Some(self.name_alg),
+            name_alg: self.name_alg,
             object_attributes: self.object_attributes,
             auth_policy,
             parms_and_id,

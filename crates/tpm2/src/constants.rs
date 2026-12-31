@@ -31,7 +31,7 @@ pub struct Alg(u16);
 /// checks that a value is in a valid range, the defined constants
 /// (e.g., [`Self::KEYEDHASH`]) will fail at compile time if an incorrect value is used.
 /// Processing logic rarely uses these constants, instead relying on enums for
-/// specific types (e.g., [`TpmiAlgSymMode`](crate::structures::TpmiAlgSymMode)).
+/// specific types (e.g., [`TpmiAlgCipherMode`](crate::structures::TpmiAlgCipherMode)).
 impl Alg {
     /// Creates a new [`Alg`] from raw 16-bit algorithm ID numerical value.
     ///
@@ -70,20 +70,15 @@ impl Alg {
     pub const HASH_MLDSA: Self = Self::new(0x00A2);
 
     // Hash Algorithms
-    pub const SHA1: Self = Self::new(0x0004);
     pub const SHA256: Self = Self::new(0x000B);
     pub const SHA384: Self = Self::new(0x000C);
     pub const SHA512: Self = Self::new(0x000D);
-    pub const SM3_256: Self = Self::new(0x0012);
     pub const SHA3_256: Self = Self::new(0x0027);
     pub const SHA3_384: Self = Self::new(0x0028);
     pub const SHA3_512: Self = Self::new(0x0029);
 
     // Block Ciphers
-    pub const TDES: Self = Self::new(0x0003);
     pub const AES: Self = Self::new(0x0006);
-    pub const SM4: Self = Self::new(0x0013);
-    pub const CAMELLIA: Self = Self::new(0x0026);
 
     // Block Cipher Modes
     pub const CTR: Self = Self::new(0x0040);
@@ -94,27 +89,20 @@ impl Alg {
 
     // Message Authentication Codes
     pub const HMAC: Self = Self::new(0x0005);
-    pub const CMAC: Self = Self::new(0x003F);
 
     // Key Derivation Functions
     pub const HKDF: Self = Self::new(0x001F);
     pub const KDF1_SP800_56A: Self = Self::new(0x0020);
-    pub const KDF2: Self = Self::new(0x0021);
     pub const KDF1_SP800_108: Self = Self::new(0x0022);
 
     // RSA Schemes
     pub const RSASSA: Self = Self::new(0x0014);
-    pub const RSAES: Self = Self::new(0x0015);
     pub const RSAPSS: Self = Self::new(0x0016);
     pub const OAEP: Self = Self::new(0x0017);
 
     // ECC Schemes
     pub const ECDSA: Self = Self::new(0x0018);
     pub const ECDH: Self = Self::new(0x0019);
-    pub const ECDAA: Self = Self::new(0x001A);
-    pub const SM2: Self = Self::new(0x001B);
-    pub const ECSCHNORR: Self = Self::new(0x001C);
-    pub const ECMQV: Self = Self::new(0x001D);
     pub const EDDSA: Self = Self::new(0x0060);
     pub const HASH_EDDSA: Self = Self::new(0x0061);
 
@@ -166,39 +154,27 @@ impl fmt::Debug for Alg {
             Self::MLKEM => write!(f, "Alg::MLKEM"),
             Self::MLDSA => write!(f, "Alg::MLDSA"),
             Self::HASH_MLDSA => write!(f, "Alg::HASH_MLDSA"),
-            Self::SHA1 => write!(f, "Alg::SHA1"),
             Self::SHA256 => write!(f, "Alg::SHA256"),
             Self::SHA384 => write!(f, "Alg::SHA384"),
             Self::SHA512 => write!(f, "Alg::SHA512"),
-            Self::SM3_256 => write!(f, "Alg::SM3_256"),
             Self::SHA3_256 => write!(f, "Alg::SHA3_256"),
             Self::SHA3_384 => write!(f, "Alg::SHA3_384"),
             Self::SHA3_512 => write!(f, "Alg::SHA3_512"),
-            Self::TDES => write!(f, "Alg::TDES"),
             Self::AES => write!(f, "Alg::AES"),
-            Self::SM4 => write!(f, "Alg::SM4"),
-            Self::CAMELLIA => write!(f, "Alg::CAMELLIA"),
             Self::CTR => write!(f, "Alg::CTR"),
             Self::OFB => write!(f, "Alg::OFB"),
             Self::CBC => write!(f, "Alg::CBC"),
             Self::CFB => write!(f, "Alg::CFB"),
             Self::ECB => write!(f, "Alg::ECB"),
             Self::HMAC => write!(f, "Alg::HMAC"),
-            Self::CMAC => write!(f, "Alg::CMAC"),
             Self::HKDF => write!(f, "Alg::HKDF"),
             Self::KDF1_SP800_56A => write!(f, "Alg::KDF1_SP800_56A"),
-            Self::KDF2 => write!(f, "Alg::KDF2"),
             Self::KDF1_SP800_108 => write!(f, "Alg::KDF1_SP800_108"),
             Self::RSASSA => write!(f, "Alg::RSASSA"),
             Self::RSAPSS => write!(f, "Alg::RSAPSS"),
-            Self::RSAES => write!(f, "Alg::RSAES"),
             Self::OAEP => write!(f, "Alg::OAEP"),
             Self::ECDSA => write!(f, "Alg::ECDSA"),
-            Self::ECSCHNORR => write!(f, "Alg::ECSCHNORR"),
-            Self::ECDAA => write!(f, "Alg::ECDAA"),
             Self::ECDH => write!(f, "Alg::ECDH"),
-            Self::ECMQV => write!(f, "Alg::ECMQV"),
-            Self::SM2 => write!(f, "Alg::SM2"),
             Self::EDDSA => write!(f, "Alg::EDDSA"),
             Self::HASH_EDDSA => write!(f, "Alg::HASH_EDDSA"),
             Self::NULL => write!(f, "Alg::NULL"),
@@ -211,7 +187,7 @@ impl fmt::Debug for Alg {
 
 /// `TPM_ECC_CURVE` and `TPMI_ECC_CURVE` defined in TPM 2.0 Part 2: Structures, Section 6.4 (Table 10) and Section 9.7 (Table 38).
 ///
-/// Defines ECC curve identifiers supported by the TPM (NIST, Brainpool, Barreto-Naehrig, SM2, Edwards/Curve25519/448).
+/// Defines ECC curve identifiers supported by the TPM (NIST P-256/384/521 and Curve25519/448).
 /// Used in ECC parameter definitions, ephemeral key generation, and curve capability queries (`TPML_ECC_CURVE`).
 ///
 /// Note: `TPM_ECC_NONE` is omitted as it is not used in the TPM 2.0 specification.
@@ -219,28 +195,12 @@ impl fmt::Debug for Alg {
 #[doc(alias = "TPMI_ECC_CURVE")]
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
 pub enum TpmEccCurve {
-    #[cfg(feature = "nist_p192")]
-    NistP192 = 0x0001,
-    #[cfg(feature = "nist_p224")]
-    NistP224 = 0x0002,
     #[cfg(feature = "nist_p256")]
     NistP256 = 0x0003,
     #[cfg(feature = "nist_p384")]
     NistP384 = 0x0004,
     #[cfg(feature = "nist_p521")]
     NistP521 = 0x0005,
-    #[cfg(feature = "bn_p256")]
-    BNP256 = 0x0010,
-    #[cfg(feature = "bn_p638")]
-    BNP638 = 0x0011,
-    #[cfg(feature = "sm2_p256")]
-    SM2P256 = 0x0020,
-    #[cfg(feature = "bp_p256_r1")]
-    BpP256R1 = 0x0030,
-    #[cfg(feature = "bp_p384_r1")]
-    BpP384R1 = 0x0031,
-    #[cfg(feature = "bp_p512_r1")]
-    BpP512R1 = 0x0032,
     #[cfg(feature = "curve25519")]
     Curve25519 = 0x0040,
     #[cfg(feature = "curve448")]
@@ -249,28 +209,12 @@ pub enum TpmEccCurve {
 
 impl TpmEccCurve {
     pub const ALL: &[Self] = &[
-        #[cfg(feature = "nist_p192")]
-        Self::NistP192,
-        #[cfg(feature = "nist_p224")]
-        Self::NistP224,
         #[cfg(feature = "nist_p256")]
         Self::NistP256,
         #[cfg(feature = "nist_p384")]
         Self::NistP384,
         #[cfg(feature = "nist_p521")]
         Self::NistP521,
-        #[cfg(feature = "bn_p256")]
-        Self::BNP256,
-        #[cfg(feature = "bn_p638")]
-        Self::BNP638,
-        #[cfg(feature = "sm2_p256")]
-        Self::SM2P256,
-        #[cfg(feature = "bp_p256_r1")]
-        Self::BpP256R1,
-        #[cfg(feature = "bp_p384_r1")]
-        Self::BpP384R1,
-        #[cfg(feature = "bp_p512_r1")]
-        Self::BpP512R1,
         #[cfg(feature = "curve25519")]
         Self::Curve25519,
         #[cfg(feature = "curve448")]
@@ -289,32 +233,16 @@ impl TpmEccCurve {
 
     pub const fn key_bits(self) -> u16 {
         match self {
-            #[cfg(feature = "nist_p192")]
-            Self::NistP192 => 192,
-            #[cfg(feature = "nist_p224")]
-            Self::NistP224 => 224,
             #[cfg(feature = "nist_p256")]
             Self::NistP256 => 256,
-            #[cfg(feature = "bn_p256")]
-            Self::BNP256 => 256,
-            #[cfg(feature = "sm2_p256")]
-            Self::SM2P256 => 256,
-            #[cfg(feature = "bp_p256_r1")]
-            Self::BpP256R1 => 256,
             #[cfg(feature = "curve25519")]
             Self::Curve25519 => 256,
             #[cfg(feature = "nist_p384")]
             Self::NistP384 => 384,
-            #[cfg(feature = "bp_p384_r1")]
-            Self::BpP384R1 => 384,
             #[cfg(feature = "curve448")]
             Self::Curve448 => 448,
-            #[cfg(feature = "bp_p512_r1")]
-            Self::BpP512R1 => 512,
             #[cfg(feature = "nist_p521")]
             Self::NistP521 => 521,
-            #[cfg(feature = "bn_p638")]
-            Self::BNP638 => 638,
         }
     }
     pub const fn key_bytes(self) -> usize {
@@ -381,10 +309,7 @@ impl TpmCc {
     pub const HierarchyChangeAuth: Self = Self::new(0x00000129);
     pub const NVDefineSpace: Self = Self::new(0x0000012A);
     pub const PCRAllocate: Self = Self::new(0x0000012B);
-    pub const PCRSetAuthPolicy: Self = Self::new(0x0000012C);
-    pub const PPCommands: Self = Self::new(0x0000012D);
     pub const SetPrimaryPolicy: Self = Self::new(0x0000012E);
-    pub const FieldUpgradeStart: Self = Self::new(0x0000012F);
     pub const ClockRateAdjust: Self = Self::new(0x00000130);
     pub const CreatePrimary: Self = Self::new(0x00000131);
     pub const NVGlobalWriteLock: Self = Self::new(0x00000132);
@@ -400,9 +325,7 @@ impl TpmCc {
     pub const PCREvent: Self = Self::new(0x0000013C);
     pub const PCRReset: Self = Self::new(0x0000013D);
     pub const SequenceComplete: Self = Self::new(0x0000013E);
-    pub const SetAlgorithmSet: Self = Self::new(0x0000013F);
     pub const SetCommandCodeAuditStatus: Self = Self::new(0x00000140);
-    pub const FieldUpgradeData: Self = Self::new(0x00000141);
     pub const IncrementalSelfTest: Self = Self::new(0x00000142);
     pub const SelfTest: Self = Self::new(0x00000143);
     pub const Startup: Self = Self::new(0x00000144);
@@ -422,16 +345,12 @@ impl TpmCc {
     pub const Rewrap: Self = Self::new(0x00000152);
     pub const Create: Self = Self::new(0x00000153);
     pub const ECDHZGen: Self = Self::new(0x00000154);
-    pub const MAC: Self = Self::new(0x00000155);
-    pub const Hmac: Self = Self::MAC;
-    pub const HMAC: Self = Self::MAC;
+    pub const HMAC: Self = Self::new(0x00000155);
     pub const Import: Self = Self::new(0x00000156);
     pub const Load: Self = Self::new(0x00000157);
     pub const Quote: Self = Self::new(0x00000158);
     pub const RSADecrypt: Self = Self::new(0x00000159);
-    pub const MACStart: Self = Self::new(0x0000015B);
-    pub const HmacStart: Self = Self::MACStart;
-    pub const HMACStart: Self = Self::MACStart;
+    pub const HMACStart: Self = Self::new(0x0000015B);
     pub const SequenceUpdate: Self = Self::new(0x0000015C);
     pub const Sign: Self = Self::new(0x0000015D);
     pub const Unseal: Self = Self::new(0x0000015E);
@@ -458,7 +377,6 @@ impl TpmCc {
     pub const StartAuthSession: Self = Self::new(0x00000176);
     pub const VerifySignature: Self = Self::new(0x00000177);
     pub const ECCParameters: Self = Self::new(0x00000178);
-    pub const FirmwareRead: Self = Self::new(0x00000179);
     pub const GetCapability: Self = Self::new(0x0000017A);
     pub const GetRandom: Self = Self::new(0x0000017B);
     pub const GetTestResult: Self = Self::new(0x0000017C);
@@ -468,35 +386,22 @@ impl TpmCc {
     pub const PolicyRestart: Self = Self::new(0x00000180);
     pub const ReadClock: Self = Self::new(0x00000181);
     pub const PCRExtend: Self = Self::new(0x00000182);
-    pub const PCRSetAuthValue: Self = Self::new(0x00000183);
     pub const NVCertify: Self = Self::new(0x00000184);
     pub const EventSequenceComplete: Self = Self::new(0x00000185);
     pub const HashSequenceStart: Self = Self::new(0x00000186);
-    pub const PolicyPhysicalPresence: Self = Self::new(0x00000187);
     pub const PolicyDuplicationSelect: Self = Self::new(0x00000188);
     pub const PolicyGetDigest: Self = Self::new(0x00000189);
     pub const TestParms: Self = Self::new(0x0000018A);
-    pub const Commit: Self = Self::new(0x0000018B);
     pub const PolicyPassword: Self = Self::new(0x0000018C);
-    pub const ZGen2Phase: Self = Self::new(0x0000018D);
-    pub const ECEphemeral: Self = Self::new(0x0000018E);
     pub const PolicyNvWritten: Self = Self::new(0x0000018F);
     pub const PolicyTemplate: Self = Self::new(0x00000190);
     pub const CreateLoaded: Self = Self::new(0x00000191);
     pub const PolicyAuthorizeNV: Self = Self::new(0x00000192);
     pub const EncryptDecrypt2: Self = Self::new(0x00000193);
-    pub const ACGetCapability: Self = Self::new(0x00000194);
-    pub const ACSend: Self = Self::new(0x00000195);
-    pub const PolicyACSendSelect: Self = Self::new(0x00000196);
-    pub const CertifyX509: Self = Self::new(0x00000197);
-    pub const ACTSetTimeout: Self = Self::new(0x00000198);
-    pub const ECCEncrypt: Self = Self::new(0x00000199);
-    pub const ECCDecrypt: Self = Self::new(0x0000019A);
     pub const PolicyCapability: Self = Self::new(0x0000019B);
     pub const PolicyParameters: Self = Self::new(0x0000019C);
     pub const NVDefineSpace2: Self = Self::new(0x0000019D);
     pub const NVReadPublic2: Self = Self::new(0x0000019E);
-    pub const SetCapability: Self = Self::new(0x0000019F);
     pub const ReadOnlyControl: Self = Self::new(0x000001A0);
     pub const PolicyTransportSPDM: Self = Self::new(0x000001A1);
     pub const VerifySequenceComplete: Self = Self::new(0x000001A3);
@@ -1409,9 +1314,7 @@ mod tests {
         assert_eq!(format!("{:?}", Alg::NULL), "Alg::NULL");
         assert_eq!(format!("{:?}", Alg::KEYEDHASH), "Alg::KEYEDHASH");
         assert_eq!(format!("{:?}", Alg::SYMCIPHER), "Alg::SYMCIPHER");
-        assert_eq!(format!("{:?}", Alg::SM3_256), "Alg::SM3_256");
         assert_eq!(format!("{:?}", Alg::KDF1_SP800_56A), "Alg::KDF1_SP800_56A");
-        assert_eq!(format!("{:?}", Alg::ECSCHNORR), "Alg::ECSCHNORR");
         assert_eq!(format!("{:?}", Alg::MLKEM), "Alg::MLKEM");
         assert_eq!(format!("{:?}", Alg::MLDSA), "Alg::MLDSA");
         assert_eq!(format!("{:?}", Alg::HASH_MLDSA), "Alg::HASH_MLDSA");
@@ -1421,16 +1324,17 @@ mod tests {
     }
 
     #[test]
-    #[cfg(all(feature = "nist_p192", feature = "bp_p256_r1", feature = "curve448"))]
+    #[cfg(all(feature = "nist_p256", feature = "nist_p384", feature = "curve448"))]
     fn test_tpm_ecc_curve_conversions() {
         assert_eq!(core::mem::size_of::<TpmEccCurve>(), 1);
-        assert_eq!(u16::from(TpmEccCurve::NistP192), 0x0001);
-        assert_eq!(u16::from(TpmEccCurve::BpP256R1), 0x0030);
+        assert_eq!(u16::from(TpmEccCurve::NistP256), 0x0003);
+        assert_eq!(u16::from(TpmEccCurve::NistP384), 0x0004);
         assert_eq!(u16::from(TpmEccCurve::Curve448), 0x0041);
-        assert_eq!(TpmEccCurve::try_from(0x0001), Ok(TpmEccCurve::NistP192));
-        assert_eq!(TpmEccCurve::try_from(0x0030), Ok(TpmEccCurve::BpP256R1));
+        assert_eq!(TpmEccCurve::try_from(0x0003), Ok(TpmEccCurve::NistP256));
+        assert_eq!(TpmEccCurve::try_from(0x0004), Ok(TpmEccCurve::NistP384));
         assert_eq!(TpmEccCurve::try_from(0x0041), Ok(TpmEccCurve::Curve448));
         assert!(TpmEccCurve::try_from(0x0000).is_err());
+        assert!(TpmEccCurve::try_from(0x0001).is_err());
         assert!(TpmEccCurve::try_from(0x0042).is_err());
     }
 

@@ -52,10 +52,7 @@ fn signature_hash_alg(sig: TpmtSignature<'_>) -> Option<TpmiAlgHash> {
     match sig {
         TpmtSignature::Hmac(ha) => Some(ha.hash_alg()),
         TpmtSignature::Rsassa(s) | TpmtSignature::Rsapss(s) => Some(s.hash),
-        TpmtSignature::Ecdsa(s)
-        | TpmtSignature::Ecdaa(s)
-        | TpmtSignature::Sm2(s)
-        | TpmtSignature::Ecschnorr(s) => Some(s.hash),
+        TpmtSignature::Ecdsa(s) => Some(s.hash),
         TpmtSignature::HashMldsa(s) => Some(s.hash),
         TpmtSignature::Eddsa(_) | TpmtSignature::HashEddsa(_) | TpmtSignature::Mldsa(_) => None,
     }
@@ -169,7 +166,7 @@ fn build_verified_ticket<'a, P: Platform>(
 ///
 /// Implements v185 digest signing for pure ML-DSA (`allowExternalMu`),
 /// HashML-DSA (with optional `context`), RSA (`RSASSA` / `RSAPSS`), and ECC
-/// (`ECDSA`, `SM2`, and Curve25519 `Hash-EdDSA`).
+/// (`ECDSA` and Curve25519 `Hash-EdDSA`).
 pub(crate) fn sign_digest<P: Platform>(
     engine: &mut Engine<'_, P>,
     _locality: Locality,
@@ -196,11 +193,8 @@ pub(crate) fn sign_digest<P: Platform>(
     {
         return Err(TpmRc::KEY.with(Position::handle(1)));
     }
-    // Prohibit dual-use (`sign | decrypt`) and `x509sign` keys.
-    if obj
-        .object_attributes
-        .intersects(TpmaObject::DECRYPT | TpmaObject::X509_SIGN)
-    {
+    // Prohibit dual-use (`sign | decrypt`) keys.
+    if obj.object_attributes.contains(TpmaObject::DECRYPT) {
         return Err(TpmRc::ATTRIBUTES.with(Position::handle(1)));
     }
 
@@ -263,7 +257,6 @@ pub(crate) fn sign_digest<P: Platform>(
         ObjectKey::Ecc { parms, .. } => {
             let (sig_scheme, hash_alg) = match parms.scheme {
                 Some(TpmtEccScheme::Ecdsa(h)) => (TpmtSigScheme::Ecdsa(h), h),
-                Some(TpmtEccScheme::Sm2(h)) => (TpmtSigScheme::Sm2(h), h),
                 Some(TpmtEccScheme::HashEddsa) => {
                     // Part 1 §44.3.2: Curve25519 Hash-EdDSA uses 64-byte SHA-512;
                     // Curve448 Hash-EdDSA uses SHAKE256-512 which has no
@@ -341,7 +334,7 @@ pub(crate) fn sign_digest<P: Platform>(
 /// (`allowExternalMu`, returning a NULL `TPM_ST_VERIFIED` ticket per v185
 /// errata), HashML-DSA (with optional `context`, returning a NULL
 /// `TPM_ST_VERIFIED` ticket when `context` is non-empty), RSA (`RSASSA` /
-/// `RSAPSS`), and ECC (`ECDSA`, `SM2`, and Curve25519 `Hash-EdDSA`), returning
+/// `RSAPSS`), and ECC (`ECDSA` and Curve25519 `Hash-EdDSA`), returning
 /// an HMAC-signed `TPM_ST_DIGEST_VERIFIED` ticket unless in `TPM_RH_NULL`
 /// (which returns a NULL `TPM_ST_VERIFIED` ticket).
 pub(crate) fn verify_digest_signature<P: Platform>(
@@ -371,11 +364,8 @@ pub(crate) fn verify_digest_signature<P: Platform>(
     if matches!(obj.key, ObjectKey::Sym { .. } | ObjectKey::Mlkem { .. }) {
         return Err(TpmRc::KEY.with(Position::handle(1)));
     }
-    // #364: prohibit dual-use (`sign | decrypt`) and deprecated `x509sign` keys.
-    if obj
-        .object_attributes
-        .intersects(TpmaObject::DECRYPT | TpmaObject::X509_SIGN)
-    {
+    // #364: prohibit dual-use (`sign | decrypt`) keys.
+    if obj.object_attributes.contains(TpmaObject::DECRYPT) {
         return Err(TpmRc::ATTRIBUTES.with(Position::handle(1)));
     }
 
@@ -485,7 +475,7 @@ pub(crate) fn verify_digest_signature<P: Platform>(
         }
         ObjectKey::Ecc { parms, public, .. } => {
             let hash_alg = match parms.scheme {
-                Some(TpmtEccScheme::Ecdsa(h) | TpmtEccScheme::Sm2(h)) => h,
+                Some(TpmtEccScheme::Ecdsa(h)) => h,
                 Some(TpmtEccScheme::HashEddsa) => {
                     if parms.curve_id != TpmEccCurve::Curve25519 {
                         return Err(TpmRc::SCHEME.with(Position::handle(1)));
@@ -504,9 +494,7 @@ pub(crate) fn verify_digest_signature<P: Platform>(
             }
             let sig_matches = matches!(
                 (parms.scheme, cmd.signature),
-                (Some(TpmtEccScheme::Ecdsa(h)), TpmtSignature::Ecdsa(sig))
-                    | (Some(TpmtEccScheme::Sm2(h)), TpmtSignature::Sm2(sig))
-                    if sig.hash == h
+                (Some(TpmtEccScheme::Ecdsa(h)), TpmtSignature::Ecdsa(sig)) if sig.hash == h
             ) || matches!(
                 (parms.scheme, cmd.signature),
                 (Some(TpmtEccScheme::HashEddsa), TpmtSignature::HashEddsa(_))

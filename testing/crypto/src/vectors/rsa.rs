@@ -2,26 +2,6 @@
 
 use hex_literal::hex;
 
-/// Modulus of the fixed 1024-bit test key (generated with pyca/cryptography).
-pub const N1024: [u8; 128] = hex!(
-    "9f1e40045113bce0365a3e1b697b72fe4e167d99a26e2bb6ae3dd9277bb7c222"
-    "d338223f69ea83819c210e66bae77db7c11f47d244f6384dde8e92a40b19b810"
-    "248b460bf9dc6923be4a2bffd8470ab77772da8ac1f4d1269c53f2e559778549"
-    "6fed9711d35ff6a4bf12fcf15895d055246b26271c1a3727114b1f208f81c017"
-);
-/// Larger prime factor `p` of [`N1024`].
-pub const P1024: [u8; 64] = hex!(
-    "d078ba2c0cce1f09c01a614506be699fcdf8d0038cb1f12b650e3c28628f871a"
-    "1cac6983c77f2e08e58c7b34e568d7f82460941d8637d8bcad89280330855f5f"
-);
-/// RSASSA-PKCS1-v1_5 SHA-256 signature of `SHA-256("abc")` with the 1024-bit key.
-pub const RSASSA_SHA256_1024: [u8; 128] = hex!(
-    "9801cb9786a4e6d5636e577804ab6fe7781c70476567c3ee1919d100b5f82321"
-    "8453b210ce0249434846ea23a5265cdfe509972218bea6307ad007934e8d0315"
-    "387e5a241df5de17733a5c1f576ff10eca9e2cf426aa6ec7676b25e809aff664"
-    "861f0757d53f1dd61d581e2134bb270ada97a1e5c92f8e20a7a2bc987c158bd9"
-);
-
 /// Modulus of the fixed 2048-bit test key (generated with pyca/cryptography).
 pub const N2048: [u8; 256] = hex!(
     "de9106fe1f87e7fb96fec16c8608e45c1b6b4a106e0df9a18c88d9ba4ee23795"
@@ -52,28 +32,6 @@ pub const RSASSA_SHA256_2048: [u8; 256] = hex!(
     "ac73af05151bedd9e25c8f108de0318a6555160ed3110efb0380b79373989105"
 );
 
-/// Raw RSA (`TPM_ALG_NULL`) plaintext for the 2048-bit key.
-pub const RAW_M2048: [u8; 256] = hex!(
-    "0000c27bf8f1776f9f9bbe3e6f503f6a276183350fe4962c5d58ff7e9dcd8ea0"
-    "ddd76f6946257d8a53f1d026dd90525aa38492f3a74550f3f1215a2a226387e5"
-    "df09e96cde27c8ff2849b4d96ea320d1f075f1d8461850a374f5073aabc5e469"
-    "f7a5d2aba67b5838e9d2c401a4ce97f9b61f73ea43bce5572dc851d86fdb99f5"
-    "91d65860aca7d816800975246e018ec3a10a0cad90e81fd995726429a99a5003"
-    "e116f77b0afe2249e0c0c5e4a796dd61a405c9f945ccb43939b2eac4decbad22"
-    "82c27dc06682affc6e95e3b67d2e8781021ebc2a75cbd67e59754c76b772bd54"
-    "af7c52f85e6e9906978d06c01feba078301e14e091b7b652558933ae8d4c2903"
-);
-/// `RAW_M2048^e mod N2048`.
-pub const RAW_C2048: [u8; 256] = hex!(
-    "2a28469d4a507aff401ee5e0969933ba7cdd4d318095d2b6759a4bfd9cc032dd"
-    "e76651ffe0cc5a5363e1731883a6c5f45e84aaa8838b396be5e247d8ba4dbf61"
-    "04ce68d3c21d811f58d636ecf5f0e6784a6054aef4ffd3f6bb1607a398a5825f"
-    "2efdad2df73efbbb65f1cb7ef82a79cf8ae00e02f4cf38e249e9a7283207ab98"
-    "4a2ce8c5e6d707868a44cd190c522bb4f9dd3a5dd61803f50d9c1de4915a58ff"
-    "9651c5338b25793335f39f0fcddca36a8769c07a0d08267ca02825d6dd8d79cb"
-    "87977303ebcf2ec861630bcd618e0e6ce93bc63be9b81963ecfbb3438b5ace8b"
-    "9b24e831bc987c14d90764ef0e9fdd54fe2d59b2b38c15547dc2c598bd96c2b0"
-);
 /// RSASSA-PSS SHA-256 signature (32-byte salt) of `SHA-256("abc")` with the 2048-bit key.
 pub const RSAPSS_SHA256_2048: [u8; 256] = hex!(
     "8528367c29113a11dabf10c19d037a629ee6433091e7bb29fa94a0881fc3794f"
@@ -85,30 +43,8 @@ pub const RSAPSS_SHA256_2048: [u8; 256] = hex!(
     "170af5e15d0367038473aac40c2b4ea0faee5fc485ade0ed72b07f724b506562"
     "c9a3f21d64591ced18d16c8d50d44a288097a651b811082d86d2ed4b33466091"
 );
-/// Plaintext of the RSAES/OAEP ciphertexts below.
+/// Plaintext of the OAEP ciphertext below.
 pub const MESSAGE: &[u8] = b"tpm-rs RSA test message";
-/// RSAES-PKCS1-v1_5 encryption of [`MESSAGE`] to the 2048-bit key (pyca/cryptography).
-pub const RSAES_C2048: [u8; 256] = hex!(
-    "3ada1641d9a519040e8f2df292745c56e3eff942fd3debb0cc6917b2ba694192"
-    "786e08eca4104586b12f548ede375b2564390c4445eead0e5ca5f1af3d1c6090"
-    "6616ef268db0252e52f1260b4970bddf1c4a2d4a584ef4cf9c7a9dd572a7006f"
-    "0354c62456d2b989a248e5826bfd0504d924d522802fd92fca733d1113c6fcb4"
-    "989326ae2f8c6b576b2788c1857f34601a8bb0a86ddf7681867d6b4439e05c89"
-    "9df220fbb4f76ffa07da2146ae5cf24569de5fd6d6563def4e49b10ee4f2975b"
-    "857ccda525071e0231b481fd28a2fb951abaad484a4bc0b1f6f3825136f085a4"
-    "df17c31902fbcb76b415862e238230a11fc4cf3062f50c16aaa5484f4ed14861"
-);
-/// RSAES-OAEP SHA-1 (empty label) encryption of [`MESSAGE`] to the 2048-bit key.
-pub const OAEP_SHA1_C2048: [u8; 256] = hex!(
-    "3c8f2850ed4bed1da4bb276d0f3e05ae15dd28d758093a581d9d06cea12d2cd8"
-    "ad826ba9a087cc7e80a9ef6f3991e770b7585aaef66e412793c7f091d969b5a4"
-    "c7d7c639b5532e0c9125c1c36a23e8fbd3c97b24318a7c0cb3b0fded12c68310"
-    "c57c10dc472c27fb5a3eadcd7991ff4b7318b49f8be98525cc51c57265aa92df"
-    "17ec831421e10374a71d071de9ece03e152df390b2c6f1dc544d43fbb7fa9e0d"
-    "eaf0f371183bd15d6e2b62d5d2e72626f8b3741f4103e889fc3d20ce83eb3466"
-    "20a893714cee1f16c084e5a6344f1fd5c428f02a5efd9f24e8d7e44d87382921"
-    "0fb984ac06605589ac5f781b88204d184006b190c48c8a50fab2e1591b913390"
-);
 /// RSAES-OAEP SHA-256 (label `"DUPLICATE\0"`) encryption of [`MESSAGE`] to the 2048-bit key.
 pub const OAEP_SHA256_C2048: [u8; 256] = hex!(
     "33b54fe3e5dcd1d9584204241fc9713402f1414584c458c04ab975d90111829c"

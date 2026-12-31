@@ -83,22 +83,18 @@ pub(crate) fn hmac_cmd<P: Platform>(
     };
 
     // Part 3, Section 15.5 check order: key type, `restricted`, `sign`, then
-    // #364 disallowed attributes (`DECRYPT` / `X509_SIGN`) and scheme checks.
+    // #364 disallowed attributes (`DECRYPT`) and scheme checks.
     if obj.object_attributes.contains(TpmaObject::RESTRICTED) {
         return Err(TpmRc::ATTRIBUTES.with(Position::handle(1)));
     }
     if !obj.object_attributes.contains(TpmaObject::SIGN_ENCRYPT) {
         return Err(TpmRc::KEY.with(Position::handle(1)));
     }
-    if obj
-        .object_attributes
-        .intersects(TpmaObject::DECRYPT | TpmaObject::X509_SIGN)
-    {
+    if obj.object_attributes.contains(TpmaObject::DECRYPT) {
         return Err(TpmRc::ATTRIBUTES.with(Position::handle(1)));
     }
 
-    // #364: HMAC keys must declare `TPM_ALG_HMAC` (wildcard `None` and `Xor`
-    // are rejected).
+    // #364: HMAC keys must declare `TPM_ALG_HMAC` (wildcard `None` is rejected).
     let Some(TpmtKeyedHashScheme::Hmac(key_hash)) = scheme else {
         return Err(TpmRc::SCHEME.with(Position::handle(1)));
     };
@@ -155,14 +151,12 @@ pub(crate) fn unseal<P: Platform>(
         return Err(TpmRc::AUTH_UNAVAILABLE);
     };
 
-    // Part 3 §12.7 + #364: Sealed Data must have `restricted`, `decrypt`,
-    // `sign`, and deprecated `x509sign` clear, and `scheme == TPM_ALG_NULL`.
-    if obj.object_attributes.intersects(
-        TpmaObject::RESTRICTED
-            | TpmaObject::DECRYPT
-            | TpmaObject::SIGN_ENCRYPT
-            | TpmaObject::X509_SIGN,
-    ) || scheme.is_some()
+    // Part 3 §12.7 + #364: Sealed Data must have `restricted`, `decrypt`, and
+    // `sign` clear, and `scheme == TPM_ALG_NULL`.
+    if obj
+        .object_attributes
+        .intersects(TpmaObject::RESTRICTED | TpmaObject::DECRYPT | TpmaObject::SIGN_ENCRYPT)
+        || scheme.is_some()
     {
         return Err(TpmRc::ATTRIBUTES.with(Position::handle(1)));
     }
@@ -261,7 +255,7 @@ pub(crate) fn decapsulate<P: Platform>(
     if !obj.object_attributes.contains(TpmaObject::DECRYPT)
         || obj
             .object_attributes
-            .intersects(TpmaObject::RESTRICTED | TpmaObject::SIGN_ENCRYPT | TpmaObject::X509_SIGN)
+            .intersects(TpmaObject::RESTRICTED | TpmaObject::SIGN_ENCRYPT)
     {
         return Err(TpmRc::ATTRIBUTES.with(Position::handle(1)));
     }

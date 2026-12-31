@@ -54,7 +54,7 @@ pub const fn any_mldsa_ext_mu_supported<M: Mldsa>() -> bool {
 /// Enforces NIST FIPS 204 §5.4 pre-hash algorithm and minimum collision
 /// strength requirements for `HashML-DSA`:
 /// - Only FIPS 204 approved hashes (`SHA-256/384/512`, `SHA3-256/384/512`)
-///   are allowed (`SHA-1` and `SM3-256` are rejected).
+///   are allowed.
 /// - Minimum digest size is 32 bytes for `ML-DSA-44`, 48 bytes for `ML-DSA-65`,
 ///   and 64 bytes for `ML-DSA-87`.
 fn check_hash_mldsa_prehash(parms: TpmiMldsaParms, hash: TpmiAlgHash) -> Result<(), CryptoError> {

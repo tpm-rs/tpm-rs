@@ -60,9 +60,7 @@ pub(crate) fn load<P: Platform>(
     }
 
     let public = &cmd.in_public.0;
-    let name_alg = public
-        .name_alg
-        .ok_or_else(|| TpmRc::HASH.with(Position::parameter(2)))?;
+    let name_alg = public.name_alg;
     check_hash_supported::<P::Crypto>(name_alg)
         .map_err(|e| e.map_unsupported(TpmRc::HASH.with(Position::parameter(2))))?;
 

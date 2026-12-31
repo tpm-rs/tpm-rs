@@ -174,7 +174,7 @@ pub(crate) fn decode_object_record<C: Crypto>(
     // `TPM2B_PUBLIC`.
     let pub_2b = Tpm2bPublic::unmarshal(&mut cursor).map_err(|_| TpmRc::FAILURE)?;
     let public = &pub_2b.0;
-    let name_alg = public.name_alg.ok_or(TpmRc::FAILURE)?;
+    let name_alg = public.name_alg;
 
     // Optional `TPM2B_SENSITIVE`.
     let sensitive = if has_sensitive {
@@ -470,8 +470,8 @@ mod tests {
     };
     use tpm2::{
         AlgSym, Handle, NameBuf, TpmEccCurve, TpmaObject, TpmiAlgCipherMode, TpmiAlgHash,
-        TpmiAlgSymMode, TpmiMldsaParms, TpmiMlkemParms, TpmsEccParms, TpmsHashMldsaParms,
-        TpmsMldsaParms, TpmsMlkemParms, TpmtEccScheme, TpmtKeyedHashScheme, TpmtSymDefObject,
+        TpmiMldsaParms, TpmiMlkemParms, TpmsEccParms, TpmsHashMldsaParms, TpmsMldsaParms,
+        TpmsMlkemParms, TpmtEccScheme, TpmtKeyedHashScheme, TpmtSymDefObject,
     };
     use tpm2_boringssl::BoringSsl as CryptoBackend;
 
@@ -684,7 +684,7 @@ mod tests {
                 parms: TpmsMlkemParms {
                     symmetric: Some(TpmtSymDefObject {
                         alg: AlgSym::Aes128,
-                        mode: Some(TpmiAlgSymMode::Cipher(TpmiAlgCipherMode::Cfb)),
+                        mode: Some(TpmiAlgCipherMode::Cfb),
                     }),
                     parameter_set: TpmiMlkemParms::Mlkem768,
                 },
@@ -744,7 +744,7 @@ mod tests {
             key: ObjectKey::Sym {
                 parms: TpmtSymDefObject {
                     alg: AlgSym::Aes128,
-                    mode: Some(TpmiAlgSymMode::Cipher(TpmiAlgCipherMode::Cfb)),
+                    mode: Some(TpmiAlgCipherMode::Cfb),
                 },
                 unique: sym_unique,
                 key: Some(SymKeySecret::new(&sym_key).unwrap()),

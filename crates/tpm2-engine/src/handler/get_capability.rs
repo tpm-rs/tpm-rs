@@ -2,9 +2,8 @@ use tpm2::commands::{GetCapability, responses};
 use tpm2::crypto::{
     Crypto, any_ecc_supported, any_ecdsa_supported, any_hash_mldsa_supported,
     any_mldsa_ext_mu_supported, any_mldsa_supported, any_mlkem_supported, any_rsa_supported,
-    any_sm2_supported, any_weierstrass_ecc_supported, ecc_curve_supported, eddsa_supported,
-    hash_supported, hmac_supported, mldsa_supported, mlkem_supported, montgomery_supported,
-    sym_supported,
+    any_weierstrass_ecc_supported, ecc_curve_supported, eddsa_supported, hash_supported,
+    hmac_supported, mldsa_supported, mlkem_supported, montgomery_supported, sym_supported,
 };
 use tpm2::errors::{Position, TpmRc};
 use tpm2::limits::{MAX_CAP_BUFFER, MaxBuffer, MaxNvBuffer, Tag};
@@ -311,7 +310,6 @@ fn cap_algs<'a, C: Crypto>(
     let any_ecc = any_ecc_supported::<C>();
     let any_weierstrass = any_weierstrass_ecc_supported::<C>();
     let any_ecdsa = any_ecdsa_supported::<C>();
-    let any_sm2 = any_sm2_supported::<C>();
     let any_eddsa = TpmEccCurve::ALL.iter().copied().any(eddsa_supported::<C>);
     let hash_eddsa_ok =
         eddsa_supported::<C>(TpmEccCurve::Curve25519) && hash_supported::<C>(TpmiAlgHash::Sha512);
@@ -329,15 +327,13 @@ fn cap_algs<'a, C: Crypto>(
             .unwrap_or(false)
     };
 
-    // Ordered by strictly ascending `TPM_ALG_ID`. CMAC is omitted per #364;
-    // unimplemented schemes (`ECDAA`, `ECSCHNORR`, `ECMQV`, `KDF2`) are omitted.
-    let candidates: [(Alg, TpmaAlgorithm, bool); 37] = [
+    // Ordered by strictly ascending `TPM_ALG_ID`.
+    let candidates: [(Alg, TpmaAlgorithm, bool); 31] = [
         (
             Alg::RSA,
             TpmaAlgorithm::ASYMMETRIC | TpmaAlgorithm::OBJECT,
             any_rsa,
         ),
-        (Alg::SHA1, TpmaAlgorithm::HASH, hash_ok(Alg::SHA1)),
         (
             Alg::HMAC,
             TpmaAlgorithm::HASH | TpmaAlgorithm::SIGNING,
@@ -369,20 +365,9 @@ fn cap_algs<'a, C: Crypto>(
         (Alg::SHA256, TpmaAlgorithm::HASH, hash_ok(Alg::SHA256)),
         (Alg::SHA384, TpmaAlgorithm::HASH, hash_ok(Alg::SHA384)),
         (Alg::SHA512, TpmaAlgorithm::HASH, hash_ok(Alg::SHA512)),
-        (Alg::SM3_256, TpmaAlgorithm::HASH, hash_ok(Alg::SM3_256)),
-        (
-            Alg::SM4,
-            TpmaAlgorithm::SYMMETRIC,
-            any_sym_family::<C>(Alg::SM4),
-        ),
         (
             Alg::RSASSA,
             TpmaAlgorithm::ASYMMETRIC | TpmaAlgorithm::SIGNING,
-            any_rsa,
-        ),
-        (
-            Alg::RSAES,
-            TpmaAlgorithm::ASYMMETRIC | TpmaAlgorithm::ENCRYPTING,
             any_rsa,
         ),
         (
@@ -406,11 +391,6 @@ fn cap_algs<'a, C: Crypto>(
             any_weierstrass || any_montgomery,
         ),
         (
-            Alg::SM2,
-            TpmaAlgorithm::ASYMMETRIC | TpmaAlgorithm::SIGNING | TpmaAlgorithm::METHOD,
-            any_sm2,
-        ),
-        (
             Alg::KDF1_SP800_56A,
             TpmaAlgorithm::HASH | TpmaAlgorithm::METHOD,
             any_hash,
@@ -426,11 +406,6 @@ fn cap_algs<'a, C: Crypto>(
             any_ecc,
         ),
         (Alg::SYMCIPHER, TpmaAlgorithm::OBJECT, any_sym),
-        (
-            Alg::CAMELLIA,
-            TpmaAlgorithm::SYMMETRIC,
-            any_sym_family::<C>(Alg::CAMELLIA),
-        ),
         (Alg::SHA3_256, TpmaAlgorithm::HASH, hash_ok(Alg::SHA3_256)),
         (Alg::SHA3_384, TpmaAlgorithm::HASH, hash_ok(Alg::SHA3_384)),
         (Alg::SHA3_512, TpmaAlgorithm::HASH, hash_ok(Alg::SHA3_512)),

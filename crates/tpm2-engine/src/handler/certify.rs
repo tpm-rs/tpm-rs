@@ -4,8 +4,8 @@ use tpm2::commands::{Certify, responses};
 use tpm2::crypto::{MAX_SIGNATURE_BYTES, SignatureBuffer};
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{
-    Handle, Locality, Marshal, Name, Tpm2b, TpmiStCommandTag, TpmsAttest, TpmsCertifyInfo,
-    TpmtSigScheme, TpmuAttest, UnmarshalCommand,
+    Handle, Locality, Marshal, Tpm2b, TpmiStCommandTag, TpmsAttest, TpmsCertifyInfo, TpmuAttest,
+    UnmarshalCommand,
 };
 
 use crate::Engine;
@@ -63,14 +63,9 @@ pub(crate) fn certify<P: Platform>(
     }
 
     // 3. Build and marshal `TPMS_ATTEST`.
-    let qualified_name = if matches!(actual_scheme, Some(TpmtSigScheme::Ecdaa(_))) {
-        Name::Empty
-    } else {
-        certified.qualified_name.as_name()
-    };
     let mut attest = TpmsAttest::new(TpmuAttest::Certify(TpmsCertifyInfo {
         name: certified.name.as_name(),
-        qualified_name,
+        qualified_name: certified.qualified_name.as_name(),
     }));
     engine.fill_in_attest_info(&mut attest, signer, actual_scheme, cmd.qualifying_data)?;
 

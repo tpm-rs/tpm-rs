@@ -1,5 +1,5 @@
-//! AES (`AES-128`, `AES-192`, `AES-256`) block cipher implementations in CTR,
-//! OFB, CBC, CFB, and ECB modes, via BoringSSL's `AES_*` functions.
+//! AES (`AES-128`, `AES-256`) block cipher implementations in CTR, OFB, CBC,
+//! CFB, and ECB modes, via BoringSSL's `AES_*` functions.
 
 use core::{
     ffi::{c_int, c_uint},
@@ -127,10 +127,5 @@ impl<const KEY_SIZE: usize> SymmetricState<KEY_SIZE> for BoringSslAesKey<KEY_SIZ
 
 impl Symmetric for BoringSsl {
     type Aes128 = BoringSslAesKey<16>;
-    type Aes192 = BoringSslAesKey<24>;
     type Aes256 = BoringSslAesKey<32>;
-    type Sm4_128 = !;
-    type Camellia128 = !;
-    type Camellia192 = !;
-    type Camellia256 = !;
 }

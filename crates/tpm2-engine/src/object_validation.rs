@@ -13,9 +13,8 @@ use tpm2::errors::{Position, TpmRc};
 use tpm2::limits::{SensitiveData, Tag};
 use tpm2::{
     Alg, AlgSym, Handle, PublicParmsAndId, TpmEccCurve, TpmaObject, TpmiAlgCipherMode, TpmiAlgHash,
-    TpmiAlgSymMode, TpmiMldsaParms, TpmiMlkemParms, TpmiRsaKeyBits, TpmtEccScheme,
-    TpmtKeyedHashScheme, TpmtPublic, TpmtRsaScheme, TpmtSensitive, TpmtSymDefObject,
-    TpmuSensitiveComposite,
+    TpmiMldsaParms, TpmiMlkemParms, TpmiRsaKeyBits, TpmtEccScheme, TpmtKeyedHashScheme, TpmtPublic,
+    TpmtRsaScheme, TpmtSensitive, TpmtSymDefObject, TpmuSensitiveComposite,
 };
 use zeroize::Zeroizing;
 
@@ -84,29 +83,16 @@ impl<C: Crypto> EntropySource<'_, C> {
 pub(crate) const fn sym_alg_supported<C: Symmetric>(alg: AlgSym) -> bool {
     match alg {
         AlgSym::Aes128 => <C as Symmetric>::Aes128::IS_SUPPORTED,
-        AlgSym::Aes192 => <C as Symmetric>::Aes192::IS_SUPPORTED,
         AlgSym::Aes256 => <C as Symmetric>::Aes256::IS_SUPPORTED,
-        AlgSym::Sm4_128 => <C as Symmetric>::Sm4_128::IS_SUPPORTED,
-        AlgSym::Camellia128 => <C as Symmetric>::Camellia128::IS_SUPPORTED,
-        AlgSym::Camellia192 => <C as Symmetric>::Camellia192::IS_SUPPORTED,
-        AlgSym::Camellia256 => <C as Symmetric>::Camellia256::IS_SUPPORTED,
     }
 }
 
 /// Returns whether `C` supports at least one key size in symmetric cipher
-/// family `alg` (`Alg::AES`, `Alg::SM4`, `Alg::CAMELLIA`).
+/// family `alg` (`Alg::AES`).
 const fn sym_family_supported<C: Symmetric>(alg: Alg) -> bool {
     match alg {
         Alg::AES => {
-            <C as Symmetric>::Aes128::IS_SUPPORTED
-                || <C as Symmetric>::Aes192::IS_SUPPORTED
-                || <C as Symmetric>::Aes256::IS_SUPPORTED
-        }
-        Alg::SM4 => <C as Symmetric>::Sm4_128::IS_SUPPORTED,
-        Alg::CAMELLIA => {
-            <C as Symmetric>::Camellia128::IS_SUPPORTED
-                || <C as Symmetric>::Camellia192::IS_SUPPORTED
-                || <C as Symmetric>::Camellia256::IS_SUPPORTED
+            <C as Symmetric>::Aes128::IS_SUPPORTED || <C as Symmetric>::Aes256::IS_SUPPORTED
         }
         _ => false,
     }
@@ -128,7 +114,6 @@ pub(crate) const fn check_sym_alg_supported<C: Crypto>(alg: AlgSym) -> Result<()
 
 const fn rsa_key_bits_supported<C: Crypto>(key_bits: TpmiRsaKeyBits) -> bool {
     match key_bits {
-        TpmiRsaKeyBits::Rsa1024 => C::Rsa1024::IS_SUPPORTED,
         TpmiRsaKeyBits::Rsa2048 => C::Rsa2048::IS_SUPPORTED,
         TpmiRsaKeyBits::Rsa3072 => C::Rsa3072::IS_SUPPORTED,
         TpmiRsaKeyBits::Rsa4096 => C::Rsa4096::IS_SUPPORTED,
@@ -137,51 +122,18 @@ const fn rsa_key_bits_supported<C: Crypto>(key_bits: TpmiRsaKeyBits) -> bool {
 
 const fn ecc_weierstrass_supported<C: Crypto>(curve: TpmEccCurve) -> bool {
     match curve {
-        TpmEccCurve::NistP192 => C::NistP192::IS_SUPPORTED,
-        TpmEccCurve::NistP224 => C::NistP224::IS_SUPPORTED,
         TpmEccCurve::NistP256 => C::NistP256::IS_SUPPORTED,
         TpmEccCurve::NistP384 => C::NistP384::IS_SUPPORTED,
         TpmEccCurve::NistP521 => C::NistP521::IS_SUPPORTED,
-        TpmEccCurve::BNP256 => C::BNP256::IS_SUPPORTED,
-        TpmEccCurve::BNP638 => C::BNP638::IS_SUPPORTED,
-        TpmEccCurve::SM2P256 => C::SM2P256::IS_SUPPORTED,
-        TpmEccCurve::BpP256R1 => C::BpP256R1::IS_SUPPORTED,
-        TpmEccCurve::BpP384R1 => C::BpP384R1::IS_SUPPORTED,
-        TpmEccCurve::BpP512R1 => C::BpP512R1::IS_SUPPORTED,
         TpmEccCurve::Curve25519 | TpmEccCurve::Curve448 => false,
     }
 }
 
 const fn ecc_curve_supports_ecdsa<C: Crypto>(curve: TpmEccCurve) -> bool {
     match curve {
-        TpmEccCurve::NistP192 => C::NistP192::ECDSA_SUPPORTED,
-        TpmEccCurve::NistP224 => C::NistP224::ECDSA_SUPPORTED,
         TpmEccCurve::NistP256 => C::NistP256::ECDSA_SUPPORTED,
         TpmEccCurve::NistP384 => C::NistP384::ECDSA_SUPPORTED,
         TpmEccCurve::NistP521 => C::NistP521::ECDSA_SUPPORTED,
-        TpmEccCurve::BNP256 => C::BNP256::ECDSA_SUPPORTED,
-        TpmEccCurve::BNP638 => C::BNP638::ECDSA_SUPPORTED,
-        TpmEccCurve::SM2P256 => C::SM2P256::ECDSA_SUPPORTED,
-        TpmEccCurve::BpP256R1 => C::BpP256R1::ECDSA_SUPPORTED,
-        TpmEccCurve::BpP384R1 => C::BpP384R1::ECDSA_SUPPORTED,
-        TpmEccCurve::BpP512R1 => C::BpP512R1::ECDSA_SUPPORTED,
-        TpmEccCurve::Curve25519 | TpmEccCurve::Curve448 => false,
-    }
-}
-
-const fn ecc_curve_supports_sm2<C: Crypto>(curve: TpmEccCurve) -> bool {
-    match curve {
-        TpmEccCurve::NistP192 => C::NistP192::SM2_SUPPORTED,
-        TpmEccCurve::NistP224 => C::NistP224::SM2_SUPPORTED,
-        TpmEccCurve::NistP256 => C::NistP256::SM2_SUPPORTED,
-        TpmEccCurve::NistP384 => C::NistP384::SM2_SUPPORTED,
-        TpmEccCurve::NistP521 => C::NistP521::SM2_SUPPORTED,
-        TpmEccCurve::BNP256 => C::BNP256::SM2_SUPPORTED,
-        TpmEccCurve::BNP638 => C::BNP638::SM2_SUPPORTED,
-        TpmEccCurve::SM2P256 => C::SM2P256::SM2_SUPPORTED,
-        TpmEccCurve::BpP256R1 => C::BpP256R1::SM2_SUPPORTED,
-        TpmEccCurve::BpP384R1 => C::BpP384R1::SM2_SUPPORTED,
-        TpmEccCurve::BpP512R1 => C::BpP512R1::SM2_SUPPORTED,
         TpmEccCurve::Curve25519 | TpmEccCurve::Curve448 => false,
     }
 }
@@ -207,29 +159,14 @@ const fn mlkem_parms_supported<C: Crypto>(parms: TpmiMlkemParms) -> bool {
 pub(crate) const fn public_type_supported<C: Crypto>(alg: Alg) -> bool {
     match alg {
         Alg::KEYEDHASH => true,
-        Alg::SYMCIPHER => {
-            sym_family_supported::<C>(Alg::AES)
-                || sym_family_supported::<C>(Alg::SM4)
-                || sym_family_supported::<C>(Alg::CAMELLIA)
-        }
+        Alg::SYMCIPHER => sym_family_supported::<C>(Alg::AES),
         Alg::RSA => {
-            C::Rsa1024::IS_SUPPORTED
-                || C::Rsa2048::IS_SUPPORTED
-                || C::Rsa3072::IS_SUPPORTED
-                || C::Rsa4096::IS_SUPPORTED
+            C::Rsa2048::IS_SUPPORTED || C::Rsa3072::IS_SUPPORTED || C::Rsa4096::IS_SUPPORTED
         }
         Alg::ECC => {
-            C::NistP192::IS_SUPPORTED
-                || C::NistP224::IS_SUPPORTED
-                || C::NistP256::IS_SUPPORTED
+            C::NistP256::IS_SUPPORTED
                 || C::NistP384::IS_SUPPORTED
                 || C::NistP521::IS_SUPPORTED
-                || C::BNP256::IS_SUPPORTED
-                || C::BNP638::IS_SUPPORTED
-                || C::SM2P256::IS_SUPPORTED
-                || C::BpP256R1::IS_SUPPORTED
-                || C::BpP384R1::IS_SUPPORTED
-                || C::BpP512R1::IS_SUPPORTED
                 || C::Ed25519::IS_SUPPORTED
                 || C::Ed448::IS_SUPPORTED
                 || C::X25519::IS_SUPPORTED
@@ -280,16 +217,13 @@ pub(crate) fn validate_public_backend_support<C: Crypto>(
         return Err(TpmRc::TYPE.with(pos));
     }
 
-    // Part 2 / Conflict 1 / #364: `nameAlg` must be non-null and supported.
-    let name_alg = public.name_alg.ok_or_else(|| TpmRc::HASH.with(pos))?;
-    check_hash_supported::<C>(name_alg).map_err(|e| e.map_unsupported(TpmRc::HASH.with(pos)))?;
+    // Part 2 / Conflict 1 / #364: `nameAlg` must be supported.
+    check_hash_supported::<C>(public.name_alg)
+        .map_err(|e| e.map_unsupported(TpmRc::HASH.with(pos)))?;
 
     let attrs = public.object_attributes;
     let check_sym = |sym: TpmtSymDefObject| -> Result<(), TpmRc> {
         check_sym_alg_supported::<C>(sym.alg).map_err(|rc| attach_position(rc, pos))?;
-        if matches!(sym.mode, Some(TpmiAlgSymMode::Cmac)) {
-            return Err(TpmRc::MODE.with(pos));
-        }
         Ok(())
     };
 
@@ -300,7 +234,6 @@ pub(crate) fn validate_public_backend_support<C: Crypto>(
             Some(TpmtKeyedHashScheme::Hmac(h)) => {
                 check_hash_and_hmac_supported::<C>(h).map_err(|rc| attach_position(rc, pos))?;
             }
-            Some(TpmtKeyedHashScheme::Xor(_)) => return Err(TpmRc::SCHEME.with(pos)),
         },
         PublicParmsAndId::Rsa(parms, _) => {
             if let Some(sym) = parms.symmetric {
@@ -314,7 +247,6 @@ pub(crate) fn validate_public_backend_support<C: Crypto>(
                         check_hash_supported::<C>(h)
                             .map_err(|e| e.map_unsupported(TpmRc::HASH.with(pos)))?;
                     }
-                    TpmtRsaScheme::Rsaes => {}
                 }
             }
             if !rsa_key_bits_supported::<C>(parms.key_bits) {
@@ -329,15 +261,11 @@ pub(crate) fn validate_public_backend_support<C: Crypto>(
             }
             if let Some(scheme) = parms.scheme {
                 match scheme {
-                    TpmtEccScheme::Ecdsa(h) | TpmtEccScheme::Sm2(h) | TpmtEccScheme::Ecdh(h) => {
+                    TpmtEccScheme::Ecdsa(h) | TpmtEccScheme::Ecdh(h) => {
                         check_hash_supported::<C>(h)
                             .map_err(|e| e.map_unsupported(TpmRc::HASH.with(pos)))?;
                     }
                     TpmtEccScheme::Eddsa | TpmtEccScheme::HashEddsa => {}
-                    // Unimplemented ECC schemes are rejected at parameter validation.
-                    TpmtEccScheme::Ecdaa(_)
-                    | TpmtEccScheme::Ecschnorr(_)
-                    | TpmtEccScheme::Ecmqv(_) => return Err(TpmRc::SCHEME.with(pos)),
                 }
             }
             let curve_ok = match parms.curve_id {
@@ -383,11 +311,6 @@ pub(crate) fn validate_public_backend_support<C: Crypto>(
                 match scheme {
                     TpmtEccScheme::Ecdsa(_) => {
                         if !ecc_curve_supports_ecdsa::<C>(parms.curve_id) {
-                            return Err(TpmRc::SCHEME.with(pos));
-                        }
-                    }
-                    TpmtEccScheme::Sm2(_) => {
-                        if !ecc_curve_supports_sm2::<C>(parms.curve_id) {
                             return Err(TpmRc::SCHEME.with(pos));
                         }
                     }
@@ -469,13 +392,10 @@ pub(crate) fn validate_scheme_checks<C: Crypto>(
 ) -> Result<(), TpmRc> {
     let attrs = public.object_attributes;
 
-    // #364 & Part 0 (v185): prohibit deprecated `x509sign`, and prohibit
-    // dual-use (`sign | decrypt`) keys on all non-`SYMCIPHER` object types
-    // (unrestricted `TPM_ALG_SYMCIPHER` keys may set both `sign` and `decrypt`
-    // to encrypt and decrypt; restricted symmetric keys cannot set both).
-    if attrs.contains(TpmaObject::X509_SIGN) {
-        return Err(TpmRc::ATTRIBUTES.to_rc());
-    }
+    // #364 & Part 0 (v185): prohibit dual-use (`sign | decrypt`) keys on all
+    // non-`SYMCIPHER` object types (unrestricted `TPM_ALG_SYMCIPHER` keys may
+    // set both `sign` and `decrypt` to encrypt and decrypt; restricted
+    // symmetric keys cannot set both).
     let is_sym = matches!(public.parms_and_id, PublicParmsAndId::Sym(..));
     if attrs.contains(TpmaObject::SIGN_ENCRYPT | TpmaObject::DECRYPT)
         && (!is_sym || attrs.contains(TpmaObject::RESTRICTED))
@@ -494,18 +414,10 @@ pub(crate) fn validate_scheme_checks<C: Crypto>(
             if !is_sign && !is_decrypt {
                 return Err(TpmRc::ATTRIBUTES.to_rc());
             }
-            // #364: CMAC/SMAC modes are excluded.
-            if matches!(sym.mode, Some(TpmiAlgSymMode::Cmac)) {
-                return Err(TpmRc::MODE.to_rc());
-            }
             check_sym_alg_supported::<C>(sym.alg)?;
             sym_algs = Some(sym);
         }
         PublicParmsAndId::KeyedHash(scheme, _) => {
-            // #364: derivation parents / XOR scheme are excluded.
-            if matches!(scheme, Some(TpmtKeyedHashScheme::Xor(_))) {
-                return Err(TpmRc::SCHEME.to_rc());
-            }
             if is_decrypt {
                 return Err(TpmRc::ATTRIBUTES.to_rc());
             }
@@ -551,7 +463,7 @@ pub(crate) fn validate_scheme_checks<C: Crypto>(
                 }
             } else {
                 // Unrestricted decrypt key: `symmetric` must be `TPM_ALG_NULL`,
-                // and `#364` requires an explicit decrypt scheme (`OAEP` or `RSAES`).
+                // and `#364` requires an explicit `OAEP` decrypt scheme.
                 if parms.symmetric.is_some() {
                     return Err(TpmRc::SYMMETRIC.to_rc());
                 }
@@ -560,7 +472,6 @@ pub(crate) fn validate_scheme_checks<C: Crypto>(
                         check_hash_supported::<C>(h)
                             .map_err(|e| e.map_unsupported(TpmRc::HASH.to_rc()))?;
                     }
-                    Some(TpmtRsaScheme::Rsaes) => {}
                     _ => return Err(TpmRc::SCHEME.to_rc()),
                 }
             }
@@ -594,10 +505,9 @@ pub(crate) fn validate_scheme_checks<C: Crypto>(
                         _ => return Err(TpmRc::SCHEME.to_rc()),
                     }
                 } else {
-                    // Weierstrass signing key (#364: explicit scheme required;
-                    // unimplemented `ECDAA`/`ECSchnorr` rejected).
+                    // Weierstrass signing key (#364: explicit `ECDSA` scheme required).
                     match parms.scheme {
-                        Some(TpmtEccScheme::Ecdsa(h) | TpmtEccScheme::Sm2(h)) => {
+                        Some(TpmtEccScheme::Ecdsa(h)) => {
                             check_hash_supported::<C>(h)
                                 .map_err(|e| e.map_unsupported(TpmRc::HASH.to_rc()))?;
                         }
@@ -618,8 +528,7 @@ pub(crate) fn validate_scheme_checks<C: Crypto>(
                     return Err(TpmRc::SYMMETRIC.to_rc());
                 }
                 // Both Curve25519/448 (Spec Bug 2) and Weierstrass unrestricted
-                // decrypt keys support `ECDH` only (`ECMQV` and `SM2` decrypt
-                // are unimplemented).
+                // decrypt keys support `ECDH` only.
                 match parms.scheme {
                     Some(TpmtEccScheme::Ecdh(h)) => {
                         check_hash_supported::<C>(h)
@@ -660,14 +569,12 @@ pub(crate) fn validate_scheme_checks<C: Crypto>(
     if is_restricted && is_decrypt {
         // Storage Keys use `KDFa(nameAlg)` and `HMAC(nameAlg)` for child
         // protection and credential operations, so HMAC must be supported.
-        if let Some(name_alg) = public.name_alg {
-            check_hash_and_hmac_supported::<C>(name_alg)?;
-        }
+        check_hash_and_hmac_supported::<C>(public.name_alg)?;
         let Some(sym) = sym_algs else {
             return Err(TpmRc::SYMMETRIC.to_rc());
         };
         // Part 2 Table 152 (`TPMT_SYM_DEF_OBJECT`): parent mode shall be CFB.
-        if sym.mode != Some(TpmiAlgSymMode::Cipher(TpmiAlgCipherMode::Cfb)) {
+        if sym.mode != Some(TpmiAlgCipherMode::Cfb) {
             return Err(TpmRc::MODE.to_rc());
         }
         check_sym_alg_supported::<C>(sym.alg)?;
@@ -677,7 +584,7 @@ pub(crate) fn validate_scheme_checks<C: Crypto>(
         if attrs.contains(TpmaObject::FIXED_PARENT)
             && let Some(parent) = parent
         {
-            if public.name_alg != Some(parent.name_alg) {
+            if public.name_alg != parent.name_alg {
                 return Err(TpmRc::HASH.to_rc());
             }
             if parent.key.symmetric_params() != Some(sym) {
@@ -692,14 +599,14 @@ pub(crate) fn validate_scheme_checks<C: Crypto>(
 /// Validates public area attributes and schemes (`PublicAttributesValidation`,
 /// Part 2 §8.3, Part 3 §12.1 / §12.2 / §12.3 / §24.1).
 ///
-/// Returns the validated non-null `nameAlg` on success. Returned errors carry
+/// Returns the validated `nameAlg` on success. Returned errors carry
 /// no position; callers attach the parameter position of `public`.
 pub(crate) fn validate_public_attributes<C: Crypto>(
     parent: Option<&LoadedObject<C>>,
     primary_hierarchy: Option<Handle>,
     public: &TpmtPublic<'_>,
 ) -> Result<TpmiAlgHash, TpmRc> {
-    let name_alg = public.name_alg.ok_or_else(|| TpmRc::HASH.to_rc())?;
+    let name_alg = public.name_alg;
     check_hash_supported::<C>(name_alg).map_err(|e| e.map_unsupported(TpmRc::HASH.to_rc()))?;
 
     let policy_len = public.auth_policy.as_slice().len();
@@ -708,9 +615,6 @@ pub(crate) fn validate_public_attributes<C: Crypto>(
     }
 
     let attrs = public.object_attributes;
-    if attrs.contains(TpmaObject::X509_SIGN) {
-        return Err(TpmRc::ATTRIBUTES.to_rc());
-    }
     if attrs.contains(TpmaObject::SIGN_ENCRYPT | TpmaObject::DECRYPT)
         && !matches!(public.parms_and_id, PublicParmsAndId::Sym(..))
     {
@@ -1089,9 +993,6 @@ pub(crate) fn load_object_key<C: Crypto>(
                 let max_len = match scheme {
                     Some(TpmtKeyedHashScheme::Hmac(h)) => h.block_size().min(SensitiveData::CAP),
                     None => SensitiveData::CAP,
-                    Some(TpmtKeyedHashScheme::Xor(_)) => {
-                        return Err(TpmRc::SCHEME.with(blame_public));
-                    }
                 };
                 if bits.as_slice().len() > max_len {
                     return Err(TpmRc::KEY_SIZE.with(blame_sensitive));
@@ -1356,7 +1257,7 @@ pub(crate) fn generate_object_key<C: Crypto>(
 mod tests {
     use super::*;
     use tpm2::crypto::backend::{
-        Cmac, Ecc, Hash, HashState, Hmac, HmacState, Mldsa, Mlkem, Rsa, Symmetric, SymmetricState,
+        Ecc, Hash, HashState, Hmac, HmacState, Mldsa, Mlkem, Rsa, Symmetric, SymmetricState,
     };
     use tpm2::crypto::{Block, Direction, Drbg};
     use tpm2::{
@@ -1454,61 +1355,34 @@ mod tests {
         type Drbg = DummyRng;
     }
     impl Hash for ValCrypto {
-        type Sha1 = !;
         type Sha256 = DummyHash;
         type Sha384 = !;
         type Sha512 = DummyHash64;
-        type Sm3_256 = !;
         type Sha3_256 = !;
         type Sha3_384 = !;
         type Sha3_512 = !;
     }
     impl Hmac for ValCrypto {
-        type Sha1 = !;
         type Sha256 = DummyHmac;
         type Sha384 = !;
         type Sha512 = !;
-        type Sm3_256 = !;
         type Sha3_256 = !;
         type Sha3_384 = !;
         type Sha3_512 = !;
     }
-    impl Cmac for ValCrypto {
-        type Aes128 = !;
-        type Aes192 = !;
-        type Aes256 = !;
-        type Sm4_128 = !;
-        type Camellia128 = !;
-        type Camellia192 = !;
-        type Camellia256 = !;
-    }
     impl Symmetric for ValCrypto {
         type Aes128 = DummyAes128;
-        type Aes192 = !;
         type Aes256 = !;
-        type Sm4_128 = !;
-        type Camellia128 = !;
-        type Camellia192 = !;
-        type Camellia256 = !;
     }
     impl Rsa for ValCrypto {
-        type Rsa1024 = !;
         type Rsa2048 = !;
         type Rsa3072 = !;
         type Rsa4096 = !;
     }
     impl Ecc for ValCrypto {
-        type NistP192 = !;
-        type NistP224 = !;
         type NistP256 = !;
         type NistP384 = !;
         type NistP521 = !;
-        type BNP256 = !;
-        type BNP638 = !;
-        type SM2P256 = !;
-        type BpP256R1 = !;
-        type BpP384R1 = !;
-        type BpP512R1 = !;
         type Ed25519 = !;
         type Ed448 = !;
         type X25519 = !;
@@ -1538,7 +1412,7 @@ mod tests {
         kdf: Option<Hkdf>,
     ) -> TpmtPublic<'static> {
         TpmtPublic {
-            name_alg: Some(TpmiAlgHash::Sha256),
+            name_alg: TpmiAlgHash::Sha256,
             object_attributes: attrs,
             auth_policy: Tpm2bDigest::default(),
             parms_and_id: PublicParmsAndId::Ecc(
@@ -1559,25 +1433,8 @@ mod tests {
     #[test]
     fn issue_364_bans_enforced_across_types() {
         let base_sign = TpmaObject::SIGN_ENCRYPT | TpmaObject::SENSITIVE_DATA_ORIGIN;
-        let aes128_cfb = Some(TpmtSymDefObject {
-            alg: AlgSym::Aes128,
-            mode: Some(TpmiAlgSymMode::Cipher(TpmiAlgCipherMode::Cfb)),
-        });
 
-        // 1. X509_SIGN rejected.
-        let p = ecc_pub(
-            base_sign | TpmaObject::X509_SIGN,
-            TpmEccCurve::NistP256,
-            Some(TpmtEccScheme::Ecdsa(TpmiAlgHash::Sha256)),
-            None,
-            None,
-        );
-        assert_eq!(
-            validate_public_attributes::<ValCrypto>(None, Some(Handle::RH_OWNER), &p),
-            Err(TpmRc::ATTRIBUTES.to_rc())
-        );
-
-        // 2. Dual-use SIGN_ENCRYPT | DECRYPT rejected for asymmetric keys,
+        // 1. Dual-use SIGN_ENCRYPT | DECRYPT rejected for asymmetric keys,
         //    allowed for unrestricted `TPM_ALG_SYMCIPHER` (Part 0 v185), and
         //    rejected for restricted `TPM_ALG_SYMCIPHER`.
         let p = ecc_pub(
@@ -1592,13 +1449,13 @@ mod tests {
             Err(TpmRc::ATTRIBUTES.to_rc())
         );
         let p_sym_dual = TpmtPublic {
-            name_alg: Some(TpmiAlgHash::Sha256),
+            name_alg: TpmiAlgHash::Sha256,
             object_attributes: base_sign | TpmaObject::DECRYPT,
             auth_policy: Tpm2bDigest::default(),
             parms_and_id: PublicParmsAndId::Sym(
                 TpmtSymDefObject {
                     alg: AlgSym::Aes128,
-                    mode: Some(TpmiAlgSymMode::Cipher(TpmiAlgCipherMode::Cfb)),
+                    mode: Some(TpmiAlgCipherMode::Cfb),
                 },
                 Tpm2bDigest::default(),
             ),
@@ -1618,14 +1475,14 @@ mod tests {
             Err(TpmRc::ATTRIBUTES.to_rc())
         );
 
-        // 3. Wildcard asymmetric scheme (`scheme == None`) rejected for non-storage keys.
+        // 2. Wildcard asymmetric scheme (`scheme == None`) rejected for non-storage keys.
         let p = ecc_pub(base_sign, TpmEccCurve::NistP256, None, None, None);
         assert_eq!(
             validate_public_attributes::<ValCrypto>(None, Some(Handle::RH_OWNER), &p),
             Err(TpmRc::SCHEME.to_rc())
         );
         let p_rsa = TpmtPublic {
-            name_alg: Some(TpmiAlgHash::Sha256),
+            name_alg: TpmiAlgHash::Sha256,
             object_attributes: base_sign,
             auth_policy: Tpm2bDigest::default(),
             parms_and_id: PublicParmsAndId::Rsa(
@@ -1643,53 +1500,18 @@ mod tests {
             Err(TpmRc::SCHEME.to_rc())
         );
 
-        // 4. Derivation parent (`KeyedHash` with `Xor` / `DECRYPT`) rejected.
-        let p_xor = TpmtPublic {
-            name_alg: Some(TpmiAlgHash::Sha256),
+        // 3. Derivation parent (`KeyedHash` with `DECRYPT`) rejected.
+        let p_kh_decrypt = TpmtPublic {
+            name_alg: TpmiAlgHash::Sha256,
             object_attributes: TpmaObject::RESTRICTED
                 | TpmaObject::DECRYPT
                 | TpmaObject::SENSITIVE_DATA_ORIGIN,
             auth_policy: Tpm2bDigest::default(),
-            parms_and_id: PublicParmsAndId::KeyedHash(
-                Some(TpmtKeyedHashScheme::Xor(TpmiAlgHash::Sha256)),
-                Tpm2bDigest::default(),
-            ),
+            parms_and_id: PublicParmsAndId::KeyedHash(None, Tpm2bDigest::default()),
         };
         assert_eq!(
-            validate_public_attributes::<ValCrypto>(None, Some(Handle::RH_OWNER), &p_xor),
-            Err(TpmRc::SCHEME.to_rc())
-        );
-
-        // 5. CMAC mode rejected on SymCipher.
-        let p_cmac = TpmtPublic {
-            name_alg: Some(TpmiAlgHash::Sha256),
-            object_attributes: base_sign,
-            auth_policy: Tpm2bDigest::default(),
-            parms_and_id: PublicParmsAndId::Sym(
-                TpmtSymDefObject {
-                    alg: AlgSym::Aes128,
-                    mode: Some(TpmiAlgSymMode::Cmac),
-                },
-                Tpm2bDigest::default(),
-            ),
-        };
-        assert_eq!(
-            validate_public_attributes::<ValCrypto>(None, Some(Handle::RH_OWNER), &p_cmac),
-            Err(TpmRc::MODE.to_rc())
-        );
-
-        // 6. NULL `nameAlg` rejected.
-        let mut p_null = ecc_pub(
-            TpmaObject::RESTRICTED | TpmaObject::DECRYPT | TpmaObject::SENSITIVE_DATA_ORIGIN,
-            TpmEccCurve::NistP256,
-            None,
-            aes128_cfb,
-            None,
-        );
-        p_null.name_alg = None;
-        assert_eq!(
-            validate_public_attributes::<ValCrypto>(None, Some(Handle::RH_OWNER), &p_null),
-            Err(TpmRc::HASH.to_rc())
+            validate_public_attributes::<ValCrypto>(None, Some(Handle::RH_OWNER), &p_kh_decrypt),
+            Err(TpmRc::ATTRIBUTES.to_rc())
         );
     }
 
@@ -1700,7 +1522,7 @@ mod tests {
         let storage = TpmaObject::RESTRICTED | decrypt;
         let aes128_cfb = Some(TpmtSymDefObject {
             alg: AlgSym::Aes128,
-            mode: Some(TpmiAlgSymMode::Cipher(TpmiAlgCipherMode::Cfb)),
+            mode: Some(TpmiAlgCipherMode::Cfb),
         });
 
         // Spec Bug 2: Curve25519 allows EdDSA, HashEdDSA, ECDH (unrestricted decrypt), None (storage).
@@ -1802,7 +1624,7 @@ mod tests {
 
         // ML-DSA restricted + allowExternalMu -> ATTRIBUTES.
         let p_mldsa = TpmtPublic {
-            name_alg: Some(TpmiAlgHash::Sha256),
+            name_alg: TpmiAlgHash::Sha256,
             object_attributes: sign | TpmaObject::RESTRICTED,
             auth_policy: Tpm2bDigest::default(),
             parms_and_id: PublicParmsAndId::Mldsa(
@@ -1820,7 +1642,7 @@ mod tests {
 
         // ML-KEM non-storage with symmetric != NULL -> SYMMETRIC.
         let p_mlkem = TpmtPublic {
-            name_alg: Some(TpmiAlgHash::Sha256),
+            name_alg: TpmiAlgHash::Sha256,
             object_attributes: decrypt,
             auth_policy: Tpm2bDigest::default(),
             parms_and_id: PublicParmsAndId::Mlkem(
@@ -1839,7 +1661,7 @@ mod tests {
         // Storage key with non-CFB mode -> MODE.
         let aes128_cbc = Some(TpmtSymDefObject {
             alg: AlgSym::Aes128,
-            mode: Some(TpmiAlgSymMode::Cipher(TpmiAlgCipherMode::Cbc)),
+            mode: Some(TpmiAlgCipherMode::Cbc),
         });
         assert_eq!(
             validate_public_attributes::<ValCrypto>(

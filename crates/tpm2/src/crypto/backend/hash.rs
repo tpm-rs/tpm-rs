@@ -9,11 +9,9 @@ use crate::crypto::CryptoError;
 ///
 /// See the [module documentation](super) for how to implement this trait.
 pub trait Hash {
-    type Sha1: HashState<20>;
     type Sha256: HashState<32>;
     type Sha384: HashState<48>;
     type Sha512: HashState<64>;
-    type Sm3_256: HashState<32>;
     type Sha3_256: HashState<32>;
     type Sha3_384: HashState<48>;
     type Sha3_512: HashState<64>;

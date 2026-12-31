@@ -15,16 +15,14 @@ use tpm2::{
 
 use crate::OpensslBackend;
 use crate::rng::{OpensslDrbg, OpensslRng};
-use crate::sys::{RSA_PKCS1_NO_IMPLICIT_REJECT_PADDING, RSA_PSS_SALTLEN_AUTO};
+use crate::sys::RSA_PSS_SALTLEN_AUTO;
 
 /// Returns the OpenSSL digest for `alg`.
 fn md(alg: TpmiAlgHash) -> Result<&'static MdRef, CryptoError> {
     match Alg::from(alg) {
-        Alg::SHA1 => Ok(Md::sha1()),
         Alg::SHA256 => Ok(Md::sha256()),
         Alg::SHA384 => Ok(Md::sha384()),
         Alg::SHA512 => Ok(Md::sha512()),
-        Alg::SM3_256 => Ok(Md::sm3()),
         Alg::SHA3_256 => Ok(Md::sha3_256()),
         Alg::SHA3_384 => Ok(Md::sha3_384()),
         Alg::SHA3_512 => Ok(Md::sha3_512()),
@@ -340,36 +338,6 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> RsaKey<MOD_SIZE, PRIME_SIZE
         e
     }
 
-    fn raw_encrypt(
-        public: &Self::PublicKey,
-        m: &[u8; MOD_SIZE],
-        out: &mut [u8; MOD_SIZE],
-    ) -> Result<Option<()>, CryptoError> {
-        match public.public_encrypt(m, out, Padding::NONE) {
-            Ok(len) if len == MOD_SIZE => Ok(Some(())),
-            Ok(_) => Err(CryptoError::Internal),
-            // `m >= n`
-            Err(_) => Ok(None),
-        }
-    }
-
-    fn raw_decrypt(
-        &self,
-        _rng: &mut OpensslRng,
-        c: &[u8; MOD_SIZE],
-        out: &mut [u8; MOD_SIZE],
-    ) -> Result<Option<()>, CryptoError> {
-        match self.priv_key.private_decrypt(c, out, Padding::NONE) {
-            Ok(len) if len == MOD_SIZE => Ok(Some(())),
-            Ok(_) => {
-                out.fill(0);
-                Err(CryptoError::Internal)
-            }
-            // `c >= n`
-            Err(_) => Ok(None),
-        }
-    }
-
     fn oaep_encrypt(
         public: &Self::PublicKey,
         _rng: &mut OpensslRng,
@@ -411,39 +379,6 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> RsaKey<MOD_SIZE, PRIME_SIZE
         decrypt_result(res, &mut buf, out)
     }
 
-    fn rsaes_encrypt(
-        public: &Self::PublicKey,
-        _rng: &mut OpensslRng,
-        m: &[u8],
-        out: &mut [u8; MOD_SIZE],
-    ) -> Result<Option<()>, CryptoError> {
-        if m.len() > MOD_SIZE - 11 {
-            return Ok(None);
-        }
-        let len = public
-            .public_encrypt(m, out, Padding::PKCS1)
-            .map_err(|_| CryptoError::Internal)?;
-        if len != MOD_SIZE {
-            return Err(CryptoError::Internal);
-        }
-        Ok(Some(()))
-    }
-
-    fn rsaes_decrypt(
-        &self,
-        _rng: &mut OpensslRng,
-        c: &[u8; MOD_SIZE],
-        out: &mut [u8; MOD_SIZE],
-    ) -> Result<Option<usize>, CryptoError> {
-        let mut buf = vec![0u8; MOD_SIZE];
-        let res = self.priv_key.private_decrypt(
-            c,
-            &mut buf,
-            Padding::from_raw(RSA_PKCS1_NO_IMPLICIT_REJECT_PADDING),
-        );
-        decrypt_result(res, &mut buf, out)
-    }
-
     fn rsassa_sign(
         &self,
         _rng: &mut OpensslRng,
@@ -480,7 +415,6 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> RsaKey<MOD_SIZE, PRIME_SIZE
 }
 
 impl Rsa for super::OpensslBackend {
-    type Rsa1024 = OpensslRsaKey<128, 64>;
     type Rsa2048 = OpensslRsaKey<256, 128>;
     type Rsa3072 = OpensslRsaKey<384, 192>;
     type Rsa4096 = OpensslRsaKey<512, 256>;

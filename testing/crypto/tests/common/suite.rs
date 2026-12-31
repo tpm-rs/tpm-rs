@@ -15,10 +15,10 @@ use tpm2::{
     TpmiRsaKeyBits, TpmsEccPoint, TpmsSignatureEcc, TpmtEccScheme, TpmtHa, TpmtSigScheme,
     TpmtSignature,
     crypto::{
-        Block, CipherInput, CmacContext, Crypto, CryptoError, Direction, Drbg, EccPrivateKey,
-        EccPublicKey, HashContext, HmacContext, MAX_ECC_COORD_BYTES, MAX_SIGNATURE_BYTES,
-        MldsaPrivateKey, MldsaPublicKey, MlkemPrivateKey, MlkemPublicKey, Rng, RsaEncryptScheme,
-        RsaPrivateKey, RsaPublicKey, SymmetricContext, SymmetricKey,
+        Block, CipherInput, Crypto, CryptoError, Direction, Drbg, EccPrivateKey, EccPublicKey,
+        HashContext, HmacContext, MAX_ECC_COORD_BYTES, MAX_SIGNATURE_BYTES, MldsaPrivateKey,
+        MldsaPublicKey, MlkemPrivateKey, MlkemPublicKey, Rng, RsaEncryptScheme, RsaPrivateKey,
+        RsaPublicKey, SymmetricContext, SymmetricKey,
         backend::{
             Ecc, EdwardsCurve, Hash, HashState, Mldsa, MldsaKey, Mlkem, MlkemKey, MontgomeryCurve,
             PrivateKey, Random, Rsa, RsaKey,
@@ -29,7 +29,6 @@ use tpm2::{
 
 type CRng = <C as Random>::Rng;
 type CDrbg = <C as Random>::Drbg;
-type Rsa1024 = <C as Rsa>::Rsa1024;
 type Rsa2048 = <C as Rsa>::Rsa2048;
 type Ed25519 = <C as Ecc>::Ed25519;
 type Ed448 = <C as Ecc>::Ed448;
@@ -37,18 +36,10 @@ type X25519 = <C as Ecc>::X25519;
 type Mlkem768 = <C as Mlkem>::Mlkem768;
 type Mldsa65 = <C as Mldsa>::Mldsa65;
 
-const WEIERSTRASS_CURVES: [TpmEccCurve; 11] = [
-    TpmEccCurve::NistP192,
-    TpmEccCurve::NistP224,
+const WEIERSTRASS_CURVES: [TpmEccCurve; 3] = [
     TpmEccCurve::NistP256,
     TpmEccCurve::NistP384,
     TpmEccCurve::NistP521,
-    TpmEccCurve::BNP256,
-    TpmEccCurve::BNP638,
-    TpmEccCurve::SM2P256,
-    TpmEccCurve::BpP256R1,
-    TpmEccCurve::BpP384R1,
-    TpmEccCurve::BpP512R1,
 ];
 const MLKEM_PARMS: [TpmiMlkemParms; 3] = [
     TpmiMlkemParms::Mlkem512,
@@ -226,11 +217,9 @@ fn hash_uses_specialized_one_shot() {
     }
 
     impl Hash for CustomBackend {
-        type Sha1 = !;
         type Sha256 = CustomSha256;
         type Sha384 = !;
         type Sha512 = !;
-        type Sm3_256 = !;
         type Sha3_256 = !;
         type Sha3_384 = !;
         type Sha3_512 = !;
@@ -250,12 +239,10 @@ fn hash_vectors() {
         &'static [(&'static [u8], &'static [u8])],
         &'static [u8],
     );
-    let cases: [Case; 8] = [
-        (TpmiAlgHash::Sha1, SHA1, &SHA1_MILLION_A),
+    let cases: [Case; 6] = [
         (TpmiAlgHash::Sha256, SHA256, &SHA256_MILLION_A),
         (TpmiAlgHash::Sha384, SHA384, &SHA384_MILLION_A),
         (TpmiAlgHash::Sha512, SHA512, &SHA512_MILLION_A),
-        (TpmiAlgHash::Sm3_256, SM3_256, &SM3_256_MILLION_A),
         (TpmiAlgHash::Sha3_256, SHA3_256, &SHA3_256_MILLION_A),
         (TpmiAlgHash::Sha3_384, SHA3_384, &SHA3_384_MILLION_A),
         (TpmiAlgHash::Sha3_512, SHA3_512, &SHA3_512_MILLION_A),
@@ -338,12 +325,10 @@ fn hmac_streaming() {
 #[test]
 fn hmac_vectors() {
     use vectors::hmac::*;
-    let cases: [(TpmiAlgHash, &[&[u8]]); 8] = [
-        (TpmiAlgHash::Sha1, SHA1),
+    let cases: [(TpmiAlgHash, &[&[u8]]); 6] = [
         (TpmiAlgHash::Sha256, SHA256),
         (TpmiAlgHash::Sha384, SHA384),
         (TpmiAlgHash::Sha512, SHA512),
-        (TpmiAlgHash::Sm3_256, SM3_256),
         (TpmiAlgHash::Sha3_256, SHA3_256),
         (TpmiAlgHash::Sha3_384, SHA3_384),
         (TpmiAlgHash::Sha3_512, SHA3_512),
@@ -416,12 +401,10 @@ fn kdfe_single_block_matches_hash() {
 #[test]
 fn kdf_vectors() {
     use vectors::kdf::*;
-    let cases: [(TpmiAlgHash, &[KdfKat], &[KdfKat]); 8] = [
-        (TpmiAlgHash::Sha1, &KDFA_SHA1, &KDFE_SHA1),
+    let cases: [(TpmiAlgHash, &[KdfKat], &[KdfKat]); 6] = [
         (TpmiAlgHash::Sha256, &KDFA_SHA256, &KDFE_SHA256),
         (TpmiAlgHash::Sha384, &KDFA_SHA384, &KDFE_SHA384),
         (TpmiAlgHash::Sha512, &KDFA_SHA512, &KDFE_SHA512),
-        (TpmiAlgHash::Sm3_256, &KDFA_SM3_256, &KDFE_SM3_256),
         (TpmiAlgHash::Sha3_256, &KDFA_SHA3_256, &KDFE_SHA3_256),
         (TpmiAlgHash::Sha3_384, &KDFA_SHA3_384, &KDFE_SHA3_384),
         (TpmiAlgHash::Sha3_512, &KDFA_SHA3_512, &KDFE_SHA3_512),
@@ -446,7 +429,7 @@ fn kdf_vectors() {
 }
 
 // ---------------------------------------------------------------------------
-// Symmetric ciphers and CMAC
+// Symmetric ciphers
 // ---------------------------------------------------------------------------
 
 /// The initial IV of `mode` for the NIST SP 800-38A vectors.
@@ -510,21 +493,16 @@ fn fips197_ecb() {
     }
 }
 
-/// NIST SP 800-38A (AES) and equivalent (SM4, Camellia) vectors for every
-/// mode, including the chaining value (`ivOut`).
+/// NIST SP 800-38A (AES) vectors for every mode, including the chaining value
+/// (`ivOut`).
 #[test]
 fn cipher_vectors() {
     use vectors::cipher::*;
     // (algorithm, key, (ciphertext, ivOut) per mode)
     type Case = (AlgSym, &'static [u8], &'static [([u8; 64], Block); 5]);
-    let cases: [Case; 7] = [
+    let cases: [Case; 2] = [
         (AlgSym::Aes128, &KEY128, &MODES_AES128),
-        (AlgSym::Aes192, &KEY192, &MODES_AES192),
         (AlgSym::Aes256, &KEY256, &MODES_AES256),
-        (AlgSym::Sm4_128, &KEY128, &MODES_SM4_128),
-        (AlgSym::Camellia128, &KEY128, &MODES_CAMELLIA128),
-        (AlgSym::Camellia192, &KEY192, &MODES_CAMELLIA192),
-        (AlgSym::Camellia256, &KEY256, &MODES_CAMELLIA256),
     ];
     for (alg, key, table) in cases {
         let key = SymmetricKey::new(alg, key).unwrap();
@@ -718,42 +696,6 @@ fn symmetric_key_validation() {
     assert_eq!(key.bytes(), KEY256);
 }
 
-/// NIST SP 800-38B (AES) and equivalent (SM4, Camellia) vectors, both
-/// one-shot and streaming, with the message split in two parts.
-#[test]
-fn cmac_vectors() {
-    use vectors::cipher::*;
-    // (algorithm, key, MAC per message length)
-    type Case = (AlgSym, &'static [u8], &'static [[u8; 16]; 4]);
-    let cases: [Case; 7] = [
-        (AlgSym::Aes128, &KEY128, &CMAC_AES128),
-        (AlgSym::Aes192, &KEY192, &CMAC_AES192),
-        (AlgSym::Aes256, &KEY256, &CMAC_AES256),
-        (AlgSym::Sm4_128, &KEY128, &CMAC_SM4_128),
-        (AlgSym::Camellia128, &KEY128, &CMAC_CAMELLIA128),
-        (AlgSym::Camellia192, &KEY192, &CMAC_CAMELLIA192),
-        (AlgSym::Camellia256, &KEY256, &CMAC_CAMELLIA256),
-    ];
-    for (alg, key, macs) in cases {
-        let key = SymmetricKey::new(alg, key).unwrap();
-        for (&len, mac) in CMAC_LENS.iter().zip(macs) {
-            let Some(mut ctx) = supported(CmacContext::<C>::new(key)) else {
-                break;
-            };
-            assert_eq!(ctx.alg(), alg);
-            let (a, b) = PLAINTEXT[..len].split_at(len / 2);
-            let mut out = [0; 16];
-            ctx.update(a).unwrap();
-            ctx.update(b).unwrap();
-            ctx.finalize(&mut out).unwrap();
-            assert_eq!(&out, mac, "{alg:?} len={len}");
-
-            key.cmac::<C>(&[a, b], &mut out).unwrap();
-            assert_eq!(&out, mac, "{alg:?} one-shot len={len}");
-        }
-    }
-}
-
 // ---------------------------------------------------------------------------
 // RSA
 // ---------------------------------------------------------------------------
@@ -778,7 +720,6 @@ where
 #[test]
 fn rsa_signature_vectors() {
     use vectors::rsa::*;
-    check_rsassa_vector::<Rsa1024, 128, 64>(&N1024, &RSASSA_SHA256_1024);
     check_rsassa_vector::<Rsa2048, 256, 128>(&N2048, &RSASSA_SHA256_2048);
     check_rsassa_vector::<<C as Rsa>::Rsa3072, 384, 192>(&N3072, &RSASSA_SHA256_3072);
     check_rsassa_vector::<<C as Rsa>::Rsa4096, 512, 256>(&N4096, &RSASSA_SHA256_4096);
@@ -802,19 +743,6 @@ fn rsa_decryption_vectors() {
         .expect("valid prime");
     let mut out = [0; 256];
 
-    assert_eq!(
-        key.raw_decrypt(&mut rng, &RAW_C2048, &mut out),
-        Ok(Some(()))
-    );
-    assert_eq!(out, RAW_M2048);
-
-    if let Some(len) = supported(key.rsaes_decrypt(&mut rng, &RSAES_C2048, &mut out)) {
-        assert_eq!(&out[..len.unwrap()], MESSAGE, "RSAES");
-    }
-
-    let len = key.oaep_decrypt(&mut rng, TpmiAlgHash::Sha1, b"", &OAEP_SHA1_C2048, &mut out);
-    assert_eq!(&out[..len.unwrap().unwrap()], MESSAGE, "OAEP SHA-1");
-
     let label = c"DUPLICATE".to_bytes_with_nul();
     let len = key.oaep_decrypt(
         &mut rng,
@@ -826,11 +754,11 @@ fn rsa_decryption_vectors() {
     assert_eq!(&out[..len.unwrap().unwrap()], MESSAGE, "OAEP SHA-256");
 }
 
-/// Generates an RSA-1024 key, returning it with its modulus and prime `p`.
-fn generate_rsa1024(rng: &mut CRng) -> Option<(Rsa1024, [u8; 128], [u8; 64])> {
-    let key = supported(Rsa1024::generate(rng, 65537))?;
-    let (mut n, mut p) = ([0; 128], [0; 64]);
-    Rsa1024::store_public(key.as_public(), &mut n).unwrap();
+/// Generates an RSA-2048 key, returning it with its modulus and prime `p`.
+fn generate_rsa2048(rng: &mut CRng) -> Option<(Rsa2048, [u8; 256], [u8; 128])> {
+    let key = supported(Rsa2048::generate(rng, 65537))?;
+    let (mut n, mut p) = ([0; 256], [0; 128]);
+    Rsa2048::store_public(key.as_public(), &mut n).unwrap();
     key.store(&mut p).unwrap();
     Some((key, n, p))
 }
@@ -839,176 +767,139 @@ fn generate_rsa1024(rng: &mut CRng) -> Option<(Rsa1024, [u8; 128], [u8; 64])> {
 fn rsa_generate_is_deterministic() {
     let mut drbg1 = CDrbg::from_seed(b"rsa_generate_is_deterministic").unwrap();
     let mut drbg2 = CDrbg::from_seed(b"rsa_generate_is_deterministic").unwrap();
-    let Some(key1) = supported(Rsa1024::generate_deterministic(&mut drbg1, 65537)) else {
+    let Some(key1) = supported(Rsa2048::generate_deterministic(&mut drbg1, 65537)) else {
         return;
     };
-    let key2 = Rsa1024::generate_deterministic(&mut drbg2, 65537).unwrap();
-    let (mut n1, mut p1, mut n2, mut p2) = ([0; 128], [0; 64], [0; 128], [0; 64]);
-    Rsa1024::store_public(key1.as_public(), &mut n1).unwrap();
+    let key2 = Rsa2048::generate_deterministic(&mut drbg2, 65537).unwrap();
+    let (mut n1, mut p1, mut n2, mut p2) = ([0; 256], [0; 128], [0; 256], [0; 128]);
+    Rsa2048::store_public(key1.as_public(), &mut n1).unwrap();
     key1.store(&mut p1).unwrap();
-    Rsa1024::store_public(key2.as_public(), &mut n2).unwrap();
+    Rsa2048::store_public(key2.as_public(), &mut n2).unwrap();
     key2.store(&mut p2).unwrap();
     assert_eq!((n1, p1), (n2, p2));
-    assert_eq!(Rsa1024::exponent(key1.as_public()), 65537);
+    assert_eq!(Rsa2048::exponent(key1.as_public()), 65537);
 }
 
 #[test]
 fn rsa_load_validates_keys() {
     let mut rng = CRng::default();
-    let Some((_, n, p)) = generate_rsa1024(&mut rng) else {
+    let Some((_, n, p)) = generate_rsa2048(&mut rng) else {
         return;
     };
-    let (_, _, other_p) = generate_rsa1024(&mut rng).unwrap();
-    let load_public = || Rsa1024::load_public(65537, &n).unwrap().unwrap();
+    let (_, _, other_p) = generate_rsa2048(&mut rng).unwrap();
+    let load_public = || Rsa2048::load_public(65537, &n).unwrap().unwrap();
 
-    let key = Rsa1024::load(load_public(), &p).unwrap().unwrap();
-    let mut stored = [0; 64];
+    let key = Rsa2048::load(load_public(), &p).unwrap().unwrap();
+    let mut stored = [0; 128];
     key.store(&mut stored).unwrap();
     assert_eq!(stored, p);
 
     // Modulus with the top bit clear.
     let mut bad_n = n;
     bad_n[0] &= 0x7f;
-    assert!(Rsa1024::load_public(65537, &bad_n).unwrap().is_none());
+    assert!(Rsa2048::load_public(65537, &bad_n).unwrap().is_none());
 
     // Even prime, and another key's prime.
     let mut bad_p = p;
-    bad_p[63] &= 0xfe;
-    assert!(Rsa1024::load(load_public(), &bad_p).unwrap().is_none());
-    assert!(Rsa1024::load(load_public(), &other_p).unwrap().is_none());
+    bad_p[127] &= 0xfe;
+    assert!(Rsa2048::load(load_public(), &bad_p).unwrap().is_none());
+    assert!(Rsa2048::load(load_public(), &other_p).unwrap().is_none());
 }
 
 /// Validates TPM 2.0 Part 1 §43.1 RSA modulus and prime-factor bounds and
 /// ensures `p = 0` rejects cleanly with `Ok(None)` (not `CryptoError::Internal`).
 #[test]
 fn rsa_load_enforces_modulus_and_prime_bounds() {
-    use vectors::rsa::N1024;
+    use vectors::rsa::N2048;
 
     // 1. Even modulus must be rejected (`n[MOD_SIZE - 1] & 1 == 1`).
-    if let Some(loaded) = supported(Rsa1024::load_public(65537, &N1024)) {
+    if let Some(loaded) = supported(Rsa2048::load_public(65537, &N2048)) {
         assert!(loaded.is_some());
-        let mut even_n = N1024;
-        even_n[127] &= 0xfe;
+        let mut even_n = N2048;
+        even_n[255] &= 0xfe;
         assert!(
-            Rsa1024::load_public(65537, &even_n).unwrap().is_none(),
+            Rsa2048::load_public(65537, &even_n).unwrap().is_none(),
             "even RSA modulus must be rejected"
         );
     }
 
-    // 2. Zero-padded 1024-bit modulus in a 2048-bit key (`n[0] & 0x80 == 0`)
+    // 2. Zero-padded 2048-bit modulus in a 3072-bit key (`n[0] & 0x80 == 0`)
     // must be rejected rather than silently downgrading key strength.
-    let mut short_n2048 = [0u8; 256];
-    short_n2048[128..].copy_from_slice(&N1024);
-    if let Some(loaded) = supported(Rsa2048::load_public(65537, &short_n2048)) {
+    let mut short_n3072 = [0u8; 384];
+    short_n3072[128..].copy_from_slice(&N2048);
+    if let Some(loaded) = supported(<C as Rsa>::Rsa3072::load_public(65537, &short_n3072)) {
         assert!(
             loaded.is_none(),
-            "zero-padded 1024-bit modulus must be rejected for RSA-2048"
+            "zero-padded 2048-bit modulus must be rejected for RSA-3072"
         );
     }
 
     // 3. `prime_p == 0` must return `Ok(None)`, never `Err(CryptoError::Internal)`
     // (which would latch sticky `TPM_RC_FAILURE` via OpenSSL div-by-zero).
-    if let Some(Some(pub1024)) = supported(Rsa1024::load_public(65537, &N1024)) {
+    if let Some(Some(pub2048)) = supported(Rsa2048::load_public(65537, &N2048)) {
         assert!(
-            Rsa1024::load(pub1024, &[0u8; 64]).unwrap().is_none(),
+            Rsa2048::load(pub2048, &[0u8; 128]).unwrap().is_none(),
             "zero prime factor must return Ok(None)"
         );
     }
 
-    // 4. Unbalanced 512-bit prime `p` where `p * q` is a valid 1024-bit modulus
-    // and both `p` and `q` are 512-bit primes, yet `floor(log2(p^2)) == 1022 != 1023`.
-    let unbalanced_p: [u8; 64] = hex_literal::hex!(
+    // 4. Unbalanced 1024-bit prime `p` where `p * q` is a valid 2048-bit modulus
+    // and both `p` and `q` are 1024-bit primes, yet `floor(log2(p^2)) == 2046 != 2047`.
+    let unbalanced_p: [u8; 128] = hex_literal::hex!(
         "a000000000000000000000000000000000000000000000000000000000000000"
-        "00000000000000000000000000000000000000000000000000000000000000b5"
+        "0000000000000000000000000000000000000000000000000000000000000000"
+        "0000000000000000000000000000000000000000000000000000000000000000"
+        "00000000000000000000000000000000000000000000000000000000000000ab"
     );
-    let unbalanced_n: [u8; 128] = hex_literal::hex!(
-        "9fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
-        "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff51"
-        "5fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
-        "fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe6db3"
+    let unbalanced_n: [u8; 256] = hex_literal::hex!(
+        "a000000000000000000000000000000000000000000000000000000000000000"
+        "0000000000000000000000000000000000000000000000000000000000000000"
+        "0000000000000000000000000000000000000000000000000000000000000000"
+        "000000000000000000000000000000000000000000000000000000000000003b"
+        "1fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+        "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+        "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+        "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff886f"
     );
-    if let Some(Some(pub_unbal)) = supported(Rsa1024::load_public(65537, &unbalanced_n)) {
+    if let Some(Some(pub_unbal)) = supported(Rsa2048::load_public(65537, &unbalanced_n)) {
         assert!(
-            Rsa1024::load(pub_unbal, &unbalanced_p).unwrap().is_none(),
+            Rsa2048::load(pub_unbal, &unbalanced_p).unwrap().is_none(),
             "prime factor with floor(log2(p^2)) != k - 1 must be rejected"
         );
     }
 
-    // 5. Tiny prime `p = 3` paired with a 1022-bit prime `q` (`n = 3 * q`).
-    let mut tiny_p = [0u8; 64];
-    tiny_p[63] = 3;
-    let tiny_p_n: [u8; 128] = hex_literal::hex!(
+    // 5. Tiny prime `p = 3` paired with a 2046-bit prime `q` (`n = 3 * q`).
+    let mut tiny_p = [0u8; 128];
+    tiny_p[127] = 3;
+    let tiny_p_n: [u8; 256] = hex_literal::hex!(
         "8000000000000000000000000000000000000000000000000000000000000000"
         "0000000000000000000000000000000000000000000000000000000000000000"
         "0000000000000000000000000000000000000000000000000000000000000000"
-        "0000000000000000000000000000000000000000000000000000000000000067"
+        "0000000000000000000000000000000000000000000000000000000000000000"
+        "0000000000000000000000000000000000000000000000000000000000000000"
+        "0000000000000000000000000000000000000000000000000000000000000000"
+        "0000000000000000000000000000000000000000000000000000000000000000"
+        "0000000000000000000000000000000000000000000000000000000000000799"
     );
-    if let Some(Some(pub_tiny)) = supported(Rsa1024::load_public(65537, &tiny_p_n)) {
+    if let Some(Some(pub_tiny)) = supported(Rsa2048::load_public(65537, &tiny_p_n)) {
         assert!(
-            Rsa1024::load(pub_tiny, &tiny_p).unwrap().is_none(),
+            Rsa2048::load(pub_tiny, &tiny_p).unwrap().is_none(),
             "tiny prime factor p = 3 must be rejected"
         );
     }
 }
 
-/// Raw RSA (`TPM_ALG_NULL`) encryption.
-#[test]
-fn rsa_raw_encryption() {
-    let mut rng = CRng::default();
-    let Some((key, n, _)) = generate_rsa1024(&mut rng) else {
-        return;
-    };
-    let mut input = [0; 128];
-    input[1] = 0x42;
-    input[127] = 0x99;
-    let (mut ct, mut pt) = ([0; 128], [0; 128]);
-    let public = key.as_public();
-    assert_eq!(Rsa1024::raw_encrypt(public, &input, &mut ct), Ok(Some(())));
-    assert_ne!(ct, input);
-    assert_eq!(key.raw_decrypt(&mut rng, &ct, &mut pt), Ok(Some(())));
-    assert_eq!(pt, input);
-
-    // Plaintext or ciphertext `>= n`.
-    for big in [&n, &[0xff; 128]] {
-        assert_eq!(Rsa1024::raw_encrypt(public, big, &mut [0; 128]), Ok(None));
-    }
-    assert_eq!(key.raw_decrypt(&mut rng, &n, &mut pt), Ok(None));
-
-    // Dispatch: short inputs and extra leading zeros are the same integer, and
-    // inputs longer than the modulus are rejected.
-    let modulus = Tpm2bPublicKeyRsa::new(&n).unwrap();
-    let public = RsaPublicKey::<C>::load(TpmiRsaKeyBits::Rsa1024, 0, modulus)
-        .unwrap()
-        .unwrap();
-    let mut out = [0; 512];
-    let mut long_input = [0; 130];
-    long_input[2..].copy_from_slice(&input);
-    for input in [&input[..], &input[1..], &long_input[..]] {
-        let got = public.encrypt(&mut rng, RsaEncryptScheme::Raw, input, &mut out);
-        assert_eq!(got.unwrap().unwrap().as_slice(), ct);
-    }
-    let mut too_long = [0; 129];
-    too_long[0] = 1;
-    let got = public.encrypt(&mut rng, RsaEncryptScheme::Raw, &too_long, &mut out);
-    assert!(got.unwrap().is_none());
-}
-
-/// RSAES and OAEP encryption round trips, and tampered ciphertexts are
-/// explicitly rejected (or the scheme returns `CryptoError::Unsupported`).
+/// OAEP encryption round trips, and tampered ciphertexts are explicitly
+/// rejected.
 #[test]
 fn rsa_encryption_round_trip() {
     let mut rng = CRng::default();
-    let Some((key, n, p)) = generate_rsa1024(&mut rng) else {
+    let Some((key, n, p)) = generate_rsa2048(&mut rng) else {
         return;
     };
     let public = key.as_public();
     let msg = b"secret message";
     for scheme in [
-        RsaEncryptScheme::Rsaes,
-        RsaEncryptScheme::Oaep {
-            hash: TpmiAlgHash::Sha1,
-            label: Some(c"DUPLICATE"),
-        },
         RsaEncryptScheme::Oaep {
             hash: TpmiAlgHash::Sha256,
             label: Some(c"DUPLICATE"),
@@ -1018,36 +909,32 @@ fn rsa_encryption_round_trip() {
             label: None,
         },
     ] {
+        let RsaEncryptScheme::Oaep { hash, .. } = scheme;
         let label = scheme.label_bytes();
-        let mut ct = [0; 128];
-        match scheme {
-            RsaEncryptScheme::Oaep { hash, .. } => {
-                Rsa1024::oaep_encrypt(public, &mut rng, hash, label, msg, &mut ct)
-            }
-            _ => Rsa1024::rsaes_encrypt(public, &mut rng, msg, &mut ct),
-        }
-        .unwrap()
-        .unwrap();
+        let mut ct = [0; 256];
+        Rsa2048::oaep_encrypt(public, &mut rng, hash, label, msg, &mut ct)
+            .unwrap()
+            .unwrap();
 
-        let mut decrypt = |ct: &[u8; 128], pt: &mut [u8; 128]| match scheme {
-            RsaEncryptScheme::Oaep { hash, .. } => key.oaep_decrypt(&mut rng, hash, label, ct, pt),
-            _ => key.rsaes_decrypt(&mut rng, ct, pt),
-        };
-        let mut pt = [0; 128];
-        if let Some(len) = supported(decrypt(&ct, &mut pt)) {
-            assert_eq!(&pt[..len.unwrap()], msg, "{scheme:?}");
+        let mut pt = [0; 256];
+        let len = key
+            .oaep_decrypt(&mut rng, hash, label, &ct, &mut pt)
+            .unwrap()
+            .unwrap();
+        assert_eq!(&pt[..len], msg, "{scheme:?}");
 
-            ct[127] ^= 1;
-            assert!(
-                decrypt(&ct, &mut pt).unwrap().is_none(),
-                "{scheme:?} accepted a tampered ciphertext"
-            );
-        }
+        ct[255] ^= 1;
+        assert!(
+            key.oaep_decrypt(&mut rng, hash, label, &ct, &mut pt)
+                .unwrap()
+                .is_none(),
+            "{scheme:?} accepted a tampered ciphertext"
+        );
     }
 
     // Dispatch.
     let modulus = Tpm2bPublicKeyRsa::new(&n).unwrap();
-    let public = RsaPublicKey::<C>::load(TpmiRsaKeyBits::Rsa1024, 0, modulus)
+    let public = RsaPublicKey::<C>::load(TpmiRsaKeyBits::Rsa2048, 0, modulus)
         .unwrap()
         .unwrap();
     let mut oaep_ct = [0; 512];
@@ -1061,34 +948,19 @@ fn rsa_encryption_round_trip() {
         .unwrap()
         .as_slice()
         .len();
-    let mut rsaes_ct = [0; 512];
-    let rsaes_len = public
-        .encrypt(&mut rng, RsaEncryptScheme::Rsaes, b"hello", &mut rsaes_ct)
-        .unwrap()
-        .unwrap()
-        .as_slice()
-        .len();
     let prime = Tpm2bPrivateKeyRsa::new(&p).unwrap();
     let key = RsaPrivateKey::<C>::load(public, prime).unwrap().unwrap();
     let mut pt = [0; 512];
     let got = key.decrypt(&mut rng, oaep, &oaep_ct[..oaep_len], &mut pt);
     assert_eq!(got.unwrap().unwrap().as_slice(), b"hello");
-    if let Some(got) = supported(key.decrypt(
-        &mut rng,
-        RsaEncryptScheme::Rsaes,
-        &rsaes_ct[..rsaes_len],
-        &mut pt,
-    )) {
-        assert_eq!(got.unwrap().as_slice(), b"hello");
-    }
 }
 
-/// RSASSA and RSAPSS (the SHA-512 RSAPSS salt is truncated to 62 bytes on
-/// RSA-1024) sign/verify round trips, and invalid signatures are rejected.
+/// RSASSA and RSAPSS sign/verify round trips, and invalid signatures are
+/// rejected.
 #[test]
 fn rsa_signature_round_trip() {
     let mut rng = CRng::default();
-    let Some((key, n, _)) = generate_rsa1024(&mut rng) else {
+    let Some((key, n, _)) = generate_rsa2048(&mut rng) else {
         return;
     };
     let public = key.as_public();
@@ -1100,14 +972,14 @@ fn rsa_signature_round_trip() {
         (true, TpmiAlgHash::Sha512),
     ] {
         let digest = TpmtHa::new(alg, &digest_bytes[..alg.digest_size()]).unwrap();
-        let verify = |sig: &[u8; 128]| {
+        let verify = |sig: &[u8; 256]| {
             if pss {
-                Rsa1024::rsapss_verify(public, digest, sig)
+                Rsa2048::rsapss_verify(public, digest, sig)
             } else {
-                Rsa1024::rsassa_verify(public, digest, sig)
+                Rsa2048::rsassa_verify(public, digest, sig)
             }
         };
-        let mut sig = [0; 128];
+        let mut sig = [0; 256];
         if pss {
             key.rsapss_sign(&mut rng, digest, &mut sig).unwrap();
         } else {
@@ -1116,7 +988,7 @@ fn rsa_signature_round_trip() {
         assert!(verify(&sig).unwrap(), "pss={pss} {alg:?}");
 
         let mut bad_sig = sig;
-        bad_sig[127] ^= 1;
+        bad_sig[255] ^= 1;
         assert!(!verify(&bad_sig).unwrap(), "pss={pss} {alg:?}");
         // Signature `>= n`.
         assert!(!verify(&n).unwrap(), "pss={pss} {alg:?}");
@@ -1139,16 +1011,11 @@ fn ecdsa_vectors() {
             continue;
         };
         let public = public.expect("valid public key");
-        let sig = TpmsSignatureEcc {
+        let sig = TpmtSignature::Ecdsa(TpmsSignatureEcc {
             hash: kat.hash,
             signature_r: ecc_param(kat.sig.0),
             signature_s: ecc_param(kat.sig.1),
-        };
-        let sig = if kat.curve == TpmEccCurve::SM2P256 {
-            TpmtSignature::Sm2(sig)
-        } else {
-            TpmtSignature::Ecdsa(sig)
-        };
+        });
         let valid = public.verify(kat.digest, sig);
         assert!(valid.unwrap(), "{:?}", kat.curve);
     }
@@ -1306,27 +1173,6 @@ fn ecdsa_sign_verify() {
         });
         assert!(!verify(&digest, bad_sig).unwrap(), "{curve:?}");
     }
-}
-
-#[test]
-fn sm2_sign_verify() {
-    let mut rng = CRng::default();
-    let curve = TpmEccCurve::SM2P256;
-    let Some(key) = supported(EccPrivateKey::<C>::generate(&mut rng, curve, None)) else {
-        return;
-    };
-    let public = ecc_public(&key, None);
-    let mut digest = [0; 32];
-    hash::<C>(TpmiAlgHash::Sm3_256, &[b"hello sm2"], &mut digest).unwrap();
-    let mut buf = [0; MAX_SIGNATURE_BYTES];
-    let scheme = TpmtSigScheme::Sm2(TpmiAlgHash::Sm3_256);
-    let Some(sig) = supported(key.sign(&mut rng, scheme, &digest, &mut buf)) else {
-        return;
-    };
-    let verify = |digest: &[u8]| public.verify(digest, sig);
-    assert!(verify(&digest).unwrap());
-    digest[0] ^= 1;
-    assert!(!verify(&digest).unwrap());
 }
 
 // ---------------------------------------------------------------------------
@@ -1782,34 +1628,22 @@ fn mldsa_sign_verify() {
     }
 }
 
-/// NIST FIPS 204 §5.4 forbids `SHA-1` (and non-FIPS `SM3-256`) for `HashML-DSA`
-/// and requires pre-hash collision strength matching the ML-DSA security
-/// category (`>= 32B` for ML-DSA-44, `>= 48B` for ML-DSA-65, `>= 64B` for
-/// ML-DSA-87).
+/// NIST FIPS 204 §5.4 requires pre-hash collision strength matching the ML-DSA
+/// security category (`>= 32B` for ML-DSA-44, `>= 48B` for ML-DSA-65, `>= 64B`
+/// for ML-DSA-87).
 #[test]
 fn hash_mldsa_enforces_fips204_prehash_strength() {
     let mut rng = CRng::default();
     let cases: &[(TpmiMldsaParms, &[TpmiAlgHash], TpmiAlgHash)] = &[
-        (
-            TpmiMldsaParms::Mldsa44,
-            &[TpmiAlgHash::Sha1, TpmiAlgHash::Sm3_256],
-            TpmiAlgHash::Sha256,
-        ),
+        (TpmiMldsaParms::Mldsa44, &[], TpmiAlgHash::Sha256),
         (
             TpmiMldsaParms::Mldsa65,
-            &[
-                TpmiAlgHash::Sha1,
-                TpmiAlgHash::Sm3_256,
-                TpmiAlgHash::Sha256,
-                TpmiAlgHash::Sha3_256,
-            ],
+            &[TpmiAlgHash::Sha256, TpmiAlgHash::Sha3_256],
             TpmiAlgHash::Sha384,
         ),
         (
             TpmiMldsaParms::Mldsa87,
             &[
-                TpmiAlgHash::Sha1,
-                TpmiAlgHash::Sm3_256,
                 TpmiAlgHash::Sha256,
                 TpmiAlgHash::Sha3_256,
                 TpmiAlgHash::Sha384,

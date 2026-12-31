@@ -124,23 +124,6 @@ pub const ECDH: &[EcdhKat] = &[
             ),
         ),
     },
-    // SM2P256: computed with Python big-integer arithmetic.
-    EcdhKat {
-        curve: TpmEccCurve::SM2P256,
-        d: &hex!("72a9cf18eebd94b15df561475f7786e1084f009f553180e6092e973dacf1aee2"),
-        q: (
-            &hex!("d24d2c9f07ee28a623e4efabdb7b230af79a0daf337677f1c3a9a6ed2fab1fdc"),
-            &hex!("cb9126e3007ffc7991738e99002aa6f99c3463d5cfbfbcb0e8cc4c19bc463f8f"),
-        ),
-        peer: (
-            &hex!("60bab0a1ed3d70c7b9fe760a13e296f7d31e4aba9f7374871e556b7926f4a7b9"),
-            &hex!("4d22ee111366011984709ed7c9d0e95cf1d7fb3fefe72e77153917adc14ff0c4"),
-        ),
-        z: (
-            &hex!("67feb1e7609eb0392ca9725082c387e23c7d01730132ad7febac9a75a4eeb8c9"),
-            &hex!("9905eb60753f9cd358c0dfc7ca51ef1a2207d0f0bfdb36d8b1efd1da2d3d17a8"),
-        ),
-    },
 ];
 
 /// ECDSA verification known answers.

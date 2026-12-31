@@ -54,7 +54,7 @@ pub(crate) fn activate_credential<P: Platform>(
     {
         return Err(TpmRc::TYPE.with(Position::handle(2)));
     }
-    if attrs.contains(TpmaObject::SIGN_ENCRYPT) || attrs.contains(TpmaObject::X509_SIGN) {
+    if attrs.contains(TpmaObject::SIGN_ENCRYPT) {
         return Err(TpmRc::ATTRIBUTES.with(Position::handle(2)));
     }
     if let ObjectKey::Rsa { parms, .. } = &key_obj.key
@@ -75,9 +75,7 @@ pub(crate) fn activate_credential<P: Platform>(
         return Err(TpmRc::TYPE.with(Position::handle(1)));
     }
     let act_attrs = activate_obj.object_attributes;
-    if act_attrs.contains(TpmaObject::X509_SIGN)
-        || (act_attrs.contains(TpmaObject::SIGN_ENCRYPT) && act_attrs.contains(TpmaObject::DECRYPT))
-    {
+    if act_attrs.contains(TpmaObject::SIGN_ENCRYPT) && act_attrs.contains(TpmaObject::DECRYPT) {
         return Err(TpmRc::ATTRIBUTES.with(Position::handle(1)));
     }
     let mut activate_name_buf = [0u8; Name::MAX_BYTES];

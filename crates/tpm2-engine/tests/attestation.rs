@@ -13,7 +13,7 @@ use tpm2::errors::{Position, TpmRc};
 use tpm2::{
     AlgSym, Handle, Marshal, Name, NameBuf, ObjectHandle, Tpm2bData, Tpm2bDigest,
     Tpm2bEncryptedSecret, Tpm2bIdObject, TpmEccCurve, TpmGenerated, TpmSu, TpmaObject,
-    TpmiAlgCipherMode, TpmiAlgHash, TpmiAlgSymMode, TpmiMldsaParms, TpmiMlkemParms, TpmiRsaKeyBits,
+    TpmiAlgCipherMode, TpmiAlgHash, TpmiMldsaParms, TpmiMlkemParms, TpmiRsaKeyBits,
     TpmlPcrSelection, TpmsAttest, TpmsEccParms, TpmsMldsaParms, TpmsMlkemParms, TpmsPcrSelect,
     TpmsPcrSelection, TpmsRsaParms, TpmtEccScheme, TpmtHaBuf, TpmtKeyedHashScheme, TpmtRsaScheme,
     TpmtSigScheme, TpmtSignature, TpmtSymDefObject, TpmtTkCreation, TpmuAttest,
@@ -29,8 +29,8 @@ use tpm2_engine::{Engine, MAX_RESPONSE_SIZE};
 /// `tpm2-engine` tests (not cryptographically secure).
 mod mock_crypto {
     use tpm2::crypto::backend::{
-        Cmac, Ecc, EccCurve, EdwardsCurve, Hash, HashState, Hmac, HmacState, Mldsa, MldsaKey,
-        Mlkem, MlkemKey, PrivateKey, Random, Rsa, RsaKey, Symmetric, SymmetricState,
+        Ecc, EccCurve, EdwardsCurve, Hash, HashState, Hmac, HmacState, Mldsa, MldsaKey, Mlkem,
+        MlkemKey, PrivateKey, Random, Rsa, RsaKey, Symmetric, SymmetricState,
     };
     use tpm2::crypto::{Block, Crypto, CryptoError, Direction, Rng};
     use tpm2::{TpmiAlgHash, TpmtHa};
@@ -145,11 +145,9 @@ mod mock_crypto {
     }
 
     impl Hash for MockCrypto {
-        type Sha1 = MockHash;
         type Sha256 = MockHash;
         type Sha384 = MockHash;
         type Sha512 = MockHash;
-        type Sm3_256 = !;
         type Sha3_256 = !;
         type Sha3_384 = !;
         type Sha3_512 = !;
@@ -176,24 +174,12 @@ mod mock_crypto {
     }
 
     impl Hmac for MockCrypto {
-        type Sha1 = MockHash;
         type Sha256 = MockHash;
         type Sha384 = MockHash;
         type Sha512 = MockHash;
-        type Sm3_256 = !;
         type Sha3_256 = !;
         type Sha3_384 = !;
         type Sha3_512 = !;
-    }
-
-    impl Cmac for MockCrypto {
-        type Aes128 = !;
-        type Aes192 = !;
-        type Aes256 = !;
-        type Sm4_128 = !;
-        type Camellia128 = !;
-        type Camellia192 = !;
-        type Camellia256 = !;
     }
 
     pub struct MockAes<const KEY_SIZE: usize> {
@@ -254,12 +240,7 @@ mod mock_crypto {
 
     impl Symmetric for MockCrypto {
         type Aes128 = MockAes<16>;
-        type Aes192 = !;
         type Aes256 = !;
-        type Sm4_128 = !;
-        type Camellia128 = !;
-        type Camellia192 = !;
-        type Camellia256 = !;
     }
 
     pub struct MockRsaPub {
@@ -340,23 +321,6 @@ mod mock_crypto {
             public.exponent
         }
 
-        fn raw_encrypt(
-            _: &MockRsaPub,
-            _: &[u8; 256],
-            _: &mut [u8; 256],
-        ) -> Result<Option<()>, CryptoError> {
-            Err(CryptoError::Unsupported)
-        }
-
-        fn raw_decrypt(
-            &self,
-            _: &mut TestRng,
-            _: &[u8; 256],
-            _: &mut [u8; 256],
-        ) -> Result<Option<()>, CryptoError> {
-            Err(CryptoError::Unsupported)
-        }
-
         fn oaep_encrypt(
             public: &MockRsaPub,
             rng: &mut TestRng,
@@ -435,24 +399,6 @@ mod mock_crypto {
             Ok(Some(len))
         }
 
-        fn rsaes_encrypt(
-            _: &MockRsaPub,
-            _: &mut TestRng,
-            _: &[u8],
-            _: &mut [u8; 256],
-        ) -> Result<Option<()>, CryptoError> {
-            Err(CryptoError::Unsupported)
-        }
-
-        fn rsaes_decrypt(
-            &self,
-            _: &mut TestRng,
-            _: &[u8; 256],
-            _: &mut [u8; 256],
-        ) -> Result<Option<usize>, CryptoError> {
-            Err(CryptoError::Unsupported)
-        }
-
         fn rsassa_sign(
             &self,
             _: &mut TestRng,
@@ -511,7 +457,6 @@ mod mock_crypto {
     }
 
     impl Rsa for MockCrypto {
-        type Rsa1024 = !;
         type Rsa2048 = MockRsaPriv;
         type Rsa3072 = !;
         type Rsa4096 = !;
@@ -751,17 +696,9 @@ mod mock_crypto {
     }
 
     impl Ecc for MockCrypto {
-        type NistP192 = !;
-        type NistP224 = !;
         type NistP256 = MockP256Priv;
         type NistP384 = !;
         type NistP521 = !;
-        type BNP256 = !;
-        type BNP638 = !;
-        type SM2P256 = !;
-        type BpP256R1 = !;
-        type BpP384R1 = !;
-        type BpP512R1 = !;
         type Ed25519 = MockEd25519Priv;
         type Ed448 = !;
         type X25519 = !;
@@ -1233,7 +1170,7 @@ fn make_rsa_protector(handle: Handle) -> LoadedObject<MockCrypto> {
             parms: TpmsRsaParms {
                 symmetric: Some(TpmtSymDefObject {
                     alg: AlgSym::Aes128,
-                    mode: Some(TpmiAlgSymMode::Cipher(TpmiAlgCipherMode::Cfb)),
+                    mode: Some(TpmiAlgCipherMode::Cfb),
                 }),
                 scheme: None,
                 key_bits: TpmiRsaKeyBits::Rsa2048,
@@ -1273,7 +1210,7 @@ fn make_mlkem_protector(handle: Handle) -> LoadedObject<MockCrypto> {
             parms: TpmsMlkemParms {
                 symmetric: Some(TpmtSymDefObject {
                     alg: AlgSym::Aes128,
-                    mode: Some(TpmiAlgSymMode::Cipher(TpmiAlgCipherMode::Cfb)),
+                    mode: Some(TpmiAlgCipherMode::Cfb),
                 }),
                 parameter_set: TpmiMlkemParms::Mlkem512,
             },
@@ -1312,7 +1249,7 @@ fn make_ecc_protector(handle: Handle) -> LoadedObject<MockCrypto> {
             parms: TpmsEccParms {
                 symmetric: Some(TpmtSymDefObject {
                     alg: AlgSym::Aes128,
-                    mode: Some(TpmiAlgSymMode::Cipher(TpmiAlgCipherMode::Cfb)),
+                    mode: Some(TpmiAlgCipherMode::Cfb),
                 }),
                 scheme: None,
                 curve_id: TpmEccCurve::NistP256,
@@ -1375,7 +1312,7 @@ fn make_and_activate_credential_rsa_mlkem_and_ecc() {
             key: ObjectKey::Sym {
                 parms: tpm2::TpmtSymDefObject {
                     alg: tpm2::AlgSym::Aes128,
-                    mode: Some(tpm2::TpmiAlgSymMode::Cipher(tpm2::TpmiAlgCipherMode::Cfb)),
+                    mode: Some(tpm2::TpmiAlgCipherMode::Cfb),
                 },
                 unique: Default::default(),
                 key: Some(tpm2_engine::object::SymKeySecret::new(&[0x11; 16]).unwrap()),
@@ -1402,7 +1339,7 @@ fn make_and_activate_credential_rsa_mlkem_and_ecc() {
             key: ObjectKey::Sym {
                 parms: tpm2::TpmtSymDefObject {
                     alg: tpm2::AlgSym::Aes128,
-                    mode: Some(tpm2::TpmiAlgSymMode::Cipher(tpm2::TpmiAlgCipherMode::Cfb)),
+                    mode: Some(tpm2::TpmiAlgCipherMode::Cfb),
                 },
                 unique: Default::default(),
                 key: Some(tpm2_engine::object::SymKeySecret::new(&[0x11; 16]).unwrap()),
@@ -1429,7 +1366,7 @@ fn make_and_activate_credential_rsa_mlkem_and_ecc() {
             key: ObjectKey::Sym {
                 parms: tpm2::TpmtSymDefObject {
                     alg: tpm2::AlgSym::Aes128,
-                    mode: Some(tpm2::TpmiAlgSymMode::Cipher(tpm2::TpmiAlgCipherMode::Cfb)),
+                    mode: Some(tpm2::TpmiAlgCipherMode::Cfb),
                 },
                 unique: Default::default(),
                 key: Some(tpm2_engine::object::SymKeySecret::new(&[0x11; 16]).unwrap()),
@@ -1456,7 +1393,7 @@ fn make_and_activate_credential_rsa_mlkem_and_ecc() {
             key: ObjectKey::Sym {
                 parms: tpm2::TpmtSymDefObject {
                     alg: tpm2::AlgSym::Aes128,
-                    mode: Some(tpm2::TpmiAlgSymMode::Cipher(tpm2::TpmiAlgCipherMode::Cfb)),
+                    mode: Some(tpm2::TpmiAlgCipherMode::Cfb),
                 },
                 unique: Default::default(),
                 key: Some(tpm2_engine::object::SymKeySecret::new(&[0x11; 16]).unwrap()),
@@ -1649,7 +1586,7 @@ fn certify_signatures_obfuscation_and_orderly_clear() {
             key: ObjectKey::Sym {
                 parms: tpm2::TpmtSymDefObject {
                     alg: tpm2::AlgSym::Aes128,
-                    mode: Some(tpm2::TpmiAlgSymMode::Cipher(tpm2::TpmiAlgCipherMode::Cfb)),
+                    mode: Some(tpm2::TpmiAlgCipherMode::Cfb),
                 },
                 unique: Default::default(),
                 key: Some(tpm2_engine::object::SymKeySecret::new(&[0x11; 16]).unwrap()),
@@ -1881,7 +1818,7 @@ fn certify_creation_valid_and_invalid_tickets() {
             key: ObjectKey::Sym {
                 parms: tpm2::TpmtSymDefObject {
                     alg: tpm2::AlgSym::Aes128,
-                    mode: Some(tpm2::TpmiAlgSymMode::Cipher(tpm2::TpmiAlgCipherMode::Cfb)),
+                    mode: Some(tpm2::TpmiAlgCipherMode::Cfb),
                 },
                 unique: Default::default(),
                 key: Some(tpm2_engine::object::SymKeySecret::new(&[0x11; 16]).unwrap()),
@@ -2058,7 +1995,7 @@ fn certify_creation_null_ticket_invalidated_by_tpm_reset() {
                 key: ObjectKey::Sym {
                     parms: tpm2::TpmtSymDefObject {
                         alg: tpm2::AlgSym::Aes128,
-                        mode: Some(tpm2::TpmiAlgSymMode::Cipher(tpm2::TpmiAlgCipherMode::Cfb)),
+                        mode: Some(tpm2::TpmiAlgCipherMode::Cfb),
                     },
                     unique: Default::default(),
                     key: Some(tpm2_engine::object::SymKeySecret::new(&[0x11; 16]).unwrap()),
@@ -2207,7 +2144,7 @@ fn get_session_audit_digest_exclusive_non_exclusive_and_errors() {
             key: ObjectKey::Sym {
                 parms: tpm2::TpmtSymDefObject {
                     alg: tpm2::AlgSym::Aes128,
-                    mode: Some(tpm2::TpmiAlgSymMode::Cipher(tpm2::TpmiAlgCipherMode::Cfb)),
+                    mode: Some(tpm2::TpmiAlgCipherMode::Cfb),
                 },
                 unique: Default::default(),
                 key: Some(tpm2_engine::object::SymKeySecret::new(&[0x11; 16]).unwrap()),
@@ -2456,10 +2393,10 @@ fn quote_pcr_filtering_digest_and_pqc_signing() {
     engine.state_mut().pcrs.banks.digests[0] = [0x11; 32];
     engine.state_mut().pcrs.banks.digests[7] = [0x22; 32];
 
-    // Request SHA-1 (unallocated -> filtered to 0) + SHA-256 PCRs 0 and 7.
+    // Request SHA-384 (unallocated -> filtered to 0) + SHA-256 PCRs 0 and 7.
     let pcr_select = TpmlPcrSelection::new(&[
         TpmsPcrSelection {
-            hash: TpmiAlgHash::Sha1,
+            hash: TpmiAlgHash::Sha384,
             selection: TpmsPcrSelect::new(&[0x03, 0x00, 0x00]).unwrap(),
         },
         TpmsPcrSelection {
@@ -2591,7 +2528,7 @@ fn certify_hash_eddsa_and_unsupported_scheme_does_not_enter_failure_mode() {
     let mut engine = start_engine(&mut platform, &mut state);
 
     let eddsa_handle = Handle(0x8000_0001);
-    let sm2_handle = Handle(0x8000_0002);
+    let bad_scheme_handle = Handle(0x8000_0002);
     let target_handle = Handle(0x8000_0003);
 
     // 1. Ed25519ph (HashEddsa) signer.
@@ -2639,24 +2576,24 @@ fn certify_hash_eddsa_and_unsupported_scheme_does_not_enter_failure_mode() {
         })
         .unwrap();
 
-    // 2. ECC P-256 key configured with SM2 scheme (unsupported by MockCrypto).
-    let sm2_scheme = Some(TpmtEccScheme::Sm2(TpmiAlgHash::Sha256));
-    let sm2_priv =
-        EccPrivateKey::<MockCrypto>::generate(&mut rng, TpmEccCurve::NistP256, sm2_scheme).unwrap();
-    let sm2_point = sm2_priv.point(&mut x_buf, &mut y_buf).unwrap();
-    let sm2_pub = EccPublicKey::<MockCrypto>::load(TpmEccCurve::NistP256, sm2_scheme, sm2_point)
+    // 2. ECC P-256 key configured with EdDSA scheme (unsupported on Weierstrass).
+    let bad_scheme = Some(TpmtEccScheme::Eddsa);
+    let bad_priv =
+        EccPrivateKey::<MockCrypto>::generate(&mut rng, TpmEccCurve::NistP256, None).unwrap();
+    let bad_point = bad_priv.point(&mut x_buf, &mut y_buf).unwrap();
+    let bad_pub = EccPublicKey::<MockCrypto>::load(TpmEccCurve::NistP256, None, bad_point)
         .unwrap()
         .unwrap();
     engine
         .state_mut()
         .objects
         .insert(LoadedObject {
-            handle: sm2_handle,
+            handle: bad_scheme_handle,
             hierarchy: Handle::RH_ENDORSEMENT,
             object_attributes: TpmaObject::SIGN_ENCRYPT | TpmaObject::RESTRICTED,
             name_alg: TpmiAlgHash::Sha256,
-            name: sha256_name(b"sm2-signer"),
-            qualified_name: sha256_name(b"sm2-signer-q"),
+            name: sha256_name(b"bad-signer"),
+            qualified_name: sha256_name(b"bad-signer-q"),
             auth_value: Default::default(),
             auth_policy: Default::default(),
             seed_value: Default::default(),
@@ -2667,12 +2604,12 @@ fn certify_hash_eddsa_and_unsupported_scheme_does_not_enter_failure_mode() {
             key: ObjectKey::Ecc {
                 parms: TpmsEccParms {
                     symmetric: None,
-                    scheme: sm2_scheme,
+                    scheme: bad_scheme,
                     curve_id: TpmEccCurve::NistP256,
                     kdf: None,
                 },
-                public: sm2_pub,
-                private: Some(sm2_priv),
+                public: bad_pub,
+                private: Some(bad_priv),
             },
         })
         .unwrap();
@@ -2697,7 +2634,7 @@ fn certify_hash_eddsa_and_unsupported_scheme_does_not_enter_failure_mode() {
             key: ObjectKey::Sym {
                 parms: tpm2::TpmtSymDefObject {
                     alg: tpm2::AlgSym::Aes128,
-                    mode: Some(tpm2::TpmiAlgSymMode::Cipher(tpm2::TpmiAlgCipherMode::Cfb)),
+                    mode: Some(tpm2::TpmiAlgCipherMode::Cfb),
                 },
                 unique: Default::default(),
                 key: Some(tpm2_engine::object::SymKeySecret::new(&[0x11; 16]).unwrap()),
@@ -2733,11 +2670,11 @@ fn certify_hash_eddsa_and_unsupported_scheme_does_not_enter_failure_mode() {
             .unwrap()
     );
 
-    // Unsupported SM2 signing returns non-fatal TPM_RC_SCHEME and does NOT enter failure mode.
+    // Unsupported signing scheme returns non-fatal TPM_RC_SCHEME and does NOT enter failure mode.
     let err = run_command(
         &Certify {
             object_handle: make_obj_handle(target_handle),
-            sign_handle: Some(make_obj_handle(sm2_handle)),
+            sign_handle: Some(make_obj_handle(bad_scheme_handle)),
             qualifying_data: Tpm2bData::new(b"").unwrap(),
             in_scheme: None,
         },
@@ -2789,7 +2726,7 @@ fn attest_and_quote_reject_unsupported_hashes_with_position() {
             key: ObjectKey::Sym {
                 parms: tpm2::TpmtSymDefObject {
                     alg: tpm2::AlgSym::Aes128,
-                    mode: Some(tpm2::TpmiAlgSymMode::Cipher(tpm2::TpmiAlgCipherMode::Cfb)),
+                    mode: Some(tpm2::TpmiAlgCipherMode::Cfb),
                 },
                 unique: Default::default(),
                 key: Some(tpm2_engine::object::SymKeySecret::new(&[0x11; 16]).unwrap()),
@@ -2882,7 +2819,7 @@ fn unloaded_handles_return_reference_h_or_handle_in_wire_order() {
             key: ObjectKey::Sym {
                 parms: tpm2::TpmtSymDefObject {
                     alg: tpm2::AlgSym::Aes128,
-                    mode: Some(tpm2::TpmiAlgSymMode::Cipher(tpm2::TpmiAlgCipherMode::Cfb)),
+                    mode: Some(tpm2::TpmiAlgCipherMode::Cfb),
                 },
                 unique: Default::default(),
                 key: Some(tpm2_engine::object::SymKeySecret::new(&[0x11; 16]).unwrap()),
@@ -3533,7 +3470,7 @@ fn certify_creation_rejects_fw_and_svn_limited_hierarchies() {
             key: ObjectKey::Sym {
                 parms: tpm2::TpmtSymDefObject {
                     alg: tpm2::AlgSym::Aes128,
-                    mode: Some(tpm2::TpmiAlgSymMode::Cipher(tpm2::TpmiAlgCipherMode::Cfb)),
+                    mode: Some(tpm2::TpmiAlgCipherMode::Cfb),
                 },
                 unique: Default::default(),
                 key: Some(tpm2_engine::object::SymKeySecret::new(&[0x11; 16]).unwrap()),
@@ -3703,7 +3640,7 @@ fn public_only_keys_return_auth_unavailable_without_latching_failure() {
         key: ObjectKey::Sym {
             parms: tpm2::TpmtSymDefObject {
                 alg: tpm2::AlgSym::Aes128,
-                mode: Some(tpm2::TpmiAlgSymMode::Cipher(tpm2::TpmiAlgCipherMode::Cfb)),
+                mode: Some(tpm2::TpmiAlgCipherMode::Cfb),
             },
             unique: Default::default(),
             key: Some(tpm2_engine::object::SymKeySecret::new(&[0x11; 16]).unwrap()),
@@ -4130,7 +4067,7 @@ fn review_fixes_audit_hierarchy_obfuscation_and_validation_order() {
         key: ObjectKey::Sym {
             parms: tpm2::TpmtSymDefObject {
                 alg: tpm2::AlgSym::Aes128,
-                mode: Some(tpm2::TpmiAlgSymMode::Cipher(tpm2::TpmiAlgCipherMode::Cfb)),
+                mode: Some(tpm2::TpmiAlgCipherMode::Cfb),
             },
             unique: Default::default(),
             key: Some(tpm2_engine::object::SymKeySecret::new(&[0x11; 16]).unwrap()),
@@ -4229,7 +4166,7 @@ fn review_fixes_audit_hierarchy_obfuscation_and_validation_order() {
             key: ObjectKey::Sym {
                 parms: tpm2::TpmtSymDefObject {
                     alg: tpm2::AlgSym::Aes128,
-                    mode: Some(tpm2::TpmiAlgSymMode::Cipher(tpm2::TpmiAlgCipherMode::Cfb)),
+                    mode: Some(tpm2::TpmiAlgCipherMode::Cfb),
                 },
                 unique: Default::default(),
                 key: None,
@@ -4318,7 +4255,7 @@ fn review_fixes_audit_hierarchy_obfuscation_and_validation_order() {
                 object_handle: make_obj_handle(Handle(0x8000_0003)),
                 qualifying_data: Tpm2bData::new(b"").unwrap(),
                 creation_hash: Tpm2bDigest::new(&[0u8; 32]).unwrap(),
-                in_scheme: Some(TpmtSigScheme::Ecdsa(TpmiAlgHash::Sm3_256)),
+                in_scheme: Some(TpmtSigScheme::Ecdsa(TpmiAlgHash::Sha3_256)),
                 creation_ticket: TpmtTkCreation::Creation(
                     Handle::RH_OWNER,
                     Tpm2bDigest::new(&[0u8; 32]).unwrap(),
@@ -4340,7 +4277,7 @@ fn review_fixes_audit_hierarchy_obfuscation_and_validation_order() {
                 qualifying_data: Tpm2bData::new(b"").unwrap(),
                 in_scheme: None,
                 pcr_select: TpmlPcrSelection::new(&[TpmsPcrSelection {
-                    hash: TpmiAlgHash::Sm3_256,
+                    hash: TpmiAlgHash::Sha3_256,
                     selection: TpmsPcrSelect::default(),
                 }])
                 .unwrap(),
@@ -4395,7 +4332,7 @@ fn review_fixes_audit_hierarchy_obfuscation_and_validation_order() {
         ClientError::Tpm(TpmRc::VALUE.with(Position::handle(1)))
     );
 
-    // 9. #364 rejections: dual-use, X509_SIGN, and wildcard asymmetric scheme.
+    // 9. #364 rejections: dual-use and wildcard asymmetric scheme.
     let (mut dual_use, _) = make_ecc_signer(Handle(0x8000_0006), Handle::RH_OWNER);
     dual_use.object_attributes |= TpmaObject::DECRYPT;
     engine.state_mut().objects.insert(dual_use).unwrap();
@@ -4469,7 +4406,7 @@ fn resolve_object_rejects_owner_objects_when_sh_enable_clear() {
                 key: ObjectKey::Sym {
                     parms: tpm2::TpmtSymDefObject {
                         alg: tpm2::AlgSym::Aes128,
-                        mode: Some(tpm2::TpmiAlgSymMode::Cipher(tpm2::TpmiAlgCipherMode::Cfb)),
+                        mode: Some(tpm2::TpmiAlgCipherMode::Cfb),
                     },
                     unique: Default::default(),
                     key: Some(tpm2_engine::object::SymKeySecret::new(&[0x11; 16]).unwrap()),
@@ -4545,7 +4482,7 @@ fn certify_creation_rejects_disabled_hierarchy_tickets() {
             key: ObjectKey::Sym {
                 parms: tpm2::TpmtSymDefObject {
                     alg: tpm2::AlgSym::Aes128,
-                    mode: Some(tpm2::TpmiAlgSymMode::Cipher(tpm2::TpmiAlgCipherMode::Cfb)),
+                    mode: Some(tpm2::TpmiAlgCipherMode::Cfb),
                 },
                 unique: Default::default(),
                 key: Some(tpm2_engine::object::SymKeySecret::new(&[0x11; 16]).unwrap()),

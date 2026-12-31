@@ -3,8 +3,8 @@
 use tpm2::commands::{Import, responses};
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{
-    Locality, Marshal, Name, Tpm2bPrivate, TpmaObject, TpmiAlgHash, TpmiAlgSymMode,
-    TpmiStCommandTag, TpmtSensitive, Unmarshal, UnmarshalCommand,
+    Locality, Marshal, Name, Tpm2bPrivate, TpmaObject, TpmiAlgHash, TpmiStCommandTag,
+    TpmtSensitive, Unmarshal, UnmarshalCommand,
 };
 use zeroize::Zeroizing;
 
@@ -51,9 +51,6 @@ pub(crate) fn import<P: Platform>(
     if let Some(sym_def) = cmd.symmetric_alg {
         check_sym_alg_supported::<P::Crypto>(sym_def.alg)
             .map_err(|rc| attach_position(rc, Position::parameter(5)))?;
-        if matches!(sym_def.mode, Some(TpmiAlgSymMode::Cmac)) {
-            return Err(TpmRc::MODE.with(Position::parameter(5)));
-        }
     }
 
     let attrs = public.object_attributes;
@@ -131,9 +128,7 @@ pub(crate) fn import<P: Platform>(
     };
 
     // 5. Compute `objectName` (`nameAlg` was validated by `validate_public_backend_support`).
-    let name_alg = public
-        .name_alg
-        .ok_or_else(|| TpmRc::HASH.with(Position::parameter(2)))?;
+    let name_alg = public.name_alg;
 
     let obj_name = compute_public_name::<P::Crypto>(public, name_alg)?;
     let mut name_bytes_buf = [0u8; Name::MAX_BYTES];

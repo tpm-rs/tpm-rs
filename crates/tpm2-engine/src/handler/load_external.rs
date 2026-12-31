@@ -69,12 +69,8 @@ pub(crate) fn load_external<P: Platform>(
 
     check_external_hierarchy(engine, cmd.hierarchy, Position::parameter(3))?;
 
-    // Per `docs/specs/ReferenceSpecConflicts.md` (Conflict 1) and `#364`,
-    // `nameAlg == TPM_ALG_NULL` is rejected even in `TPM2_LoadExternal`.
     let public = &cmd.in_public.0;
-    let name_alg = public
-        .name_alg
-        .ok_or_else(|| TpmRc::HASH.with(Position::parameter(2)))?;
+    let name_alg = public.name_alg;
     check_hash_supported::<P::Crypto>(name_alg)
         .map_err(|e| e.map_unsupported(TpmRc::HASH.with(Position::parameter(2))))?;
 

@@ -2,11 +2,11 @@
 //!
 //! Per #364, `TPM2_PolicySigned` is restricted to asymmetric signing keys with
 //! an explicit non-null signing scheme (no `KEYEDHASH`/`SYMCIPHER`/`MLKEM`, no
-//! dual-use `sign | decrypt`, no `x509sign`, and no wildcard `TPM_ALG_NULL`
-//! asymmetric schemes).
+//! dual-use `sign | decrypt`, and no wildcard `TPM_ALG_NULL` asymmetric
+//! schemes).
 
 use tpm2::commands::{PolicySigned, responses};
-use tpm2::crypto::backend::{EccCurve, PrivateKey, Random};
+use tpm2::crypto::backend::{PrivateKey, Random};
 use tpm2::crypto::{Crypto, CryptoError, HmacContext, check_hash_supported, hash};
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{
@@ -30,17 +30,6 @@ use crate::session::{marshal_response_with_sessions, parse_sessions};
 /// 2592 bytes).
 static ZERO_KEY_PROBE: [u8; 2592] = [0u8; 2592];
 
-/// Standard GB/T 32918.5-2017 `SM2_P256` generator point `G = (x_G || y_G)`
-/// used to probe whether a backend implements `SM2` signature verification.
-const SM2_P256_G: [u8; 64] = [
-    // x_G
-    0x32, 0xC4, 0xAE, 0x2C, 0x1F, 0x19, 0x81, 0x19, 0x5F, 0x99, 0x04, 0x46, 0x6A, 0x39, 0xC9, 0x94,
-    0x8F, 0xE3, 0x0B, 0xBF, 0xF2, 0x66, 0x0B, 0xE1, 0x71, 0x5A, 0x45, 0x89, 0x33, 0x4C, 0x74, 0xC7,
-    // y_G
-    0xBC, 0x37, 0x36, 0xA2, 0xF4, 0xF6, 0x77, 0x9C, 0x59, 0xBD, 0xCE, 0xE3, 0x6B, 0x69, 0x21, 0x53,
-    0xD0, 0xA9, 0x87, 0x7C, 0xC6, 0x2A, 0x47, 0x40, 0x02, 0xDF, 0x32, 0xE5, 0x21, 0x39, 0xF0, 0xA0,
-];
-
 fn probe_key_supported<const PUB: usize, const PRIV: usize, R, Params, K>(
     params: Params,
 ) -> Result<bool, CryptoError>
@@ -61,45 +50,13 @@ where
 fn rsa_supported<C: Crypto>() -> Result<bool, CryptoError> {
     Ok(probe_key_supported::<256, 128, C, u32, C::Rsa2048>(65537)?
         || probe_key_supported::<384, 192, C, u32, C::Rsa3072>(65537)?
-        || probe_key_supported::<512, 256, C, u32, C::Rsa4096>(65537)?
-        || probe_key_supported::<128, 64, C, u32, C::Rsa1024>(65537)?)
+        || probe_key_supported::<512, 256, C, u32, C::Rsa4096>(65537)?)
 }
 
 fn ecdsa_supported<C: Crypto>() -> Result<bool, CryptoError> {
-    if probe_key_supported::<64, 32, C, (), C::NistP256>(())?
+    Ok(probe_key_supported::<64, 32, C, (), C::NistP256>(())?
         || probe_key_supported::<96, 48, C, (), C::NistP384>(())?
-        || probe_key_supported::<132, 66, C, (), C::NistP521>(())?
-        || probe_key_supported::<56, 28, C, (), C::NistP224>(())?
-        || probe_key_supported::<48, 24, C, (), C::NistP192>(())?
-        || probe_key_supported::<64, 32, C, (), C::BpP256R1>(())?
-        || probe_key_supported::<96, 48, C, (), C::BpP384R1>(())?
-        || probe_key_supported::<128, 64, C, (), C::BpP512R1>(())?
-        || probe_key_supported::<64, 32, C, (), C::BNP256>(())?
-        || probe_key_supported::<160, 80, C, (), C::BNP638>(())?
-    {
-        return Ok(true);
-    }
-    match C::SM2P256::load_public((), &SM2_P256_G) {
-        Ok(Some(pk)) => match C::SM2P256::verify(&pk, &[0u8; 32], &[0u8; 32], &[0u8; 32]) {
-            Ok(_) => Ok(true),
-            Err(CryptoError::Unsupported) => Ok(false),
-            Err(CryptoError::Internal) => Err(CryptoError::Internal),
-        },
-        Ok(None) | Err(CryptoError::Unsupported) => Ok(false),
-        Err(CryptoError::Internal) => Err(CryptoError::Internal),
-    }
-}
-
-fn sm2_supported<C: Crypto>() -> Result<bool, CryptoError> {
-    match C::SM2P256::load_public((), &SM2_P256_G) {
-        Ok(Some(pk)) => match C::SM2P256::sm2_verify(&pk, &[0u8; 32], &[0u8; 32], &[0u8; 32]) {
-            Ok(_) => Ok(true),
-            Err(CryptoError::Unsupported) => Ok(false),
-            Err(CryptoError::Internal) => Err(CryptoError::Internal),
-        },
-        Ok(None) | Err(CryptoError::Unsupported) => Ok(false),
-        Err(CryptoError::Internal) => Err(CryptoError::Internal),
-    }
+        || probe_key_supported::<132, 66, C, (), C::NistP521>(())?)
 }
 
 fn mldsa_supported<C: Crypto>() -> Result<bool, CryptoError> {
@@ -117,7 +74,6 @@ fn validate_signature_params<C: Crypto>(auth: TpmtSignature<'_>) -> Result<(), T
     let hash_err = TpmRc::HASH.with(Position::parameter(5));
 
     match auth {
-        TpmtSignature::Ecdaa(_) | TpmtSignature::Ecschnorr(_) => return Err(scheme_err),
         TpmtSignature::Hmac(ha) => {
             let h = ha.hash_alg();
             match HmacContext::<C>::new(h, &[]) {
@@ -149,12 +105,6 @@ fn validate_signature_params<C: Crypto>(auth: TpmtSignature<'_>) -> Result<(), T
         }
         TpmtSignature::Ecdsa(sig) => {
             if !ecdsa_supported::<C>().map_err(|_| TpmRc::FAILURE)? {
-                return Err(scheme_err);
-            }
-            check_hash_supported::<C>(sig.hash).map_err(|e| e.map_unsupported(hash_err))?;
-        }
-        TpmtSignature::Sm2(sig) => {
-            if !sm2_supported::<C>().map_err(|_| TpmRc::FAILURE)? {
                 return Err(scheme_err);
             }
             check_hash_supported::<C>(sig.hash).map_err(|e| e.map_unsupported(hash_err))?;
@@ -218,9 +168,7 @@ fn validate_policy_signed_key<C: Crypto>(
         return Err(TpmRc::KEY.with(Position::handle(1)));
     }
     let attrs = obj.object_attributes;
-    if !attrs.contains(TpmaObject::SIGN_ENCRYPT)
-        || attrs.intersects(TpmaObject::DECRYPT | TpmaObject::X509_SIGN)
-    {
+    if !attrs.contains(TpmaObject::SIGN_ENCRYPT) || attrs.contains(TpmaObject::DECRYPT) {
         return Err(TpmRc::ATTRIBUTES.with(Position::handle(1)));
     }
 
@@ -240,10 +188,6 @@ fn validate_policy_signed_key<C: Crypto>(
                 return Err(TpmRc::SCHEME.with(Position::handle(1)));
             }
             (_, Some(TpmtEccScheme::Ecdsa(h))) => PolicySignedScheme::EccEcdsa(h),
-            // Part 1 §45.2.2.1–§45.2.2.3 & Part 3 §23.3.1: SM2 is a message-signing
-            // scheme requiring `Z_A` (with empty `ID_A`) over curve domain parameters
-            // `(a, b, x_G, y_G)`; reject until curve constants and `TPM2_SignSequence*`
-            // support are added rather than verifying `H(toBeSigned)` without `Z_A`.
             _ => return Err(TpmRc::SCHEME.with(Position::handle(1))),
         },
         ObjectKey::Mldsa { .. } => PolicySignedScheme::Mldsa,

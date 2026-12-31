@@ -182,10 +182,6 @@ impl PcrState for () {
 
 /// Zero-sized hash algorithm marker types for [`PcClientBank`].
 pub mod alg {
-    /// SHA-1 hash bank marker.
-    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-    pub struct Sha1;
-
     /// SHA-256 hash bank marker.
     #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
     pub struct Sha256;
@@ -197,10 +193,6 @@ pub mod alg {
     /// SHA-512 hash bank marker.
     #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
     pub struct Sha512;
-
-    /// SM3-256 hash bank marker.
-    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-    pub struct Sm3_256;
 
     /// SHA3-256 hash bank marker.
     #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -230,22 +222,6 @@ pub trait PcrHashAlg<const D: usize> {
 
     /// Extracts a fixed-size digest reference if `value` has algorithm [`Self::ALG`].
     fn from_tpmt_ha(value: TpmtHa<'_>) -> Option<&[u8; D]>;
-}
-
-impl PcrHashAlg<{ TpmiAlgHash::Sha1.digest_size() }> for alg::Sha1 {
-    const ALG: TpmiAlgHash = TpmiAlgHash::Sha1;
-    const BANK_MASK: u8 = 1 << 0;
-
-    fn as_tpmt_ha(digest: &[u8; TpmiAlgHash::Sha1.digest_size()]) -> TpmtHa<'_> {
-        TpmtHa::Sha1(digest)
-    }
-
-    fn from_tpmt_ha(value: TpmtHa<'_>) -> Option<&[u8; TpmiAlgHash::Sha1.digest_size()]> {
-        match value {
-            TpmtHa::Sha1(d) => Some(d),
-            _ => None,
-        }
-    }
 }
 
 impl PcrHashAlg<{ TpmiAlgHash::Sha256.digest_size() }> for alg::Sha256 {
@@ -291,22 +267,6 @@ impl PcrHashAlg<{ TpmiAlgHash::Sha512.digest_size() }> for alg::Sha512 {
     fn from_tpmt_ha(value: TpmtHa<'_>) -> Option<&[u8; TpmiAlgHash::Sha512.digest_size()]> {
         match value {
             TpmtHa::Sha512(d) => Some(d),
-            _ => None,
-        }
-    }
-}
-
-impl PcrHashAlg<{ TpmiAlgHash::Sm3_256.digest_size() }> for alg::Sm3_256 {
-    const ALG: TpmiAlgHash = TpmiAlgHash::Sm3_256;
-    const BANK_MASK: u8 = 1 << 4;
-
-    fn as_tpmt_ha(digest: &[u8; TpmiAlgHash::Sm3_256.digest_size()]) -> TpmtHa<'_> {
-        TpmtHa::Sm3_256(digest)
-    }
-
-    fn from_tpmt_ha(value: TpmtHa<'_>) -> Option<&[u8; TpmiAlgHash::Sm3_256.digest_size()]> {
-        match value {
-            TpmtHa::Sm3_256(d) => Some(d),
             _ => None,
         }
     }
@@ -458,9 +418,6 @@ impl<H: PcrHashAlg<D>, const D: usize> PcClientBankSet for PcClientBank<H, D> {
     }
 }
 
-/// PC Client SHA-1 PCR bank (24 PCRs, 16 saved).
-pub type Sha1Bank = PcClientBank<alg::Sha1, { TpmiAlgHash::Sha1.digest_size() }>;
-
 /// PC Client SHA-256 PCR bank (24 PCRs, 16 saved).
 pub type Sha256Bank = PcClientBank<alg::Sha256, { TpmiAlgHash::Sha256.digest_size() }>;
 
@@ -469,9 +426,6 @@ pub type Sha384Bank = PcClientBank<alg::Sha384, { TpmiAlgHash::Sha384.digest_siz
 
 /// PC Client SHA-512 PCR bank (24 PCRs, 16 saved).
 pub type Sha512Bank = PcClientBank<alg::Sha512, { TpmiAlgHash::Sha512.digest_size() }>;
-
-/// PC Client SM3-256 PCR bank (24 PCRs, 16 saved).
-pub type Sm3_256Bank = PcClientBank<alg::Sm3_256, { TpmiAlgHash::Sm3_256.digest_size() }>;
 
 /// PC Client SHA3-256 PCR bank (24 PCRs, 16 saved).
 pub type Sha3_256Bank = PcClientBank<alg::Sha3_256, { TpmiAlgHash::Sha3_256.digest_size() }>;

@@ -34,11 +34,9 @@ impl<const NID: c_int, const SIZE: usize> HmacState<SIZE> for OpensslHmac<NID, S
 }
 
 impl Hmac for super::OpensslBackend {
-    type Sha1 = OpensslHmac<{ ffi::NID_sha1 }, 20>;
     type Sha256 = OpensslHmac<{ ffi::NID_sha256 }, 32>;
     type Sha384 = OpensslHmac<{ ffi::NID_sha384 }, 48>;
     type Sha512 = OpensslHmac<{ ffi::NID_sha512 }, 64>;
-    type Sm3_256 = OpensslHmac<{ ffi::NID_sm3 }, 32>;
     type Sha3_256 = OpensslHmac<{ ffi::NID_sha3_256 }, 32>;
     type Sha3_384 = OpensslHmac<{ ffi::NID_sha3_384 }, 48>;
     type Sha3_512 = OpensslHmac<{ ffi::NID_sha3_512 }, 64>;

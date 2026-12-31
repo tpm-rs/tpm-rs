@@ -162,11 +162,6 @@ fn test_policy_digest_commands() {
         digest_after(|p| p.policy_counter_timer(operand, 8, tpm2::TpmEo::SignedGE)),
         hex("8f83bc6f6028e45eaab8c1d693efea3360a3893ae2a3f7b5061dac969916df30")
     );
-    // H(0 || TPM_CC_PolicyPhysicalPresence)
-    assert_eq!(
-        digest_after(|p| p.policy_physical_presence()),
-        hex("0d7c6747b1b9facbba03492097aa9d5af792e5efc07346e05f9daa8b3d9e13b5")
-    );
     // H(0 || TPM_CC_PolicyCpHash || 44...)
     assert_eq!(
         digest_after(|p| p.policy_cp_hash(Tpm2bDigest::new(&[0x44; 32]).unwrap())),

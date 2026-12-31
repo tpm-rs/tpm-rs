@@ -2,7 +2,7 @@ mod common;
 
 use common::TestPlatform;
 use tpm2::commands::{Clear, Decapsulate, Encapsulate, HMAC, Startup, Unseal};
-use tpm2::crypto::backend::{Cmac, Ecc, Hash, Hmac, Mldsa, Mlkem, Random, Rsa, Symmetric};
+use tpm2::crypto::backend::{Ecc, Hash, Hmac, Mldsa, Mlkem, Random, Rsa, Symmetric};
 use tpm2::crypto::{
     Crypto, CryptoError, MlkemCiphertextBuffer, MlkemPrivateKey, MlkemPubKeyBuffer, MlkemPublicKey,
     MlkemSharedSecretBuffer,
@@ -373,7 +373,7 @@ fn hmac_rfc4231_vectors_and_scheme_rules() {
         expected_sha512
     );
 
-    // #364: wildcard KEYEDHASH (`scheme == None`) and `Xor` signing keys are rejected
+    // #364: wildcard KEYEDHASH (`scheme == None`) signing keys are rejected
     // with SCHEME + H1 regardless of `cmd.hash_alg`.
     let h_wildcard = Handle(0x8000_0003);
     engine
@@ -400,24 +400,6 @@ fn hmac_rfc4231_vectors_and_scheme_rules() {
             msg,
             Some(TpmiAlgHash::Sha256)
         ),
-        Err(ClientError::Tpm(TpmRc::SCHEME.with(Position::handle(1))))
-    );
-
-    let h_xor = Handle(0x8000_0004);
-    engine
-        .state_mut()
-        .objects
-        .insert(make_keyed_hash(
-            h_xor,
-            Handle::RH_OWNER,
-            TpmaObject::SIGN_ENCRYPT | TpmaObject::USER_WITH_AUTH,
-            b"pw",
-            Some(TpmtKeyedHashScheme::Xor(TpmiAlgHash::Sha256)),
-            Some(key),
-        ))
-        .unwrap();
-    assert_eq!(
-        exec_hmac(&mut engine, h_xor, b"pw", msg, Some(TpmiAlgHash::Sha256)),
         Err(ClientError::Tpm(TpmRc::SCHEME.with(Position::handle(1))))
     );
 }
@@ -525,27 +507,25 @@ fn hmac_rejects_invalid_objects_and_handles() {
         ))
     );
 
-    // #364: dual-use (`SIGN_ENCRYPT | DECRYPT`) and deprecated `X509_SIGN` -> ATTRIBUTES + H1.
-    for bad_attr in [TpmaObject::DECRYPT, TpmaObject::X509_SIGN] {
-        engine
-            .state_mut()
-            .objects
-            .insert(make_keyed_hash(
-                h_restricted,
-                Handle::RH_OWNER,
-                TpmaObject::SIGN_ENCRYPT | TpmaObject::USER_WITH_AUTH | bad_attr,
-                b"",
-                Some(TpmtKeyedHashScheme::Hmac(TpmiAlgHash::Sha256)),
-                Some(b"secret"),
-            ))
-            .unwrap();
-        assert_eq!(
-            exec_hmac(&mut engine, h_restricted, b"", msg, None),
-            Err(ClientError::Tpm(
-                TpmRc::ATTRIBUTES.with(Position::handle(1))
-            ))
-        );
-    }
+    // #364: dual-use (`SIGN_ENCRYPT | DECRYPT`) -> ATTRIBUTES + H1.
+    engine
+        .state_mut()
+        .objects
+        .insert(make_keyed_hash(
+            h_restricted,
+            Handle::RH_OWNER,
+            TpmaObject::SIGN_ENCRYPT | TpmaObject::USER_WITH_AUTH | TpmaObject::DECRYPT,
+            b"",
+            Some(TpmtKeyedHashScheme::Hmac(TpmiAlgHash::Sha256)),
+            Some(b"secret"),
+        ))
+        .unwrap();
+    assert_eq!(
+        exec_hmac(&mut engine, h_restricted, b"", msg, None),
+        Err(ClientError::Tpm(
+            TpmRc::ATTRIBUTES.with(Position::handle(1))
+        ))
+    );
 
     // Keyed hash without SIGN_ENCRYPT -> KEY + H1.
     let h_no_sign = Handle(0x8000_0003);
@@ -603,7 +583,7 @@ fn hmac_rejects_invalid_objects_and_handles() {
             key: ObjectKey::Sym {
                 parms: tpm2::TpmtSymDefObject {
                     alg: tpm2::AlgSym::Aes128,
-                    mode: Some(tpm2::TpmiAlgSymMode::Cipher(tpm2::TpmiAlgCipherMode::Cfb)),
+                    mode: Some(tpm2::TpmiAlgCipherMode::Cfb),
                 },
                 unique: Default::default(),
                 key: Some(tpm2_engine::object::SymKeySecret::new(&[0x11; 16]).unwrap()),
@@ -745,13 +725,12 @@ fn unseal_round_trip_and_validations() {
         Err(ClientError::Tpm(TpmRc::BAD_AUTH.with(Position::session(1))))
     );
 
-    // Restricted, decrypt, sign, and deprecated x509sign attributes are each
-    // rejected with ATTRIBUTES + H1.
+    // Restricted, decrypt, and sign attributes are each rejected with
+    // ATTRIBUTES + H1.
     for bad_attr in [
         TpmaObject::RESTRICTED,
         TpmaObject::DECRYPT,
         TpmaObject::SIGN_ENCRYPT,
-        TpmaObject::X509_SIGN,
     ] {
         let h_bad = Handle(0x8000_0001);
         engine
@@ -776,10 +755,7 @@ fn unseal_round_trip_and_validations() {
 
     // #364: Sealed Data must have `scheme == None`; non-null schemes are rejected
     // with ATTRIBUTES + H1.
-    for bad_scheme in [
-        TpmtKeyedHashScheme::Hmac(TpmiAlgHash::Sha256),
-        TpmtKeyedHashScheme::Xor(TpmiAlgHash::Sha256),
-    ] {
+    {
         let h_bad = Handle(0x8000_0001);
         engine
             .state_mut()
@@ -789,7 +765,7 @@ fn unseal_round_trip_and_validations() {
                 Handle::RH_OWNER,
                 TpmaObject::USER_WITH_AUTH,
                 b"",
-                Some(bad_scheme),
+                Some(TpmtKeyedHashScheme::Hmac(TpmiAlgHash::Sha256)),
                 Some(b"data"),
             ))
             .unwrap();
@@ -842,7 +818,7 @@ fn unseal_round_trip_and_validations() {
             key: ObjectKey::Sym {
                 parms: tpm2::TpmtSymDefObject {
                     alg: tpm2::AlgSym::Aes128,
-                    mode: Some(tpm2::TpmiAlgSymMode::Cipher(tpm2::TpmiAlgCipherMode::Cfb)),
+                    mode: Some(tpm2::TpmiAlgCipherMode::Cfb),
                 },
                 unique: Default::default(),
                 key: Some(tpm2_engine::object::SymKeySecret::new(&[0x11; 16]).unwrap()),
@@ -1053,13 +1029,13 @@ fn encapsulate_and_decapsulate_error_cases() {
         ))
     );
 
-    // #364: dual-use (`DECRYPT | SIGN_ENCRYPT`) and `X509_SIGN` -> ATTRIBUTES + H1
+    // #364: dual-use (`DECRYPT | SIGN_ENCRYPT`) -> ATTRIBUTES + H1
     // on Decapsulate (Encapsulate ignores objectAttributes per Part 3 §14.10).
-    for bad_attr in [TpmaObject::SIGN_ENCRYPT, TpmaObject::X509_SIGN] {
+    {
         let (bad_obj, _, _) = make_mlkem(
             h_no_dec,
             Handle::RH_OWNER,
-            TpmaObject::DECRYPT | TpmaObject::USER_WITH_AUTH | bad_attr,
+            TpmaObject::DECRYPT | TpmaObject::USER_WITH_AUTH | TpmaObject::SIGN_ENCRYPT,
             b"",
             TpmiMlkemParms::Mlkem768,
             true,
@@ -1142,7 +1118,7 @@ fn hmac_validates_cmd_hash_alg_before_object_checks() {
             key: ObjectKey::Sym {
                 parms: tpm2::TpmtSymDefObject {
                     alg: tpm2::AlgSym::Aes128,
-                    mode: Some(tpm2::TpmiAlgSymMode::Cipher(tpm2::TpmiAlgCipherMode::Cfb)),
+                    mode: Some(tpm2::TpmiAlgCipherMode::Cfb),
                 },
                 unique: Default::default(),
                 key: Some(tpm2_engine::object::SymKeySecret::new(&[0x11; 16]).unwrap()),
@@ -1327,61 +1303,34 @@ fn hmac_rejects_hash_without_hmac_backend_with_hash_p2() {
         type Drbg = common::TestRng;
     }
     impl Hash for HashOnlyCrypto {
-        type Sha1 = !;
         type Sha256 = <CryptoBackend as Hash>::Sha256;
         type Sha384 = !;
         type Sha512 = !;
-        type Sm3_256 = !;
         type Sha3_256 = !;
         type Sha3_384 = !;
         type Sha3_512 = !;
     }
     impl Hmac for HashOnlyCrypto {
-        type Sha1 = !;
         type Sha256 = !;
         type Sha384 = !;
         type Sha512 = !;
-        type Sm3_256 = !;
         type Sha3_256 = !;
         type Sha3_384 = !;
         type Sha3_512 = !;
     }
-    impl Cmac for HashOnlyCrypto {
-        type Aes128 = !;
-        type Aes192 = !;
-        type Aes256 = !;
-        type Sm4_128 = !;
-        type Camellia128 = !;
-        type Camellia192 = !;
-        type Camellia256 = !;
-    }
     impl Symmetric for HashOnlyCrypto {
         type Aes128 = !;
-        type Aes192 = !;
         type Aes256 = !;
-        type Sm4_128 = !;
-        type Camellia128 = !;
-        type Camellia192 = !;
-        type Camellia256 = !;
     }
     impl Rsa for HashOnlyCrypto {
-        type Rsa1024 = !;
         type Rsa2048 = !;
         type Rsa3072 = !;
         type Rsa4096 = !;
     }
     impl Ecc for HashOnlyCrypto {
-        type NistP192 = !;
-        type NistP224 = !;
         type NistP256 = !;
         type NistP384 = !;
         type NistP521 = !;
-        type BNP256 = !;
-        type BNP638 = !;
-        type SM2P256 = !;
-        type BpP256R1 = !;
-        type BpP384R1 = !;
-        type BpP512R1 = !;
         type Ed25519 = !;
         type Ed448 = !;
         type X25519 = !;

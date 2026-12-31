@@ -7,7 +7,7 @@ use tpm2::commands::{
 use tpm2::crypto::{
     Crypto, CryptoError, EccCoordBuffer, EccPrivateKey, EccPublicKey, MAX_ECC_COORD_BYTES,
     MldsaPrivateKey, MldsaPubKeyBuffer, MldsaPublicKey,
-    backend::{Cmac, Ecc, Hash, Hmac, Mldsa, Mlkem, Random, Rsa, Symmetric},
+    backend::{Ecc, Hash, Hmac, Mldsa, Mlkem, Random, Rsa, Symmetric},
     hash, hmac,
 };
 use tpm2::errors::{Position, TpmRc};
@@ -70,61 +70,34 @@ impl Random for Sha256OnlyCrypto {
     type Drbg = <CryptoBackend as Random>::Drbg;
 }
 impl Hash for Sha256OnlyCrypto {
-    type Sha1 = !;
     type Sha256 = <CryptoBackend as Hash>::Sha256;
     type Sha384 = !;
     type Sha512 = !;
-    type Sm3_256 = !;
     type Sha3_256 = !;
     type Sha3_384 = !;
     type Sha3_512 = !;
 }
 impl Hmac for Sha256OnlyCrypto {
-    type Sha1 = !;
     type Sha256 = <CryptoBackend as Hmac>::Sha256;
     type Sha384 = !;
     type Sha512 = !;
-    type Sm3_256 = !;
     type Sha3_256 = !;
     type Sha3_384 = !;
     type Sha3_512 = !;
 }
-impl Cmac for Sha256OnlyCrypto {
-    type Aes128 = !;
-    type Aes192 = !;
-    type Aes256 = !;
-    type Sm4_128 = !;
-    type Camellia128 = !;
-    type Camellia192 = !;
-    type Camellia256 = !;
-}
 impl Symmetric for Sha256OnlyCrypto {
     type Aes128 = !;
-    type Aes192 = !;
     type Aes256 = !;
-    type Sm4_128 = !;
-    type Camellia128 = !;
-    type Camellia192 = !;
-    type Camellia256 = !;
 }
 impl Rsa for Sha256OnlyCrypto {
-    type Rsa1024 = !;
     type Rsa2048 = !;
     type Rsa3072 = !;
     type Rsa4096 = !;
 }
 impl Ecc for Sha256OnlyCrypto {
-    type NistP192 = !;
-    type NistP224 = !;
     type NistP256 = !;
     type NistP384 = !;
     type NistP521 = !;
-    type BNP256 = !;
-    type BNP638 = !;
-    type SM2P256 = !;
-    type BpP256R1 = !;
-    type BpP384R1 = !;
-    type BpP512R1 = !;
     type Ed25519 = !;
     type Ed448 = !;
     type X25519 = !;
@@ -1431,12 +1404,11 @@ fn unsupported_in_scheme_hash_returns_rc_hash_p2() {
         ClientError::Tpm(TpmRc::HASH.with(Position::parameter(2)))
     );
 
-    // Backend-disabled (`RSASSA`) and unimplemented (`ECSCHNORR`) schemes -> `TPM_RC_SCHEME + P2`
+    // Backend-disabled (`RSASSA`) schemes -> `TPM_RC_SCHEME + P2`
     // even when paired with an unsupported hash or `TPM_RH_NULL`.
     for bad_scheme in [
         TpmtSigScheme::Rsassa(TpmiAlgHash::Sha256),
         TpmtSigScheme::Rsassa(TpmiAlgHash::Sha384),
-        TpmtSigScheme::Ecschnorr(TpmiAlgHash::Sha256),
     ] {
         let err = run_command_with_sessions(
             &NVCertify {

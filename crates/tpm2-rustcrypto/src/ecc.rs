@@ -4,7 +4,7 @@ use core::ops::Mul;
 
 use ecdsa::{EcdsaCurve, Signature, hazmat};
 use elliptic_curve::{
-    CurveArithmetic, FieldBytes, FieldBytesSize, Generate, NonZeroScalar, PublicKey, SecretKey,
+    CurveArithmetic, FieldBytesSize, Generate, NonZeroScalar, PublicKey, SecretKey,
     array::{ArraySize, typenum::U2},
     group::Curve as _,
     sec1::{FromSec1Point, ModulusSize, Sec1Point, ToSec1Point},
@@ -21,104 +21,6 @@ use crate::RustCrypto;
 pub struct EccKeyPair<C: CurveArithmetic> {
     private: SecretKey<C>,
     public: PublicKey<C>,
-}
-
-/// Selects a curve's `ECDSA` implementation: SM2 has none, and
-/// `ecdsa::EcdsaCurve` (which SM2 doesn't implement) can't be used to exclude
-/// it from a generic impl.
-pub trait Ecdsa: CurveArithmetic {
-    /// [`EcdsaSupported`] or [`EcdsaUnsupported`].
-    type Impl: EcdsaImpl<Self>;
-}
-
-/// `ECDSA` signing (with the nonce `k`) and verification of a digest `z`.
-pub trait EcdsaImpl<C: CurveArithmetic> {
-    /// Whether `ECDSA` is supported by this implementation.
-    const SUPPORTED: bool;
-
-    /// Returns the signature `(r, s)`.
-    fn sign(
-        d: &NonZeroScalar<C>,
-        k: &NonZeroScalar<C>,
-        z: &[u8],
-    ) -> Result<(FieldBytes<C>, FieldBytes<C>), CryptoError>;
-
-    /// Returns whether `(r, s)` is a valid signature.
-    fn verify(
-        q: &PublicKey<C>,
-        z: &[u8],
-        r: FieldBytes<C>,
-        s: FieldBytes<C>,
-    ) -> Result<bool, CryptoError>;
-}
-
-/// `ECDSA` via `ecdsa::hazmat`.
-pub struct EcdsaSupported;
-
-impl<C: EcdsaCurve + CurveArithmetic> EcdsaImpl<C> for EcdsaSupported {
-    const SUPPORTED: bool = true;
-
-    fn sign(
-        d: &NonZeroScalar<C>,
-        k: &NonZeroScalar<C>,
-        z: &[u8],
-    ) -> Result<(FieldBytes<C>, FieldBytes<C>), CryptoError> {
-        let (sig, _) = hazmat::sign_prehashed::<C>(d, k, z).map_err(|_| CryptoError::Internal)?;
-        Ok(sig.split_bytes())
-    }
-
-    fn verify(
-        q: &PublicKey<C>,
-        z: &[u8],
-        r: FieldBytes<C>,
-        s: FieldBytes<C>,
-    ) -> Result<bool, CryptoError> {
-        Ok(Signature::<C>::from_scalars(r, s)
-            .is_ok_and(|sig| hazmat::verify_prehashed(&q.to_projective(), z, &sig).is_ok()))
-    }
-}
-
-/// No `ECDSA`: returns [`CryptoError::Unsupported`].
-pub struct EcdsaUnsupported;
-
-impl<C: CurveArithmetic> EcdsaImpl<C> for EcdsaUnsupported {
-    const SUPPORTED: bool = false;
-
-    fn sign(
-        _: &NonZeroScalar<C>,
-        _: &NonZeroScalar<C>,
-        _: &[u8],
-    ) -> Result<(FieldBytes<C>, FieldBytes<C>), CryptoError> {
-        Err(CryptoError::Unsupported)
-    }
-
-    fn verify(
-        _: &PublicKey<C>,
-        _: &[u8],
-        _: FieldBytes<C>,
-        _: FieldBytes<C>,
-    ) -> Result<bool, CryptoError> {
-        Err(CryptoError::Unsupported)
-    }
-}
-
-impl Ecdsa for p192::NistP192 {
-    type Impl = EcdsaSupported;
-}
-impl Ecdsa for p224::NistP224 {
-    type Impl = EcdsaSupported;
-}
-impl Ecdsa for p256::NistP256 {
-    type Impl = EcdsaSupported;
-}
-impl Ecdsa for p384::NistP384 {
-    type Impl = EcdsaSupported;
-}
-impl Ecdsa for p521::NistP521 {
-    type Impl = EcdsaSupported;
-}
-impl Ecdsa for sm2::Sm2 {
-    type Impl = EcdsaUnsupported;
 }
 
 /// Writes the affine coordinates of `point` to `out_x` and `out_y`.
@@ -214,14 +116,12 @@ where
 impl<C, const SIZE: usize, const POINT_SIZE: usize> EccCurve<SIZE, POINT_SIZE, RustCrypto>
     for EccKeyPair<C>
 where
-    C: Ecdsa,
+    C: EcdsaCurve + CurveArithmetic,
     C::AffinePoint: FromSec1Point<C> + ToSec1Point<C>,
     FieldBytesSize<C>: ModulusSize
         + ArraySize<ArrayType<u8> = [u8; SIZE]>
         + Mul<U2, Output: ArraySize<ArrayType<u8> = [u8; POINT_SIZE]>>,
 {
-    const ECDSA_SUPPORTED: bool = C::Impl::SUPPORTED;
-
     fn ecdh(
         &self,
         peer_public: &Self::PublicKey,
@@ -245,7 +145,9 @@ where
     ) -> Result<(), CryptoError> {
         let k = NonZeroScalar::<C>::try_generate_from_rng(&mut rng.0)
             .map_err(|_| CryptoError::Internal)?;
-        let (r, s) = C::Impl::sign(&self.private.to_nonzero_scalar(), &k, digest)?;
+        let (sig, _) = hazmat::sign_prehashed::<C>(&self.private.to_nonzero_scalar(), &k, digest)
+            .map_err(|_| CryptoError::Internal)?;
+        let (r, s) = sig.split_bytes();
         out_r.copy_from_slice(&r);
         out_s.copy_from_slice(&s);
         Ok(())
@@ -257,6 +159,10 @@ where
         sig_r: &[u8; SIZE],
         sig_s: &[u8; SIZE],
     ) -> Result<bool, CryptoError> {
-        C::Impl::verify(public, digest, (*sig_r).into(), (*sig_s).into())
+        Ok(
+            Signature::<C>::from_scalars(*sig_r, *sig_s).is_ok_and(|sig| {
+                hazmat::verify_prehashed(&public.to_projective(), digest, &sig).is_ok()
+            }),
+        )
     }
 }

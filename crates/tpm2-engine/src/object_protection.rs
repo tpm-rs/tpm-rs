@@ -488,12 +488,11 @@ pub(crate) fn duplicate_to_sensitive_bytes<C: Crypto>(
 mod tests {
     use super::*;
     use tpm2::crypto::backend::{
-        Cmac, Ecc, Hash, HashState, Hmac, HmacState, Mldsa, Mlkem, Random, Rsa, Symmetric,
-        SymmetricState,
+        Ecc, Hash, HashState, Hmac, HmacState, Mldsa, Mlkem, Random, Rsa, Symmetric, SymmetricState,
     };
     use tpm2::crypto::{CryptoError, Drbg};
     use tpm2::{
-        Tpm2bSensitiveData, TpmaObject, TpmiAlgCipherMode, TpmiAlgSymMode, TpmtKeyedHashScheme,
+        Tpm2bSensitiveData, TpmaObject, TpmiAlgCipherMode, TpmtKeyedHashScheme,
         TpmuSensitiveComposite,
     };
 
@@ -609,61 +608,34 @@ mod tests {
         type Drbg = TestRng;
     }
     impl Hash for ToyCrypto {
-        type Sha1 = !;
         type Sha256 = ToyHash;
         type Sha384 = !;
         type Sha512 = !;
-        type Sm3_256 = !;
         type Sha3_256 = !;
         type Sha3_384 = !;
         type Sha3_512 = !;
     }
     impl Hmac for ToyCrypto {
-        type Sha1 = !;
         type Sha256 = ToyHmac;
         type Sha384 = !;
         type Sha512 = !;
-        type Sm3_256 = !;
         type Sha3_256 = !;
         type Sha3_384 = !;
         type Sha3_512 = !;
     }
-    impl Cmac for ToyCrypto {
-        type Aes128 = !;
-        type Aes192 = !;
-        type Aes256 = !;
-        type Sm4_128 = !;
-        type Camellia128 = !;
-        type Camellia192 = !;
-        type Camellia256 = !;
-    }
     impl Symmetric for ToyCrypto {
         type Aes128 = ToyAes128;
-        type Aes192 = !;
         type Aes256 = !;
-        type Sm4_128 = !;
-        type Camellia128 = !;
-        type Camellia192 = !;
-        type Camellia256 = !;
     }
     impl Rsa for ToyCrypto {
-        type Rsa1024 = !;
         type Rsa2048 = !;
         type Rsa3072 = !;
         type Rsa4096 = !;
     }
     impl Ecc for ToyCrypto {
-        type NistP192 = !;
-        type NistP224 = !;
         type NistP256 = !;
         type NistP384 = !;
         type NistP521 = !;
-        type BNP256 = !;
-        type BNP638 = !;
-        type SM2P256 = !;
-        type BpP256R1 = !;
-        type BpP384R1 = !;
-        type BpP512R1 = !;
         type Ed25519 = !;
         type Ed448 = !;
         type X25519 = !;
@@ -688,7 +660,7 @@ mod tests {
     fn make_sym_parent() -> LoadedObject<ToyCrypto> {
         let sym_def = TpmtSymDefObject {
             alg: AlgSym::Aes128,
-            mode: Some(TpmiAlgSymMode::Cipher(TpmiAlgCipherMode::Cfb)),
+            mode: Some(TpmiAlgCipherMode::Cfb),
         };
         LoadedObject {
             handle: Handle(0x8000_0000),
@@ -803,7 +775,7 @@ mod tests {
 
         // Public name computation sanity check.
         let public = TpmtPublic {
-            name_alg: Some(TpmiAlgHash::Sha256),
+            name_alg: TpmiAlgHash::Sha256,
             object_attributes: TpmaObject::SIGN_ENCRYPT,
             auth_policy: Tpm2bDigest::default(),
             parms_and_id: tpm2::PublicParmsAndId::KeyedHash(

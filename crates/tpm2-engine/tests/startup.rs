@@ -521,7 +521,7 @@ fn startup_clears_clock_safe_on_disorderly_reset_and_flushes_volatile_stores() {
                 key: ObjectKey::<TestCrypto>::Sym {
                     parms: tpm2::TpmtSymDefObject {
                         alg: tpm2::AlgSym::Aes128,
-                        mode: Some(tpm2::TpmiAlgSymMode::Cipher(tpm2::TpmiAlgCipherMode::Cfb)),
+                        mode: Some(tpm2::TpmiAlgCipherMode::Cfb),
                     },
                     unique: Default::default(),
                     key: None,

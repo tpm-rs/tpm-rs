@@ -3,8 +3,7 @@ mod common;
 use tpm2::commands::responses::VerifyDigestSignature as VerifyDigestSignatureRsp;
 use tpm2::commands::{Shutdown, SignDigest, Startup, VerifyDigestSignature};
 use tpm2::crypto::backend::{
-    Cmac, Ecc, EccCurve, Hash, Hmac, Mldsa, MldsaKey, Mlkem, PrivateKey, Random, Rsa, RsaKey,
-    Symmetric,
+    Ecc, Hash, Hmac, Mldsa, MldsaKey, Mlkem, PrivateKey, Random, Rsa, RsaKey, Symmetric,
 };
 use tpm2::crypto::{
     Crypto, CryptoError, EccCoordBuffer, EccPrivateKey, EccPublicKey, MldsaPrivateKey,
@@ -138,11 +137,6 @@ enum OwnedSignature {
         r: Vec<u8>,
         s: Vec<u8>,
     },
-    Sm2 {
-        hash: TpmiAlgHash,
-        r: Vec<u8>,
-        s: Vec<u8>,
-    },
     HashEddsa(Vec<u8>),
 }
 
@@ -163,11 +157,6 @@ impl OwnedSignature {
                 sig: r.sig.as_slice().to_vec(),
             },
             TpmtSignature::Ecdsa(e) => Self::Ecdsa {
-                hash: e.hash,
-                r: e.signature_r.as_slice().to_vec(),
-                s: e.signature_s.as_slice().to_vec(),
-            },
-            TpmtSignature::Sm2(e) => Self::Sm2 {
                 hash: e.hash,
                 r: e.signature_r.as_slice().to_vec(),
                 s: e.signature_s.as_slice().to_vec(),
@@ -195,11 +184,6 @@ impl OwnedSignature {
                 sig: Tpm2bPublicKeyRsa::new(sig).unwrap(),
             }),
             Self::Ecdsa { hash, r, s } => TpmtSignature::Ecdsa(TpmsSignatureEcc {
-                hash: *hash,
-                signature_r: Tpm2bEccParameter::new(r).unwrap(),
-                signature_s: Tpm2bEccParameter::new(s).unwrap(),
-            }),
-            Self::Sm2 { hash, r, s } => TpmtSignature::Sm2(TpmsSignatureEcc {
                 hash: *hash,
                 signature_r: Tpm2bEccParameter::new(r).unwrap(),
                 signature_s: Tpm2bEccParameter::new(s).unwrap(),
@@ -685,33 +669,6 @@ fn mldsa_sign_and_verify_digest_error_cases() {
         exec_verify_digest(&mut engine, h_restricted, b"", &mu, valid_sig.as_tpmt()),
         Err(TpmRc::ATTRIBUTES.with(Position::handle(1)))
     );
-
-    // X509_SIGN key -> ATTRIBUTES + H1 on SignDigest, but allowed on VerifyDigestSignature.
-    let h_x509 = Handle(0x8000_0003);
-    let (x509_obj, _) = make_mldsa(
-        h_x509,
-        Handle::RH_OWNER,
-        TpmaObject::X509_SIGN | TpmaObject::SIGN_ENCRYPT | TpmaObject::USER_WITH_AUTH,
-        TpmiAlgHash::Sha256,
-        b"",
-        TpmsMldsaParms {
-            parameter_set: TpmiMldsaParms::Mldsa44,
-            allow_external_mu: true,
-        },
-        true,
-    );
-    engine.state_mut().objects.insert(x509_obj).unwrap();
-    assert_eq!(
-        exec_sign_digest(&mut engine, h_x509, b"", b"", &mu, null_hashcheck()),
-        Err(ClientError::Tpm(
-            TpmRc::ATTRIBUTES.with(Position::handle(1))
-        ))
-    );
-    // #364: X509_SIGN is prohibited on both SignDigest and VerifyDigestSignature.
-    assert_eq!(
-        exec_verify_digest(&mut engine, h_x509, b"", &mu, valid_sig.as_tpmt()),
-        Err(TpmRc::ATTRIBUTES.with(Position::handle(1)))
-    );
 }
 
 #[test]
@@ -1182,7 +1139,7 @@ fn ecdsa_and_general_signing_error_cases() {
             key: ObjectKey::Sym {
                 parms: tpm2::TpmtSymDefObject {
                     alg: tpm2::AlgSym::Aes128,
-                    mode: Some(tpm2::TpmiAlgSymMode::Cipher(tpm2::TpmiAlgCipherMode::Cfb)),
+                    mode: Some(tpm2::TpmiAlgCipherMode::Cfb),
                 },
                 unique: Default::default(),
                 key: Some(tpm2_engine::object::SymKeySecret::new(&[0x11; 16]).unwrap()),
@@ -1371,61 +1328,34 @@ fn mldsa_unsupported_external_mu_returns_ext_mu_p2() {
         type Drbg = common::TestRng;
     }
     impl Hash for NoExtMuCrypto {
-        type Sha1 = !;
         type Sha256 = !;
         type Sha384 = !;
         type Sha512 = !;
-        type Sm3_256 = !;
         type Sha3_256 = !;
         type Sha3_384 = !;
         type Sha3_512 = !;
     }
     impl Hmac for NoExtMuCrypto {
-        type Sha1 = !;
         type Sha256 = !;
         type Sha384 = !;
         type Sha512 = !;
-        type Sm3_256 = !;
         type Sha3_256 = !;
         type Sha3_384 = !;
         type Sha3_512 = !;
     }
-    impl Cmac for NoExtMuCrypto {
-        type Aes128 = !;
-        type Aes192 = !;
-        type Aes256 = !;
-        type Sm4_128 = !;
-        type Camellia128 = !;
-        type Camellia192 = !;
-        type Camellia256 = !;
-    }
     impl Symmetric for NoExtMuCrypto {
         type Aes128 = !;
-        type Aes192 = !;
         type Aes256 = !;
-        type Sm4_128 = !;
-        type Camellia128 = !;
-        type Camellia192 = !;
-        type Camellia256 = !;
     }
     impl Rsa for NoExtMuCrypto {
-        type Rsa1024 = !;
         type Rsa2048 = !;
         type Rsa3072 = !;
         type Rsa4096 = !;
     }
     impl Ecc for NoExtMuCrypto {
-        type NistP192 = !;
-        type NistP224 = !;
         type NistP256 = !;
         type NistP384 = !;
         type NistP521 = !;
-        type BNP256 = !;
-        type BNP638 = !;
-        type SM2P256 = !;
-        type BpP256R1 = !;
-        type BpP384R1 = !;
-        type BpP512R1 = !;
         type Ed25519 = !;
         type Ed448 = !;
         type X25519 = !;
@@ -2167,8 +2097,8 @@ fn hash_eddsa_curve25519_sign_verify_and_tickets() {
 }
 
 #[test]
-fn rsa_and_sm2_sign_and_verify_digest() {
-    struct RsaSm2Crypto;
+fn rsa_sign_and_verify_digest() {
+    struct RsaCrypto;
 
     #[derive(Clone, Copy, PartialEq, Eq)]
     struct MockRsaPub([u8; 256]);
@@ -2177,7 +2107,7 @@ fn rsa_and_sm2_sign_and_verify_digest() {
         prime: [u8; 128],
     }
 
-    impl PrivateKey<256, 128, RsaSm2Crypto, u32> for MockRsaPriv {
+    impl PrivateKey<256, 128, RsaCrypto, u32> for MockRsaPriv {
         type PublicKey = MockRsaPub;
 
         fn generate(rng: &mut common::TestRng, _: u32) -> Result<Self, CryptoError> {
@@ -2228,24 +2158,9 @@ fn rsa_and_sm2_sign_and_verify_digest() {
         .unwrap();
     }
 
-    impl RsaKey<256, 128, RsaSm2Crypto> for MockRsaPriv {
+    impl RsaKey<256, 128, RsaCrypto> for MockRsaPriv {
         fn exponent(_: &MockRsaPub) -> u32 {
             65537
-        }
-        fn raw_encrypt(
-            _: &MockRsaPub,
-            _: &[u8; 256],
-            _: &mut [u8; 256],
-        ) -> Result<Option<()>, CryptoError> {
-            Err(CryptoError::Unsupported)
-        }
-        fn raw_decrypt(
-            &self,
-            _: &mut common::TestRng,
-            _: &[u8; 256],
-            _: &mut [u8; 256],
-        ) -> Result<Option<()>, CryptoError> {
-            Err(CryptoError::Unsupported)
         }
         fn oaep_encrypt(
             _: &MockRsaPub,
@@ -2262,22 +2177,6 @@ fn rsa_and_sm2_sign_and_verify_digest() {
             _: &mut common::TestRng,
             _: TpmiAlgHash,
             _: &[u8],
-            _: &[u8; 256],
-            _: &mut [u8; 256],
-        ) -> Result<Option<usize>, CryptoError> {
-            Err(CryptoError::Unsupported)
-        }
-        fn rsaes_encrypt(
-            _: &MockRsaPub,
-            _: &mut common::TestRng,
-            _: &[u8],
-            _: &mut [u8; 256],
-        ) -> Result<Option<()>, CryptoError> {
-            Err(CryptoError::Unsupported)
-        }
-        fn rsaes_decrypt(
-            &self,
-            _: &mut common::TestRng,
             _: &[u8; 256],
             _: &mut [u8; 256],
         ) -> Result<Option<usize>, CryptoError> {
@@ -2321,191 +2220,64 @@ fn rsa_and_sm2_sign_and_verify_digest() {
         }
     }
 
-    #[derive(Clone, Copy, PartialEq, Eq)]
-    struct MockSm2Pub([u8; 64]);
-    struct MockSm2Priv {
-        public: MockSm2Pub,
-        scalar: [u8; 32],
-    }
-
-    impl PrivateKey<64, 32, RsaSm2Crypto> for MockSm2Priv {
-        type PublicKey = MockSm2Pub;
-
-        fn generate(rng: &mut common::TestRng, _: ()) -> Result<Self, CryptoError> {
-            let mut point = [0u8; 64];
-            let mut scalar = [0u8; 32];
-            rng.fill_bytes(&mut point)?;
-            rng.fill_bytes(&mut scalar)?;
-            Ok(Self {
-                public: MockSm2Pub(point),
-                scalar,
-            })
-        }
-        fn generate_deterministic(drbg: &mut common::TestRng, _: ()) -> Result<Self, CryptoError> {
-            Self::generate(drbg, ())
-        }
-        fn load(public: MockSm2Pub, scalar: &[u8; 32]) -> Result<Option<Self>, CryptoError> {
-            Ok(Some(Self {
-                public,
-                scalar: *scalar,
-            }))
-        }
-        fn store(&self, out: &mut [u8; 32]) -> Result<(), CryptoError> {
-            *out = self.scalar;
-            Ok(())
-        }
-        fn as_public(&self) -> &MockSm2Pub {
-            &self.public
-        }
-        fn load_public(_: (), point: &[u8; 64]) -> Result<Option<MockSm2Pub>, CryptoError> {
-            Ok(Some(MockSm2Pub(*point)))
-        }
-        fn store_public(public: &MockSm2Pub, out: &mut [u8; 64]) -> Result<(), CryptoError> {
-            *out = public.0;
-            Ok(())
-        }
-    }
-
-    impl EccCurve<32, 64, RsaSm2Crypto> for MockSm2Priv {
-        fn ecdh(
-            &self,
-            _: &MockSm2Pub,
-            _: &mut [u8; 32],
-            _: &mut [u8; 32],
-        ) -> Result<Option<()>, CryptoError> {
-            Err(CryptoError::Unsupported)
-        }
-        fn sign(
-            &self,
-            _: &mut common::TestRng,
-            _: &[u8],
-            _: &mut [u8; 32],
-            _: &mut [u8; 32],
-        ) -> Result<(), CryptoError> {
-            Err(CryptoError::Unsupported)
-        }
-        fn verify(
-            _: &MockSm2Pub,
-            _: &[u8],
-            _: &[u8; 32],
-            _: &[u8; 32],
-        ) -> Result<bool, CryptoError> {
-            Err(CryptoError::Unsupported)
-        }
-        const SM2_SUPPORTED: bool = true;
-
-        fn sm2_sign(
-            &self,
-            _: &mut common::TestRng,
-            e: &[u8],
-            out_r: &mut [u8; 32],
-            out_s: &mut [u8; 32],
-        ) -> Result<(), CryptoError> {
-            let _ =
-                hash::<CryptoBackend>(TpmiAlgHash::Sha256, &[b"SM2-R", &self.public.0, e], out_r)?;
-            let _ =
-                hash::<CryptoBackend>(TpmiAlgHash::Sha256, &[b"SM2-S", &self.public.0, e], out_s)?;
-            Ok(())
-        }
-        fn sm2_verify(
-            public: &MockSm2Pub,
-            e: &[u8],
-            sig_r: &[u8; 32],
-            sig_s: &[u8; 32],
-        ) -> Result<bool, CryptoError> {
-            let mut r = [0u8; 32];
-            let mut s = [0u8; 32];
-            let _ = hash::<CryptoBackend>(TpmiAlgHash::Sha256, &[b"SM2-R", &public.0, e], &mut r)?;
-            let _ = hash::<CryptoBackend>(TpmiAlgHash::Sha256, &[b"SM2-S", &public.0, e], &mut s)?;
-            Ok(sig_r == &r && sig_s == &s)
-        }
-    }
-
-    impl Random for RsaSm2Crypto {
+    impl Random for RsaCrypto {
         type Rng = common::TestRng;
         type Drbg = common::TestRng;
     }
-    impl Hash for RsaSm2Crypto {
-        type Sha1 = !;
+    impl Hash for RsaCrypto {
         type Sha256 = <CryptoBackend as Hash>::Sha256;
         type Sha384 = <CryptoBackend as Hash>::Sha384;
         type Sha512 = <CryptoBackend as Hash>::Sha512;
-        type Sm3_256 = !;
         type Sha3_256 = !;
         type Sha3_384 = !;
         type Sha3_512 = !;
     }
-    impl Hmac for RsaSm2Crypto {
-        type Sha1 = !;
+    impl Hmac for RsaCrypto {
         type Sha256 = <CryptoBackend as Hmac>::Sha256;
         type Sha384 = <CryptoBackend as Hmac>::Sha384;
         type Sha512 = <CryptoBackend as Hmac>::Sha512;
-        type Sm3_256 = !;
         type Sha3_256 = !;
         type Sha3_384 = !;
         type Sha3_512 = !;
     }
-    impl Cmac for RsaSm2Crypto {
+    impl Symmetric for RsaCrypto {
         type Aes128 = !;
-        type Aes192 = !;
         type Aes256 = !;
-        type Sm4_128 = !;
-        type Camellia128 = !;
-        type Camellia192 = !;
-        type Camellia256 = !;
     }
-    impl Symmetric for RsaSm2Crypto {
-        type Aes128 = !;
-        type Aes192 = !;
-        type Aes256 = !;
-        type Sm4_128 = !;
-        type Camellia128 = !;
-        type Camellia192 = !;
-        type Camellia256 = !;
-    }
-    impl Rsa for RsaSm2Crypto {
-        type Rsa1024 = !;
+    impl Rsa for RsaCrypto {
         type Rsa2048 = MockRsaPriv;
         type Rsa3072 = !;
         type Rsa4096 = !;
     }
-    impl Ecc for RsaSm2Crypto {
-        type NistP192 = !;
-        type NistP224 = !;
-        type NistP256 = MockSm2Priv;
+    impl Ecc for RsaCrypto {
+        type NistP256 = !;
         type NistP384 = !;
         type NistP521 = !;
-        type BNP256 = !;
-        type BNP638 = !;
-        type SM2P256 = !;
-        type BpP256R1 = !;
-        type BpP384R1 = !;
-        type BpP512R1 = !;
         type Ed25519 = !;
         type Ed448 = !;
         type X25519 = !;
         type X448 = !;
     }
-    impl Mldsa for RsaSm2Crypto {
+    impl Mldsa for RsaCrypto {
         type Mldsa44 = !;
         type Mldsa65 = !;
         type Mldsa87 = !;
     }
-    impl Mlkem for RsaSm2Crypto {
+    impl Mlkem for RsaCrypto {
         type Mlkem512 = !;
         type Mlkem768 = !;
         type Mlkem1024 = !;
     }
-    impl Crypto for RsaSm2Crypto {
+    impl Crypto for RsaCrypto {
         fn ct_eq(a: &[u8], b: &[u8]) -> bool {
             a == b
         }
     }
 
     #[derive(Default)]
-    struct RsaSm2Platform;
-    impl Platform for RsaSm2Platform {
-        type Crypto = RsaSm2Crypto;
+    struct RsaPlatform;
+    impl Platform for RsaPlatform {
+        type Crypto = RsaCrypto;
         type IndexData = RamStorageMock<{ NV_MEMORY_SIZE as usize }>;
         type ObjectSlots = FixedSlots<LoadedObject<Self::Crypto>, 8>;
         type SessionSlots = FixedSlots<Session, 0>;
@@ -2523,8 +2295,8 @@ fn rsa_and_sm2_sign_and_verify_digest() {
         }
     }
 
-    let mut platform = RsaSm2Platform;
-    let mut state = State::<RsaSm2Platform>::default();
+    let mut platform = RsaPlatform;
+    let mut state = State::<RsaPlatform>::default();
     state.nv.persistent.sh_proof = [0x44; PROOF_SIZE];
     let mut engine = Engine::init(&mut platform, &mut state);
     let mut rsp = [0u8; MAX_RESPONSE_SIZE];
@@ -2544,10 +2316,10 @@ fn rsa_and_sm2_sign_and_verify_digest() {
                     scheme: Option<TpmtRsaScheme>,
                     name_byte: u8| {
         let priv_key =
-            RsaPrivateKey::<RsaSm2Crypto>::generate(rng, TpmiRsaKeyBits::Rsa2048, 0).unwrap();
+            RsaPrivateKey::<RsaCrypto>::generate(rng, TpmiRsaKeyBits::Rsa2048, 0).unwrap();
         let mut mod_buf: RsaModulusBuffer = [0u8; TpmiRsaKeyBits::MAX_PUB_KEY_BYTES];
         let modulus = priv_key.modulus(&mut mod_buf).unwrap();
-        let pub_key = RsaPublicKey::<RsaSm2Crypto>::load(TpmiRsaKeyBits::Rsa2048, 0, modulus)
+        let pub_key = RsaPublicKey::<RsaCrypto>::load(TpmiRsaKeyBits::Rsa2048, 0, modulus)
             .unwrap()
             .unwrap();
         let name = NameBuf::Digest(TpmtHaBuf::Sha256([name_byte; 32]));
@@ -2728,99 +2500,11 @@ fn rsa_and_sm2_sign_and_verify_digest() {
         Err(TpmRc::SCHEME.with(Position::handle(1)))
     );
 
-    // 3. ECC SM2-SHA256 sign + verify + DigestVerified ticket
-    // (context must be empty, Part 3 §20.1).
-    let h_sm2 = Handle(0x8000_0003);
-    let sm2_scheme = Some(TpmtEccScheme::Sm2(TpmiAlgHash::Sha256));
-    let sm2_priv =
-        EccPrivateKey::<RsaSm2Crypto>::generate(&mut rng, TpmEccCurve::NistP256, sm2_scheme)
-            .unwrap();
-    let mut x_buf: EccCoordBuffer = [0u8; TpmEccCurve::MAX_ECC_KEY_BYTES];
-    let mut y_buf: EccCoordBuffer = [0u8; TpmEccCurve::MAX_ECC_KEY_BYTES];
-    let sm2_pt = sm2_priv.point(&mut x_buf, &mut y_buf).unwrap();
-    let sm2_pub = EccPublicKey::<RsaSm2Crypto>::load(TpmEccCurve::NistP256, sm2_scheme, sm2_pt)
-        .unwrap()
-        .unwrap();
-    let sm2_name = NameBuf::Digest(TpmtHaBuf::Sha256([0xA4; 32]));
-    engine
-        .state_mut()
-        .objects
-        .insert(LoadedObject {
-            handle: h_sm2,
-            hierarchy: Handle::RH_OWNER,
-            object_attributes: TpmaObject::SIGN_ENCRYPT | TpmaObject::USER_WITH_AUTH,
-            name_alg: TpmiAlgHash::Sha256,
-            name: sm2_name.clone(),
-            qualified_name: NameBuf::Empty,
-            auth_value: AuthBuf::default(),
-            auth_policy: Default::default(),
-            seed_value: Default::default(),
-            st_clear: false,
-            is_external: false,
-            is_evict_copy: false,
-            sequence: None,
-            key: ObjectKey::Ecc {
-                parms: TpmsEccParms {
-                    symmetric: None,
-                    scheme: sm2_scheme,
-                    curve_id: TpmEccCurve::NistP256,
-                    kdf: None,
-                },
-                public: sm2_pub,
-                private: Some(sm2_priv),
-            },
-        })
-        .unwrap();
-
-    let sm2_sig =
-        exec_sign_digest(&mut engine, h_sm2, b"", b"", &digest256, null_hashcheck()).unwrap();
-    let OwnedSignature::Sm2 {
-        hash: sm2_hash,
-        ref r,
-        ref s,
-    } = sm2_sig
-    else {
-        panic!("expected SM2 signature");
-    };
-    assert_eq!(sm2_hash, TpmiAlgHash::Sha256);
-    assert_eq!(
-        exec_verify_digest(&mut engine, h_sm2, b"", &digest256, sm2_sig.as_tpmt()).unwrap(),
-        OwnedVerifiedTicket::DigestVerified {
-            hierarchy: Handle::RH_OWNER,
-            hash_alg: TpmiAlgHash::Sha256,
-            digest: compute_verified_hmac(
-                &[0x44; PROOF_SIZE],
-                TpmiAlgHash::Sha256,
-                &digest256,
-                &sm2_name,
-            ),
-        }
-    );
-    // SM2 forbids non-empty context on SignDigest/VerifyDigestSignature (Part 3 §20.1).
-    assert_eq!(
-        exec_sign_digest(&mut engine, h_sm2, b"", b"id", &digest256, null_hashcheck()),
-        Err(ClientError::Tpm(TpmRc::VALUE.with(Position::parameter(1))))
-    );
-    assert_eq!(
-        exec_verify_digest(&mut engine, h_sm2, b"id", &digest256, sm2_sig.as_tpmt()),
-        Err(TpmRc::VALUE.with(Position::parameter(1)))
-    );
-    // ECDSA signature rejected on SM2 key with SCHEME + P3.
-    let ecdsa_wrong = OwnedSignature::Ecdsa {
-        hash: TpmiAlgHash::Sha256,
-        r: r.clone(),
-        s: s.clone(),
-    };
-    assert_eq!(
-        exec_verify_digest(&mut engine, h_sm2, b"", &digest256, ecdsa_wrong.as_tpmt()),
-        Err(TpmRc::SCHEME.with(Position::parameter(3)))
-    );
-
     // Unsupported embedded hash in `cmd.signature` returns HASH + P3 during
     // parameter unmarshaling (before context/digest/scheme checks), whereas a
     // supported mismatched hash returns SCHEME + P3.
-    let sha1_rsa = OwnedSignature::Rsassa {
-        hash: TpmiAlgHash::Sha1,
+    let sha3_rsa = OwnedSignature::Rsassa {
+        hash: TpmiAlgHash::Sha3_256,
         sig: sig_bytes.clone(),
     };
     assert_eq!(
@@ -2829,7 +2513,7 @@ fn rsa_and_sm2_sign_and_verify_digest() {
             h_rsassa,
             b"bad-ctx",
             &[0u8; 1],
-            sha1_rsa.as_tpmt()
+            sha3_rsa.as_tpmt()
         ),
         Err(TpmRc::HASH.with(Position::parameter(3)))
     );
@@ -2840,15 +2524,6 @@ fn rsa_and_sm2_sign_and_verify_digest() {
     assert_eq!(
         exec_verify_digest(&mut engine, h_rsassa, b"", &digest256, sha384_rsa.as_tpmt()),
         Err(TpmRc::SCHEME.with(Position::parameter(3)))
-    );
-    let sm3_sm2 = OwnedSignature::Sm2 {
-        hash: TpmiAlgHash::Sm3_256,
-        r: r.clone(),
-        s: s.clone(),
-    };
-    assert_eq!(
-        exec_verify_digest(&mut engine, h_sm2, b"bad-ctx", &[0u8; 1], sm3_sm2.as_tpmt()),
-        Err(TpmRc::HASH.with(Position::parameter(3)))
     );
 }
 
@@ -2912,7 +2587,7 @@ fn verify_digest_signature_validates_signature_hash_alg_before_command_actions()
             key: ObjectKey::Sym {
                 parms: tpm2::TpmtSymDefObject {
                     alg: tpm2::AlgSym::Aes128,
-                    mode: Some(tpm2::TpmiAlgSymMode::Cipher(tpm2::TpmiAlgCipherMode::Cfb)),
+                    mode: Some(tpm2::TpmiAlgCipherMode::Cfb),
                 },
                 unique: Default::default(),
                 key: Some(tpm2_engine::object::SymKeySecret::new(&[0x11; 16]).unwrap()),
@@ -2956,7 +2631,7 @@ fn verify_digest_signature_validates_signature_hash_alg_before_command_actions()
     let hashed_sigs = [
         TpmtSignature::Hmac(TpmtHa::Sha256(&hmac_bytes)),
         TpmtSignature::Rsassa(TpmsSignatureRsa {
-            hash: TpmiAlgHash::Sha1,
+            hash: TpmiAlgHash::Sha3_256,
             sig: Tpm2bPublicKeyRsa::new(&rsa_bytes).unwrap(),
         }),
         TpmtSignature::Rsapss(TpmsSignatureRsa {
@@ -2965,21 +2640,6 @@ fn verify_digest_signature_validates_signature_hash_alg_before_command_actions()
         }),
         TpmtSignature::Ecdsa(TpmsSignatureEcc {
             hash: TpmiAlgHash::Sha384,
-            signature_r: Tpm2bEccParameter::new(&ecc_coord).unwrap(),
-            signature_s: Tpm2bEccParameter::new(&ecc_coord).unwrap(),
-        }),
-        TpmtSignature::Ecdaa(TpmsSignatureEcc {
-            hash: TpmiAlgHash::Sha512,
-            signature_r: Tpm2bEccParameter::new(&ecc_coord).unwrap(),
-            signature_s: Tpm2bEccParameter::new(&ecc_coord).unwrap(),
-        }),
-        TpmtSignature::Sm2(TpmsSignatureEcc {
-            hash: TpmiAlgHash::Sm3_256,
-            signature_r: Tpm2bEccParameter::new(&ecc_coord).unwrap(),
-            signature_s: Tpm2bEccParameter::new(&ecc_coord).unwrap(),
-        }),
-        TpmtSignature::Ecschnorr(TpmsSignatureEcc {
-            hash: TpmiAlgHash::Sha3_256,
             signature_r: Tpm2bEccParameter::new(&ecc_coord).unwrap(),
             signature_s: Tpm2bEccParameter::new(&ecc_coord).unwrap(),
         }),

@@ -152,12 +152,6 @@ pub type CBB = cbb_st;
 pub type CBS = cbs_st;
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
-pub struct cmac_ctx_st {
-    _unused: [u8; 0],
-}
-pub type CMAC_CTX = cmac_ctx_st;
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
 pub struct ctr_drbg_state_st {
     _unused: [u8; 0],
 }
@@ -208,7 +202,6 @@ pub struct rsa_st {
 pub type RSA = rsa_st;
 pub type SHA256_CTX = sha256_state_st;
 pub type SHA512_CTX = sha512_state_st;
-pub type SHA_CTX = sha_state_st;
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct aes_key_st {
@@ -414,30 +407,6 @@ pub struct sha512_state_st {
     pub bytes_so_far_high: u32,
     pub bytes_so_far_low: u64,
     pub p: [u8; 128usize],
-}
-#[repr(C)]
-#[derive(Copy, Clone)]
-pub struct sha_state_st {
-    pub __bindgen_anon_1: sha_state_st__bindgen_ty_1,
-    pub Nl: u32,
-    pub Nh: u32,
-    pub data: [u8; 64usize],
-    pub num: ::core::ffi::c_uint,
-}
-#[repr(C)]
-#[derive(Copy, Clone)]
-pub union sha_state_st__bindgen_ty_1 {
-    pub h: [u32; 5usize],
-    pub __bindgen_anon_1: sha_state_st__bindgen_ty_1__bindgen_ty_1,
-}
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct sha_state_st__bindgen_ty_1__bindgen_ty_1 {
-    pub h0: u32,
-    pub h1: u32,
-    pub h2: u32,
-    pub h3: u32,
-    pub h4: u32,
 }
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]

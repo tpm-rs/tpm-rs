@@ -26,7 +26,6 @@ getrandom = { version = "0.4", default-features = false, features = ["sys_rng"] 
 hmac = { version = "0.13", default-features = false }
 ofb = { version = "0.7", default-features = false }
 rand_chacha = { version = "0.10", default-features = false }
-sha1 = { version = "0.11", default-features = false }
 sha2 = { version = "0.11", default-features = false }
 signature = { version = "3.0.0", default-features = false, features = ["digest"] }
 rand_core = { version = "0.10", default-features = false }
@@ -42,26 +41,10 @@ default-features = false
 version = "0.1"
 default-features = false
 
-[dependencies.sm3]
-version = "0.5"
-default-features = false
-
-[dependencies.sm4]
-version = "0.6"
-default-features = false
-
-[dependencies.camellia]
-version = "0.2"
-default-features = false
-
-[dependencies.cmac]
-version = "0.8"
-default-features = false
-
 [dependencies.rsa]
 version = "0.10.0"
 default-features = false
-features = ["hazmat", "pkcs1v15"]
+features = ["pkcs1v15"]
 optional = true
 
 [dependencies.elliptic-curve]
@@ -73,16 +56,6 @@ features = ["arithmetic", "sec1"]
 version = "0.17.0"
 default-features = false
 features = ["algorithm"]
-
-[dependencies.p192]
-version = "0.14.0-rc.15"
-default-features = false
-features = ["arithmetic", "ecdsa"]
-
-[dependencies.p224]
-version = "0.14.0-rc.15"
-default-features = false
-features = ["arithmetic", "ecdsa"]
 
 [dependencies.p256]
 version = "0.14.0"
@@ -98,11 +71,6 @@ features = ["ecdh", "ecdsa"]
 version = "0.14.0"
 default-features = false
 features = ["digest", "ecdh", "ecdsa"]
-
-[dependencies.sm2]
-features = ["arithmetic", "dsa"]
-version = "0.14.0"
-default-features = false
 
 [dependencies.ed25519-dalek]
 features = ["digest", "hazmat"]

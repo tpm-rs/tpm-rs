@@ -1,15 +1,14 @@
 use tpm2::crypto::{
     Crypto, any_ecc_supported, any_ecdsa_supported, any_hash_mldsa_supported, any_mldsa_supported,
-    any_mlkem_supported, any_rsa_supported, any_sm2_supported, any_weierstrass_ecc_supported,
-    ecc_curve_supported, ecdsa_supported, eddsa_supported, hash_supported, hmac_supported,
-    mldsa_ext_mu_supported, mldsa_prehash_supported, mldsa_supported, mlkem_supported,
-    montgomery_supported, rsa_supported, sm2_supported, sym_supported,
+    any_mlkem_supported, any_rsa_supported, any_weierstrass_ecc_supported, ecc_curve_supported,
+    ecdsa_supported, eddsa_supported, hash_supported, hmac_supported, mldsa_ext_mu_supported,
+    mldsa_prehash_supported, mldsa_supported, mlkem_supported, montgomery_supported, rsa_supported,
+    sym_supported,
 };
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{
-    Alg, AlgSym, Hkdf, Locality, TpmEccCurve, TpmiAlgHash, TpmiAlgSymMode, TpmiMldsaParms,
-    TpmiMlkemParms, TpmiRsaKeyBits, TpmiStCommandTag, TpmtEccScheme, TpmtRsaScheme,
-    TpmtSymDefObject, Unmarshal,
+    Alg, AlgSym, Hkdf, Locality, TpmEccCurve, TpmiAlgHash, TpmiMldsaParms, TpmiMlkemParms,
+    TpmiRsaKeyBits, TpmiStCommandTag, TpmtEccScheme, TpmtRsaScheme, TpmtSymDefObject, Unmarshal,
 };
 
 use crate::Engine;
@@ -87,7 +86,6 @@ fn unmarshal_and_validate_public_parms<C: Crypto>(src: &mut &[u8]) -> Result<(),
                     TpmtRsaScheme::Rsassa(hash)
                     | TpmtRsaScheme::Rsapss(hash)
                     | TpmtRsaScheme::Oaep(hash) => validate_hash::<C>(hash)?,
-                    TpmtRsaScheme::Rsaes => {}
                 }
             }
             let key_bits: TpmiRsaKeyBits = unmarshal_p1(src)?;
@@ -182,10 +180,6 @@ fn validate_symmetric<C: Crypto>(symmetric: Option<TpmtSymDefObject>) -> Result<
         }
         return Err(TpmRc::SYMMETRIC.with(P1));
     }
-    // #364: CMAC is intentionally removed.
-    if matches!(sym.mode, Some(TpmiAlgSymMode::Cmac)) {
-        return Err(TpmRc::MODE.with(P1));
-    }
     Ok(())
 }
 
@@ -218,14 +212,6 @@ fn unmarshal_and_validate_ecc_scheme<C: Crypto>(
             validate_hash::<C>(hash)?;
             TpmtEccScheme::Ecdh(hash)
         }
-        Alg::SM2 => {
-            if !any_sm2_supported::<C>() {
-                return Err(TpmRc::SCHEME.with(P1));
-            }
-            let hash: TpmiAlgHash = unmarshal_p1(src)?;
-            validate_hash::<C>(hash)?;
-            TpmtEccScheme::Sm2(hash)
-        }
         Alg::EDDSA => {
             if !TpmEccCurve::ALL.iter().copied().any(eddsa_supported::<C>) {
                 return Err(TpmRc::SCHEME.with(P1));
@@ -242,8 +228,7 @@ fn unmarshal_and_validate_ecc_scheme<C: Crypto>(
             }
             TpmtEccScheme::HashEddsa
         }
-        // Unimplemented schemes (`ECDAA`, `ECSCHNORR`, `ECMQV`) and unknown
-        // selectors fail immediately before reading union details.
+        // Unknown selectors fail immediately before reading union details.
         _ => return Err(TpmRc::SCHEME.with(P1)),
     };
     Ok(Some(scheme))
@@ -259,7 +244,7 @@ fn validate_ecc_curve_and_scheme<C: Crypto>(
 
     // Spec Bug 2: Curve25519/Curve448 only allow EdDSA, HashEdDSA, ECDH, or
     // TPM_ALG_NULL (Storage Keys, Montgomery form); Weierstrass curves reject
-    // EdDSA / HashEdDSA and require per-curve ECDSA / SM2 support.
+    // EdDSA / HashEdDSA and require per-curve ECDSA support.
     if is_edwards_or_montgomery(curve_id) {
         match scheme {
             None => {
@@ -293,9 +278,6 @@ fn validate_ecc_curve_and_scheme<C: Crypto>(
                 return Err(TpmRc::SCHEME.with(P1));
             }
             Some(TpmtEccScheme::Ecdsa(_)) if !ecdsa_supported::<C>(curve_id) => {
-                return Err(TpmRc::SCHEME.with(P1));
-            }
-            Some(TpmtEccScheme::Sm2(_)) if !sm2_supported::<C>(curve_id) => {
                 return Err(TpmRc::SCHEME.with(P1));
             }
             _ => {}

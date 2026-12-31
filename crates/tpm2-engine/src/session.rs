@@ -297,7 +297,7 @@ mod tests {
     use tpm2::commands::responses;
     use tpm2::crypto::{
         Crypto, CryptoError, Drbg, Rng,
-        backend::{Cmac, Ecc, Hash, Hmac, Mldsa, Mlkem, Random, Rsa, Symmetric},
+        backend::{Ecc, Hash, Hmac, Mldsa, Mlkem, Random, Rsa, Symmetric},
     };
     use tpm2::errors::{Position, TpmRc};
     use tpm2::{
@@ -335,61 +335,34 @@ mod tests {
         type Drbg = DummyRng;
     }
     impl Hash for DummyCrypto {
-        type Sha1 = !;
         type Sha256 = !;
         type Sha384 = !;
         type Sha512 = !;
-        type Sm3_256 = !;
         type Sha3_256 = !;
         type Sha3_384 = !;
         type Sha3_512 = !;
     }
     impl Hmac for DummyCrypto {
-        type Sha1 = !;
         type Sha256 = !;
         type Sha384 = !;
         type Sha512 = !;
-        type Sm3_256 = !;
         type Sha3_256 = !;
         type Sha3_384 = !;
         type Sha3_512 = !;
     }
-    impl Cmac for DummyCrypto {
-        type Aes128 = !;
-        type Aes192 = !;
-        type Aes256 = !;
-        type Sm4_128 = !;
-        type Camellia128 = !;
-        type Camellia192 = !;
-        type Camellia256 = !;
-    }
     impl Symmetric for DummyCrypto {
         type Aes128 = !;
-        type Aes192 = !;
         type Aes256 = !;
-        type Sm4_128 = !;
-        type Camellia128 = !;
-        type Camellia192 = !;
-        type Camellia256 = !;
     }
     impl Rsa for DummyCrypto {
-        type Rsa1024 = !;
         type Rsa2048 = !;
         type Rsa3072 = !;
         type Rsa4096 = !;
     }
     impl Ecc for DummyCrypto {
-        type NistP192 = !;
-        type NistP224 = !;
         type NistP256 = !;
         type NistP384 = !;
         type NistP521 = !;
-        type BNP256 = !;
-        type BNP638 = !;
-        type SM2P256 = !;
-        type BpP256R1 = !;
-        type BpP384R1 = !;
-        type BpP512R1 = !;
         type Ed25519 = !;
         type Ed448 = !;
         type X25519 = !;

@@ -18,33 +18,6 @@ const KEY: &[u8] = b"tpm-rs kdf test key";
 const CONTEXT_U: &[u8] = &hex!("101112131415161718191a1b1c1d1e1f");
 const CONTEXT_V: &[u8] = &hex!("808182838485868788898a8b8c8d8e8f9091929394959697");
 
-/// KDFa vectors for Sha1.
-pub const KDFA_SHA1: [KdfKat; 3] = [
-    KdfKat {
-        key: KEY,
-        label: c"STORAGE",
-        context_u: CONTEXT_U,
-        context_v: CONTEXT_V,
-        out: &hex!(
-            "6d6e63c20f3f256866f2912aa1c5fe96795526e7a2218d774acba4c1d630ce57"
-            "a67e9dd1b59881d1b62d1f"
-        ),
-    },
-    KdfKat {
-        key: KEY,
-        label: c"ATH",
-        context_u: CONTEXT_U,
-        context_v: &[],
-        out: &hex!("4b0b1b5bc810214088fb4efe4e722ac0"),
-    },
-    KdfKat {
-        key: &[],
-        label: c"",
-        context_u: &[],
-        context_v: &[],
-        out: &hex!("3e2af77ee19fa12f59c79e5d38626a336aa1b6811611f63281c94d5f198d315f"),
-    },
-];
 /// KDFa vectors for Sha256.
 pub const KDFA_SHA256: [KdfKat; 3] = [
     KdfKat {
@@ -130,34 +103,6 @@ pub const KDFA_SHA512: [KdfKat; 3] = [
         context_u: &[],
         context_v: &[],
         out: &hex!("22bc6f1b171c08c4ae2f27444af8fc8b3087a90006caea91fdcfb47c1b8733b8"),
-    },
-];
-/// KDFa vectors for Sm3_256.
-pub const KDFA_SM3_256: [KdfKat; 3] = [
-    KdfKat {
-        key: KEY,
-        label: c"STORAGE",
-        context_u: CONTEXT_U,
-        context_v: CONTEXT_V,
-        out: &hex!(
-            "34a9093e4d3c34512e8c73155ee33109890c96ce09e81e1ca57516f3d3ea4ecd"
-            "a1c4bd35cf231875930ed036db778fc7f1d3a6acd7e480c5ea5c38d21fe5ae83"
-            "e600c8"
-        ),
-    },
-    KdfKat {
-        key: KEY,
-        label: c"ATH",
-        context_u: CONTEXT_U,
-        context_v: &[],
-        out: &hex!("daf6e66321fa74e459dc3621cfc9227b"),
-    },
-    KdfKat {
-        key: &[],
-        label: c"",
-        context_u: &[],
-        context_v: &[],
-        out: &hex!("5f670a09b2dac8e06ed665a31630e3f5b22177949b24a6698c845d089e34e717"),
     },
 ];
 /// KDFa vectors for Sha3_256.
@@ -247,33 +192,6 @@ pub const KDFA_SHA3_512: [KdfKat; 3] = [
         out: &hex!("a0b5c81ec7faaddecda98a962fad42339afec2180002e0df3610dc40c220ed1b"),
     },
 ];
-/// KDFe vectors for Sha1.
-pub const KDFE_SHA1: [KdfKat; 3] = [
-    KdfKat {
-        key: KEY,
-        label: c"STORAGE",
-        context_u: CONTEXT_U,
-        context_v: CONTEXT_V,
-        out: &hex!(
-            "bb7a72b68c91a9cc04290baca3d1a46983abb61ffecd9bc4af7daa3fe3f9de74"
-            "28deecd046e53d805d6994"
-        ),
-    },
-    KdfKat {
-        key: KEY,
-        label: c"ATH",
-        context_u: CONTEXT_U,
-        context_v: &[],
-        out: &hex!("6db85604c80ace54f6576f30db0aede5"),
-    },
-    KdfKat {
-        key: &[],
-        label: c"",
-        context_u: &[],
-        context_v: &[],
-        out: &hex!("2ed3ce0129a65472a50d8ed6f9e08b4d993799fcb65358e3d4e2c1814bbeb146"),
-    },
-];
 /// KDFe vectors for Sha256.
 pub const KDFE_SHA256: [KdfKat; 3] = [
     KdfKat {
@@ -359,34 +277,6 @@ pub const KDFE_SHA512: [KdfKat; 3] = [
         context_u: &[],
         context_v: &[],
         out: &hex!("63e1c62226df5825c32eceb32e9f318316f54d8b56a12f764c88ec4f4b4ed80c"),
-    },
-];
-/// KDFe vectors for Sm3_256.
-pub const KDFE_SM3_256: [KdfKat; 3] = [
-    KdfKat {
-        key: KEY,
-        label: c"STORAGE",
-        context_u: CONTEXT_U,
-        context_v: CONTEXT_V,
-        out: &hex!(
-            "827a0366f48ff665b0acffceeebdf0cc3a2a1e748ad3675c1ad74fa0c6293f92"
-            "f44ccc1b2e9eb0a7f886529b8acbe567b2669ffe18523427adb86af5ef252bfa"
-            "a4aaca"
-        ),
-    },
-    KdfKat {
-        key: KEY,
-        label: c"ATH",
-        context_u: CONTEXT_U,
-        context_v: &[],
-        out: &hex!("f3315bebf642a7794f1a4694ec5bc66a"),
-    },
-    KdfKat {
-        key: &[],
-        label: c"",
-        context_u: &[],
-        context_v: &[],
-        out: &hex!("78b1239e1f7d21581a1b6952b0d60d3a35b6ba6a16c9275324300cf3b01c2f8d"),
     },
 ];
 /// KDFe vectors for Sha3_256.

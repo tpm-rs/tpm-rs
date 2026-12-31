@@ -10,16 +10,12 @@
 //!
 //! | Algorithm | Supported? | Notes |
 //! |---|---|---|
-//! | SHA-1, SHA-2 | Yes | |
-//! | SHA-3, SM3 | Yes | |
+//! | SHA-2, SHA-3 | Yes | |
 //! | HMAC | Yes | |
-//! | CMAC | Yes | |
 //! | AES (CTR, OFB, CBC, CFB, ECB) | Yes | |
-//! | SM4 (CTR, OFB, CBC, CFB, ECB) | Yes | |
-//! | Camellia (CTR, OFB, CBC, CFB, ECB) | Yes | |
-//! | RSA (1024-4096) | Yes | |
-//! | ECC (NIST P-192..P-521, Brainpool, SM2) | Yes | BN curves are not supported |
-//! | ECDSA, ECDH, SM2 | Yes | SM2 signatures only on the SM2 curve |
+//! | RSA (2048-4096) | Yes | |
+//! | ECC (NIST P-256..P-521) | Yes | |
+//! | ECDSA, ECDH | Yes | |
 //! | Ed25519/Ed448 | Yes | Pure and HashEdDSA supported |
 //! | X25519/X448 | Yes | |
 //! | ML-DSA, ML-KEM | Yes | |
@@ -47,10 +43,6 @@ mod sys {
     /// `OSSL_PARAM` data type of a byte string (`core_names.h`).
     pub(crate) const OSSL_PARAM_OCTET_STRING: c_uint = 5;
 
-    /// `RSAES-PKCS1-v1_5` decryption padding mode which reports invalid
-    /// padding as an error, rather than OpenSSL's default implicit rejection
-    /// (returning a synthetic plaintext).
-    pub(crate) const RSA_PKCS1_NO_IMPLICIT_REJECT_PADDING: c_int = 8;
     /// PSS salt length which recovers the salt length from the signature when
     /// verifying.
     pub(crate) const RSA_PSS_SALTLEN_AUTO: c_int = -2;
@@ -116,7 +108,6 @@ mod sys {
     }
 }
 
-pub mod cmac;
 pub mod ecc;
 pub mod hash;
 pub mod hmac;

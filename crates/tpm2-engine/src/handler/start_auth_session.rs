@@ -8,8 +8,7 @@ use tpm2::crypto::{
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{
     Alg, AlgSym, Handle, Locality, Name, Tpm2bNonce, TpmNt, TpmSe, TpmaNv, TpmaObject,
-    TpmiAlgCipherMode, TpmiAlgHash, TpmiAlgSymMode, TpmiStCommandTag, TpmtRsaScheme, TpmtSymDef,
-    UnmarshalCommand,
+    TpmiAlgCipherMode, TpmiAlgHash, TpmiStCommandTag, TpmtRsaScheme, TpmtSymDef, UnmarshalCommand,
 };
 use zeroize::Zeroizing;
 
@@ -26,7 +25,7 @@ use crate::state::{PolicyState, Session, SessionKind};
 const MIN_NONCE_CALLER_BYTES: usize = 16;
 
 /// Returns whether `C` supports at least one key size in symmetric cipher
-/// family `alg` (`Alg::AES`, `Alg::SM4`, `Alg::CAMELLIA`).
+/// family `alg` (`Alg::AES`).
 fn sym_family_supported<C: Crypto>(alg: Alg) -> Result<bool, CryptoError> {
     let zero_key = [0u8; AlgSym::MAX_KEY_BYTES];
     for &a in AlgSym::ALL.iter().filter(|a| a.algorithm() == alg) {
@@ -97,9 +96,6 @@ pub(crate) fn start_auth_session<P: Platform>(
                     }
                     Err(CryptoError::Internal) => return Err(TpmRc::FAILURE),
                 }
-                if matches!(sym_obj.mode, Some(TpmiAlgSymMode::Cmac)) {
-                    return Err(TpmRc::MODE.with(Position::parameter(4)));
-                }
             }
             TpmtSymDef::Xor(xor_hash) => {
                 check_hash_and_hmac_supported::<P::Crypto>(xor_hash, Position::parameter(4))?;
@@ -128,9 +124,7 @@ pub(crate) fn start_auth_session<P: Platform>(
             return Err(TpmRc::HANDLE.with(Position::handle(1)));
         }
         let attrs = key_obj.object_attributes;
-        if !attrs.contains(TpmaObject::DECRYPT)
-            || attrs.intersects(TpmaObject::SIGN_ENCRYPT | TpmaObject::X509_SIGN)
-        {
+        if !attrs.contains(TpmaObject::DECRYPT) || attrs.contains(TpmaObject::SIGN_ENCRYPT) {
             return Err(TpmRc::ATTRIBUTES.with(Position::handle(1)));
         }
         match &key_obj.key {
@@ -218,7 +212,7 @@ pub(crate) fn start_auth_session<P: Platform>(
 
     // Validate `symmetric` mode (Part 3 §11.1): block ciphers must use CFB mode.
     if let Some(TpmtSymDef::Obj(sym_obj)) = cmd.symmetric
-        && sym_obj.mode != Some(TpmiAlgSymMode::Cipher(TpmiAlgCipherMode::Cfb))
+        && sym_obj.mode != Some(TpmiAlgCipherMode::Cfb)
     {
         return Err(TpmRc::MODE.with(Position::parameter(4)));
     }

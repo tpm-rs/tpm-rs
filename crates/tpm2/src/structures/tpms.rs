@@ -723,36 +723,6 @@ impl<'a> Unmarshal<'a> for TpmsSignatureHashMldsa<'a> {
     }
 }
 
-/// `TPMS_SCHEME_ECDAA` structure defined in TPM 2.0 Part 2: Structures, Section 11.2.2.3 (Table 192).
-///
-/// Parameter structure for ECDAA scheme specifying hash algorithm and commit count.
-#[doc(alias = "TPMS_SCHEME_ECDAA")]
-#[cfg(feature = "ecdaa")]
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct TpmsSchemeEcdaa {
-    pub hash_alg: TpmiAlgHash,
-    pub count: u16,
-}
-#[cfg(feature = "ecdaa")]
-impl Marshal for TpmsSchemeEcdaa {
-    const MAX_SIZE: usize = TpmiAlgHash::MAX_SIZE + u16::MAX_SIZE;
-    type MaxBuffer = [u8; Self::MAX_SIZE];
-
-    fn marshal(&self, dst: &mut Self::MaxBuffer) -> usize {
-        let count = marshal_helper(&self.hash_alg, dst, 0);
-        marshal_helper(&self.count, dst, count)
-    }
-}
-
-#[cfg(feature = "ecdaa")]
-impl<'a> Unmarshal<'a> for TpmsSchemeEcdaa {
-    fn unmarshal(src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
-        let hash_alg = Unmarshal::unmarshal(src)?;
-        let count = Unmarshal::unmarshal(src)?;
-        Ok(Self { hash_alg, count })
-    }
-}
-
 /// `TPMS_RSA_PARMS` structure defined in TPM 2.0 Part 2: Structures, Section 12.2.3.4 (Table 206).
 ///
 /// Parameter structure for RSA objects, specifying symmetric cipher, scheme, key bits, and public exponent.

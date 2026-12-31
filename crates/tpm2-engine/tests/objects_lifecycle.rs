@@ -17,9 +17,9 @@ use tpm2::{
     Tpm2bDigest, Tpm2bEccParameter, Tpm2bEncryptedSecret, Tpm2bMaxBuffer, Tpm2bNonce, Tpm2bPrivate,
     Tpm2bPrivateKeyRsa, Tpm2bPublicKeyMldsa, Tpm2bPublicKeyMlkem, Tpm2bPublicKeyRsa,
     Tpm2bSensitiveData, Tpm2bSignatureCtx, Tpm2bSymKey, TpmCc, TpmEccCurve, TpmSe, TpmSu,
-    TpmaLocality, TpmaObject, TpmiAlgCipherMode, TpmiAlgHash, TpmiAlgSymMode, TpmiMldsaParms,
-    TpmiMlkemParms, TpmiRsaKeyBits, TpmiStCommandTag, TpmlDigestValues, TpmlPcrSelection,
-    TpmsEccParms, TpmsEccPoint, TpmsHashMldsaParms, TpmsMldsaParms, TpmsMlkemParms, TpmsPcrSelect,
+    TpmaLocality, TpmaObject, TpmiAlgCipherMode, TpmiAlgHash, TpmiMldsaParms, TpmiMlkemParms,
+    TpmiRsaKeyBits, TpmiStCommandTag, TpmlDigestValues, TpmlPcrSelection, TpmsEccParms,
+    TpmsEccPoint, TpmsHashMldsaParms, TpmsMldsaParms, TpmsMlkemParms, TpmsPcrSelect,
     TpmsPcrSelection, TpmsRsaParms, TpmsSensitiveCreate, TpmtEccScheme, TpmtHa,
     TpmtKeyedHashScheme, TpmtPublic, TpmtSensitive, TpmtSymDefObject, TpmtTkCreation,
     TpmtTkHashcheck, TpmtTkVerified, TpmuSensitiveComposite, Unmarshal,
@@ -160,13 +160,13 @@ fn obj_handle(h: Handle) -> ObjectHandle<'static> {
 fn aes128_cfb() -> TpmtSymDefObject {
     TpmtSymDefObject {
         alg: AlgSym::Aes128,
-        mode: Some(TpmiAlgSymMode::Cipher(TpmiAlgCipherMode::Cfb)),
+        mode: Some(TpmiAlgCipherMode::Cfb),
     }
 }
 
 fn ecc_storage_template(curve_id: TpmEccCurve, attrs: TpmaObject) -> TpmtPublic<'static> {
     TpmtPublic {
-        name_alg: Some(TpmiAlgHash::Sha256),
+        name_alg: TpmiAlgHash::Sha256,
         object_attributes: attrs,
         auth_policy: Tpm2bDigest::default(),
         parms_and_id: PublicParmsAndId::Ecc(
@@ -183,7 +183,7 @@ fn ecc_storage_template(curve_id: TpmEccCurve, attrs: TpmaObject) -> TpmtPublic<
 
 fn mlkem_storage_template(parameter_set: TpmiMlkemParms, attrs: TpmaObject) -> TpmtPublic<'static> {
     TpmtPublic {
-        name_alg: Some(TpmiAlgHash::Sha256),
+        name_alg: TpmiAlgHash::Sha256,
         object_attributes: attrs,
         auth_policy: Tpm2bDigest::default(),
         parms_and_id: PublicParmsAndId::Mlkem(
@@ -346,7 +346,7 @@ fn create_primary_determinism_seeds_and_endorsement_clear_semantics() {
             TpmlPcrSelection::default(),
         );
         let sealed_tpl = TpmtPublic {
-            name_alg: Some(TpmiAlgHash::Sha256),
+            name_alg: TpmiAlgHash::Sha256,
             object_attributes: TpmaObject::FIXED_TPM
                 | TpmaObject::FIXED_PARENT
                 | TpmaObject::USER_WITH_AUTH,
@@ -613,7 +613,7 @@ fn full_hierarchy_and_cross_command_integration() {
     }])
     .unwrap();
     let sign_tpl = TpmtPublic {
-        name_alg: Some(TpmiAlgHash::Sha256),
+        name_alg: TpmiAlgHash::Sha256,
         object_attributes: TpmaObject::FIXED_TPM
             | TpmaObject::FIXED_PARENT
             | TpmaObject::SENSITIVE_DATA_ORIGIN
@@ -843,7 +843,7 @@ fn full_hierarchy_and_cross_command_integration() {
     // 3a. HMAC key (TPM-generated).
     {
         let hmac_tpl = TpmtPublic {
-            name_alg: Some(TpmiAlgHash::Sha256),
+            name_alg: TpmiAlgHash::Sha256,
             object_attributes: TpmaObject::FIXED_TPM
                 | TpmaObject::FIXED_PARENT
                 | TpmaObject::SENSITIVE_DATA_ORIGIN
@@ -912,7 +912,7 @@ fn full_hierarchy_and_cross_command_integration() {
     // 3b. Sealed data -> Unseal.
     {
         let seal_tpl = TpmtPublic {
-            name_alg: Some(TpmiAlgHash::Sha256),
+            name_alg: TpmiAlgHash::Sha256,
             object_attributes: TpmaObject::FIXED_TPM
                 | TpmaObject::FIXED_PARENT
                 | TpmaObject::USER_WITH_AUTH,
@@ -974,7 +974,7 @@ fn full_hierarchy_and_cross_command_integration() {
     // 3c. ML-KEM-512 unrestricted decrypt -> Encapsulate + Decapsulate.
     {
         let kem_tpl = TpmtPublic {
-            name_alg: Some(TpmiAlgHash::Sha256),
+            name_alg: TpmiAlgHash::Sha256,
             object_attributes: TpmaObject::FIXED_TPM
                 | TpmaObject::FIXED_PARENT
                 | TpmaObject::SENSITIVE_DATA_ORIGIN
@@ -1095,7 +1095,7 @@ fn full_hierarchy_and_cross_command_integration() {
         .object_handle;
 
         let leaf_tpl = TpmtPublic {
-            name_alg: Some(TpmiAlgHash::Sha256),
+            name_alg: TpmiAlgHash::Sha256,
             object_attributes: TpmaObject::FIXED_TPM
                 | TpmaObject::FIXED_PARENT
                 | TpmaObject::SENSITIVE_DATA_ORIGIN
@@ -1209,7 +1209,7 @@ fn load_external_public_private_tickets_and_error_matrix() {
     let scalar = ec_priv.scalar(&mut d_buf).unwrap();
 
     let pub_area = TpmtPublic {
-        name_alg: Some(TpmiAlgHash::Sha256),
+        name_alg: TpmiAlgHash::Sha256,
         object_attributes: TpmaObject::SIGN_ENCRYPT | TpmaObject::USER_WITH_AUTH,
         auth_policy: Tpm2bDigest::default(),
         parms_and_id: PublicParmsAndId::Ecc(
@@ -1328,23 +1328,24 @@ fn load_external_public_private_tickets_and_error_matrix() {
     flush(&mut engine, h_ext_null);
 
     // 3. LoadExternal error matrix:
-    // 3a. `nameAlg == NULL` -> `TPM_RC_HASH + P2` (Conflict 1 & #364).
-    let mut bad_null_name = pub_area;
-    bad_null_name.name_alg = None;
+    // 3a. Wire `nameAlg == TPM_ALG_NULL` -> `TPM_RC_HASH + P2` (Conflict 1 & #364).
     let mut rsp = [0u8; MAX_RESPONSE_SIZE];
-    assert_eq!(
-        run_command(
-            &LoadExternal {
-                in_private: None,
-                in_public: Tpm2b(bad_null_name),
-                hierarchy: Handle::RH_OWNER,
-            },
-            &mut engine,
-            &mut rsp,
-        )
-        .unwrap_err(),
-        ClientError::Tpm(TpmRc::HASH.with(Position::parameter(2)))
-    );
+    {
+        let mut cmd_buf = [0u8; tpm2_client::protocol::CMD_BUFFER_SIZE];
+        let cmd = LoadExternal {
+            in_private: None,
+            in_public: Tpm2b(pub_area),
+            hierarchy: Handle::RH_OWNER,
+        };
+        let cmd_len = tpm2_client::protocol::marshal_command(&cmd, &(), &mut cmd_buf);
+        // Header (10) + empty inPrivate (2) + inPublic.size (2) + type (2) = offset 16.
+        assert_eq!(&cmd_buf[16..18], &tpm2::Alg::SHA256.id().to_be_bytes());
+        cmd_buf[16..18].copy_from_slice(&tpm2::Alg::NULL.id().to_be_bytes());
+        let out = engine.execute_command(Locality::ZERO, &cmd_buf[..cmd_len], &mut rsp);
+        let mut cursor = &out[..];
+        let rhdr = ResponseHeader::unmarshal(&mut cursor).unwrap();
+        assert_eq!(rhdr.rc, Err(TpmRc::HASH.with(Position::parameter(2))));
+    }
 
     // 3b. `FIRMWARE_LIMITED` / `SVN_LIMITED` are ALLOWED on public-only
     //     LoadExternal (Part 2 §8.3.2 & Part 3 §12.3: preserves remote Name),
@@ -1480,7 +1481,7 @@ fn load_external_public_private_tickets_and_error_matrix() {
     let mut seed_buf = [0u8; 32];
     let mldsa_seed = mldsa_priv.seed(&mut seed_buf).unwrap();
     let mldsa_pub = TpmtPublic {
-        name_alg: Some(TpmiAlgHash::Sha256),
+        name_alg: TpmiAlgHash::Sha256,
         object_attributes: TpmaObject::SIGN_ENCRYPT | TpmaObject::USER_WITH_AUTH,
         auth_policy: Tpm2bDigest::default(),
         parms_and_id: PublicParmsAndId::Mldsa(
@@ -1515,7 +1516,7 @@ fn load_external_public_private_tickets_and_error_matrix() {
     let mut kseed_buf = [0u8; 64];
     let kseed = mlkem_priv.seed(&mut kseed_buf).unwrap();
     let mlkem_pub = TpmtPublic {
-        name_alg: Some(TpmiAlgHash::Sha256),
+        name_alg: TpmiAlgHash::Sha256,
         object_attributes: TpmaObject::DECRYPT | TpmaObject::USER_WITH_AUTH,
         auth_policy: Tpm2bDigest::default(),
         parms_and_id: PublicParmsAndId::Mlkem(
@@ -1788,14 +1789,14 @@ fn flush_context_read_public_slots_and_session_rules() {
     // Child storage key with different symmetric alg (`Aes256` != `Aes128`) and `FIXED_PARENT`
     // -> `TPM_RC_SYMMETRIC + P2`.
     let mismatch_sym = TpmtPublic {
-        name_alg: Some(TpmiAlgHash::Sha256),
+        name_alg: TpmiAlgHash::Sha256,
         object_attributes: storage_attrs,
         auth_policy: Tpm2bDigest::default(),
         parms_and_id: PublicParmsAndId::Ecc(
             TpmsEccParms {
                 symmetric: Some(TpmtSymDefObject {
                     alg: AlgSym::Aes256,
-                    mode: Some(TpmiAlgSymMode::Cipher(TpmiAlgCipherMode::Cfb)),
+                    mode: Some(TpmiAlgCipherMode::Cfb),
                 }),
                 scheme: None,
                 curve_id: TpmEccCurve::NistP256,
@@ -1824,7 +1825,7 @@ fn flush_context_read_public_slots_and_session_rules() {
 
     // Child SymCipher object created with caller-provided AES-128 key -> Load -> ReadPublic.
     let sym_tpl = TpmtPublic {
-        name_alg: Some(TpmiAlgHash::Sha256),
+        name_alg: TpmiAlgHash::Sha256,
         object_attributes: TpmaObject::USER_WITH_AUTH | TpmaObject::DECRYPT,
         auth_policy: Tpm2bDigest::default(),
         parms_and_id: PublicParmsAndId::Sym(aes128_cfb(), Tpm2bDigest::default()),
@@ -1930,7 +1931,7 @@ fn flush_context_read_public_slots_and_session_rules() {
             &LoadExternal {
                 in_private: Some(Tpm2b(bad_sym_sens)),
                 in_public: Tpm2b(TpmtPublic {
-                    name_alg: Some(TpmiAlgHash::Sha256),
+                    name_alg: TpmiAlgHash::Sha256,
                     object_attributes: TpmaObject::DECRYPT,
                     auth_policy: Tpm2bDigest::default(),
                     parms_and_id: PublicParmsAndId::Sym(
@@ -1955,9 +1956,7 @@ fn flush_context_read_public_slots_and_session_rules() {
 fn fault_injection_and_unsupported_crypto_backend_errors() {
     use tpm2::crypto::{
         Crypto, Drbg, Rng,
-        backend::{
-            Cmac, Ecc, EccCurve, Hash, Hmac, Mldsa, Mlkem, MlkemKey, PrivateKey, Rsa, Symmetric,
-        },
+        backend::{Ecc, EccCurve, Hash, Hmac, Mldsa, Mlkem, MlkemKey, PrivateKey, Rsa, Symmetric},
     };
 
     /// Minimal backend supporting only SHA-256 hash/HMAC and AES-128, with a
@@ -2009,45 +2008,26 @@ fn fault_injection_and_unsupported_crypto_backend_errors() {
         type Drbg = FaultDrbg;
     }
     impl Hash for PartialCrypto {
-        type Sha1 = !;
         type Sha256 = <CryptoBackend as Hash>::Sha256;
         type Sha384 = !;
         type Sha512 = !;
-        type Sm3_256 = !;
         type Sha3_256 = !;
         type Sha3_384 = !;
         type Sha3_512 = !;
     }
     impl Hmac for PartialCrypto {
-        type Sha1 = !;
         type Sha256 = <CryptoBackend as Hmac>::Sha256;
         type Sha384 = !;
         type Sha512 = !;
-        type Sm3_256 = !;
         type Sha3_256 = !;
         type Sha3_384 = !;
         type Sha3_512 = !;
     }
     impl Symmetric for PartialCrypto {
         type Aes128 = <CryptoBackend as Symmetric>::Aes128;
-        type Aes192 = !;
         type Aes256 = !;
-        type Sm4_128 = !;
-        type Camellia128 = !;
-        type Camellia192 = !;
-        type Camellia256 = !;
-    }
-    impl Cmac for PartialCrypto {
-        type Aes128 = !;
-        type Aes192 = !;
-        type Aes256 = !;
-        type Sm4_128 = !;
-        type Camellia128 = !;
-        type Camellia192 = !;
-        type Camellia256 = !;
     }
     impl Rsa for PartialCrypto {
-        type Rsa1024 = !;
         type Rsa2048 = !;
         type Rsa3072 = !;
         type Rsa4096 = !;
@@ -2120,17 +2100,9 @@ fn fault_injection_and_unsupported_crypto_backend_errors() {
     }
 
     impl Ecc for PartialCrypto {
-        type NistP192 = !;
-        type NistP224 = !;
         type NistP256 = StubSupportedKey;
         type NistP384 = !;
         type NistP521 = !;
-        type BNP256 = !;
-        type BNP638 = !;
-        type SM2P256 = !;
-        type BpP256R1 = !;
-        type BpP384R1 = !;
-        type BpP512R1 = !;
         type X25519 = !;
         type X448 = !;
         type Ed25519 = !;
@@ -2221,7 +2193,7 @@ fn fault_injection_and_unsupported_crypto_backend_errors() {
 
     // 2. Unsupported nameAlg (`Sha384`) -> `HASH + P2`.
     let mut bad_hash = TpmtPublic {
-        name_alg: Some(TpmiAlgHash::Sha384),
+        name_alg: TpmiAlgHash::Sha384,
         object_attributes: storage_attrs,
         auth_policy: Tpm2bDigest::default(),
         parms_and_id: PublicParmsAndId::Sym(aes128_cfb(), Tpm2bDigest::default()),
@@ -2243,17 +2215,17 @@ fn fault_injection_and_unsupported_crypto_backend_errors() {
         err,
         ClientError::Tpm(TpmRc::HASH.with(Position::parameter(2)))
     );
-    bad_hash.name_alg = Some(TpmiAlgHash::Sha256);
+    bad_hash.name_alg = TpmiAlgHash::Sha256;
 
     // 3. Unsupported symmetric key size (`Aes256` when `Aes128` is supported) -> `VALUE + P2` (Part 2 §11.1.1).
     let bad_sym = TpmtPublic {
-        name_alg: Some(TpmiAlgHash::Sha256),
+        name_alg: TpmiAlgHash::Sha256,
         object_attributes: storage_attrs,
         auth_policy: Tpm2bDigest::default(),
         parms_and_id: PublicParmsAndId::Sym(
             TpmtSymDefObject {
                 alg: AlgSym::Aes256,
-                mode: Some(TpmiAlgSymMode::Cipher(TpmiAlgCipherMode::Cfb)),
+                mode: Some(TpmiAlgCipherMode::Cfb),
             },
             Tpm2bDigest::default(),
         ),
@@ -2299,22 +2271,18 @@ fn fault_injection_and_unsupported_crypto_backend_errors() {
         ClientError::Tpm(TpmRc::HASH.with(Position::parameter(4)))
     );
 
-    // 3c. Unimplemented ECC schemes (`ECSchnorr`, `ECMQV`) and unsupported
-    //     `SM2` scheme on `NistP256` -> `SCHEME + P2` (run on full `ObjectPlatform`
-    //     so `NistP256` itself is supported, verifying scheme rejection specifically).
+    // 3c. Incompatible ECC schemes (`Eddsa`, `HashEddsa`) on `NistP256` ->
+    //     `SCHEME + P2` (run on full `ObjectPlatform` so `NistP256` itself is
+    //     supported, verifying scheme rejection specifically).
     {
         let mut full_platform = ObjectPlatform::default();
         let mut full_state = new_provisioned_state();
         let mut full_engine = Engine::init(&mut full_platform, &mut full_state);
         startup(&mut full_engine, TpmSu::Clear);
         let mut full_rsp = [0u8; MAX_RESPONSE_SIZE];
-        for bad_scheme in [
-            TpmtEccScheme::Ecschnorr(TpmiAlgHash::Sha256),
-            TpmtEccScheme::Ecmqv(TpmiAlgHash::Sha256),
-            TpmtEccScheme::Sm2(TpmiAlgHash::Sha256),
-        ] {
+        for bad_scheme in [TpmtEccScheme::Eddsa, TpmtEccScheme::HashEddsa] {
             let bad_ecc_scheme = TpmtPublic {
-                name_alg: Some(TpmiAlgHash::Sha256),
+                name_alg: TpmiAlgHash::Sha256,
                 object_attributes: TpmaObject::FIXED_TPM
                     | TpmaObject::FIXED_PARENT
                     | TpmaObject::SENSITIVE_DATA_ORIGIN
@@ -2350,37 +2318,6 @@ fn fault_injection_and_unsupported_crypto_backend_errors() {
         }
     }
 
-    // 4. Unsupported symmetric cipher family (`Sm4_128`) -> `SYMMETRIC + P2`.
-    let bad_fam = TpmtPublic {
-        name_alg: Some(TpmiAlgHash::Sha256),
-        object_attributes: storage_attrs,
-        auth_policy: Tpm2bDigest::default(),
-        parms_and_id: PublicParmsAndId::Sym(
-            TpmtSymDefObject {
-                alg: AlgSym::Sm4_128,
-                mode: Some(TpmiAlgSymMode::Cipher(TpmiAlgCipherMode::Cfb)),
-            },
-            Tpm2bDigest::default(),
-        ),
-    };
-    let err = run_command_with_sessions(
-        &CreatePrimary {
-            primary_handle: Handle::RH_OWNER,
-            in_sensitive: Tpm2b(TpmsSensitiveCreate::default()),
-            in_public: Tpm2b(bad_fam),
-            outside_info: Tpm2bData::default(),
-            creation_pcr: TpmlPcrSelection::default(),
-        },
-        PasswordSession::new(b"").unwrap(),
-        &mut engine,
-        &mut rsp,
-    )
-    .unwrap_err();
-    assert_eq!(
-        err,
-        ClientError::Tpm(TpmRc::SYMMETRIC.with(Position::parameter(2)))
-    );
-
     // 5. Unsupported ML-KEM parameter set -> `PARMS + P2`.
     let err = run_command_with_sessions(
         &CreatePrimary {
@@ -2407,7 +2344,7 @@ fn fault_injection_and_unsupported_crypto_backend_errors() {
     //     on `PartialCrypto`) return `TYPE + P2` BEFORE `nameAlg` (`Sha384`) or
     //     inner parameter errors (Part 2 §12.2.2 & §12.2.4).
     let disabled_rsa = TpmtPublic {
-        name_alg: Some(TpmiAlgHash::Sha384),
+        name_alg: TpmiAlgHash::Sha384,
         object_attributes: storage_attrs,
         auth_policy: Tpm2bDigest::default(),
         parms_and_id: PublicParmsAndId::Rsa(
@@ -2421,7 +2358,7 @@ fn fault_injection_and_unsupported_crypto_backend_errors() {
         ),
     };
     let disabled_mldsa = TpmtPublic {
-        name_alg: Some(TpmiAlgHash::Sha384),
+        name_alg: TpmiAlgHash::Sha384,
         object_attributes: TpmaObject::FIXED_TPM
             | TpmaObject::FIXED_PARENT
             | TpmaObject::SENSITIVE_DATA_ORIGIN
@@ -2436,7 +2373,7 @@ fn fault_injection_and_unsupported_crypto_backend_errors() {
         ),
     };
     let disabled_hash_mldsa = TpmtPublic {
-        name_alg: Some(TpmiAlgHash::Sha384),
+        name_alg: TpmiAlgHash::Sha384,
         object_attributes: TpmaObject::FIXED_TPM
             | TpmaObject::FIXED_PARENT
             | TpmaObject::SENSITIVE_DATA_ORIGIN
@@ -2480,61 +2417,34 @@ fn fault_injection_and_unsupported_crypto_backend_errors() {
             type Drbg = <CryptoBackend as Random>::Drbg;
         }
         impl Hash for KeyedHashOnlyCrypto {
-            type Sha1 = !;
             type Sha256 = <CryptoBackend as Hash>::Sha256;
             type Sha384 = !;
             type Sha512 = !;
-            type Sm3_256 = !;
             type Sha3_256 = !;
             type Sha3_384 = !;
             type Sha3_512 = !;
         }
         impl Hmac for KeyedHashOnlyCrypto {
-            type Sha1 = !;
             type Sha256 = <CryptoBackend as Hmac>::Sha256;
             type Sha384 = !;
             type Sha512 = !;
-            type Sm3_256 = !;
             type Sha3_256 = !;
             type Sha3_384 = !;
             type Sha3_512 = !;
         }
         impl Symmetric for KeyedHashOnlyCrypto {
             type Aes128 = !;
-            type Aes192 = !;
             type Aes256 = !;
-            type Sm4_128 = !;
-            type Camellia128 = !;
-            type Camellia192 = !;
-            type Camellia256 = !;
-        }
-        impl Cmac for KeyedHashOnlyCrypto {
-            type Aes128 = !;
-            type Aes192 = !;
-            type Aes256 = !;
-            type Sm4_128 = !;
-            type Camellia128 = !;
-            type Camellia192 = !;
-            type Camellia256 = !;
         }
         impl Rsa for KeyedHashOnlyCrypto {
-            type Rsa1024 = !;
             type Rsa2048 = !;
             type Rsa3072 = !;
             type Rsa4096 = !;
         }
         impl Ecc for KeyedHashOnlyCrypto {
-            type NistP192 = !;
-            type NistP224 = !;
             type NistP256 = !;
             type NistP384 = !;
             type NistP521 = !;
-            type BNP256 = !;
-            type BNP638 = !;
-            type SM2P256 = !;
-            type BpP256R1 = !;
-            type BpP384R1 = !;
-            type BpP512R1 = !;
             type X25519 = !;
             type X448 = !;
             type Ed25519 = !;
@@ -2588,11 +2498,11 @@ fn fault_injection_and_unsupported_crypto_backend_errors() {
         .unwrap();
 
         let mut ecc_bad_hash = ecc_storage_template(TpmEccCurve::NistP384, storage_attrs);
-        ecc_bad_hash.name_alg = Some(TpmiAlgHash::Sha384);
+        ecc_bad_hash.name_alg = TpmiAlgHash::Sha384;
         let mut mlkem_bad_hash = mlkem_storage_template(TpmiMlkemParms::Mlkem512, storage_attrs);
-        mlkem_bad_hash.name_alg = Some(TpmiAlgHash::Sha384);
+        mlkem_bad_hash.name_alg = TpmiAlgHash::Sha384;
         let sym_bad_hash = TpmtPublic {
-            name_alg: Some(TpmiAlgHash::Sha384),
+            name_alg: TpmiAlgHash::Sha384,
             object_attributes: storage_attrs,
             auth_policy: Tpm2bDigest::default(),
             parms_and_id: PublicParmsAndId::Sym(aes128_cfb(), Tpm2bDigest::default()),
@@ -2640,7 +2550,7 @@ fn fault_injection_and_unsupported_crypto_backend_errors() {
         // (`P1`) BEFORE `inPublic` (`P2`), slot allocation (`OBJECT_MEMORY`),
         // and hierarchy checks (`HIERARCHY + P3`) (Part 3 §5.8.2 & §12.3).
         let supported_kh_pub = TpmtPublic {
-            name_alg: Some(TpmiAlgHash::Sha256),
+            name_alg: TpmiAlgHash::Sha256,
             object_attributes: TpmaObject::USER_WITH_AUTH,
             auth_policy: Tpm2bDigest::default(),
             parms_and_id: PublicParmsAndId::KeyedHash(None, Tpm2bDigest::new(&[0x11; 32]).unwrap()),
@@ -2808,7 +2718,7 @@ fn fault_injection_and_unsupported_crypto_backend_errors() {
             parent_handle: obj_handle(h_srk),
             in_sensitive: Tpm2b(TpmsSensitiveCreate::default()),
             in_public: Tpm2b(TpmtPublic {
-                name_alg: Some(TpmiAlgHash::Sha256),
+                name_alg: TpmiAlgHash::Sha256,
                 object_attributes: TpmaObject::FIXED_TPM
                     | TpmaObject::FIXED_PARENT
                     | TpmaObject::SENSITIVE_DATA_ORIGIN
@@ -2842,7 +2752,7 @@ fn fault_injection_and_unsupported_crypto_backend_errors() {
             parent_handle: obj_handle(h_srk),
             in_sensitive: Tpm2b(TpmsSensitiveCreate::default()),
             in_public: Tpm2b(TpmtPublic {
-                name_alg: Some(TpmiAlgHash::Sha256),
+                name_alg: TpmiAlgHash::Sha256,
                 object_attributes: TpmaObject::FIXED_TPM
                     | TpmaObject::FIXED_PARENT
                     | TpmaObject::SENSITIVE_DATA_ORIGIN

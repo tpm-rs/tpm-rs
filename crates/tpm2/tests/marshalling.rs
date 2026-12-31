@@ -40,50 +40,16 @@ fn test_marshal_enum_override() {
 
 #[test]
 #[cfg(feature = "sha256")]
-fn test_keyedhash_scheme_xor() {
-    let scheme = Some(TpmtKeyedHashScheme::Xor(TpmiAlgHash::Sha256));
-    let mut buf = [0u8; <Option<TpmtKeyedHashScheme>>::MAX_SIZE];
-    let n = scheme.marshal(&mut buf);
-    assert_eq!(n, 6);
-    assert_eq!(
-        &buf[..n],
-        [
-            Alg::XOR.id().to_be_bytes(),
-            Alg::SHA256.id().to_be_bytes(),
-            Alg::KDF1_SP800_108.id().to_be_bytes(),
-        ]
-        .concat()
-        .as_slice()
-    );
-    assert_eq!(
-        Option::<TpmtKeyedHashScheme>::unmarshal(&mut &buf[..n]),
-        Ok(scheme)
-    );
-
-    // Reject NULL or other KDFs with UnmarshalError::Kdf.
-    for bad_kdf in [Alg::NULL, Alg::KDF2] {
-        let wire = [
-            Alg::XOR.id().to_be_bytes(),
-            Alg::SHA256.id().to_be_bytes(),
-            bad_kdf.id().to_be_bytes(),
-        ]
-        .concat();
-        assert_eq!(
-            Option::<TpmtKeyedHashScheme>::unmarshal(&mut wire.as_slice()),
-            Err(UnmarshalError::Kdf)
-        );
-    }
-
-    // Reject NULL hash with UnmarshalError::Hash.
-    let bad_hash = [
+fn test_keyedhash_scheme_rejects_xor() {
+    let wire = [
         Alg::XOR.id().to_be_bytes(),
-        Alg::NULL.id().to_be_bytes(),
+        Alg::SHA256.id().to_be_bytes(),
         Alg::KDF1_SP800_108.id().to_be_bytes(),
     ]
     .concat();
     assert_eq!(
-        Option::<TpmtKeyedHashScheme>::unmarshal(&mut bad_hash.as_slice()),
-        Err(UnmarshalError::Hash)
+        Option::<TpmtKeyedHashScheme>::unmarshal(&mut wire.as_slice()),
+        Err(UnmarshalError::Value)
     );
 }
 
@@ -144,7 +110,6 @@ fn test_kdf_schemes() {
         Hkdf(TpmiAlgHash::Sha256),
         Alg::HKDF,
         &[
-            Alg::KDF2,
             Alg::KDF1_SP800_56A,
             Alg::KDF1_SP800_108,
             Alg::MGF1,
@@ -160,7 +125,7 @@ fn test_kdf_schemes() {
         assert_eq!(n, 2);
         assert_eq!(&buf[..n], &Alg::NULL.id().to_be_bytes());
         let None = Option::<Hkdf>::unmarshal(&mut &buf[..n]).unwrap();
-        for bad_alg in [Alg::HKDF, Alg::KDF2, Alg::KDF1_SP800_56A, Alg::SHA256] {
+        for bad_alg in [Alg::HKDF, Alg::KDF1_SP800_56A, Alg::SHA256] {
             let wire = [bad_alg.id().to_be_bytes(), Alg::SHA256.id().to_be_bytes()].concat();
             assert_eq!(
                 Option::<Hkdf>::unmarshal(&mut wire.as_slice()),
@@ -169,26 +134,9 @@ fn test_kdf_schemes() {
         }
     }
     check(
-        Kdf2(TpmiAlgHash::Sha256),
-        Alg::KDF2,
-        &[
-            Alg::HKDF,
-            Alg::KDF1_SP800_56A,
-            Alg::KDF1_SP800_108,
-            Alg::MGF1,
-            Alg::SHA256,
-        ],
-    );
-    check(
         Kdf1Sp800_56a(TpmiAlgHash::Sha256),
         Alg::KDF1_SP800_56A,
-        &[
-            Alg::HKDF,
-            Alg::KDF2,
-            Alg::KDF1_SP800_108,
-            Alg::MGF1,
-            Alg::SHA256,
-        ],
+        &[Alg::HKDF, Alg::KDF1_SP800_108, Alg::MGF1, Alg::SHA256],
     );
 }
 
@@ -202,7 +150,7 @@ fn test_kdf_schemes() {
 fn test_marshal_tpmt_public() {
     let aes_sym_def_obj = Some(TpmtSymDefObject {
         alg: AlgSym::Aes128,
-        mode: Some(TpmiAlgCipherMode::Cfb.into()),
+        mode: Some(TpmiAlgCipherMode::Cfb),
     });
     let mut buffer = [0u8; <Option<TpmtSymDefObject>>::MAX_SIZE];
     let marsh = aes_sym_def_obj.marshal(&mut buffer);
@@ -220,7 +168,7 @@ fn test_marshal_tpmt_public() {
     let pubkey = Tpm2bPublicKeyRsa::new(&pubkey_buf).unwrap();
 
     let example = TpmtPublic {
-        name_alg: Some(TpmiAlgHash::Sha256),
+        name_alg: TpmiAlgHash::Sha256,
         object_attributes: TpmaObject::RESTRICTED | TpmaObject::SENSITIVE_DATA_ORIGIN,
         auth_policy: Tpm2bDigest::new(&[2, 2, 4, 4]).unwrap(),
         parms_and_id: PublicParmsAndId::Rsa(rsa_parms, pubkey),
@@ -353,7 +301,7 @@ fn test_tpml_pcr_selection_marshalling() {
 #[cfg(all(feature = "sha256", feature = "aes128", feature = "nist_p256"))]
 fn test_print_ecc_parent() {
     let public_area = TpmtPublic {
-        name_alg: Some(TpmiAlgHash::Sha256),
+        name_alg: TpmiAlgHash::Sha256,
         object_attributes: TpmaObject::FIXED_TPM
             | TpmaObject::FIXED_PARENT
             | TpmaObject::SENSITIVE_DATA_ORIGIN
@@ -365,7 +313,7 @@ fn test_print_ecc_parent() {
             TpmsEccParms {
                 symmetric: Some(TpmtSymDefObject {
                     alg: AlgSym::Aes128,
-                    mode: Some(TpmiAlgCipherMode::Cfb.into()),
+                    mode: Some(TpmiAlgCipherMode::Cfb),
                 }),
                 scheme: None,
                 curve_id: TpmEccCurve::NistP256,
@@ -457,9 +405,10 @@ fn test_tpmt_nv_public_2_marshalling() {
 
 #[test]
 fn test_unmarshal_tpma_reserved_bits() {
-    // Reserved bits of TPM 2.0 Part 2: Structures (v185), Table 37 (TPMA_OBJECT),
-    // Table 249 (TPMA_NV) and Table 250 (TPMA_NV_EXP).
-    const TPMA_OBJECT_RESERVED: u32 = 0xFFF0_F009;
+    // Reserved bits of TPM 2.0 Part 2: Structures (v185), Table 37 (TPMA_OBJECT,
+    // with unsupported bit 19 `x509sign` treated as reserved), Table 249
+    // (TPMA_NV) and Table 250 (TPMA_NV_EXP).
+    const TPMA_OBJECT_RESERVED: u32 = 0xFFF8_F009;
     const TPMA_NV_RESERVED: u32 = 0x01F0_0300;
     const TPMA_NV_EXP_RESERVED: u64 = 0xFFFF_FFF8_01F0_0300;
 
