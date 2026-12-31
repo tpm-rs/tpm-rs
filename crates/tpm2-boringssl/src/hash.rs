@@ -1,5 +1,5 @@
-//! SHA-1 and SHA-2 (`SHA-256`, `SHA-384`, `SHA-512`) hash implementations via
-//! BoringSSL's `SHA*_Init`, `SHA*_Update`, and `SHA*_Final`.
+//! SHA-2 (`SHA-256`, `SHA-384`, `SHA-512`) hash implementations via BoringSSL's
+//! `SHA*_Init`, `SHA*_Update`, and `SHA*_Final`.
 
 use core::mem::MaybeUninit;
 
@@ -13,7 +13,6 @@ use crate::bssl_sys;
 
 #[derive(Clone)]
 enum HashCtx {
-    Sha1(bssl_sys::SHA_CTX),
     Sha256(bssl_sys::SHA256_CTX),
     Sha384(bssl_sys::SHA512_CTX),
     Sha512(bssl_sys::SHA512_CTX),
@@ -59,7 +58,6 @@ macro_rules! impl_hash {
     };
 }
 
-impl_hash!(20, Sha1, SHA_CTX, SHA1_Init, SHA1_Update, SHA1_Final);
 impl_hash!(
     32,
     Sha256,
@@ -86,11 +84,9 @@ impl_hash!(
 );
 
 impl Hash for BoringSsl {
-    type Sha1 = BoringSslHashState<20>;
     type Sha256 = BoringSslHashState<32>;
     type Sha384 = BoringSslHashState<48>;
     type Sha512 = BoringSslHashState<64>;
-    type Sm3_256 = !;
     type Sha3_256 = !;
     type Sha3_384 = !;
     type Sha3_512 = !;

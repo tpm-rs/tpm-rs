@@ -1,23 +1,23 @@
 //! Handler for `TPM2_CreatePrimary` (`0x00000131`, Part 3 §24.1).
 
 use tpm2::commands::{CreatePrimary, responses};
-use tpm2::crypto::{Drbg, Rng, backend::Random, check_hash_supported};
+use tpm2::crypto::{Drbg, Rng, backend::Random};
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{
-    Handle, Locality, Marshal, Name, Tpm2b, Tpm2bDigest, TpmaObject, TpmiAlgHash, TpmiStCommandTag,
-    TpmsCreationData, TpmtTkCreation, Unmarshal, UnmarshalCommand,
+    Handle, Locality, Marshal, Name, Tpm2b, Tpm2bData, Tpm2bDigest, Tpm2bSensitiveCreate,
+    TpmaObject, TpmiAlgHash, TpmiStCommandTag, TpmsCreationData, TpmtTkCreation, Unmarshal,
+    UnmarshalCommand,
 };
 
 use crate::Engine;
 use crate::dispatch::MAX_RESPONSE_BODY;
-use crate::handler::{to_entity_handles, unmarshal_command};
 use crate::object::{AuthBuf, DigestBuf, LoadedObject, PublicKeyExportBuf};
 use crate::object_protection::{
     CreationDataInput, compute_public_name, compute_qualified_name, fill_in_creation_data,
 };
 use crate::object_validation::{
-    EntropySource, attach_position, generate_object_key, validate_create_checks,
-    validate_public_backend_support,
+    EntropySource, attach_position, generate_object_key, unmarshal_and_validate_pcr_selection,
+    unmarshal_and_validate_tpm2b_public, validate_create_checks,
 };
 use crate::platform::Platform;
 use crate::session::{
@@ -80,29 +80,34 @@ pub(crate) fn create_primary<P: Platform>(
     if !verify_password_auth::<P::Crypto>(auth, expected_auth) {
         return Err(TpmRc::BAD_AUTH.with(Position::session(1)));
     }
-    let handles = to_entity_handles(raw_handles);
-    let cmd: CreatePrimary<'_> = unmarshal_command(&handles, body)?;
 
-    // Part 3 §5.8.2: validate backend support for `inPublic` (P2) and
-    // `creationPCR` hashes (P4) in wire order before command actions.
-    validate_public_backend_support::<P::Crypto>(&cmd.in_public.0, Position::parameter(2))?;
-    for sel in cmd.creation_pcr.as_slice() {
-        check_hash_supported::<P::Crypto>(sel.hash)
-            .map_err(|e| e.map_unsupported(TpmRc::HASH.with(Position::parameter(4))))?;
+    // Unmarshal and validate command parameters in strict wire order
+    // (P1: `inSensitive`, P2: `inPublic`, P3: `outsideInfo`, P4: `creationPCR`,
+    // Part 3 §5.8.2).
+    let in_sensitive =
+        Tpm2bSensitiveCreate::unmarshal(&mut body).map_err(|e| e.with(Position::parameter(1)))?;
+    let in_public =
+        unmarshal_and_validate_tpm2b_public::<P::Crypto>(&mut body, Position::parameter(2))?;
+    let outside_info =
+        Tpm2bData::unmarshal(&mut body).map_err(|e| e.with(Position::parameter(3)))?;
+    let creation_pcr =
+        unmarshal_and_validate_pcr_selection::<P::Crypto>(&mut body, Position::parameter(4))?;
+    if !body.is_empty() {
+        return Err(TpmRc::SIZE.to_rc());
     }
 
     let object_handle = engine.state.objects.allocate_transient_handle()?;
 
-    let template = &cmd.in_public.0;
+    let template = &in_public.0;
     let name_alg = validate_create_checks::<P::Crypto>(
         None,
         Some(primary_handle),
         template,
-        cmd.in_sensitive.0.data.as_slice().len(),
+        in_sensitive.0.data.as_slice().len(),
     )
     .map_err(|rc| attach_position(rc, Position::parameter(2)))?;
 
-    let stripped_auth = strip_trailing_zeros(cmd.in_sensitive.0.user_auth.as_slice());
+    let stripped_auth = strip_trailing_zeros(in_sensitive.0.user_auth.as_slice());
     if stripped_auth.len() > name_alg.digest_size() {
         return Err(TpmRc::SIZE.with(Position::parameter(1)));
     }
@@ -125,7 +130,7 @@ pub(crate) fn create_primary<P: Platform>(
     drbg.stir_bytes(b"PRIMARY_OBJECT_CREATION\0")
         .map_err(|_| TpmRc::FAILURE)?;
     drbg.stir_bytes(tname_bytes).map_err(|_| TpmRc::FAILURE)?;
-    drbg.stir_bytes(cmd.in_sensitive.0.data.as_slice())
+    drbg.stir_bytes(in_sensitive.0.data.as_slice())
         .map_err(|_| TpmRc::FAILURE)?;
 
     // Part 1 §24.7.4: Endorsement primary keys stir `shProof` and `ehProof`
@@ -140,7 +145,7 @@ pub(crate) fn create_primary<P: Platform>(
     let (key, seed_value) = generate_object_key::<P::Crypto>(
         template,
         name_alg,
-        cmd.in_sensitive.0.data.as_slice(),
+        in_sensitive.0.data.as_slice(),
         &mut entropy,
         endorsement_proofs,
         Position::parameter(1),
@@ -194,8 +199,8 @@ pub(crate) fn create_primary<P: Platform>(
             parent_handle: primary_handle,
             name_alg,
             locality,
-            creation_pcr: &cmd.creation_pcr,
-            outside_info: cmd.outside_info,
+            creation_pcr: &creation_pcr,
+            outside_info,
         },
         &mut cd_buf,
         &mut ch_buf,

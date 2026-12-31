@@ -11,8 +11,7 @@ use crate::OpensslBackend;
 use crate::rng::{OpensslDrbg, OpensslRng};
 
 /// Returns the ASN.1 DER `OBJECT IDENTIFIER` TLV for a FIPS 204 §5.4 approved
-/// `HashML-DSA` pre-hash algorithm (`SHA-256/384/512`, `SHA3-256/384/512`), or
-/// `Err(CryptoError::Unsupported)` for disallowed hashes (`SHA-1`, `SM3-256`).
+/// `HashML-DSA` pre-hash algorithm (`SHA-256/384/512`, `SHA3-256/384/512`).
 fn der_oid_for_hash(alg: TpmiAlgHash) -> Result<&'static [u8], CryptoError> {
     match Alg::from(alg) {
         Alg::SHA256 => Ok(&[

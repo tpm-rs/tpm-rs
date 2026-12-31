@@ -4,14 +4,15 @@ use tpm2::commands::{Quote, responses};
 use tpm2::crypto::{MAX_SIGNATURE_BYTES, SignatureBuffer, check_hash_supported};
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{
-    Handle, Locality, Marshal, Tpm2b, Tpm2bDigest, TpmiStCommandTag, TpmsAttest, TpmsQuoteInfo,
-    TpmtSigScheme, TpmuAttest, Unmarshal, UnmarshalCommand,
+    Handle, Locality, Marshal, Tpm2b, Tpm2bData, Tpm2bDigest, TpmiStCommandTag, TpmsAttest,
+    TpmsQuoteInfo, TpmtSigScheme, TpmuAttest, Unmarshal, UnmarshalCommand,
 };
 
 use crate::Engine;
-use crate::attest::{attest_hash_alg, resolve_attest_scheme, validate_in_scheme};
+use crate::attest::{attest_hash_alg, resolve_attest_scheme, unmarshal_and_validate_in_scheme};
 use crate::dispatch::MAX_RESPONSE_BODY;
-use crate::handler::{marshal_response, to_entity_handles, unmarshal_command};
+use crate::handler::marshal_response;
+use crate::object_validation::unmarshal_and_validate_pcr_selection;
 use crate::platform::Platform;
 
 /// Handles `TPM2_Quote` (Part 3, Section 18.4).
@@ -41,20 +42,23 @@ pub(crate) fn quote<P: Platform>(
         return Err(TpmRc::AUTH_UNAVAILABLE);
     }
 
-    let handles = to_entity_handles(raw_handles);
-    let cmd: Quote<'_> = unmarshal_command(&handles, body)?;
-
-    // Parameter validation: check `inScheme` and `PCRselect` hashes before command checks.
-    validate_in_scheme::<P::Crypto>(cmd.in_scheme, Position::parameter(2))?;
-    for in_sel in cmd.pcr_select.as_slice() {
-        check_hash_supported::<P::Crypto>(in_sel.hash)
-            .map_err(|e| e.map_unsupported(TpmRc::HASH.with(Position::parameter(3))))?;
+    // Unmarshal and validate command parameters in strict wire order
+    // (P1: `qualifyingData`, P2: `inScheme`, P3: `PCRselect`,
+    // Part 2 §9.31 & §9.37, Part 3 §5.8.2).
+    let qualifying_data =
+        Tpm2bData::unmarshal(&mut body).map_err(|e| e.with(Position::parameter(1)))?;
+    let in_scheme =
+        unmarshal_and_validate_in_scheme::<P::Crypto>(&mut body, Position::parameter(2))?;
+    let pcr_select =
+        unmarshal_and_validate_pcr_selection::<P::Crypto>(&mut body, Position::parameter(3))?;
+    if !body.is_empty() {
+        return Err(TpmRc::SIZE.to_rc());
     }
 
     // 1. Validate signing scheme and key.
     let actual_scheme = resolve_attest_scheme(
         signer,
-        cmd.in_scheme,
+        in_scheme,
         Position::handle(1),
         Position::parameter(2),
     )?;
@@ -65,21 +69,21 @@ pub(crate) fn quote<P: Platform>(
     // with `TPM_RC_SCHEME + P2` only if no hash algorithm is available.
     let hash_alg = match signer {
         Some(_) => attest_hash_alg(signer, actual_scheme),
-        None => cmd.in_scheme.and_then(TpmtSigScheme::hash_alg),
+        None => in_scheme.and_then(TpmtSigScheme::hash_alg),
     }
     .ok_or_else(|| TpmRc::SCHEME.with(Position::parameter(2)))?;
     check_hash_supported::<P::Crypto>(hash_alg)
         .map_err(|e| e.map_unsupported(TpmRc::HASH.with(Position::parameter(2))))?;
-    let (pcr_digest_buf, pcr_digest_len) = engine.compute_pcr_digest(&cmd.pcr_select, hash_alg)?;
+    let (pcr_digest_buf, pcr_digest_len) = engine.compute_pcr_digest(&pcr_select, hash_alg)?;
     let pcr_digest = Tpm2bDigest::new(&pcr_digest_buf[..pcr_digest_len]).ok_or(TpmRc::FAILURE)?;
-    let pcr_select = engine.filter_pcr_selection(&cmd.pcr_select);
+    let pcr_select = engine.filter_pcr_selection(&pcr_select);
 
     // 3. Build and marshal `TPMS_ATTEST`.
     let mut attest = TpmsAttest::new(TpmuAttest::Quote(TpmsQuoteInfo {
         pcr_select,
         pcr_digest,
     }));
-    engine.fill_in_attest_info(&mut attest, signer, actual_scheme, cmd.qualifying_data)?;
+    engine.fill_in_attest_info(&mut attest, signer, actual_scheme, qualifying_data)?;
 
     let mut attest_buf = [0u8; TpmsAttest::MAX_SIZE];
     let attest_len = attest.marshal(&mut attest_buf);

@@ -10,8 +10,8 @@
 //! ## Random Number Generation
 //!
 //! [`BoringSslRng`] is a zero-sized wrapper around BoringSSL's system RNG
-//! (`RAND_bytes`). Randomized operations (ECDSA, RSASSA-PSS, RSAES-OAEP /
-//! RSAES-PKCS1-v1_5 encryption, ML-DSA signing, and ML-KEM encapsulation) take
+//! (`RAND_bytes`). Randomized operations (ECDSA, RSASSA-PSS, RSAES-OAEP
+//! encryption, ML-DSA signing, and ML-KEM encapsulation) take
 //! `&mut BoringSslRng` and use BoringSSL's system RNG directly.
 //!
 //! [`BoringSslDrbg`] is a deterministic SP 800-90A AES-256 `CTR_DRBG` (from
@@ -22,20 +22,17 @@
 //!
 //! | Family | Algorithms |
 //! |--------|------------|
-//! | `Hash` | `SHA-1`, `SHA-256`, `SHA-384`, `SHA-512` |
+//! | `Hash` | `SHA-256`, `SHA-384`, `SHA-512` |
 //! | `Hmac` | `HMAC` with the above hashes |
-//! | `Cmac` | `AES-128/192/256-CMAC` |
-//! | `Symmetric` | `AES-128/192/256` (`CTR`, `OFB`, `CBC`, `CFB`, `ECB`) |
+//! | `Symmetric` | `AES-128/256` (`CTR`, `OFB`, `CBC`, `CFB`, `ECB`) |
 //! | `Random` | System RNG and seeded `CTR_DRBG` |
-//! | `Rsa` | `RSA-1024/2048/3072/4096` (raw, `RSAES`, `OAEP`, `RSASSA`, `RSAPSS`) |
-//! | `Ecc` | `NIST P-224/P-256/P-384/P-521` (`ECDH`, `ECDSA`) |
+//! | `Rsa` | `RSA-2048/3072/4096` (`OAEP`, `RSASSA`, `RSAPSS`) |
+//! | `Ecc` | `NIST P-256/P-384/P-521` (`ECDH`, `ECDSA`) |
 //! | `Ecc` | `Ed25519` (`EdDSA`, `HashEdDSA`), `X25519` |
 //! | `Mldsa` | `ML-DSA-44/65/87` (pure, external `µ`, `HashML-DSA`) |
 //! | `Mlkem` | `ML-KEM-768/1024` |
 //!
-//! Not supported (bound to `!`): `SM3-256`, `SHA3-*`, `SM4`, `Camellia`,
-//! `NIST P-192`, `BN-P256/P638`, `SM2`, `Brainpool`, `Ed448`, `X448`, and
-//! `ML-KEM-512`.
+//! Not supported (bound to `!`): `SHA3-*`, `Ed448`, `X448`, and `ML-KEM-512`.
 #![no_std]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
@@ -57,7 +54,6 @@ extern crate bssl_sys;
 )]
 mod bssl_sys;
 
-mod cmac;
 mod curve25519;
 mod ecc;
 mod hash;
@@ -70,7 +66,6 @@ mod symmetric;
 mod util;
 
 pub use {
-    cmac::BoringSslCmacState,
     curve25519::{
         BoringSslEd25519PrivateKey, BoringSslEd25519PublicKey, BoringSslX25519PrivateKey,
         BoringSslX25519PublicKey,

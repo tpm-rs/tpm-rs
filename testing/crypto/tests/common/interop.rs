@@ -19,18 +19,10 @@ use tpm2::{
     },
 };
 
-const WEIERSTRASS_CURVES: [TpmEccCurve; 11] = [
-    TpmEccCurve::NistP192,
-    TpmEccCurve::NistP224,
+const WEIERSTRASS_CURVES: [TpmEccCurve; 3] = [
     TpmEccCurve::NistP256,
     TpmEccCurve::NistP384,
     TpmEccCurve::NistP521,
-    TpmEccCurve::BNP256,
-    TpmEccCurve::BNP638,
-    TpmEccCurve::SM2P256,
-    TpmEccCurve::BpP256R1,
-    TpmEccCurve::BpP384R1,
-    TpmEccCurve::BpP512R1,
 ];
 const MLKEM_PARMS: [TpmiMlkemParms; 3] = [
     TpmiMlkemParms::Mlkem512,
@@ -98,7 +90,7 @@ fn rsa_signatures_interoperate() {
     rsa_signatures::<B, A>();
 }
 
-/// RSAES and OAEP ciphertexts from `E` decrypt in `D`.
+/// OAEP ciphertexts from `E` decrypt in `D`.
 fn rsa_encryption<E: Crypto, D: Crypto>() {
     let Some((key, public)) = rsa_keys::<D, E>(b"rsa_encryption") else {
         return;
@@ -107,14 +99,13 @@ fn rsa_encryption<E: Crypto, D: Crypto>() {
     let mut rng_d = D::Rng::default();
     let msg = b"secret payload";
     for scheme in [
-        RsaEncryptScheme::Rsaes,
-        RsaEncryptScheme::Oaep {
-            hash: TpmiAlgHash::Sha1,
-            label: None,
-        },
         RsaEncryptScheme::Oaep {
             hash: TpmiAlgHash::Sha256,
             label: Some(c"INTEROP"),
+        },
+        RsaEncryptScheme::Oaep {
+            hash: TpmiAlgHash::Sha384,
+            label: None,
         },
     ] {
         let mut ct = [0; 256];
@@ -179,8 +170,7 @@ fn rsa_private_key_import_interoperates() {
 // ECC
 // ---------------------------------------------------------------------------
 
-/// Signatures with `scheme` (`ECDSA` or `SM2`) from `S` verify in `V`, on
-/// every Weierstrass curve.
+/// ECDSA signatures from `S` verify in `V`, on every Weierstrass curve.
 fn ecc_signatures<S: Crypto, V: Crypto>(scheme: TpmtSigScheme) {
     let mut rng = S::Rng::default();
     let digest = [0x44; 32];
@@ -207,13 +197,6 @@ fn ecc_signatures<S: Crypto, V: Crypto>(scheme: TpmtSigScheme) {
 #[test]
 fn ecdsa_signatures_interoperate() {
     let scheme = TpmtSigScheme::Ecdsa(TpmiAlgHash::Sha256);
-    ecc_signatures::<A, B>(scheme);
-    ecc_signatures::<B, A>(scheme);
-}
-
-#[test]
-fn sm2_signatures_interoperate() {
-    let scheme = TpmtSigScheme::Sm2(TpmiAlgHash::Sm3_256);
     ecc_signatures::<A, B>(scheme);
     ecc_signatures::<B, A>(scheme);
 }

@@ -2,9 +2,7 @@ extern crate alloc;
 use alloc::vec::Vec;
 
 use rsa::{
-    BoxedUint, Oaep, Pkcs1v15Encrypt, Pkcs1v15Sign, PrivateKey as RsaPrivateKey, Pss,
-    PublicKey as RsaPublicKey,
-    hazmat::{rsa_decrypt_and_check, rsa_encrypt},
+    BoxedUint, Oaep, Pkcs1v15Sign, PrivateKey as RsaPrivateKey, Pss, PublicKey as RsaPublicKey,
     traits::{PrivateKeyParts, PublicKeyParts},
 };
 use sha2::digest::Digest as _;
@@ -24,10 +22,6 @@ pub struct RsaKeyPair<const MOD_SIZE: usize, const PRIME_SIZE: usize>(RsaPrivate
 macro_rules! with_digest {
     ($alg:expr, |$d:ident| $body:expr) => {
         match Alg::from($alg) {
-            Alg::SHA1 => {
-                type $d = sha1::Sha1;
-                $body
-            }
             Alg::SHA256 => {
                 type $d = sha2::Sha256;
                 $body
@@ -38,10 +32,6 @@ macro_rules! with_digest {
             }
             Alg::SHA512 => {
                 type $d = sha2::Sha512;
-                $body
-            }
-            Alg::SM3_256 => {
-                type $d = sm3::Sm3;
                 $body
             }
             Alg::SHA3_256 => {
@@ -65,10 +55,6 @@ macro_rules! with_digest {
 /// the TPM 2.0 reference implementation.
 fn digest_info_prefix(alg: TpmiAlgHash) -> Result<&'static [u8], CryptoError> {
     match Alg::from(alg) {
-        Alg::SHA1 => Ok(&[
-            0x30, 0x21, 0x30, 0x09, 0x06, 0x05, 0x2b, 0x0e, 0x03, 0x02, 0x1a, 0x05, 0x00, 0x04,
-            0x14,
-        ]),
         Alg::SHA256 => Ok(&[
             0x30, 0x31, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02,
             0x01, 0x05, 0x00, 0x04, 0x20,
@@ -80,10 +66,6 @@ fn digest_info_prefix(alg: TpmiAlgHash) -> Result<&'static [u8], CryptoError> {
         Alg::SHA512 => Ok(&[
             0x30, 0x51, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02,
             0x03, 0x05, 0x00, 0x04, 0x40,
-        ]),
-        Alg::SM3_256 => Ok(&[
-            0x30, 0x30, 0x30, 0x0c, 0x06, 0x08, 0x2a, 0x81, 0x1c, 0xcf, 0x55, 0x01, 0x83, 0x11,
-            0x05, 0x00, 0x04, 0x20,
         ]),
         Alg::SHA3_256 => Ok(&[
             0x30, 0x31, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02,
@@ -338,39 +320,6 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> RsaKey<MOD_SIZE, PRIME_SIZE
         u32::from_le_bytes(arr)
     }
 
-    fn raw_encrypt(
-        public: &Self::PublicKey,
-        m: &[u8; MOD_SIZE],
-        out: &mut [u8; MOD_SIZE],
-    ) -> Result<Option<()>, CryptoError> {
-        let m = BoxedUint::from_be_slice(m, (MOD_SIZE * 8) as u32)
-            .map_err(|_| CryptoError::Internal)?;
-        if m >= public.n().as_ref() {
-            return Ok(None);
-        }
-        let c = rsa_encrypt(public, &m).map_err(|_| CryptoError::Internal)?;
-        write_be(&c, out)?;
-        Ok(Some(()))
-    }
-
-    fn raw_decrypt(
-        &self,
-        rng: &mut <RustCrypto as Random>::Rng,
-        c: &[u8; MOD_SIZE],
-        out: &mut [u8; MOD_SIZE],
-    ) -> Result<Option<()>, CryptoError> {
-        let Ok(c) = BoxedUint::from_be_slice(c, self.0.n_bits_precision()) else {
-            return Ok(None);
-        };
-        if c >= self.0.n().as_ref() {
-            return Ok(None);
-        }
-        let m = rsa_decrypt_and_check(&self.0, Some(&mut rng.0), &c)
-            .map_err(|_| CryptoError::Internal)?;
-        write_be(&m, out)?;
-        Ok(Some(()))
-    }
-
     fn oaep_encrypt(
         public: &Self::PublicKey,
         rng: &mut <RustCrypto as Random>::Rng,
@@ -397,30 +346,6 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> RsaKey<MOD_SIZE, PRIME_SIZE
             c
         ));
         write_pt(pt, out)
-    }
-
-    fn rsaes_encrypt(
-        public: &Self::PublicKey,
-        rng: &mut <RustCrypto as Random>::Rng,
-        m: &[u8],
-        out: &mut [u8; MOD_SIZE],
-    ) -> Result<Option<()>, CryptoError> {
-        let ct = public.encrypt(&mut rng.0, Pkcs1v15Encrypt, m);
-        write_ct(ct, out)
-    }
-
-    fn rsaes_decrypt(
-        &self,
-        _rng: &mut <RustCrypto as Random>::Rng,
-        _c: &[u8; MOD_SIZE],
-        _out: &mut [u8; MOD_SIZE],
-    ) -> Result<Option<usize>, CryptoError> {
-        // `rsa` 0.10 uses Marvin-attack implicit rejection for
-        // `Pkcs1v15Encrypt`, returning a synthetic plaintext instead of an
-        // error on invalid padding. TPM 2.0 Part 3 (`TPM2_RSA_Decrypt`)
-        // requires explicit `TPM_RC_VALUE` rejection, so report the scheme as
-        // unsupported rather than returning silent garbage.
-        Err(CryptoError::Unsupported)
     }
 
     fn rsassa_sign(

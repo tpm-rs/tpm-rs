@@ -30,6 +30,7 @@ pub const fn eddsa_supported<E: Ecc>(curve: TpmEccCurve) -> bool {
         TpmEccCurve::Curve25519 => E::Ed25519::IS_SUPPORTED,
         #[cfg(all(feature = "curve448", feature = "eddsa"))]
         TpmEccCurve::Curve448 => E::Ed448::IS_SUPPORTED,
+        #[allow(unreachable_patterns)]
         _ => false,
     }
 }
@@ -41,6 +42,7 @@ pub const fn montgomery_supported<E: Ecc>(curve: TpmEccCurve) -> bool {
         TpmEccCurve::Curve25519 => E::X25519::IS_SUPPORTED,
         #[cfg(feature = "curve448")]
         TpmEccCurve::Curve448 => E::X448::IS_SUPPORTED,
+        #[allow(unreachable_patterns)]
         _ => false,
     }
 }
@@ -69,30 +71,6 @@ pub const fn any_ecdsa_supported<E: Ecc>() -> bool {
     false
 }
 
-/// Returns whether SM2 signing/verification is supported for `curve` by `E`.
-pub const fn sm2_supported<E: Ecc>(curve: TpmEccCurve) -> bool {
-    cfg!(feature = "sm2")
-        && match_ecc_curve!(match curve {
-            TpmEccCurve::$Alg => { E::$Alg::IS_SUPPORTED && E::$Alg::SM2_SUPPORTED },
-            #[cfg(feature = "curve25519")]
-            TpmEccCurve::Curve25519 => false,
-            #[cfg(feature = "curve448")]
-            TpmEccCurve::Curve448 => false,
-        })
-}
-
-/// Returns whether SM2 signing/verification is supported on any curve by `E`.
-pub const fn any_sm2_supported<E: Ecc>() -> bool {
-    let mut i = 0;
-    while i < TpmEccCurve::ALL.len() {
-        if sm2_supported::<E>(TpmEccCurve::ALL[i]) {
-            return true;
-        }
-        i += 1;
-    }
-    false
-}
-
 /// Returns whether any Weierstrass ECC curve is supported by `E`.
 pub const fn any_weierstrass_ecc_supported<E: Ecc>() -> bool {
     let mut i = 0;
@@ -103,6 +81,7 @@ pub const fn any_weierstrass_ecc_supported<E: Ecc>() -> bool {
             TpmEccCurve::Curve25519 => false,
             #[cfg(feature = "curve448")]
             TpmEccCurve::Curve448 => false,
+            #[allow(unreachable_patterns)]
             _ => true,
         };
         if is_weierstrass && ecc_curve_supported::<E>(curve) {
@@ -238,28 +217,12 @@ fn decode_point<'a>(
 /// variants of this enum will only exist if the corresponding
 /// [crate feature](crate#algorithm-feature-flags) is enabled.
 pub enum EccPublicKey<E: Ecc> {
-    #[cfg(feature = "nist_p192")]
-    NistP192(<E::NistP192 as PrivateKey<48, 24, E>>::PublicKey),
-    #[cfg(feature = "nist_p224")]
-    NistP224(<E::NistP224 as PrivateKey<56, 28, E>>::PublicKey),
     #[cfg(feature = "nist_p256")]
     NistP256(<E::NistP256 as PrivateKey<64, 32, E>>::PublicKey),
     #[cfg(feature = "nist_p384")]
     NistP384(<E::NistP384 as PrivateKey<96, 48, E>>::PublicKey),
     #[cfg(feature = "nist_p521")]
     NistP521(<E::NistP521 as PrivateKey<132, 66, E>>::PublicKey),
-    #[cfg(feature = "bn_p256")]
-    BNP256(<E::BNP256 as PrivateKey<64, 32, E>>::PublicKey),
-    #[cfg(feature = "bn_p638")]
-    BNP638(<E::BNP638 as PrivateKey<160, 80, E>>::PublicKey),
-    #[cfg(feature = "sm2_p256")]
-    SM2P256(<E::SM2P256 as PrivateKey<64, 32, E>>::PublicKey),
-    #[cfg(feature = "bp_p256_r1")]
-    BpP256R1(<E::BpP256R1 as PrivateKey<64, 32, E>>::PublicKey),
-    #[cfg(feature = "bp_p384_r1")]
-    BpP384R1(<E::BpP384R1 as PrivateKey<96, 48, E>>::PublicKey),
-    #[cfg(feature = "bp_p512_r1")]
-    BpP512R1(<E::BpP512R1 as PrivateKey<128, 64, E>>::PublicKey),
     #[cfg(all(feature = "curve25519", feature = "eddsa"))]
     Ed25519(<E::Ed25519 as PrivateKey<32, 32, E>>::PublicKey),
     #[cfg(all(feature = "curve448", feature = "eddsa"))]
@@ -467,28 +430,12 @@ impl<E: Ecc> EccPublicKey<E> {
 /// twisted Edwards (`Ed25519` / `Ed448`), and Montgomery (`X25519` / `X448`)
 /// representations.
 pub enum EccPrivateKey<E: Ecc> {
-    #[cfg(feature = "nist_p192")]
-    NistP192(E::NistP192),
-    #[cfg(feature = "nist_p224")]
-    NistP224(E::NistP224),
     #[cfg(feature = "nist_p256")]
     NistP256(E::NistP256),
     #[cfg(feature = "nist_p384")]
     NistP384(E::NistP384),
     #[cfg(feature = "nist_p521")]
     NistP521(E::NistP521),
-    #[cfg(feature = "bn_p256")]
-    BNP256(E::BNP256),
-    #[cfg(feature = "bn_p638")]
-    BNP638(E::BNP638),
-    #[cfg(feature = "sm2_p256")]
-    SM2P256(E::SM2P256),
-    #[cfg(feature = "bp_p256_r1")]
-    BpP256R1(E::BpP256R1),
-    #[cfg(feature = "bp_p384_r1")]
-    BpP384R1(E::BpP384R1),
-    #[cfg(feature = "bp_p512_r1")]
-    BpP512R1(E::BpP512R1),
     #[cfg(all(feature = "curve25519", feature = "eddsa"))]
     Ed25519(E::Ed25519),
     #[cfg(all(feature = "curve448", feature = "eddsa"))]
@@ -850,17 +797,15 @@ impl<E: Ecc> EccPrivateKey<E> {
     /// a [`TpmtSignature`].
     ///
     /// Supported schemes:
-    /// - `ECDSA` and `SM2` (Weierstrass keys): `digest` must match `scheme`'s
-    ///   hash algorithm. For `SM2`, `digest` is `H(Z_A || M)`, computed by the
-    ///   caller.
+    /// - `ECDSA` (Weierstrass keys): `digest` must match `scheme`'s hash
+    ///   algorithm.
     /// - `HashEdDSA` (`Ed25519` / `Ed448` keys): `digest` is the 64-byte prehash
     ///   (`SHA-512` for Ed25519ph, `SHAKE256-512` for Ed448ph).
     ///
     /// Pure `EdDSA` is message-only; see [`sign_message`](Self::sign_message).
-    /// Returns `Err(`[`CryptoError::Unsupported`]`)` for any other scheme
-    /// (including `ECDAA` and `ECSchnorr`) or key, or
-    /// `Err(`[`CryptoError::Internal`]`)` if `digest.len()` doesn't match the
-    /// scheme.
+    /// Returns `Err(`[`CryptoError::Unsupported`]`)` for any other scheme or
+    /// key, or `Err(`[`CryptoError::Internal`]`)` if `digest.len()` doesn't
+    /// match the scheme.
     pub fn sign<'a>(
         &self,
         rng: &mut E::Rng,
@@ -871,11 +816,7 @@ impl<E: Ecc> EccPrivateKey<E> {
         match scheme {
             #[cfg(feature = "ecdsa")]
             TpmtSigScheme::Ecdsa(hash) => Ok(TpmtSignature::Ecdsa(
-                self.sign_digest(rng, false, hash, digest, out)?,
-            )),
-            #[cfg(feature = "sm2")]
-            TpmtSigScheme::Sm2(hash) => Ok(TpmtSignature::Sm2(
-                self.sign_digest(rng, true, hash, digest, out)?,
+                self.sign_digest(rng, hash, digest, out)?,
             )),
             #[cfg(feature = "hash_eddsa")]
             TpmtSigScheme::HashEddsa => {
@@ -886,7 +827,6 @@ impl<E: Ecc> EccPrivateKey<E> {
                     self.eddsa_sign_prehash(prehash, out)?,
                 ))
             }
-            // TODO: Add ECSchnorr support.
             _ => {
                 let _ = (rng, digest, out);
                 Err(CryptoError::Unsupported)
@@ -894,11 +834,10 @@ impl<E: Ecc> EccPrivateKey<E> {
         }
     }
 
-    #[cfg(any(feature = "ecdsa", feature = "sm2"))]
+    #[cfg(feature = "ecdsa")]
     fn sign_digest<'a>(
         &self,
         rng: &mut E::Rng,
-        sm2: bool,
         hash: crate::TpmiAlgHash,
         digest: &[u8],
         out: &'a mut SignatureBuffer,
@@ -914,11 +853,7 @@ impl<E: Ecc> EccPrivateKey<E> {
                 let Some(out_s) = rest.first_chunk_mut() else {
                     return Err(CryptoError::Internal);
                 };
-                if sm2 {
-                    E::$Alg::sm2_sign(k, rng, digest, out_r, out_s)?;
-                } else {
-                    E::$Alg::sign(k, rng, digest, out_r, out_s)?;
-                }
+                E::$Alg::sign(k, rng, digest, out_r, out_s)?;
                 Ok(crate::TpmsSignatureEcc {
                     hash,
                     signature_r: Tpm2bEccParameter::new(out_r).ok_or(CryptoError::Internal)?,
@@ -926,7 +861,10 @@ impl<E: Ecc> EccPrivateKey<E> {
                 })
             },
             #[allow(unreachable_patterns)]
-            _ => Err(CryptoError::Unsupported),
+            _ => {
+                let _ = (rng, out);
+                Err(CryptoError::Unsupported)
+            }
         })
     }
 
@@ -1010,21 +948,18 @@ impl<E: Ecc> EccPrivateKey<E> {
 }
 
 impl<E: Ecc> EccPublicKey<E> {
-    /// Verifies `signature` (`ECDSA`, `SM2`, or `HashEdDSA`) over `digest` with
+    /// Verifies `signature` (`ECDSA` or `HashEdDSA`) over `digest` with
     /// this key (`TPM2_VerifySignature` / `TPM2_VerifyDigestSignature`), with
     /// `digest` as in [`EccPrivateKey::sign`].
     ///
     /// Returns `Ok(false)` if `digest.len()` doesn't match the scheme, the
     /// signature doesn't fit the curve, or verification fails, and
     /// `Err(`[`CryptoError::Unsupported`]`)` for any other scheme (including
-    /// `ECDAA`, `ECSchnorr`, and pure `EdDSA`; see
-    /// [`verify_message`](Self::verify_message)) or key.
+    /// pure `EdDSA`; see [`verify_message`](Self::verify_message)) or key.
     pub fn verify(&self, digest: &[u8], signature: TpmtSignature<'_>) -> Result<bool, CryptoError> {
         match signature {
             #[cfg(feature = "ecdsa")]
-            TpmtSignature::Ecdsa(s) => self.verify_digest(false, s, digest),
-            #[cfg(feature = "sm2")]
-            TpmtSignature::Sm2(s) => self.verify_digest(true, s, digest),
+            TpmtSignature::Ecdsa(s) => self.verify_digest(s, digest),
             #[cfg(feature = "hash_eddsa")]
             TpmtSignature::HashEddsa(sig) => {
                 let Ok(prehash) = digest.try_into() else {
@@ -1032,7 +967,6 @@ impl<E: Ecc> EccPublicKey<E> {
                 };
                 self.eddsa_verify_prehash(prehash, sig.as_slice())
             }
-            // TODO: Add ECSchnorr support.
             _ => {
                 let _ = digest;
                 Err(CryptoError::Unsupported)
@@ -1040,10 +974,9 @@ impl<E: Ecc> EccPublicKey<E> {
         }
     }
 
-    #[cfg(any(feature = "ecdsa", feature = "sm2"))]
+    #[cfg(feature = "ecdsa")]
     fn verify_digest(
         &self,
-        sm2: bool,
         signature: crate::TpmsSignatureEcc<'_>,
         digest: &[u8],
     ) -> Result<bool, CryptoError> {
@@ -1058,11 +991,7 @@ impl<E: Ecc> EccPublicKey<E> {
                 ) else {
                     return Ok(false);
                 };
-                if sm2 {
-                    E::$Alg::sm2_verify(k, digest, &r, &s)
-                } else {
-                    E::$Alg::verify(k, digest, &r, &s)
-                }
+                E::$Alg::verify(k, digest, &r, &s)
             },
             #[allow(unreachable_patterns)]
             _ => Err(CryptoError::Unsupported),

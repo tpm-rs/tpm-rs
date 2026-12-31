@@ -15,7 +15,7 @@ use tpm2::{
     AlgSym, Command, CommandHeader, Connection, EntityHandle, Handle, Locality, Marshal, Name,
     NameBuf, ObjectHandle, PublicParmsAndId, Tpm2b, Tpm2bAuth, Tpm2bData, Tpm2bDigest,
     Tpm2bEncryptedSecret, Tpm2bNonce, Tpm2bPrivate, Tpm2bSensitiveData, Tpm2bSignatureCtx,
-    TpmEccCurve, TpmSe, TpmSu, TpmaNv, TpmaObject, TpmiAlgCipherMode, TpmiAlgHash, TpmiAlgSymMode,
+    TpmEccCurve, TpmSe, TpmSu, TpmaNv, TpmaObject, TpmiAlgCipherMode, TpmiAlgHash,
     TpmiStCommandTag, TpmlPcrSelection, TpmsEccParms, TpmsEccPoint, TpmsNvPublic,
     TpmsSensitiveCreate, TpmtEccScheme, TpmtPublic, TpmtSymDefObject, TpmtTkHashcheck,
     TpmtTkVerified, Unmarshal,
@@ -85,7 +85,7 @@ fn obj_handle(handle: Handle) -> ObjectHandle<'static> {
 fn aes128_cfb() -> TpmtSymDefObject {
     TpmtSymDefObject {
         alg: AlgSym::Aes128,
-        mode: Some(TpmiAlgSymMode::Cipher(TpmiAlgCipherMode::Cfb)),
+        mode: Some(TpmiAlgCipherMode::Cfb),
     }
 }
 
@@ -171,7 +171,7 @@ fn create_primary<P: Platform>(
 
 fn storage_template(extra: TpmaObject) -> TpmtPublic<'static> {
     TpmtPublic {
-        name_alg: Some(TpmiAlgHash::Sha256),
+        name_alg: TpmiAlgHash::Sha256,
         object_attributes: TpmaObject::FIXED_TPM
             | TpmaObject::FIXED_PARENT
             | TpmaObject::SENSITIVE_DATA_ORIGIN
@@ -194,7 +194,7 @@ fn storage_template(extra: TpmaObject) -> TpmtPublic<'static> {
 
 fn signing_template(extra: TpmaObject) -> TpmtPublic<'static> {
     TpmtPublic {
-        name_alg: Some(TpmiAlgHash::Sha256),
+        name_alg: TpmiAlgHash::Sha256,
         object_attributes: TpmaObject::FIXED_TPM
             | TpmaObject::FIXED_PARENT
             | TpmaObject::SENSITIVE_DATA_ORIGIN
@@ -349,7 +349,7 @@ fn evict_control_lifecycle_power_cycles_public_only_and_cross_commands() {
             &LoadExternal {
                 in_private: None,
                 in_public: Tpm2b(TpmtPublic {
-                    name_alg: Some(TpmiAlgHash::Sha256),
+                    name_alg: TpmiAlgHash::Sha256,
                     object_attributes: TpmaObject::SIGN_ENCRYPT,
                     auth_policy: Tpm2bDigest::default(),
                     parms_and_id: PublicParmsAndId::Ecc(

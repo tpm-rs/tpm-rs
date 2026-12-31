@@ -16,12 +16,12 @@ use tpm2::commands::{
     NVDefineSpace, NVExtend, NVIncrement, NVRead, NVReadLock, NVReadPublic, NVSetBits,
     NVUndefineSpace, NVWrite, NVWriteLock, responses,
 };
-use tpm2::crypto::hash;
+use tpm2::crypto::{Crypto, check_hash_supported, hash};
 use tpm2::errors::{Position, TpmRc};
 use tpm2::limits::MAX_NV_BUFFER_SIZE;
 use tpm2::{
-    Handle, Locality, Name, Tpm2bAuth, Tpm2bMaxNvBuffer, TpmHt, TpmNt, TpmaNv, TpmiAlgHash,
-    TpmiStCommandTag, UnmarshalCommand,
+    Handle, Locality, Name, Tpm2bAuth, Tpm2bDigest, Tpm2bMaxNvBuffer, Tpm2bNvPublic, TpmHt, TpmNt,
+    TpmaNv, TpmiAlgHash, TpmiStCommandTag, TpmsNvPublic, Unmarshal, UnmarshalCommand,
 };
 
 use zeroize::Zeroizing;
@@ -35,6 +35,7 @@ use crate::nv::index::{
 };
 use crate::nv::record::{NV_INDEX_HEADER_BUF_SIZE, NvIndexRecord, encode_nv_index_header};
 use crate::nv::{IndexState, StorageError, nv_capacity, orderly_ram};
+use crate::object_validation::unmarshal_tpm2b;
 use crate::platform::Platform;
 use crate::session::{
     ParsedSessions, marshal_empty_response_with_sessions, marshal_response_with_sessions,
@@ -93,6 +94,35 @@ fn resolve_and_authorize_nv<'a, P: Platform>(
     Ok((sessions, header))
 }
 
+/// Unmarshals and validates `TPM2B_NV_PUBLIC` in strict wire order
+/// (Part 2 §9.27, §9.31, §13.6; Part 3 §5.8.2): checks `nvIndex` handle type,
+/// then `nameAlg` backend support (`TPM_RC_HASH + pos`) before reading
+/// `attributes`, `authPolicy`, and `dataSize`.
+fn unmarshal_and_validate_nv_public<'a, C: Crypto>(
+    src: &mut &'a [u8],
+    pos: Position,
+) -> Result<Tpm2bNvPublic<'a>, TpmRc> {
+    unmarshal_tpm2b(src, pos, |buf| {
+        let nv_index = Handle::unmarshal(buf).map_err(|e| e.with(pos))?;
+        if nv_index.handle_type() != Some(TpmHt::NVIndex) {
+            return Err(TpmRc::VALUE.with(pos));
+        }
+        let name_alg = TpmiAlgHash::unmarshal(buf).map_err(|e| e.with(pos))?;
+        check_hash_supported::<C>(name_alg)
+            .map_err(|e| e.map_unsupported(TpmRc::HASH.with(pos)))?;
+        let attributes = TpmaNv::unmarshal(buf).map_err(|e| e.with(pos))?;
+        let auth_policy = Tpm2bDigest::unmarshal(buf).map_err(|e| e.with(pos))?;
+        let data_size = u16::unmarshal(buf).map_err(|e| e.with(pos))?;
+        Ok(TpmsNvPublic {
+            nv_index,
+            name_alg,
+            attributes,
+            auth_policy,
+            data_size,
+        })
+    })
+}
+
 /// Handles `TPM2_NV_DefineSpace` (Part 3, Section 31.3).
 pub(crate) fn nv_define_space<P: Platform>(
     engine: &mut Engine<'_, P>,
@@ -106,14 +136,21 @@ pub(crate) fn nv_define_space<P: Platform>(
     engine.check_nv_hierarchy_enabled(auth_handle, Position::handle(1))?;
     let sessions = parse_sessions(tag, &mut body, 1, &engine.state.sessions)?;
     engine.authorize_nv_handle(&sessions, 0, auth_handle, Position::handle(1), None, true)?;
-    let handles = to_entity_handles(raw_handles);
-    let cmd: NVDefineSpace<'_> = unmarshal_command(&handles, body)?;
 
-    let nv_public = &cmd.public_info.0;
+    // Unmarshal and validate command parameters in strict wire order
+    // (P1: `auth`, P2: `publicInfo`, Part 3 §5.8.2).
+    let auth = Tpm2bAuth::unmarshal(&mut body).map_err(|e| e.with(Position::parameter(1)))?;
+    let public_info =
+        unmarshal_and_validate_nv_public::<P::Crypto>(&mut body, Position::parameter(2))?;
+    if !body.is_empty() {
+        return Err(TpmRc::SIZE.to_rc());
+    }
+
+    let nv_public = &public_info.0;
     validate_nv_public_attributes::<P>(
         nv_public,
-        cmd.auth_handle,
-        cmd.auth.as_slice(),
+        auth_handle,
+        auth.as_slice(),
         engine.state.nv.clear.ph_enable_nv,
     )?;
 
@@ -135,10 +172,10 @@ pub(crate) fn nv_define_space<P: Platform>(
         }
     }
 
-    let stripped_auth = Tpm2bAuth::new(strip_trailing_zeros(cmd.auth.as_slice()))
+    let stripped_auth = Tpm2bAuth::new(strip_trailing_zeros(auth.as_slice()))
         .ok_or_else(|| TpmRc::SIZE.with(Position::parameter(1)))?;
     let mut header_buf = Zeroizing::new([0u8; NV_INDEX_HEADER_BUF_SIZE]);
-    let header_len = encode_nv_index_header(&stripped_auth, &cmd.public_info, &mut *header_buf)?;
+    let header_len = encode_nv_index_header(&stripped_auth, &public_info, &mut *header_buf)?;
     let total_size = u16::try_from(header_len + usize::from(nv_public.data_size))
         .map_err(|_| TpmRc::SIZE.to_rc())?;
 

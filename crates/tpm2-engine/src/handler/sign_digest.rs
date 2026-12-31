@@ -5,13 +5,14 @@ use tpm2::commands::{SignDigest, VerifyDigestSignature, responses};
 use tpm2::crypto::{Crypto, MAX_SIGNATURE_BYTES, SignatureBuffer, check_hash_supported, hmac};
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{
-    Alg, Handle, Locality, Name, NameBuf, Ticket, Tpm2bDigest, TpmEccCurve, TpmSt, TpmaObject,
-    TpmiAlgHash, TpmiMldsaParms, TpmiStCommandTag, TpmtEccScheme, TpmtRsaScheme, TpmtSigScheme,
-    TpmtSignature, TpmtTkHashcheck, TpmtTkVerified, UnmarshalCommand,
+    Alg, Handle, Locality, Name, NameBuf, Ticket, Tpm2bDigest, Tpm2bSignatureCtx, TpmEccCurve,
+    TpmSt, TpmaObject, TpmiAlgHash, TpmiMldsaParms, TpmiStCommandTag, TpmtEccScheme, TpmtRsaScheme,
+    TpmtSigScheme, TpmtSignature, TpmtTkHashcheck, TpmtTkVerified, Unmarshal, UnmarshalCommand,
 };
 use zeroize::Zeroizing;
 
 use crate::Engine;
+use crate::attest::unmarshal_and_validate_signature;
 use crate::dispatch::MAX_RESPONSE_BODY;
 use crate::handler::crypto_ops::authorize_object_user;
 use crate::handler::{to_entity_handles, unmarshal_command};
@@ -43,21 +44,6 @@ fn position_limited_hierarchy(rc: TpmRc, pos: Position) -> TpmRc {
         TpmRc::SVN_LIMITED.with(pos)
     } else {
         rc
-    }
-}
-
-/// Returns the embedded `TPMI_ALG_HASH` carried by `sig`, if any
-/// (Part 2 §11.3.5–§11.3.6).
-fn signature_hash_alg(sig: TpmtSignature<'_>) -> Option<TpmiAlgHash> {
-    match sig {
-        TpmtSignature::Hmac(ha) => Some(ha.hash_alg()),
-        TpmtSignature::Rsassa(s) | TpmtSignature::Rsapss(s) => Some(s.hash),
-        TpmtSignature::Ecdsa(s)
-        | TpmtSignature::Ecdaa(s)
-        | TpmtSignature::Sm2(s)
-        | TpmtSignature::Ecschnorr(s) => Some(s.hash),
-        TpmtSignature::HashMldsa(s) => Some(s.hash),
-        TpmtSignature::Eddsa(_) | TpmtSignature::HashEddsa(_) | TpmtSignature::Mldsa(_) => None,
     }
 }
 
@@ -169,7 +155,7 @@ fn build_verified_ticket<'a, P: Platform>(
 ///
 /// Implements v185 digest signing for pure ML-DSA (`allowExternalMu`),
 /// HashML-DSA (with optional `context`), RSA (`RSASSA` / `RSAPSS`), and ECC
-/// (`ECDSA`, `SM2`, and Curve25519 `Hash-EdDSA`).
+/// (`ECDSA` and Curve25519 `Hash-EdDSA`).
 pub(crate) fn sign_digest<P: Platform>(
     engine: &mut Engine<'_, P>,
     _locality: Locality,
@@ -263,7 +249,6 @@ pub(crate) fn sign_digest<P: Platform>(
         ObjectKey::Ecc { parms, .. } => {
             let (sig_scheme, hash_alg) = match parms.scheme {
                 Some(TpmtEccScheme::Ecdsa(h)) => (TpmtSigScheme::Ecdsa(h), h),
-                Some(TpmtEccScheme::Sm2(h)) => (TpmtSigScheme::Sm2(h), h),
                 Some(TpmtEccScheme::HashEddsa) => {
                     // Part 1 §44.3.2: Curve25519 Hash-EdDSA uses 64-byte SHA-512;
                     // Curve448 Hash-EdDSA uses SHAKE256-512 which has no
@@ -341,7 +326,7 @@ pub(crate) fn sign_digest<P: Platform>(
 /// (`allowExternalMu`, returning a NULL `TPM_ST_VERIFIED` ticket per v185
 /// errata), HashML-DSA (with optional `context`, returning a NULL
 /// `TPM_ST_VERIFIED` ticket when `context` is non-empty), RSA (`RSASSA` /
-/// `RSAPSS`), and ECC (`ECDSA`, `SM2`, and Curve25519 `Hash-EdDSA`), returning
+/// `RSAPSS`), and ECC (`ECDSA` and Curve25519 `Hash-EdDSA`), returning
 /// an HMAC-signed `TPM_ST_DIGEST_VERIFIED` ticket unless in `TPM_RH_NULL`
 /// (which returns a NULL `TPM_ST_VERIFIED` ticket).
 pub(crate) fn verify_digest_signature<P: Platform>(
@@ -355,14 +340,19 @@ pub(crate) fn verify_digest_signature<P: Platform>(
     engine.ensure_object_loaded(raw_handles[0], Position::handle(1), false)?;
     let obj = engine.resolve_object(raw_handles[0], Position::handle(1))?;
     let sessions = parse_sessions(tag, &mut body, 0, &engine.state.sessions)?;
-    let handles = to_entity_handles(raw_handles);
-    let cmd: VerifyDigestSignature<'_> = unmarshal_command(&handles, body)?;
-    // Part 2 §9.31, §11.3.6 / Part 3 §5.8.2: validate that any `TPMI_ALG_HASH`
-    // embedded in `cmd.signature` (Parameter 3) is supported by `P::Crypto::Hash`
-    // during parameter unmarshaling, before command actions.
-    if let Some(sig_hash) = signature_hash_alg(cmd.signature) {
-        check_hash_supported::<P::Crypto>(sig_hash)
-            .map_err(|e| e.map_unsupported(TpmRc::HASH.with(Position::parameter(3))))?;
+
+    // Unmarshal and validate command parameters in strict wire order
+    // (P1: `context`, P2: `digest`, P3: `signature`, Part 2 §9.37 & §11.3.6,
+    // Part 3 §5.8.2): validate `sigAlg` (`TPM_RC_SCHEME + P3`) before reading
+    // union details and validate any embedded `TPMI_ALG_HASH` (`TPM_RC_HASH + P3`).
+    let context =
+        Tpm2bSignatureCtx::unmarshal(&mut body).map_err(|e| e.with(Position::parameter(1)))?;
+    let digest_param =
+        Tpm2bDigest::unmarshal(&mut body).map_err(|e| e.with(Position::parameter(2)))?;
+    let signature =
+        unmarshal_and_validate_signature::<P::Crypto>(&mut body, Position::parameter(3))?;
+    if !body.is_empty() {
+        return Err(TpmRc::SIZE.to_rc());
     }
 
     if obj.sequence.is_some() || !obj.object_attributes.contains(TpmaObject::SIGN_ENCRYPT) {
@@ -379,7 +369,7 @@ pub(crate) fn verify_digest_signature<P: Platform>(
         return Err(TpmRc::ATTRIBUTES.with(Position::handle(1)));
     }
 
-    let digest = cmd.digest.as_slice();
+    let digest = digest_param.as_slice();
     let mut ticket_buf = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
 
     let validation = match &obj.key {
@@ -389,17 +379,17 @@ pub(crate) fn verify_digest_signature<P: Platform>(
             if !parms.allow_external_mu || obj.object_attributes.contains(TpmaObject::RESTRICTED) {
                 return Err(TpmRc::ATTRIBUTES.with(Position::handle(1)));
             }
-            if !cmd.context.as_slice().is_empty() {
+            if !context.as_slice().is_empty() {
                 return Err(TpmRc::VALUE.with(Position::parameter(1)));
             }
             if digest.len() != TpmiMldsaParms::MU_BYTES {
                 return Err(TpmRc::SIZE.with(Position::parameter(2)));
             }
-            if !matches!(cmd.signature, TpmtSignature::Mldsa(_)) {
+            if !matches!(signature, TpmtSignature::Mldsa(_)) {
                 return Err(TpmRc::SCHEME.with(Position::parameter(3)));
             }
             let valid = public
-                .verify(&[], digest, cmd.signature)
+                .verify(&[], digest, signature)
                 .map_err(|e| e.map_unsupported(TpmRc::EXT_MU.with(Position::parameter(2))))?;
             if !valid {
                 return Err(TpmRc::SIGNATURE.with(Position::parameter(3)));
@@ -417,17 +407,17 @@ pub(crate) fn verify_digest_signature<P: Platform>(
             if digest.len() != hash_alg.digest_size() {
                 return Err(TpmRc::SIZE.with(Position::parameter(2)));
             }
-            match cmd.signature {
+            match signature {
                 TpmtSignature::HashMldsa(sig) if sig.hash == hash_alg => {}
                 _ => return Err(TpmRc::SCHEME.with(Position::parameter(3))),
             }
             let valid = public
-                .verify(cmd.context.as_slice(), digest, cmd.signature)
+                .verify(context.as_slice(), digest, signature)
                 .map_err(|e| e.map_unsupported(TpmRc::SCHEME.with(Position::handle(1))))?;
             if !valid {
                 return Err(TpmRc::SIGNATURE.with(Position::parameter(3)));
             }
-            if cmd.context.as_slice().is_empty() {
+            if context.as_slice().is_empty() {
                 build_verified_ticket(
                     engine,
                     obj.hierarchy,
@@ -453,14 +443,14 @@ pub(crate) fn verify_digest_signature<P: Platform>(
             };
             check_hash_supported::<P::Crypto>(hash_alg)
                 .map_err(|e| e.map_unsupported(TpmRc::HASH.with(Position::handle(1))))?;
-            if !cmd.context.as_slice().is_empty() {
+            if !context.as_slice().is_empty() {
                 return Err(TpmRc::VALUE.with(Position::parameter(1)));
             }
             if digest.len() != hash_alg.digest_size() {
                 return Err(TpmRc::SIZE.with(Position::parameter(2)));
             }
             let sig_matches = matches!(
-                (parms.scheme, cmd.signature),
+                (parms.scheme, signature),
                 (Some(TpmtRsaScheme::Rsassa(h)), TpmtSignature::Rsassa(sig))
                     | (Some(TpmtRsaScheme::Rsapss(h)), TpmtSignature::Rsapss(sig))
                     if sig.hash == h
@@ -469,7 +459,7 @@ pub(crate) fn verify_digest_signature<P: Platform>(
                 return Err(TpmRc::SCHEME.with(Position::parameter(3)));
             }
             let valid = public
-                .verify(digest, cmd.signature)
+                .verify(digest, signature)
                 .map_err(|e| e.map_unsupported(TpmRc::SCHEME.with(Position::handle(1))))?;
             if !valid {
                 return Err(TpmRc::SIGNATURE.with(Position::parameter(3)));
@@ -485,7 +475,7 @@ pub(crate) fn verify_digest_signature<P: Platform>(
         }
         ObjectKey::Ecc { parms, public, .. } => {
             let hash_alg = match parms.scheme {
-                Some(TpmtEccScheme::Ecdsa(h) | TpmtEccScheme::Sm2(h)) => h,
+                Some(TpmtEccScheme::Ecdsa(h)) => h,
                 Some(TpmtEccScheme::HashEddsa) => {
                     if parms.curve_id != TpmEccCurve::Curve25519 {
                         return Err(TpmRc::SCHEME.with(Position::handle(1)));
@@ -496,26 +486,24 @@ pub(crate) fn verify_digest_signature<P: Platform>(
             };
             check_hash_supported::<P::Crypto>(hash_alg)
                 .map_err(|e| e.map_unsupported(TpmRc::HASH.with(Position::handle(1))))?;
-            if !cmd.context.as_slice().is_empty() {
+            if !context.as_slice().is_empty() {
                 return Err(TpmRc::VALUE.with(Position::parameter(1)));
             }
             if digest.len() != hash_alg.digest_size() {
                 return Err(TpmRc::SIZE.with(Position::parameter(2)));
             }
             let sig_matches = matches!(
-                (parms.scheme, cmd.signature),
-                (Some(TpmtEccScheme::Ecdsa(h)), TpmtSignature::Ecdsa(sig))
-                    | (Some(TpmtEccScheme::Sm2(h)), TpmtSignature::Sm2(sig))
-                    if sig.hash == h
+                (parms.scheme, signature),
+                (Some(TpmtEccScheme::Ecdsa(h)), TpmtSignature::Ecdsa(sig)) if sig.hash == h
             ) || matches!(
-                (parms.scheme, cmd.signature),
+                (parms.scheme, signature),
                 (Some(TpmtEccScheme::HashEddsa), TpmtSignature::HashEddsa(_))
             );
             if !sig_matches {
                 return Err(TpmRc::SCHEME.with(Position::parameter(3)));
             }
             let valid = public
-                .verify(digest, cmd.signature)
+                .verify(digest, signature)
                 .map_err(|e| e.map_unsupported(TpmRc::SCHEME.with(Position::handle(1))))?;
             if !valid {
                 return Err(TpmRc::SIGNATURE.with(Position::parameter(3)));

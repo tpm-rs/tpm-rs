@@ -68,7 +68,7 @@ impl<'a> UnmarshalCommand<'a> for CreatePrimary<'a> {
         Ok(Self {
             primary_handle: try_from_entity_handle::<1, _>(primary_handle)?,
             in_sensitive: unmarshal_parameter::<1, _>(src, None)?,
-            in_public: unmarshal_parameter::<2, _>(src, Some(Tpm2bPublic::validate_name_alg))?,
+            in_public: unmarshal_parameter::<2, _>(src, None)?,
             outside_info: unmarshal_parameter::<3, _>(src, None)?,
             creation_pcr: unmarshal_parameter::<4, _>(src, None)?,
         })

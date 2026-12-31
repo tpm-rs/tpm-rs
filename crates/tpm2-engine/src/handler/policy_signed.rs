@@ -6,189 +6,23 @@
 //! asymmetric schemes).
 
 use tpm2::commands::{PolicySigned, responses};
-use tpm2::crypto::backend::{EccCurve, PrivateKey, Random};
-use tpm2::crypto::{Crypto, CryptoError, HmacContext, check_hash_supported, hash};
+use tpm2::crypto::{Crypto, check_hash_supported, hash};
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{
-    Handle, Locality, Name, Tpm2bDigest, Tpm2bTimeout, TpmCc, TpmEccCurve, TpmSt, TpmaObject,
-    TpmiAlgHash, TpmiStCommandTag, TpmtEccScheme, TpmtHaBuf, TpmtRsaScheme, TpmtSignature,
-    TpmtTkAuth, UnmarshalCommand,
+    Handle, Locality, Name, Tpm2bDigest, Tpm2bNonce, Tpm2bTimeout, TpmCc, TpmEccCurve, TpmSt,
+    TpmaObject, TpmiAlgHash, TpmiStCommandTag, TpmtEccScheme, TpmtHaBuf, TpmtRsaScheme,
+    TpmtSignature, TpmtTkAuth, Unmarshal, UnmarshalCommand,
 };
 
 use crate::Engine;
+use crate::attest::unmarshal_and_validate_signature;
 use crate::dispatch::MAX_RESPONSE_BODY;
-use crate::handler::{to_entity_handles, unmarshal_command};
 use crate::object::{LoadedObject, ObjectKey};
 use crate::platform::Platform;
 use crate::policy::{
     AUTH_TIMEOUT_SIZE, compute_auth_timeout, encode_auth_timeout, extend_policy_digest_two_step,
 };
 use crate::session::{marshal_response_with_sessions, parse_sessions};
-
-/// Zero buffer in `.bss` used to probe backend `PrivateKey::load_public`
-/// support without stack overhead (sized to the largest `PUB_SIZE`: ML-DSA-87,
-/// 2592 bytes).
-static ZERO_KEY_PROBE: [u8; 2592] = [0u8; 2592];
-
-/// Standard GB/T 32918.5-2017 `SM2_P256` generator point `G = (x_G || y_G)`
-/// used to probe whether a backend implements `SM2` signature verification.
-const SM2_P256_G: [u8; 64] = [
-    // x_G
-    0x32, 0xC4, 0xAE, 0x2C, 0x1F, 0x19, 0x81, 0x19, 0x5F, 0x99, 0x04, 0x46, 0x6A, 0x39, 0xC9, 0x94,
-    0x8F, 0xE3, 0x0B, 0xBF, 0xF2, 0x66, 0x0B, 0xE1, 0x71, 0x5A, 0x45, 0x89, 0x33, 0x4C, 0x74, 0xC7,
-    // y_G
-    0xBC, 0x37, 0x36, 0xA2, 0xF4, 0xF6, 0x77, 0x9C, 0x59, 0xBD, 0xCE, 0xE3, 0x6B, 0x69, 0x21, 0x53,
-    0xD0, 0xA9, 0x87, 0x7C, 0xC6, 0x2A, 0x47, 0x40, 0x02, 0xDF, 0x32, 0xE5, 0x21, 0x39, 0xF0, 0xA0,
-];
-
-fn probe_key_supported<const PUB: usize, const PRIV: usize, R, Params, K>(
-    params: Params,
-) -> Result<bool, CryptoError>
-where
-    R: Random + ?Sized,
-    K: PrivateKey<PUB, PRIV, R, Params>,
-{
-    let zero: &[u8; PUB] = ZERO_KEY_PROBE[..PUB]
-        .try_into()
-        .map_err(|_| CryptoError::Internal)?;
-    match K::load_public(params, zero) {
-        Ok(_) => Ok(true),
-        Err(CryptoError::Unsupported) => Ok(false),
-        Err(CryptoError::Internal) => Err(CryptoError::Internal),
-    }
-}
-
-fn rsa_supported<C: Crypto>() -> Result<bool, CryptoError> {
-    Ok(probe_key_supported::<256, 128, C, u32, C::Rsa2048>(65537)?
-        || probe_key_supported::<384, 192, C, u32, C::Rsa3072>(65537)?
-        || probe_key_supported::<512, 256, C, u32, C::Rsa4096>(65537)?
-        || probe_key_supported::<128, 64, C, u32, C::Rsa1024>(65537)?)
-}
-
-fn ecdsa_supported<C: Crypto>() -> Result<bool, CryptoError> {
-    if probe_key_supported::<64, 32, C, (), C::NistP256>(())?
-        || probe_key_supported::<96, 48, C, (), C::NistP384>(())?
-        || probe_key_supported::<132, 66, C, (), C::NistP521>(())?
-        || probe_key_supported::<56, 28, C, (), C::NistP224>(())?
-        || probe_key_supported::<48, 24, C, (), C::NistP192>(())?
-        || probe_key_supported::<64, 32, C, (), C::BpP256R1>(())?
-        || probe_key_supported::<96, 48, C, (), C::BpP384R1>(())?
-        || probe_key_supported::<128, 64, C, (), C::BpP512R1>(())?
-        || probe_key_supported::<64, 32, C, (), C::BNP256>(())?
-        || probe_key_supported::<160, 80, C, (), C::BNP638>(())?
-    {
-        return Ok(true);
-    }
-    match C::SM2P256::load_public((), &SM2_P256_G) {
-        Ok(Some(pk)) => match C::SM2P256::verify(&pk, &[0u8; 32], &[0u8; 32], &[0u8; 32]) {
-            Ok(_) => Ok(true),
-            Err(CryptoError::Unsupported) => Ok(false),
-            Err(CryptoError::Internal) => Err(CryptoError::Internal),
-        },
-        Ok(None) | Err(CryptoError::Unsupported) => Ok(false),
-        Err(CryptoError::Internal) => Err(CryptoError::Internal),
-    }
-}
-
-fn sm2_supported<C: Crypto>() -> Result<bool, CryptoError> {
-    match C::SM2P256::load_public((), &SM2_P256_G) {
-        Ok(Some(pk)) => match C::SM2P256::sm2_verify(&pk, &[0u8; 32], &[0u8; 32], &[0u8; 32]) {
-            Ok(_) => Ok(true),
-            Err(CryptoError::Unsupported) => Ok(false),
-            Err(CryptoError::Internal) => Err(CryptoError::Internal),
-        },
-        Ok(None) | Err(CryptoError::Unsupported) => Ok(false),
-        Err(CryptoError::Internal) => Err(CryptoError::Internal),
-    }
-}
-
-fn mldsa_supported<C: Crypto>() -> Result<bool, CryptoError> {
-    Ok(probe_key_supported::<1312, 32, C, (), C::Mldsa44>(())?
-        || probe_key_supported::<1952, 32, C, (), C::Mldsa65>(())?
-        || probe_key_supported::<2592, 32, C, (), C::Mldsa87>(())?)
-}
-
-/// Validates backend support for `cmd.auth` (`TPMT_SIGNATURE`) at
-/// parameter-unmarshaling time, including on trial sessions (Part 2 §9.37 &
-/// §11.3.6, Part 3 §5.8.2): checks `sigAlg` (`TPM_RC_SCHEME + P5`) first, then
-/// any embedded `TPMI_ALG_HASH` (`TPM_RC_HASH + P5`).
-fn validate_signature_params<C: Crypto>(auth: TpmtSignature<'_>) -> Result<(), TpmRc> {
-    let scheme_err = TpmRc::SCHEME.with(Position::parameter(5));
-    let hash_err = TpmRc::HASH.with(Position::parameter(5));
-
-    match auth {
-        TpmtSignature::Ecdaa(_) | TpmtSignature::Ecschnorr(_) => return Err(scheme_err),
-        TpmtSignature::Hmac(ha) => {
-            let h = ha.hash_alg();
-            match HmacContext::<C>::new(h, &[]) {
-                Ok(_) => {
-                    check_hash_supported::<C>(h).map_err(|e| e.map_unsupported(hash_err))?;
-                }
-                Err(CryptoError::Internal) => return Err(TpmRc::FAILURE),
-                Err(CryptoError::Unsupported) => {
-                    let mut any_hmac = false;
-                    for &cand in TpmiAlgHash::ALL {
-                        match HmacContext::<C>::new(cand, &[]) {
-                            Ok(_) => {
-                                any_hmac = true;
-                                break;
-                            }
-                            Err(CryptoError::Unsupported) => {}
-                            Err(CryptoError::Internal) => return Err(TpmRc::FAILURE),
-                        }
-                    }
-                    return Err(if any_hmac { hash_err } else { scheme_err });
-                }
-            }
-        }
-        TpmtSignature::Rsassa(sig) | TpmtSignature::Rsapss(sig) => {
-            if !rsa_supported::<C>().map_err(|_| TpmRc::FAILURE)? {
-                return Err(scheme_err);
-            }
-            check_hash_supported::<C>(sig.hash).map_err(|e| e.map_unsupported(hash_err))?;
-        }
-        TpmtSignature::Ecdsa(sig) => {
-            if !ecdsa_supported::<C>().map_err(|_| TpmRc::FAILURE)? {
-                return Err(scheme_err);
-            }
-            check_hash_supported::<C>(sig.hash).map_err(|e| e.map_unsupported(hash_err))?;
-        }
-        TpmtSignature::Sm2(sig) => {
-            if !sm2_supported::<C>().map_err(|_| TpmRc::FAILURE)? {
-                return Err(scheme_err);
-            }
-            check_hash_supported::<C>(sig.hash).map_err(|e| e.map_unsupported(hash_err))?;
-        }
-        TpmtSignature::Eddsa(_) => {
-            let ok = probe_key_supported::<32, 32, C, (), C::Ed25519>(())
-                .map_err(|_| TpmRc::FAILURE)?
-                || probe_key_supported::<57, 57, C, (), C::Ed448>(())
-                    .map_err(|_| TpmRc::FAILURE)?;
-            if !ok {
-                return Err(scheme_err);
-            }
-        }
-        TpmtSignature::HashEddsa(_) => {
-            if !probe_key_supported::<32, 32, C, (), C::Ed25519>(()).map_err(|_| TpmRc::FAILURE)? {
-                return Err(scheme_err);
-            }
-            check_hash_supported::<C>(TpmiAlgHash::Sha512)
-                .map_err(|e| e.map_unsupported(scheme_err))?;
-        }
-        TpmtSignature::Mldsa(_) => {
-            if !mldsa_supported::<C>().map_err(|_| TpmRc::FAILURE)? {
-                return Err(scheme_err);
-            }
-        }
-        TpmtSignature::HashMldsa(sig) => {
-            if !mldsa_supported::<C>().map_err(|_| TpmRc::FAILURE)? {
-                return Err(scheme_err);
-            }
-            check_hash_supported::<C>(sig.hash).map_err(|e| e.map_unsupported(hash_err))?;
-        }
-    }
-    Ok(())
-}
 
 /// Validated asymmetric signing plan for `TPM2_PolicySigned`.
 enum PolicySignedScheme {
@@ -240,10 +74,6 @@ fn validate_policy_signed_key<C: Crypto>(
                 return Err(TpmRc::SCHEME.with(Position::handle(1)));
             }
             (_, Some(TpmtEccScheme::Ecdsa(h))) => PolicySignedScheme::EccEcdsa(h),
-            // Part 1 §45.2.2.1–§45.2.2.3 & Part 3 §23.3.1: SM2 is a message-signing
-            // scheme requiring `Z_A` (with empty `ID_A`) over curve domain parameters
-            // `(a, b, x_G, y_G)`; reject until curve constants and `TPM2_SignSequence*`
-            // support are added rather than verifying `H(toBeSigned)` without `Z_A`.
             _ => return Err(TpmRc::SCHEME.with(Position::handle(1))),
         },
         ObjectKey::Mldsa { .. } => PolicySignedScheme::Mldsa,
@@ -380,12 +210,21 @@ pub(crate) fn policy_signed<P: Platform>(
     let is_trial = session.is_trial();
 
     let sessions = parse_sessions(tag, &mut body, 0, &engine.state.sessions)?;
-    let handles = to_entity_handles(raw_handles);
-    let cmd: PolicySigned<'_> = unmarshal_command(&handles, body)?;
 
-    // Validate backend signature-scheme and hash support for `cmd.auth` at
-    // parameter-unmarshaling time, including on trial sessions (Part 3 §5.8.2).
-    validate_signature_params::<P::Crypto>(cmd.auth)?;
+    // Unmarshal and validate command parameters in strict wire order
+    // (P1: `nonceTPM`, P2: `cpHashA`, P3: `policyRef`, P4: `expiration`,
+    // P5: `auth`, Part 2 §9.37 & §11.3.6, Part 3 §5.8.2), including on trial
+    // sessions.
+    let nonce_tpm = Tpm2bNonce::unmarshal(&mut body).map_err(|e| e.with(Position::parameter(1)))?;
+    let cp_hash_a =
+        Tpm2bDigest::unmarshal(&mut body).map_err(|e| e.with(Position::parameter(2)))?;
+    let policy_ref =
+        Tpm2bNonce::unmarshal(&mut body).map_err(|e| e.with(Position::parameter(3)))?;
+    let expiration = i32::unmarshal(&mut body).map_err(|e| e.with(Position::parameter(4)))?;
+    let auth = unmarshal_and_validate_signature::<P::Crypto>(&mut body, Position::parameter(5))?;
+    if !body.is_empty() {
+        return Err(TpmRc::SIZE.to_rc());
+    }
 
     let obj = engine
         .state
@@ -403,14 +242,14 @@ pub(crate) fn policy_signed<P: Platform>(
         auth_timeout = compute_auth_timeout(
             engine.state.time_ms,
             policy.start_time,
-            cmd.expiration,
-            cmd.nonce_tpm.as_slice(),
+            expiration,
+            nonce_tpm.as_slice(),
         );
         engine.policy_parameter_checks(
             session,
             auth_timeout,
-            cmd.cp_hash_a.as_slice(),
-            cmd.nonce_tpm.as_slice(),
+            cp_hash_a.as_slice(),
+            nonce_tpm.as_slice(),
             (
                 Position::parameter(1),
                 Position::parameter(2),
@@ -429,14 +268,14 @@ pub(crate) fn policy_signed<P: Platform>(
         let key_scheme = validate_policy_signed_key(obj)?;
 
         // toBeSigned = nonceTPM || expiration || cpHashA || policyRef
-        let exp_bytes = cmd.expiration.to_be_bytes();
+        let exp_bytes = expiration.to_be_bytes();
         let to_be_signed: [&[u8]; 4] = [
-            cmd.nonce_tpm.as_slice(),
+            nonce_tpm.as_slice(),
             &exp_bytes,
-            cmd.cp_hash_a.as_slice(),
-            cmd.policy_ref.as_slice(),
+            cp_hash_a.as_slice(),
+            policy_ref.as_slice(),
         ];
-        verify_policy_signature(obj, &key_scheme, &to_be_signed, cmd.auth)?;
+        verify_policy_signature(obj, &key_scheme, &to_be_signed, auth)?;
     }
 
     let auth_name_bytes = &name_buf[..auth_name_len];
@@ -445,14 +284,14 @@ pub(crate) fn policy_signed<P: Platform>(
     // (e.g. FW/SVN-limited) fail cleanly without partial state mutation.
     let mut ticket_buf = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
     let timeout_bytes: [u8; AUTH_TIMEOUT_SIZE];
-    let (timeout, policy_ticket) = if cmd.expiration < 0 && !is_trial {
-        let expires_on_reset = cmd.nonce_tpm.as_slice().is_empty();
+    let (timeout, policy_ticket) = if expiration < 0 && !is_trial {
+        let expires_on_reset = nonce_tpm.as_slice().is_empty();
         let ticket_digest = engine.compute_auth_ticket(
             TpmSt::AUTH_SIGNED,
             key_hierarchy,
             Position::handle(1),
-            cmd.cp_hash_a.as_slice(),
-            cmd.policy_ref.as_slice(),
+            cp_hash_a.as_slice(),
+            policy_ref.as_slice(),
             auth_name_bytes,
             auth_timeout,
             expires_on_reset,
@@ -478,13 +317,13 @@ pub(crate) fn policy_signed<P: Platform>(
         auth_hash,
         TpmCc::PolicySigned,
         auth_name_bytes,
-        cmd.policy_ref.as_slice(),
+        policy_ref.as_slice(),
     )?;
     policy.digest = new_digest;
     if !is_trial {
-        if !cmd.cp_hash_a.as_slice().is_empty() {
+        if !cp_hash_a.as_slice().is_empty() {
             policy.cp_hash =
-                Some(TpmtHaBuf::new(auth_hash, cmd.cp_hash_a.as_slice()).ok_or(TpmRc::FAILURE)?);
+                Some(TpmtHaBuf::new(auth_hash, cp_hash_a.as_slice()).ok_or(TpmRc::FAILURE)?);
         }
         if auth_timeout != 0 && (policy.timeout == 0 || policy.timeout > auth_timeout) {
             policy.timeout = auth_timeout;

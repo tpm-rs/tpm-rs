@@ -511,44 +511,6 @@ impl<'a> UnmarshalCommand<'a> for PolicyCommandCode {
     }
 }
 
-/// TPM2_PolicyPhysicalPresence (Command)
-#[doc(alias = "TPM2_PolicyPhysicalPresence")]
-#[doc(alias = "PolicyPhysicalPresence_In")]
-#[derive(Clone, Copy, PartialEq, Debug, Eq)]
-pub struct PolicyPhysicalPresence {
-    pub policy_session: Handle,
-}
-
-impl Command for PolicyPhysicalPresence {
-    const CMD_CODE: TpmCc = TpmCc::PolicyPhysicalPresence;
-    const NUM_HANDLES: usize = 1;
-    type HandleArray<T> = [T; 1];
-    fn handles(&self) -> [EntityHandle<'_>; 1] {
-        [EntityHandle::Handle(self.policy_session)]
-    }
-    type Response<'a> = ();
-}
-impl Marshal for PolicyPhysicalPresence {
-    const MAX_SIZE: usize = 0;
-    type MaxBuffer = [u8; 0];
-    fn marshal(&self, _: &mut Self::MaxBuffer) -> usize {
-        0
-    }
-}
-impl<'a> UnmarshalCommand<'a> for PolicyPhysicalPresence {
-    fn unmarshal_handles(src: &mut &[u8]) -> Result<[Handle; 1], TpmRc> {
-        Ok([unmarshal_handle::<1>(src, Handle::validate_policy_session)?])
-    }
-    fn unmarshal(
-        &[policy_session]: &[EntityHandle<'a>; 1],
-        _: &mut &'a [u8],
-    ) -> Result<Self, TpmRc> {
-        Ok(Self {
-            policy_session: try_from_entity_handle::<1, _>(policy_session)?,
-        })
-    }
-}
-
 /// TPM2_PolicyCpHash (Command)
 #[doc(alias = "TPM2_PolicyCpHash")]
 #[doc(alias = "PolicyCpHash_In")]

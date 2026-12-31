@@ -8,7 +8,7 @@ use common::{
 };
 use tpm2::commands::{GetCapability, GetTestResult, SelfTest, StartAuthSession, TestParms};
 use tpm2::crypto::backend::{
-    Cmac, Ecc, EccCurve, EdwardsCurve, Hash, HashState, Hmac, HmacState, Mldsa, MldsaKey, Mlkem,
+    Ecc, EccCurve, EdwardsCurve, Hash, HashState, Hmac, HmacState, Mldsa, MldsaKey, Mlkem,
     MlkemKey, PrivateKey, Random, Rsa, RsaKey, Symmetric, SymmetricState,
 };
 use tpm2::crypto::{Block, Crypto, CryptoError, Direction};
@@ -16,11 +16,10 @@ use tpm2::errors::{Position, TpmRc};
 use tpm2::{
     Alg, AlgSym, EntityHandle, Handle, Hkdf, Locality, Marshal, ResponseHeader, Tpm2bNonce, TpmCap,
     TpmCc, TpmEccCurve, TpmPt, TpmPtPcr, TpmSe, TpmSu, TpmaCc, TpmaMlParameterSet, TpmaPermanent,
-    TpmaStartupClear, TpmiAlgCipherMode, TpmiAlgHash, TpmiAlgSymMode, TpmiMldsaParms,
-    TpmiMlkemParms, TpmiRsaKeyBits, TpmsCapabilityData, TpmsEccParms, TpmsHashMldsaParms,
-    TpmsMldsaParms, TpmsMlkemParms, TpmsPcrSelect, TpmsRsaParms, TpmtEccScheme, TpmtHa,
-    TpmtKeyedHashScheme, TpmtPublicParms, TpmtRsaScheme, TpmtSymDefObject, Unmarshal,
-    UnmarshalResponse,
+    TpmaStartupClear, TpmiAlgCipherMode, TpmiAlgHash, TpmiMldsaParms, TpmiMlkemParms,
+    TpmiRsaKeyBits, TpmsCapabilityData, TpmsEccParms, TpmsHashMldsaParms, TpmsMldsaParms,
+    TpmsMlkemParms, TpmsPcrSelect, TpmsRsaParms, TpmtEccScheme, TpmtHa, TpmtKeyedHashScheme,
+    TpmtPublicParms, TpmtRsaScheme, TpmtSymDefObject, Unmarshal, UnmarshalResponse,
 };
 use tpm2_client::{ClientError, run_command};
 use tpm2_engine::nv::StorageError;
@@ -133,21 +132,6 @@ impl<R: Random + ?Sized> RsaKey<256, 128, R> for FakeKey {
     fn exponent(_: &Self::PublicKey) -> u32 {
         65537
     }
-    fn raw_encrypt(
-        _: &Self::PublicKey,
-        _: &[u8; 256],
-        _: &mut [u8; 256],
-    ) -> Result<Option<()>, CryptoError> {
-        Err(CryptoError::Unsupported)
-    }
-    fn raw_decrypt(
-        &self,
-        _: &mut R::Rng,
-        _: &[u8; 256],
-        _: &mut [u8; 256],
-    ) -> Result<Option<()>, CryptoError> {
-        Err(CryptoError::Unsupported)
-    }
     fn oaep_encrypt(
         _: &Self::PublicKey,
         _: &mut R::Rng,
@@ -163,22 +147,6 @@ impl<R: Random + ?Sized> RsaKey<256, 128, R> for FakeKey {
         _: &mut R::Rng,
         _: TpmiAlgHash,
         _: &[u8],
-        _: &[u8; 256],
-        _: &mut [u8; 256],
-    ) -> Result<Option<usize>, CryptoError> {
-        Err(CryptoError::Unsupported)
-    }
-    fn rsaes_encrypt(
-        _: &Self::PublicKey,
-        _: &mut R::Rng,
-        _: &[u8],
-        _: &mut [u8; 256],
-    ) -> Result<Option<()>, CryptoError> {
-        Err(CryptoError::Unsupported)
-    }
-    fn rsaes_decrypt(
-        &self,
-        _: &mut R::Rng,
         _: &[u8; 256],
         _: &mut [u8; 256],
     ) -> Result<Option<usize>, CryptoError> {
@@ -346,61 +314,34 @@ impl Random for PartialCrypto {
     type Drbg = TestRng;
 }
 impl Hash for PartialCrypto {
-    type Sha1 = !;
     type Sha256 = FakeHash32;
     type Sha384 = !;
     type Sha512 = !;
-    type Sm3_256 = !;
     type Sha3_256 = !;
     type Sha3_384 = FakeHash48;
     type Sha3_512 = !;
 }
 impl Hmac for PartialCrypto {
-    type Sha1 = !;
     type Sha256 = FakeHmac32;
     type Sha384 = !;
     type Sha512 = !;
-    type Sm3_256 = !;
     type Sha3_256 = !;
     type Sha3_384 = !;
     type Sha3_512 = !;
 }
-impl Cmac for PartialCrypto {
-    type Aes128 = !;
-    type Aes192 = !;
-    type Aes256 = !;
-    type Sm4_128 = !;
-    type Camellia128 = !;
-    type Camellia192 = !;
-    type Camellia256 = !;
-}
 impl Symmetric for PartialCrypto {
     type Aes128 = FakeAes128;
-    type Aes192 = !;
     type Aes256 = !;
-    type Sm4_128 = !;
-    type Camellia128 = !;
-    type Camellia192 = !;
-    type Camellia256 = !;
 }
 impl Rsa for PartialCrypto {
-    type Rsa1024 = !;
     type Rsa2048 = FakeKey;
     type Rsa3072 = !;
     type Rsa4096 = !;
 }
 impl Ecc for PartialCrypto {
-    type NistP192 = !;
-    type NistP224 = !;
     type NistP256 = FakeKey;
     type NistP384 = !;
     type NistP521 = !;
-    type BNP256 = !;
-    type BNP638 = !;
-    type SM2P256 = !;
-    type BpP256R1 = !;
-    type BpP384R1 = !;
-    type BpP512R1 = !;
     type Ed25519 = FakeKey;
     type Ed448 = !;
     type X25519 = !;
@@ -792,7 +733,7 @@ fn test_parms_partial_backend_and_364_rules() {
         TpmtPublicParms::KeyedHash(Some(TpmtKeyedHashScheme::Hmac(TpmiAlgHash::Sha256))),
         TpmtPublicParms::Sym(TpmtSymDefObject {
             alg: AlgSym::Aes128,
-            mode: Some(TpmiAlgSymMode::Cipher(TpmiAlgCipherMode::Cfb)),
+            mode: Some(TpmiAlgCipherMode::Cfb),
         }),
         TpmtPublicParms::Rsa(TpmsRsaParms {
             symmetric: None,
@@ -803,7 +744,7 @@ fn test_parms_partial_backend_and_364_rules() {
         TpmtPublicParms::Rsa(TpmsRsaParms {
             symmetric: Some(TpmtSymDefObject {
                 alg: AlgSym::Aes128,
-                mode: Some(TpmiAlgSymMode::Cipher(TpmiAlgCipherMode::Cfb)),
+                mode: Some(TpmiAlgCipherMode::Cfb),
             }),
             scheme: None,
             key_bits: TpmiRsaKeyBits::Rsa2048,
@@ -832,7 +773,7 @@ fn test_parms_partial_backend_and_364_rules() {
         TpmtPublicParms::Mlkem(TpmsMlkemParms {
             symmetric: Some(TpmtSymDefObject {
                 alg: AlgSym::Aes128,
-                mode: Some(TpmiAlgSymMode::Cipher(TpmiAlgCipherMode::Cfb)),
+                mode: Some(TpmiAlgCipherMode::Cfb),
             }),
             parameter_set: TpmiMlkemParms::Mlkem768,
         }),
@@ -854,29 +795,13 @@ fn test_parms_partial_backend_and_364_rules() {
             TpmtPublicParms::KeyedHash(Some(TpmtKeyedHashScheme::Hmac(TpmiAlgHash::Sha512))),
             TpmRc::HASH.with(p1),
         ),
-        // #364: CMAC mode rejected
-        (
-            TpmtPublicParms::Sym(TpmtSymDefObject {
-                alg: AlgSym::Aes128,
-                mode: Some(TpmiAlgSymMode::Cmac),
-            }),
-            TpmRc::MODE.with(p1),
-        ),
         // Unsupported AES key size (AES family supported -> TPM_RC_VALUE)
         (
             TpmtPublicParms::Sym(TpmtSymDefObject {
                 alg: AlgSym::Aes256,
-                mode: Some(TpmiAlgSymMode::Cipher(TpmiAlgCipherMode::Cfb)),
+                mode: Some(TpmiAlgCipherMode::Cfb),
             }),
             TpmRc::VALUE.with(p1),
-        ),
-        // Unsupported symmetric cipher family -> TPM_RC_SYMMETRIC
-        (
-            TpmtPublicParms::Sym(TpmtSymDefObject {
-                alg: AlgSym::Camellia128,
-                mode: Some(TpmiAlgSymMode::Cipher(TpmiAlgCipherMode::Cfb)),
-            }),
-            TpmRc::SYMMETRIC.with(p1),
         ),
         // Unsupported RSA key size
         (
@@ -1067,7 +992,7 @@ fn get_capability_algs_curves_and_commands() {
 
     startup(&mut engine, TpmSu::Clear).unwrap();
 
-    // TpmCap::Algs reflects PartialCrypto and omits CMAC (#364).
+    // TpmCap::Algs reflects PartialCrypto.
     let (more, data) = exec_get_cap(&mut engine, TpmCap::Algs, 0, 64, &mut rsp_buf).unwrap();
     assert!(!more);
     let TpmsCapabilityData::Algorithms(algs) = data else {
@@ -1085,10 +1010,7 @@ fn get_capability_algs_curves_and_commands() {
     assert!(ids.contains(&Alg::MLDSA));
     assert!(ids.contains(&Alg::HASH_MLDSA));
     assert!(ids.contains(&Alg::MLKEM));
-    assert!(!ids.contains(&Alg::SHA1));
     assert!(!ids.contains(&Alg::SHA512));
-    assert!(!ids.contains(&Alg::CAMELLIA));
-    assert!(!ids.contains(&Alg::CMAC));
 
     // Pagination on TpmCap::Algs.
     let (more, data) = exec_get_cap(&mut engine, TpmCap::Algs, 0, 2, &mut rsp_buf).unwrap();

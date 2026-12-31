@@ -17,22 +17,21 @@ categories.workspace = true
 # We enable all algorithms by default.
 default = [
     # Hash Algorithms
-    "sha1", "sha256", "sha384", "sha512", "sm3_256", "sha3_256", "sha3_384", "sha3_512",
+    "sha256", "sha384", "sha512", "sha3_256", "sha3_384", "sha3_512",
     # Symmetric Encryption Algorithms
-    "aes128", "aes192", "aes256", "sm4_128", "camellia128", "camellia192", "camellia256",
+    "aes128", "aes256",
     # Symmetric Encryption Modes
     "ctr", "ofb", "cbc", "ecb",
     # Base Algorithm Families
-    "cmac", "rsa", "ecc", "mldsa", "mlkem",
+    "rsa", "ecc", "mldsa", "mlkem",
     # RSA Key Sizes
-    "rsa1024", "rsa2048", "rsa3072", "rsa4096",
+    "rsa2048", "rsa3072", "rsa4096",
     # RSA Schemes
-    "rsassa", "rsapss", "rsaes",
+    "rsassa", "rsapss",
     # ECC Curves
-    "nist_p192", "nist_p224", "nist_p256", "nist_p384", "nist_p521", "bn_p256", "bn_p638",
-    "sm2_p256", "bp_p256_r1", "bp_p384_r1", "bp_p512_r1", "curve25519", "curve448",
+    "nist_p256", "nist_p384", "nist_p521", "curve25519", "curve448",
     # ECC Schemes
-    "ecdsa", "ecdaa", "ecschnorr", "eddsa", "hash_eddsa", "sm2", "ecmqv", "hkdf",
+    "ecdsa", "eddsa", "hash_eddsa", "hkdf",
     # ML-DSA Parameter Sets and Schemes
     "mldsa_44", "mldsa_65", "mldsa_87", "hash_mldsa",
     # ML-KEM Parameter Sets
@@ -40,23 +39,16 @@ default = [
 ]
 
 # Hash Algorithms
-sha1 = []
 sha256 = []
 sha384 = []
 sha512 = []
-sm3_256 = []
 sha3_256 = []
 sha3_384 = []
 sha3_512 = []
 
 # Symmetric Encryption Algorithms
 aes128 = []
-aes192 = []
 aes256 = []
-sm4_128 = []
-camellia128 = []
-camellia192 = []
-camellia256 = []
 
 # Symmetric Encryption Modes
 #
@@ -67,14 +59,12 @@ cbc = []
 ecb = []
 
 # Base Algorithm Families
-cmac = []
 rsa = [] # Enables OAEP, requires at least one RSA Key Size
 ecc = [] # Enables ECDH, requires at least one ECC Curve
 mldsa = [] # Requires at least one ML-DSA Parameter Set
 mlkem = [] # Requires at least one ML-KEM Parameter Set
 
 # RSA Key Sizes
-rsa1024 = ["rsa"]
 rsa2048 = ["rsa"]
 rsa3072 = ["rsa"]
 rsa4096 = ["rsa"]
@@ -84,20 +74,11 @@ rsa4096 = ["rsa"]
 # OAEP is always enabled with `rsa`, as the RSA secret sharing scheme.
 rsassa = ["rsa"]
 rsapss = ["rsa"]
-rsaes = ["rsa"]
 
 # ECC Curves
-nist_p192 = ["ecc"]
-nist_p224 = ["ecc"]
 nist_p256 = ["ecc"]
 nist_p384 = ["ecc"]
 nist_p521 = ["ecc"]
-bn_p256 = ["ecc"]
-bn_p638 = ["ecc"]
-sm2_p256 = ["ecc"]
-bp_p256_r1 = ["ecc"]
-bp_p384_r1 = ["ecc"]
-bp_p512_r1 = ["ecc"]
 curve25519 = ["ecc"]
 curve448 = ["ecc"]
 
@@ -105,12 +86,8 @@ curve448 = ["ecc"]
 #
 # ECDH is always enabled with `ecc`, as the ECC secret sharing scheme.
 ecdsa = ["ecc"]
-ecdaa = ["ecc"]
-ecschnorr = ["ecc"]
 eddsa = ["ecc"] # Requires Curve25519 or Curve448
 hash_eddsa = ["eddsa"] # Pre-hash EdDSA requires the pure variant.
-sm2 = ["ecc"] # SM2 signing and key exchange
-ecmqv = ["ecc"]
 hkdf = ["ecc"] # DHKEM (TPM2_Encapsulate / TPM2_Decapsulate)
 
 # ML-DSA Parameter Sets and Schemes
@@ -128,4 +105,4 @@ mlkem_1024 = ["mlkem"]
 bitflags = { workspace = true }
 
 [dev-dependencies]
-tpm2-rustcrypto = { path = "../tpm2-rustcrypto" }
+sha2 = { version = "0.11", default-features = false }

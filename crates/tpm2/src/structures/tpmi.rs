@@ -1,61 +1,11 @@
 use crate::{errors::UnmarshalError, *};
 
-/// `TPMI_ECC_KEY_EXCHANGE` interface type defined in TPM 2.0 Part 2: Structures
-///
-/// Selects an ECC key exchange scheme (`TPM_ALG_ECDH`, `TPM_ALG_ECMQV`, or `TPM_ALG_SM2`), used in `TPM2_ZGen_2Phase`.
-#[doc(alias = "TPMI_ECC_KEY_EXCHANGE")]
-#[derive(Copy, Clone, PartialEq, Eq, Debug)]
-pub enum TpmiEccKeyExchange {
-    #[cfg(feature = "ecc")]
-    Ecdh = Alg::ECDH.tag(),
-    #[cfg(feature = "ecmqv")]
-    Ecmqv = Alg::ECMQV.tag(),
-    #[cfg(feature = "sm2")]
-    Sm2 = Alg::SM2.tag(),
-}
-
-impl TryFrom<Alg> for TpmiEccKeyExchange {
-    type Error = UnmarshalError;
-    fn try_from(a: Alg) -> Result<Self, Self::Error> {
-        match a {
-            #[cfg(feature = "ecc")]
-            Alg::ECDH => Ok(Self::Ecdh),
-            #[cfg(feature = "ecmqv")]
-            Alg::ECMQV => Ok(Self::Ecmqv),
-            #[cfg(feature = "sm2")]
-            Alg::SM2 => Ok(Self::Sm2),
-            _ => Err(UnmarshalError::Scheme),
-        }
-    }
-}
-
-impl From<TpmiEccKeyExchange> for Alg {
-    fn from(scheme: TpmiEccKeyExchange) -> Self {
-        Alg::new(scheme as u16)
-    }
-}
-
-impl Marshal for TpmiEccKeyExchange {
-    const MAX_SIZE: usize = Alg::MAX_SIZE;
-    type MaxBuffer = [u8; Self::MAX_SIZE];
-
-    fn marshal(&self, dst: &mut Self::MaxBuffer) -> usize {
-        Alg::from(*self).marshal(dst)
-    }
-}
-
-impl<'a> Unmarshal<'a> for TpmiEccKeyExchange {
-    fn unmarshal(src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
-        Alg::unmarshal(src)?.try_into()
-    }
-}
-
-/// `TPMI_ALG_CIPHER_MODE` interface type defined in TPM 2.0 Part 2: Structures, Section 9.26 (Table 57).
+/// `TPMI_ALG_CIPHER_MODE` / `TPMI_ALG_SYM_MODE` interface type defined in TPM 2.0 Part 2: Structures, Sections 9.35 and 9.41.
 ///
 /// Selects a symmetric block cipher encryption mode of operation (CTR, OFB, CBC, CFB, or ECB).
-/// Unlike [`TpmiAlgSymMode`], this excludes `CMAC`.
 /// Note: `TPM_ALG_NULL` is represented as `Option<TpmiAlgCipherMode>::None`.
 #[doc(alias = "TPMI_ALG_CIPHER_MODE")]
+#[doc(alias = "TPMI_ALG_SYM_MODE")]
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
 pub enum TpmiAlgCipherMode {
     #[cfg(feature = "ctr")]
@@ -112,73 +62,15 @@ impl<'a> Unmarshal<'a> for Option<TpmiAlgCipherMode> {
     }
 }
 
-/// `TPMI_ALG_SYM_MODE` interface type defined in TPM 2.0 Part 2: Structures, Section 9.25 (Table 56).
-///
-/// Selects a symmetric block cipher mode of operation (CBC, CFB, ECB, OFB, CTR, or CMAC).
-/// Used in symmetric cipher definitions (`TPMT_SYM_DEF`, `TPMT_SYM_DEF_OBJECT`).
-/// Note: `TPM_ALG_NULL` is represented as `Option<TpmiAlgSymMode>::None`.
-#[doc(alias = "TPMI_ALG_SYM_MODE")]
-#[derive(Copy, Clone, PartialEq, Eq, Debug)]
-pub enum TpmiAlgSymMode {
-    #[cfg(feature = "cmac")]
-    Cmac,
-    Cipher(TpmiAlgCipherMode),
-}
-
-impl From<TpmiAlgCipherMode> for TpmiAlgSymMode {
-    fn from(mode: TpmiAlgCipherMode) -> Self {
-        Self::Cipher(mode)
-    }
-}
-
-impl TryFrom<Alg> for Option<TpmiAlgSymMode> {
-    type Error = UnmarshalError;
-    fn try_from(a: Alg) -> Result<Self, Self::Error> {
-        match a {
-            #[cfg(feature = "cmac")]
-            Alg::CMAC => Ok(Some(TpmiAlgSymMode::Cmac)),
-            other => Option::<TpmiAlgCipherMode>::try_from(other).map(|m| m.map(Into::into)),
-        }
-    }
-}
-
-impl From<Option<TpmiAlgSymMode>> for Alg {
-    fn from(mode: Option<TpmiAlgSymMode>) -> Self {
-        match mode {
-            #[cfg(feature = "cmac")]
-            Some(TpmiAlgSymMode::Cmac) => Alg::CMAC,
-            Some(TpmiAlgSymMode::Cipher(c)) => Alg::from(Some(c)),
-            None => Alg::NULL,
-        }
-    }
-}
-
-impl Marshal for Option<TpmiAlgSymMode> {
-    const MAX_SIZE: usize = Alg::MAX_SIZE;
-    type MaxBuffer = [u8; Self::MAX_SIZE];
-
-    fn marshal(&self, dst: &mut Self::MaxBuffer) -> usize {
-        Alg::from(*self).marshal(dst)
-    }
-}
-
-impl<'a> Unmarshal<'a> for Option<TpmiAlgSymMode> {
-    fn unmarshal(src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
-        Alg::unmarshal(src)?.try_into()
-    }
-}
-
 /// `TPMI_RSA_KEY_BITS`: the number of bits in an RSA key's modulus.
 ///
 /// While [Part 2: Structures] allows for an implementation to support any
-/// set of RSA key sizes, this implementation only allows for RSA keys sizes of
-/// 1024, 2048, 3072, and 4096 (each controlled by the corresponding `rsa*`
-/// Cargo feature).
+/// set of RSA key sizes, this implementation only allows for RSA key sizes of
+/// 2048, 3072, and 4096 (each controlled by the corresponding `rsa*` Cargo
+/// feature).
 #[doc(alias = "TPMI_RSA_KEY_BITS")]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum TpmiRsaKeyBits {
-    #[cfg(feature = "rsa1024")]
-    Rsa1024 = 1024,
     #[cfg(feature = "rsa2048")]
     Rsa2048 = 2048,
     #[cfg(feature = "rsa3072")]
@@ -189,8 +81,6 @@ pub enum TpmiRsaKeyBits {
 
 impl TpmiRsaKeyBits {
     pub const ALL: &[Self] = &[
-        #[cfg(feature = "rsa1024")]
-        Self::Rsa1024,
         #[cfg(feature = "rsa2048")]
         Self::Rsa2048,
         #[cfg(feature = "rsa3072")]
@@ -457,21 +347,17 @@ impl<'a> Unmarshal<'a> for TpmiStCommandTag {
 
 /// `TPMI_ALG_HASH` interface type defined in TPM 2.0 Part 2: Structures, Section 9.21 (Table 52).
 ///
-/// Selects a hash algorithm (SHA1, SHA256, SHA384, SHA512, SM3_256, etc.).
+/// Selects a hash algorithm (SHA256, SHA384, SHA512, SHA3-256/384/512).
 /// Note: `TPM_ALG_NULL` is represented as `Option<TpmiAlgHash>::None`.
 #[doc(alias = "TPMI_ALG_HASH")]
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
 pub enum TpmiAlgHash {
-    #[cfg(feature = "sha1")]
-    Sha1 = Alg::SHA1.tag(),
     #[cfg(feature = "sha256")]
     Sha256 = Alg::SHA256.tag(),
     #[cfg(feature = "sha384")]
     Sha384 = Alg::SHA384.tag(),
     #[cfg(feature = "sha512")]
     Sha512 = Alg::SHA512.tag(),
-    #[cfg(feature = "sm3_256")]
-    Sm3_256 = Alg::SM3_256.tag(),
     #[cfg(feature = "sha3_256")]
     Sha3_256 = Alg::SHA3_256.tag(),
     #[cfg(feature = "sha3_384")]
@@ -483,16 +369,12 @@ pub enum TpmiAlgHash {
 impl TpmiAlgHash {
     /// All compile-time enabled hash algorithms, in ascending algorithm-ID order.
     pub const ALL: &[Self] = &[
-        #[cfg(feature = "sha1")]
-        Self::Sha1,
         #[cfg(feature = "sha256")]
         Self::Sha256,
         #[cfg(feature = "sha384")]
         Self::Sha384,
         #[cfg(feature = "sha512")]
         Self::Sha512,
-        #[cfg(feature = "sm3_256")]
-        Self::Sm3_256,
         #[cfg(feature = "sha3_256")]
         Self::Sha3_256,
         #[cfg(feature = "sha3_384")]
@@ -513,16 +395,12 @@ impl TpmiAlgHash {
     /// the amount of hash-dependent conditional compilation.
     const fn info(self) -> (usize, usize) {
         match self {
-            #[cfg(feature = "sha1")]
-            Self::Sha1 => (20, 64),
             #[cfg(feature = "sha256")]
             Self::Sha256 => (32, 64),
             #[cfg(feature = "sha384")]
             Self::Sha384 => (48, 128),
             #[cfg(feature = "sha512")]
             Self::Sha512 => (64, 128),
-            #[cfg(feature = "sm3_256")]
-            Self::Sm3_256 => (32, 64),
             #[cfg(feature = "sha3_256")]
             Self::Sha3_256 => (32, 136),
             #[cfg(feature = "sha3_384")]

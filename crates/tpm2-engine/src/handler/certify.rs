@@ -4,14 +4,14 @@ use tpm2::commands::{Certify, responses};
 use tpm2::crypto::{MAX_SIGNATURE_BYTES, SignatureBuffer};
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{
-    Handle, Locality, Marshal, Name, Tpm2b, TpmiStCommandTag, TpmsAttest, TpmsCertifyInfo,
-    TpmtSigScheme, TpmuAttest, UnmarshalCommand,
+    Handle, Locality, Marshal, Tpm2b, Tpm2bData, TpmiStCommandTag, TpmsAttest, TpmsCertifyInfo,
+    TpmuAttest, Unmarshal, UnmarshalCommand,
 };
 
 use crate::Engine;
-use crate::attest::{resolve_attest_scheme, validate_in_scheme};
+use crate::attest::{resolve_attest_scheme, unmarshal_and_validate_in_scheme};
 use crate::dispatch::MAX_RESPONSE_BODY;
-use crate::handler::{marshal_response, to_entity_handles, unmarshal_command};
+use crate::handler::marshal_response;
 use crate::platform::Platform;
 
 /// Handles `TPM2_Certify` (Part 3, Section 18.2).
@@ -45,14 +45,20 @@ pub(crate) fn certify<P: Platform>(
         return Err(TpmRc::AUTH_UNAVAILABLE);
     }
 
-    let handles = to_entity_handles(raw_handles);
-    let cmd: Certify<'_> = unmarshal_command(&handles, body)?;
-    validate_in_scheme::<P::Crypto>(cmd.in_scheme, Position::parameter(2))?;
+    // Unmarshal and validate command parameters in strict wire order
+    // (P1: `qualifyingData`, P2: `inScheme`, Part 2 §9.37 & Part 3 §5.8.2).
+    let qualifying_data =
+        Tpm2bData::unmarshal(&mut body).map_err(|e| e.with(Position::parameter(1)))?;
+    let in_scheme =
+        unmarshal_and_validate_in_scheme::<P::Crypto>(&mut body, Position::parameter(2))?;
+    if !body.is_empty() {
+        return Err(TpmRc::SIZE.to_rc());
+    }
 
     // 1. Validate signer key and scheme first (matching TCG reference order).
     let actual_scheme = resolve_attest_scheme(
         signer,
-        cmd.in_scheme,
+        in_scheme,
         Position::handle(2),
         Position::parameter(2),
     )?;
@@ -63,16 +69,11 @@ pub(crate) fn certify<P: Platform>(
     }
 
     // 3. Build and marshal `TPMS_ATTEST`.
-    let qualified_name = if matches!(actual_scheme, Some(TpmtSigScheme::Ecdaa(_))) {
-        Name::Empty
-    } else {
-        certified.qualified_name.as_name()
-    };
     let mut attest = TpmsAttest::new(TpmuAttest::Certify(TpmsCertifyInfo {
         name: certified.name.as_name(),
-        qualified_name,
+        qualified_name: certified.qualified_name.as_name(),
     }));
-    engine.fill_in_attest_info(&mut attest, signer, actual_scheme, cmd.qualifying_data)?;
+    engine.fill_in_attest_info(&mut attest, signer, actual_scheme, qualifying_data)?;
 
     let mut attest_buf = [0u8; TpmsAttest::MAX_SIZE];
     let attest_len = attest.marshal(&mut attest_buf);

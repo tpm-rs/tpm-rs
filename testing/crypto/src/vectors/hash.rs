@@ -2,17 +2,8 @@
 
 use hex_literal::hex;
 
-/// 448-bit message from FIPS 180-2 / GB/T 32905 examples.
+/// 448-bit message from FIPS 180-2 examples.
 pub const MSG_448: &[u8] = b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq";
-
-/// `(message, digest)` pairs for Sha1 (hashlib).
-pub const SHA1: &[(&[u8], &[u8])] = &[
-    (b"", &hex!("da39a3ee5e6b4b0d3255bfef95601890afd80709")),
-    (b"abc", &hex!("a9993e364706816aba3e25717850c26c9cd0d89d")),
-    (MSG_448, &hex!("84983e441c3bd26ebaae4aa1f95129e5e54670f1")),
-];
-/// Sha1 digest of one million `'a'` bytes.
-pub const SHA1_MILLION_A: [u8; 20] = hex!("34aa973cd4c4daa4f61eeb2bdbad27316534016f");
 
 /// `(message, digest)` pairs for Sha256 (hashlib).
 pub const SHA256: &[(&[u8], &[u8])] = &[
@@ -92,25 +83,6 @@ pub const SHA512_MILLION_A: [u8; 64] = hex!(
     "e718483d0ce769644e2e42c7bc15b4638e1f98b13b2044285632a803afa973eb"
     "de0ff244877ea60a4cb0432ce577c31beb009c5c2c49aa2e4eadb217ad8cc09b"
 );
-
-/// `(message, digest)` pairs for Sm3_256 (hashlib).
-pub const SM3_256: &[(&[u8], &[u8])] = &[
-    (
-        b"",
-        &hex!("1ab21d8355cfa17f8e61194831e81a8f22bec8c728fefb747ed035eb5082aa2b"),
-    ),
-    (
-        b"abc",
-        &hex!("66c7f0f462eeedd9d1f2d46bdc10e4e24167c4875cf2f7a2297da02b8f4ba8e0"),
-    ),
-    (
-        MSG_448,
-        &hex!("639b6cc5e64d9e37a390b192df4fa1ea0720ab747ff692b9f38c4e66ad7b8c05"),
-    ),
-];
-/// Sm3_256 digest of one million `'a'` bytes.
-pub const SM3_256_MILLION_A: [u8; 32] =
-    hex!("c8aaf89429554029e231941a2acc0ad61ff2a5acd8fadd25847a3a732b3b02c3");
 
 /// `(message, digest)` pairs for Sha3_256 (hashlib).
 pub const SHA3_256: &[(&[u8], &[u8])] = &[

@@ -48,7 +48,6 @@ macro_rules! impl_free {
 impl_free! {
     BIGNUM => BN_clear_free;
     BN_CTX => BN_CTX_free;
-    CMAC_CTX => CMAC_CTX_free;
     CTR_DRBG_STATE => CTR_DRBG_free;
     EC_KEY => EC_KEY_free, EC_KEY_up_ref;
     EC_POINT => EC_POINT_free;

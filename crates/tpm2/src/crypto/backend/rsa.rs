@@ -10,7 +10,6 @@ use crate::{TpmiAlgHash, TpmtHa, crypto::CryptoError};
 ///
 /// See the [module documentation](super) for how to implement this trait.
 pub trait Rsa: Random {
-    type Rsa1024: RsaKey<128, 64, Self>;
     type Rsa2048: RsaKey<256, 128, Self>;
     type Rsa3072: RsaKey<384, 192, Self>;
     type Rsa4096: RsaKey<512, 256, Self>;
@@ -22,11 +21,10 @@ pub trait Rsa: Random {
 /// Private key operations take `&self`, and public key operations take a
 /// [`PublicKey`](PrivateKey::PublicKey).
 ///
-/// Backends implement each padding and signature scheme (`TPM_ALG_NULL`,
-/// `RSAES-OAEP`, `RSAES-PKCS1-v1_5`, `RSASSA-PKCS1-v1_5`, and `RSASSA-PSS`)
-/// directly, including any side-channel protections. A backend which doesn't
-/// support a scheme (e.g. `RSAES-PKCS1-v1_5`) returns
-/// `Err(`[`CryptoError::Unsupported`]`)` from its methods.
+/// Backends implement each padding and signature scheme (`RSAES-OAEP`,
+/// `RSASSA-PKCS1-v1_5`, and `RSASSA-PSS`) directly, including any side-channel
+/// protections. A backend which doesn't support a scheme (e.g. `RSASSA-PSS`)
+/// returns `Err(`[`CryptoError::Unsupported`]`)` from its methods.
 ///
 /// [`PrivateKey`] parameters and encodings:
 /// - Params: the public exponent `e`, already normalized (`>= 3` and odd; the
@@ -43,29 +41,6 @@ pub trait RsaKey<const MOD_SIZE: usize, const PRIME_SIZE: usize, R: Random + ?Si
 {
     /// Returns the public exponent `e` (`>= 3` and odd) of `public`.
     fn exponent(public: &Self::PublicKey) -> u32;
-
-    /// Encrypts `m` under `public` without padding (`TPM_ALG_NULL`, RFC 8017
-    /// `RSAEP`), writing the `MOD_SIZE`-byte ciphertext `m^e mod n` into `out`.
-    ///
-    /// `m` is a big-endian integer, already left-padded to `MOD_SIZE` bytes by
-    /// the dispatch code. Returns `Ok(None)` if `m >= n`.
-    fn raw_encrypt(
-        public: &Self::PublicKey,
-        m: &[u8; MOD_SIZE],
-        out: &mut [u8; MOD_SIZE],
-    ) -> Result<Option<()>, CryptoError>;
-
-    /// Decrypts `c` under this key without padding (`TPM_ALG_NULL`, RFC 8017
-    /// `RSADP`), writing the `MOD_SIZE`-byte result `c^d mod n` into `out`.
-    ///
-    /// `rng` is provided for side-channel blinding. Returns `Ok(None)` if
-    /// `c >= n`.
-    fn raw_decrypt(
-        &self,
-        rng: &mut R::Rng,
-        c: &[u8; MOD_SIZE],
-        out: &mut [u8; MOD_SIZE],
-    ) -> Result<Option<()>, CryptoError>;
 
     /// Encrypts `m` under `public` using `RSAES-OAEP` (`TPM_ALG_OAEP`, RFC 8017
     /// 7.1) with `hash` for both the label hash and `MGF1`, writing the
@@ -98,34 +73,6 @@ pub trait RsaKey<const MOD_SIZE: usize, const PRIME_SIZE: usize, R: Random + ?Si
         rng: &mut R::Rng,
         hash: TpmiAlgHash,
         label: &[u8],
-        c: &[u8; MOD_SIZE],
-        out: &mut [u8; MOD_SIZE],
-    ) -> Result<Option<usize>, CryptoError>;
-
-    /// Encrypts `m` under `public` using `RSAES-PKCS1-v1_5` (`TPM_ALG_RSAES`,
-    /// RFC 8017 7.2), writing the `MOD_SIZE`-byte ciphertext into `out`.
-    ///
-    /// Returns `Ok(None)` if `m` is too long (`m.len() > MOD_SIZE - 11`).
-    fn rsaes_encrypt(
-        public: &Self::PublicKey,
-        rng: &mut R::Rng,
-        m: &[u8],
-        out: &mut [u8; MOD_SIZE],
-    ) -> Result<Option<()>, CryptoError>;
-
-    /// Decrypts `c` under this key using `RSAES-PKCS1-v1_5` (`TPM_ALG_RSAES`),
-    /// writing the recovered message into `out[..len]` and returning
-    /// `Ok(Some(len))`.
-    ///
-    /// `rng` is provided for side-channel blinding. Returns `Ok(None)` if
-    /// `c >= n` or the padding is invalid.
-    ///
-    /// A backend that uses implicit rejection instead (returning a synthetic
-    /// message for invalid padding) doesn't conform to TPM 2.0 Part 3
-    /// (`TPM2_RSA_Decrypt`), which requires `TPM_RC_VALUE` in that case.
-    fn rsaes_decrypt(
-        &self,
-        rng: &mut R::Rng,
         c: &[u8; MOD_SIZE],
         out: &mut [u8; MOD_SIZE],
     ) -> Result<Option<usize>, CryptoError>;
@@ -180,21 +127,6 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize, R: Random + ?Sized>
     fn exponent(public: &Self::PublicKey) -> u32 {
         match *public {}
     }
-    fn raw_encrypt(
-        public: &Self::PublicKey,
-        _: &[u8; MOD_SIZE],
-        _: &mut [u8; MOD_SIZE],
-    ) -> Result<Option<()>, CryptoError> {
-        match *public {}
-    }
-    fn raw_decrypt(
-        &self,
-        _: &mut R::Rng,
-        _: &[u8; MOD_SIZE],
-        _: &mut [u8; MOD_SIZE],
-    ) -> Result<Option<()>, CryptoError> {
-        match *self {}
-    }
     fn oaep_encrypt(
         public: &Self::PublicKey,
         _: &mut R::Rng,
@@ -210,22 +142,6 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize, R: Random + ?Sized>
         _: &mut R::Rng,
         _: TpmiAlgHash,
         _: &[u8],
-        _: &[u8; MOD_SIZE],
-        _: &mut [u8; MOD_SIZE],
-    ) -> Result<Option<usize>, CryptoError> {
-        match *self {}
-    }
-    fn rsaes_encrypt(
-        public: &Self::PublicKey,
-        _: &mut R::Rng,
-        _: &[u8],
-        _: &mut [u8; MOD_SIZE],
-    ) -> Result<Option<()>, CryptoError> {
-        match *public {}
-    }
-    fn rsaes_decrypt(
-        &self,
-        _: &mut R::Rng,
         _: &[u8; MOD_SIZE],
         _: &mut [u8; MOD_SIZE],
     ) -> Result<Option<usize>, CryptoError> {

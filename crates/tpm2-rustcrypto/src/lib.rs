@@ -4,15 +4,12 @@
 //!
 //! | Algorithm Family | Supported | Details |
 //! | --- | --- | --- |
-//! | Hashes | Yes | SHA-1, SHA-256, SHA-384, SHA-512, SHA3-256, SHA3-384, SHA3-512, SM3_256 |
+//! | Hashes | Yes | SHA-256, SHA-384, SHA-512, SHA3-256, SHA3-384, SHA3-512 |
 //! | HMAC | Yes | Supported for all available hashes |
-//! | CMAC | Yes | AES |
-//! | Symmetric | Yes | AES (128, 192, 256) in CTR, OFB, CBC, CFB, ECB modes. SM4/Camellia supported. |
-//! | RSA | Yes (Opt-in) | RSA 1024, 2048, 3072, 4096 (requires `rsa` feature). `RSAES-PKCS1-v1_5` decryption is unsupported (returns [`CryptoError::Unsupported`](tpm2::crypto::CryptoError::Unsupported)) because `rsa` uses implicit rejection rather than the explicit rejection required by TPM 2.0 Part 3. |
-//! | ECC Curves | Yes | NIST P-192, P-224, P-256, P-384, P-521, SM2. |
-//! | ECC Schemes | Partial | ECDSA, ECDH. SM2 is currently unsupported. |
-//! | BN Curves | No | Bound to `!` (Not available in RustCrypto) |
-//! | Brainpool | No | Bound to `!` (Not available in RustCrypto) |
+//! | Symmetric | Yes | AES (128, 256) in CTR, OFB, CBC, CFB, ECB modes |
+//! | RSA | Yes (Opt-in) | RSA 2048, 3072, 4096 (requires `rsa` feature) |
+//! | ECC Curves | Yes | NIST P-256, P-384, P-521 |
+//! | ECC Schemes | Yes | ECDSA, ECDH |
 //! | EdDSA | Partial | Ed25519 (`EdDSA` and `HashEdDSA`). Ed448 bound to `!`. |
 //! | Montgomery | Partial | X25519 (`ECDH`). X448 bound to `!`. |
 //! | ML-DSA | Yes | ML-DSA-44, ML-DSA-65, ML-DSA-87 (pure `ML-DSA`, external `µ`, `HashML-DSA`). |
@@ -41,7 +38,6 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
-mod cmac;
 mod ecc;
 mod ed25519;
 mod hash;
@@ -56,7 +52,6 @@ mod x25519;
 #[cfg(feature = "rsa")]
 pub use rsa::RsaKeyPair;
 pub use {
-    cmac::CmacWrapper,
     ecc::EccKeyPair,
     ed25519::KeyPair as Ed25519KeyPair,
     hash::{HashWrapper, HmacWrapper},
@@ -71,22 +66,18 @@ pub use {
 pub struct RustCrypto;
 
 impl tpm2::crypto::backend::Hash for RustCrypto {
-    type Sha1 = HashWrapper<sha1::Sha1>;
     type Sha256 = HashWrapper<sha2::Sha256>;
     type Sha384 = HashWrapper<sha2::Sha384>;
     type Sha512 = HashWrapper<sha2::Sha512>;
-    type Sm3_256 = HashWrapper<sm3::Sm3>;
     type Sha3_256 = HashWrapper<sha3::Sha3_256>;
     type Sha3_384 = HashWrapper<sha3::Sha3_384>;
     type Sha3_512 = HashWrapper<sha3::Sha3_512>;
 }
 
 impl tpm2::crypto::backend::Hmac for RustCrypto {
-    type Sha1 = HmacWrapper<sha1::Sha1>;
     type Sha256 = HmacWrapper<sha2::Sha256>;
     type Sha384 = HmacWrapper<sha2::Sha384>;
     type Sha512 = HmacWrapper<sha2::Sha512>;
-    type Sm3_256 = HmacWrapper<sm3::Sm3>;
     type Sha3_256 = HmacWrapper<sha3::Sha3_256>;
     type Sha3_384 = HmacWrapper<sha3::Sha3_384>;
     type Sha3_512 = HmacWrapper<sha3::Sha3_512>;
@@ -94,27 +85,11 @@ impl tpm2::crypto::backend::Hmac for RustCrypto {
 
 impl tpm2::crypto::backend::Symmetric for RustCrypto {
     type Aes128 = AesKey<aes::Aes128>;
-    type Aes192 = AesKey<aes::Aes192>;
     type Aes256 = AesKey<aes::Aes256>;
-    type Sm4_128 = AesKey<sm4::Sm4>;
-    type Camellia128 = AesKey<camellia::Camellia128>;
-    type Camellia192 = AesKey<camellia::Camellia192>;
-    type Camellia256 = AesKey<camellia::Camellia256>;
-}
-
-impl tpm2::crypto::backend::Cmac for RustCrypto {
-    type Aes128 = CmacWrapper<aes::Aes128>;
-    type Aes192 = CmacWrapper<aes::Aes192>;
-    type Aes256 = CmacWrapper<aes::Aes256>;
-    type Sm4_128 = CmacWrapper<sm4::Sm4>;
-    type Camellia128 = CmacWrapper<camellia::Camellia128>;
-    type Camellia192 = CmacWrapper<camellia::Camellia192>;
-    type Camellia256 = CmacWrapper<camellia::Camellia256>;
 }
 
 #[cfg(feature = "rsa")]
 impl tpm2::crypto::backend::Rsa for RustCrypto {
-    type Rsa1024 = RsaKeyPair<128, 64>;
     type Rsa2048 = RsaKeyPair<256, 128>;
     type Rsa3072 = RsaKeyPair<384, 192>;
     type Rsa4096 = RsaKeyPair<512, 256>;
@@ -122,24 +97,15 @@ impl tpm2::crypto::backend::Rsa for RustCrypto {
 
 #[cfg(not(feature = "rsa"))]
 impl tpm2::crypto::backend::Rsa for RustCrypto {
-    type Rsa1024 = !;
     type Rsa2048 = !;
     type Rsa3072 = !;
     type Rsa4096 = !;
 }
 
 impl tpm2::crypto::backend::Ecc for RustCrypto {
-    type NistP192 = EccKeyPair<p192::NistP192>;
-    type NistP224 = EccKeyPair<p224::NistP224>;
     type NistP256 = EccKeyPair<p256::NistP256>;
     type NistP384 = EccKeyPair<p384::NistP384>;
     type NistP521 = EccKeyPair<p521::NistP521>;
-    type BNP256 = !;
-    type BNP638 = !;
-    type SM2P256 = EccKeyPair<sm2::Sm2>;
-    type BpP256R1 = !;
-    type BpP384R1 = !;
-    type BpP512R1 = !;
     type Ed25519 = Ed25519KeyPair;
     type Ed448 = !;
     type X25519 = X25519KeyPair;

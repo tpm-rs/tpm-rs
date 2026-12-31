@@ -26,8 +26,7 @@ use crate::{
 };
 
 /// Returns the ASN.1 DER `OBJECT IDENTIFIER` TLV for a FIPS 204 `HashML-DSA`
-/// prehash algorithm (`SHA-256/384/512` and `SHA3-256/384/512`), or
-/// `Err(CryptoError::Unsupported)` for non-FIPS-204 hashes (`SHA-1`, `SM3-256`).
+/// prehash algorithm (`SHA-256/384/512` and `SHA3-256/384/512`).
 fn hash_mldsa_oid(alg: TpmiAlgHash) -> Result<&'static [u8], CryptoError> {
     match Alg::from(alg) {
         Alg::SHA256 => Ok(&[

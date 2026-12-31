@@ -1,7 +1,7 @@
 //! Handlers for `TPM2_PCR_Event` (`0x0000013C`), `TPM2_PCR_Read` (`0x0000017E`),
 //! and `TPM2_PCR_Extend` (`0x00000182`).
 
-use tpm2::commands::{PCREvent, PCRExtend, PCRRead, responses};
+use tpm2::commands::{PCREvent, PCRExtend, responses};
 use tpm2::crypto::hash;
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{
@@ -12,7 +12,10 @@ use tpm2::{
 use crate::Engine;
 use crate::dispatch::MAX_RESPONSE_BODY;
 use crate::handler::{to_entity_handles, unmarshal_command};
-use crate::pcr::{PcrState, check_hash_supported, check_pcr_handle_or_null};
+use crate::object_validation::{
+    unmarshal_and_validate_digest_values, unmarshal_and_validate_pcr_selection,
+};
+use crate::pcr::{PcrState, check_pcr_handle_or_null};
 use crate::platform::Platform;
 use crate::session::{
     marshal_empty_response_with_sessions, marshal_response_with_sessions, parse_sessions,
@@ -39,7 +42,14 @@ pub(crate) fn pcr_read<P: Platform>(
     rsp_body: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {
     let sessions = parse_sessions(tag, &mut body, 0, &engine.state.sessions)?;
-    let cmd: PCRRead = unmarshal_command(&[], body)?;
+
+    // Part 2 §9.31 & §10.5.2, Part 3 §5.8.2: validate each bank's
+    // `TPMI_ALG_HASH` in strict wire order (`TPM_RC_HASH + P1`).
+    let pcr_selection_in =
+        unmarshal_and_validate_pcr_selection::<P::Crypto>(&mut body, Position::parameter(1))?;
+    if !body.is_empty() {
+        return Err(TpmRc::SIZE.to_rc());
+    }
 
     let mut sel_out = [TpmsPcrSelection::DEFAULT; TpmlPcrSelection::CAP];
     let mut sel_count = 0usize;
@@ -47,7 +57,7 @@ pub(crate) fn pcr_read<P: Platform>(
     let mut val_count = 0usize;
     let mut full = false;
 
-    for in_sel in cmd.pcr_selection_in.as_slice() {
+    for in_sel in pcr_selection_in.as_slice() {
         let hash_alg = in_sel.hash;
         let requested = in_sel.selection.pcrs();
         let sizeof_select = requested.len();
@@ -121,13 +131,14 @@ pub(crate) fn pcr_extend<P: Platform>(
     if !verify_password_auth::<P::Crypto>(auth, &[]) {
         return Err(TpmRc::BAD_AUTH.with(Position::session(1)));
     }
-    let cmd: PCRExtend<'_> = unmarshal_command(&handles, body)?;
-
-    // Part 3 §22.2: validate all hash algorithms even when `pcrHandle` is
-    // `TPM_RH_NULL` (allows probing implemented hash algorithms) or when the
-    // bank is not enabled.
-    for digest_val in cmd.digests.as_slice() {
-        check_hash_supported::<P>(digest_val.hash_alg(), Position::parameter(1))?;
+    // Part 3 §22.2 & §5.8.2: validate all hash algorithms in strict wire order
+    // before reading digest bytes, even when `pcrHandle` is `TPM_RH_NULL`
+    // (allows probing implemented hash algorithms) or when the bank is not
+    // enabled.
+    let digests =
+        unmarshal_and_validate_digest_values::<P::Crypto>(&mut body, Position::parameter(1))?;
+    if !body.is_empty() {
+        return Err(TpmRc::SIZE.to_rc());
     }
 
     let Some((pcr_idx, attrs)) = pcr else {
@@ -142,7 +153,7 @@ pub(crate) fn pcr_extend<P: Platform>(
         engine.state.nv.persistent.orderly_state = None;
     }
 
-    for digest_val in cmd.digests.as_slice() {
+    for digest_val in digests.as_slice() {
         engine.pcr_extend_bank(pcr_idx, digest_val.hash_alg(), digest_val.digest())?;
     }
 

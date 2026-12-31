@@ -4,14 +4,14 @@ use tpm2::commands::{GetSessionAuditDigest, responses};
 use tpm2::crypto::{MAX_SIGNATURE_BYTES, SignatureBuffer};
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{
-    Handle, Locality, Marshal, Tpm2b, Tpm2bDigest, TpmHt, TpmiStCommandTag, TpmsAttest,
+    Handle, Locality, Marshal, Tpm2b, Tpm2bData, Tpm2bDigest, TpmHt, TpmiStCommandTag, TpmsAttest,
     TpmsSessionAuditInfo, TpmuAttest, Unmarshal, UnmarshalCommand,
 };
 
 use crate::Engine;
-use crate::attest::{resolve_attest_scheme, validate_in_scheme};
+use crate::attest::{resolve_attest_scheme, unmarshal_and_validate_in_scheme};
 use crate::dispatch::MAX_RESPONSE_BODY;
-use crate::handler::{marshal_response, to_entity_handles, unmarshal_command};
+use crate::handler::marshal_response;
 use crate::platform::Platform;
 use crate::state::{MAX_ACTIVE_SESSIONS, SESSION_INDEX_MASK, SessionKind};
 
@@ -61,14 +61,20 @@ pub(crate) fn get_session_audit_digest<P: Platform>(
         return Err(TpmRc::AUTH_UNAVAILABLE);
     }
 
-    let handles = to_entity_handles(raw_handles);
-    let cmd: GetSessionAuditDigest<'_> = unmarshal_command(&handles, body)?;
-    validate_in_scheme::<P::Crypto>(cmd.in_scheme, Position::parameter(2))?;
+    // Unmarshal and validate command parameters in strict wire order
+    // (P1: `qualifyingData`, P2: `inScheme`, Part 2 §9.37 & Part 3 §5.8.2).
+    let qualifying_data =
+        Tpm2bData::unmarshal(&mut body).map_err(|e| e.with(Position::parameter(1)))?;
+    let in_scheme =
+        unmarshal_and_validate_in_scheme::<P::Crypto>(&mut body, Position::parameter(2))?;
+    if !body.is_empty() {
+        return Err(TpmRc::SIZE.to_rc());
+    }
 
     // 1. Validate signer key and scheme before checking the session's audit attribute.
     let actual_scheme = resolve_attest_scheme(
         signer,
-        cmd.in_scheme,
+        in_scheme,
         Position::handle(2),
         Position::parameter(2),
     )?;
@@ -86,7 +92,7 @@ pub(crate) fn get_session_audit_digest<P: Platform>(
         exclusive_session,
         session_digest,
     }));
-    engine.fill_in_attest_info(&mut attest, signer, actual_scheme, cmd.qualifying_data)?;
+    engine.fill_in_attest_info(&mut attest, signer, actual_scheme, qualifying_data)?;
 
     let mut attest_buf = [0u8; TpmsAttest::MAX_SIZE];
     let attest_len = attest.marshal(&mut attest_buf);

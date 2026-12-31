@@ -484,8 +484,8 @@ impl<'a> TryFrom<EntityHandle<'a>> for NvHandle<'a> {
 
 /// A transient or persistent object handle and its Name.
 ///
-/// `digest` is `None` when the object's Name is empty, as for an object loaded
-/// with `TPM2_LoadExternal` whose `nameAlg` is `TPM_ALG_NULL`.
+/// `digest` is `None` when the object's Name is empty (such as for a sequence
+/// object).
 ///
 /// For `TPMI_DH_OBJECT+` command slots typed as `Option<ObjectHandle>`, use
 /// `None` for `TPM_RH_NULL` rather than `Some(ObjectHandle { handle: Handle::RH_NULL, digest: None })`

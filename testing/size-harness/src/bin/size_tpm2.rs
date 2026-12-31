@@ -18,8 +18,8 @@ use tpm2::commands::{
     StartAuthSession, Startup, VerifyDigestSignature, responses,
 };
 use tpm2::crypto::{
-    self, CipherInput, CmacContext, Crypto, CryptoError, Direction, Drbg, EccCoordBuffer,
-    EccPrivateKey, EccPublicKey, HashContext, HmacContext, Rng, RsaEncryptScheme, RsaModulusBuffer,
+    self, CipherInput, Crypto, CryptoError, Direction, Drbg, EccCoordBuffer, EccPrivateKey,
+    EccPublicKey, HashContext, HmacContext, Rng, RsaEncryptScheme, RsaModulusBuffer,
     RsaPrimeBuffer, RsaPrivateKey, RsaPublicKey, SignatureBuffer, SymmetricContext, SymmetricKey,
 };
 use tpm2::{
@@ -202,12 +202,6 @@ fn measure_crypto(raw: &[u8]) -> Result<(), CryptoError> {
         if let Some(inp) = CipherInput::new(sym_mode, &mut iv, &mut block_buf) {
             sctx.crypt(black_box(Direction::Decrypt), inp)?;
         }
-        let mut mac_out = [0u8; AlgSym::BLOCK_SIZE];
-        sym_key.cmac::<StubCrypto>(&[raw], &mut mac_out)?;
-        let mut cctx = CmacContext::<StubCrypto>::new(sym_key)?;
-        cctx.update(raw)?;
-        cctx.finalize(&mut mac_out)?;
-        let _ = black_box(mac_out);
     }
 
     let mut sig_buf: SignatureBuffer = [0u8; _];
@@ -238,7 +232,10 @@ fn measure_crypto(raw: &[u8]) -> Result<(), CryptoError> {
     }
     let _ = black_box(rsa_priv.decrypt(
         &mut rng,
-        black_box(RsaEncryptScheme::Raw),
+        black_box(RsaEncryptScheme::Oaep {
+            hash: hash_alg,
+            label: Some(LABEL),
+        }),
         raw,
         &mut rsa_mod,
     )?);

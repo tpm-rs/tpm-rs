@@ -39,35 +39,29 @@
 //! ## Algorithm Feature Flags
 //!
 //! Cargo features control which cryptographic algorithms and modes are enabled
-//! in types (like [`TpmiAlgHash`], [`TpmtHa`], [`AlgSym`], [`TpmiAlgSymMode`],
-//! and [`TpmiAlgCipherMode`]), size limits (like
+//! in types (like [`TpmiAlgHash`], [`TpmtHa`], [`AlgSym`], and
+//! [`TpmiAlgCipherMode`]), size limits (like
 //! [`TpmiAlgHash::MAX_DIGEST_BYTES`] and [`AlgSym::MAX_KEY_BYTES`]), and
 //! [`crypto`] dispatch functions and enums. All algorithm features are enabled
 //! by default; constrained builds can set `default-features = false` and enable
 //! a subset:
 //!
-//! - **Hash algorithms** (at least one required): `sha1`, `sha256`, `sha384`,
-//!   `sha512`, `sm3_256`, `sha3_256`, `sha3_384`, `sha3_512`
-//! - **Symmetric ciphers** (at least one required): `aes128`, `aes192`,
-//!   `aes256`, `sm4_128`, `camellia128`, `camellia192`, `camellia256`
+//! - **Hash algorithms** (at least one required): `sha256`, `sha384`,
+//!   `sha512`, `sha3_256`, `sha3_384`, `sha3_512`
+//! - **Symmetric ciphers** (at least one required): `aes128`, `aes256`
 //! - **Symmetric modes** (`CFB` is always enabled): `ctr`, `ofb`, `cbc`, `ecb`
-//! - **CMAC**: `cmac`
 //! - **Asymmetric families**: `rsa`, `ecc`, `mldsa` (pure ML-DSA), `mlkem`.
 //!   These are implied by the more specific features below. Each family always
 //!   includes its TPM secret sharing primitive: RSA-OAEP, ECDH (including
 //!   X25519/X448), or ML-KEM.
-//! - **RSA key sizes** (at least one required with `rsa`): `rsa1024`,
-//!   `rsa2048`, `rsa3072`, `rsa4096`
-//! - **RSA schemes** (`OAEP` is always enabled with `rsa`): `rsassa`,
-//!   `rsapss`, `rsaes`
-//! - **ECC curves** (at least one required with `ecc`): `nist_p192`,
-//!   `nist_p224`, `nist_p256`, `nist_p384`, `nist_p521`, `bn_p256`, `bn_p638`,
-//!   `sm2_p256`, `bp_p256_r1`, `bp_p384_r1`, `bp_p512_r1`, `curve25519`,
-//!   `curve448`
-//! - **ECC schemes** (`ECDH` is always enabled with `ecc`): `ecdsa`, `ecdaa`,
-//!   `ecschnorr`, `eddsa`, `hash_eddsa`, `sm2` (signing and key exchange),
-//!   `ecmqv`, `hkdf` (DHKEM). `eddsa` and `hash_eddsa` require `curve25519` or
-//!   `curve448`, and `hash_eddsa` implies `eddsa`.
+//! - **RSA key sizes** (at least one required with `rsa`): `rsa2048`,
+//!   `rsa3072`, `rsa4096`
+//! - **RSA schemes** (`OAEP` is always enabled with `rsa`): `rsassa`, `rsapss`
+//! - **ECC curves** (at least one required with `ecc`): `nist_p256`,
+//!   `nist_p384`, `nist_p521`, `curve25519`, `curve448`
+//! - **ECC schemes** (`ECDH` is always enabled with `ecc`): `ecdsa`, `eddsa`,
+//!   `hash_eddsa`, `hkdf` (DHKEM). `eddsa` and `hash_eddsa` require
+//!   `curve25519` or `curve448`, and `hash_eddsa` implies `eddsa`.
 //! - **ML-DSA** (at least one parameter set required with `mldsa`):
 //!   `mldsa_44`, `mldsa_65`, `mldsa_87`, and the `hash_mldsa` scheme (which
 //!   implies `mldsa`)
@@ -200,53 +194,30 @@ pub(crate) const fn bits_to_bytes(bits: u16) -> usize {
 // Algorithm feature checks
 
 #[cfg(not(any(
-    feature = "sha1",
     feature = "sha256",
     feature = "sha384",
     feature = "sha512",
-    feature = "sm3_256",
     feature = "sha3_256",
     feature = "sha3_384",
     feature = "sha3_512",
 )))]
 compile_error!("at least one hash algorithm feature must be enabled");
 
-#[cfg(not(any(
-    feature = "aes128",
-    feature = "aes192",
-    feature = "aes256",
-    feature = "sm4_128",
-    feature = "camellia128",
-    feature = "camellia192",
-    feature = "camellia256",
-)))]
+#[cfg(not(any(feature = "aes128", feature = "aes256")))]
 compile_error!("at least one symmetric algorithm feature must be enabled");
 
 #[cfg(all(
     feature = "rsa",
-    not(any(
-        feature = "rsa1024",
-        feature = "rsa2048",
-        feature = "rsa3072",
-        feature = "rsa4096",
-    ))
+    not(any(feature = "rsa2048", feature = "rsa3072", feature = "rsa4096"))
 ))]
 compile_error!("the `rsa` feature requires at least one RSA key size feature (e.g. `rsa2048`)");
 
 #[cfg(all(
     feature = "ecc",
     not(any(
-        feature = "nist_p192",
-        feature = "nist_p224",
         feature = "nist_p256",
         feature = "nist_p384",
         feature = "nist_p521",
-        feature = "bn_p256",
-        feature = "bn_p638",
-        feature = "sm2_p256",
-        feature = "bp_p256_r1",
-        feature = "bp_p384_r1",
-        feature = "bp_p512_r1",
         feature = "curve25519",
         feature = "curve448",
     ))

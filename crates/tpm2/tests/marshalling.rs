@@ -60,36 +60,25 @@ fn test_keyedhash_scheme_xor() {
         Ok(scheme)
     );
 
-    // Reject NULL or other KDFs with UnmarshalError::Kdf.
-    for bad_kdf in [Alg::NULL, Alg::KDF2] {
-        let wire = [
+    // Reject non-KDF1_SP800_108 KDFs with UnmarshalError::Kdf.
+    for bad_kdf in [Alg::NULL, Alg::KDF1_SP800_56A, Alg::HKDF] {
+        let bad = [
             Alg::XOR.id().to_be_bytes(),
             Alg::SHA256.id().to_be_bytes(),
             bad_kdf.id().to_be_bytes(),
         ]
         .concat();
         assert_eq!(
-            Option::<TpmtKeyedHashScheme>::unmarshal(&mut wire.as_slice()),
+            Option::<TpmtKeyedHashScheme>::unmarshal(&mut bad.as_slice()),
             Err(UnmarshalError::Kdf)
         );
     }
-
-    // Reject NULL hash with UnmarshalError::Hash.
-    let bad_hash = [
-        Alg::XOR.id().to_be_bytes(),
-        Alg::NULL.id().to_be_bytes(),
-        Alg::KDF1_SP800_108.id().to_be_bytes(),
-    ]
-    .concat();
-    assert_eq!(
-        Option::<TpmtKeyedHashScheme>::unmarshal(&mut bad_hash.as_slice()),
-        Err(UnmarshalError::Hash)
-    );
 }
 
 #[test]
 #[cfg(feature = "sha256")]
 fn test_kdf_schemes() {
+    #[cfg(feature = "ecc")]
     fn check<T>(val: T, expected_alg: Alg, bad_algs: &[Alg])
     where
         T: Copy + Eq + core::fmt::Debug,
@@ -144,7 +133,6 @@ fn test_kdf_schemes() {
         Hkdf(TpmiAlgHash::Sha256),
         Alg::HKDF,
         &[
-            Alg::KDF2,
             Alg::KDF1_SP800_56A,
             Alg::KDF1_SP800_108,
             Alg::MGF1,
@@ -160,7 +148,7 @@ fn test_kdf_schemes() {
         assert_eq!(n, 2);
         assert_eq!(&buf[..n], &Alg::NULL.id().to_be_bytes());
         let None = Option::<Hkdf>::unmarshal(&mut &buf[..n]).unwrap();
-        for bad_alg in [Alg::HKDF, Alg::KDF2, Alg::KDF1_SP800_56A, Alg::SHA256] {
+        for bad_alg in [Alg::HKDF, Alg::KDF1_SP800_56A, Alg::SHA256] {
             let wire = [bad_alg.id().to_be_bytes(), Alg::SHA256.id().to_be_bytes()].concat();
             assert_eq!(
                 Option::<Hkdf>::unmarshal(&mut wire.as_slice()),
@@ -168,28 +156,29 @@ fn test_kdf_schemes() {
             );
         }
     }
-    check(
-        Kdf2(TpmiAlgHash::Sha256),
-        Alg::KDF2,
-        &[
-            Alg::HKDF,
-            Alg::KDF1_SP800_56A,
-            Alg::KDF1_SP800_108,
-            Alg::MGF1,
-            Alg::SHA256,
-        ],
-    );
+    #[cfg(feature = "ecc")]
     check(
         Kdf1Sp800_56a(TpmiAlgHash::Sha256),
         Alg::KDF1_SP800_56A,
-        &[
-            Alg::HKDF,
-            Alg::KDF2,
-            Alg::KDF1_SP800_108,
-            Alg::MGF1,
-            Alg::SHA256,
-        ],
+        &[Alg::HKDF, Alg::KDF1_SP800_108, Alg::MGF1, Alg::SHA256],
     );
+    #[cfg(not(feature = "ecc"))]
+    {
+        assert_eq!(<Option<Kdf1Sp800_56a>>::MAX_SIZE, Alg::MAX_SIZE);
+        let mut buf = [0u8; <Option<Kdf1Sp800_56a>>::MAX_SIZE];
+        let none: Option<Kdf1Sp800_56a> = None;
+        let n = none.marshal(&mut buf);
+        assert_eq!(n, 2);
+        assert_eq!(&buf[..n], &Alg::NULL.id().to_be_bytes());
+        let None = Option::<Kdf1Sp800_56a>::unmarshal(&mut &buf[..n]).unwrap();
+        for bad_alg in [Alg::KDF1_SP800_56A, Alg::HKDF, Alg::SHA256] {
+            let wire = [bad_alg.id().to_be_bytes(), Alg::SHA256.id().to_be_bytes()].concat();
+            assert_eq!(
+                Option::<Kdf1Sp800_56a>::unmarshal(&mut wire.as_slice()),
+                Err(UnmarshalError::Kdf)
+            );
+        }
+    }
 }
 
 #[test]
@@ -202,7 +191,7 @@ fn test_kdf_schemes() {
 fn test_marshal_tpmt_public() {
     let aes_sym_def_obj = Some(TpmtSymDefObject {
         alg: AlgSym::Aes128,
-        mode: Some(TpmiAlgCipherMode::Cfb.into()),
+        mode: Some(TpmiAlgCipherMode::Cfb),
     });
     let mut buffer = [0u8; <Option<TpmtSymDefObject>>::MAX_SIZE];
     let marsh = aes_sym_def_obj.marshal(&mut buffer);
@@ -220,7 +209,7 @@ fn test_marshal_tpmt_public() {
     let pubkey = Tpm2bPublicKeyRsa::new(&pubkey_buf).unwrap();
 
     let example = TpmtPublic {
-        name_alg: Some(TpmiAlgHash::Sha256),
+        name_alg: TpmiAlgHash::Sha256,
         object_attributes: TpmaObject::RESTRICTED | TpmaObject::SENSITIVE_DATA_ORIGIN,
         auth_policy: Tpm2bDigest::new(&[2, 2, 4, 4]).unwrap(),
         parms_and_id: PublicParmsAndId::Rsa(rsa_parms, pubkey),
@@ -353,7 +342,7 @@ fn test_tpml_pcr_selection_marshalling() {
 #[cfg(all(feature = "sha256", feature = "aes128", feature = "nist_p256"))]
 fn test_print_ecc_parent() {
     let public_area = TpmtPublic {
-        name_alg: Some(TpmiAlgHash::Sha256),
+        name_alg: TpmiAlgHash::Sha256,
         object_attributes: TpmaObject::FIXED_TPM
             | TpmaObject::FIXED_PARENT
             | TpmaObject::SENSITIVE_DATA_ORIGIN
@@ -365,7 +354,7 @@ fn test_print_ecc_parent() {
             TpmsEccParms {
                 symmetric: Some(TpmtSymDefObject {
                     alg: AlgSym::Aes128,
-                    mode: Some(TpmiAlgCipherMode::Cfb.into()),
+                    mode: Some(TpmiAlgCipherMode::Cfb),
                 }),
                 scheme: None,
                 curve_id: TpmEccCurve::NistP256,

@@ -15,16 +15,12 @@ use TpmiAlgHash::*;
 #[doc(alias = "TPMU_HA")]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum TpmtHa<'a> {
-    #[cfg(feature = "sha1")]
-    Sha1(&'a [u8; Sha1.digest_size()]),
     #[cfg(feature = "sha256")]
     Sha256(&'a [u8; Sha256.digest_size()]),
     #[cfg(feature = "sha384")]
     Sha384(&'a [u8; Sha384.digest_size()]),
     #[cfg(feature = "sha512")]
     Sha512(&'a [u8; Sha512.digest_size()]),
-    #[cfg(feature = "sm3_256")]
-    Sm3_256(&'a [u8; Sm3_256.digest_size()]),
     #[cfg(feature = "sha3_256")]
     Sha3_256(&'a [u8; Sha3_256.digest_size()]),
     #[cfg(feature = "sha3_384")]
@@ -38,16 +34,12 @@ impl<'a> TpmtHa<'a> {
     /// `slice.len()` does not match `alg.digest_size()`.
     pub fn new(alg: TpmiAlgHash, slice: &'a [u8]) -> Option<Self> {
         Some(match alg {
-            #[cfg(feature = "sha1")]
-            Sha1 => Self::Sha1(slice.try_into().ok()?),
             #[cfg(feature = "sha256")]
             Sha256 => Self::Sha256(slice.try_into().ok()?),
             #[cfg(feature = "sha384")]
             Sha384 => Self::Sha384(slice.try_into().ok()?),
             #[cfg(feature = "sha512")]
             Sha512 => Self::Sha512(slice.try_into().ok()?),
-            #[cfg(feature = "sm3_256")]
-            Sm3_256 => Self::Sm3_256(slice.try_into().ok()?),
             #[cfg(feature = "sha3_256")]
             Sha3_256 => Self::Sha3_256(slice.try_into().ok()?),
             #[cfg(feature = "sha3_384")]
@@ -59,16 +51,12 @@ impl<'a> TpmtHa<'a> {
 
     const fn split(self) -> (TpmiAlgHash, &'a [u8]) {
         match self {
-            #[cfg(feature = "sha1")]
-            Self::Sha1(b) => (Sha1, b),
             #[cfg(feature = "sha256")]
             Self::Sha256(b) => (Sha256, b),
             #[cfg(feature = "sha384")]
             Self::Sha384(b) => (Sha384, b),
             #[cfg(feature = "sha512")]
             Self::Sha512(b) => (Sha512, b),
-            #[cfg(feature = "sm3_256")]
-            Self::Sm3_256(b) => (Sm3_256, b),
             #[cfg(feature = "sha3_256")]
             Self::Sha3_256(b) => (Sha3_256, b),
             #[cfg(feature = "sha3_384")]
@@ -91,16 +79,12 @@ impl<'a> TpmtHa<'a> {
     /// Copies the digest into an owned [`TpmtHaBuf`].
     pub const fn to_buf(self) -> TpmtHaBuf {
         match self {
-            #[cfg(feature = "sha1")]
-            Self::Sha1(b) => TpmtHaBuf::Sha1(*b),
             #[cfg(feature = "sha256")]
             Self::Sha256(b) => TpmtHaBuf::Sha256(*b),
             #[cfg(feature = "sha384")]
             Self::Sha384(b) => TpmtHaBuf::Sha384(*b),
             #[cfg(feature = "sha512")]
             Self::Sha512(b) => TpmtHaBuf::Sha512(*b),
-            #[cfg(feature = "sm3_256")]
-            Self::Sm3_256(b) => TpmtHaBuf::Sm3_256(*b),
             #[cfg(feature = "sha3_256")]
             Self::Sha3_256(b) => TpmtHaBuf::Sha3_256(*b),
             #[cfg(feature = "sha3_384")]
@@ -179,16 +163,12 @@ impl<'a> Unmarshal<'a> for Option<TpmtHa<'a>> {
 #[doc(alias = "TPMU_HA")]
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum TpmtHaBuf {
-    #[cfg(feature = "sha1")]
-    Sha1([u8; Sha1.digest_size()]),
     #[cfg(feature = "sha256")]
     Sha256([u8; Sha256.digest_size()]),
     #[cfg(feature = "sha384")]
     Sha384([u8; Sha384.digest_size()]),
     #[cfg(feature = "sha512")]
     Sha512([u8; Sha512.digest_size()]),
-    #[cfg(feature = "sm3_256")]
-    Sm3_256([u8; Sm3_256.digest_size()]),
     #[cfg(feature = "sha3_256")]
     Sha3_256([u8; Sha3_256.digest_size()]),
     #[cfg(feature = "sha3_384")]
@@ -207,16 +187,12 @@ impl TpmtHaBuf {
     /// Creates an all-zero digest for `alg`.
     pub const fn zeroed(alg: TpmiAlgHash) -> Self {
         match alg {
-            #[cfg(feature = "sha1")]
-            Sha1 => Self::Sha1([0; Sha1.digest_size()]),
             #[cfg(feature = "sha256")]
             Sha256 => Self::Sha256([0; Sha256.digest_size()]),
             #[cfg(feature = "sha384")]
             Sha384 => Self::Sha384([0; Sha384.digest_size()]),
             #[cfg(feature = "sha512")]
             Sha512 => Self::Sha512([0; Sha512.digest_size()]),
-            #[cfg(feature = "sm3_256")]
-            Sm3_256 => Self::Sm3_256([0; Sm3_256.digest_size()]),
             #[cfg(feature = "sha3_256")]
             Sha3_256 => Self::Sha3_256([0; Sha3_256.digest_size()]),
             #[cfg(feature = "sha3_384")]
@@ -229,16 +205,12 @@ impl TpmtHaBuf {
     /// Borrows this buffer as a [`TpmtHa`].
     pub const fn as_tpmt_ha(&self) -> TpmtHa<'_> {
         match self {
-            #[cfg(feature = "sha1")]
-            Self::Sha1(b) => TpmtHa::Sha1(b),
             #[cfg(feature = "sha256")]
             Self::Sha256(b) => TpmtHa::Sha256(b),
             #[cfg(feature = "sha384")]
             Self::Sha384(b) => TpmtHa::Sha384(b),
             #[cfg(feature = "sha512")]
             Self::Sha512(b) => TpmtHa::Sha512(b),
-            #[cfg(feature = "sm3_256")]
-            Self::Sm3_256(b) => TpmtHa::Sm3_256(b),
             #[cfg(feature = "sha3_256")]
             Self::Sha3_256(b) => TpmtHa::Sha3_256(b),
             #[cfg(feature = "sha3_384")]
@@ -261,16 +233,12 @@ impl TpmtHaBuf {
     /// Returns a mutable slice over the digest bytes.
     pub const fn digest_mut(&mut self) -> &mut [u8] {
         match self {
-            #[cfg(feature = "sha1")]
-            Self::Sha1(b) => b,
             #[cfg(feature = "sha256")]
             Self::Sha256(b) => b,
             #[cfg(feature = "sha384")]
             Self::Sha384(b) => b,
             #[cfg(feature = "sha512")]
             Self::Sha512(b) => b,
-            #[cfg(feature = "sm3_256")]
-            Self::Sm3_256(b) => b,
             #[cfg(feature = "sha3_256")]
             Self::Sha3_256(b) => b,
             #[cfg(feature = "sha3_384")]

@@ -34,11 +34,9 @@ impl<const NID: c_int, const SIZE: usize> HashState<SIZE> for OpensslHash<NID, S
 }
 
 impl Hash for super::OpensslBackend {
-    type Sha1 = OpensslHash<{ ffi::NID_sha1 }, 20>;
     type Sha256 = OpensslHash<{ ffi::NID_sha256 }, 32>;
     type Sha384 = OpensslHash<{ ffi::NID_sha384 }, 48>;
     type Sha512 = OpensslHash<{ ffi::NID_sha512 }, 64>;
-    type Sm3_256 = OpensslHash<{ ffi::NID_sm3 }, 32>;
     type Sha3_256 = OpensslHash<{ ffi::NID_sha3_256 }, 32>;
     type Sha3_384 = OpensslHash<{ ffi::NID_sha3_384 }, 48>;
     type Sha3_512 = OpensslHash<{ ffi::NID_sha3_512 }, 64>;

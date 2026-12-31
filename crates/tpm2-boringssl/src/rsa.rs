@@ -1,5 +1,5 @@
-//! RSA (`RSA-1024`, `RSA-2048`, `RSA-3072`, `RSA-4096`) implementations backed
-//! by BoringSSL's `RSA_*`, `EVP_PKEY_*` (for `RSAES-OAEP`), and `BN_*` APIs.
+//! RSA (`RSA-2048`, `RSA-3072`, `RSA-4096`) implementations backed by
+//! BoringSSL's `RSA_*`, `EVP_PKEY_*` (for `RSAES-OAEP`), and `BN_*` APIs.
 
 use core::{
     ffi::{c_int, c_uint},
@@ -36,70 +36,9 @@ pub struct BoringSslRsaPrivateKey<const MOD_SIZE: usize, const PRIME_SIZE: usize
     prime_p: Secret<[u8; PRIME_SIZE]>,
 }
 
-impl<const MOD_SIZE: usize> BoringSslRsaPublicKey<MOD_SIZE> {
-    /// Encrypts `input` with `RSA_encrypt` and `padding`, writing the
-    /// `MOD_SIZE`-byte ciphertext into `out`.
-    fn encrypt(
-        &self,
-        padding: c_int,
-        input: &[u8],
-        out: &mut [u8; MOD_SIZE],
-    ) -> Result<(), CryptoError> {
-        let mut out_len: usize = 0;
-        check(unsafe {
-            bssl_sys::RSA_encrypt(
-                self.rsa.as_ptr(),
-                &raw mut out_len,
-                out.as_mut_ptr(),
-                MOD_SIZE,
-                input.as_ptr(),
-                input.len(),
-                padding,
-            )
-        })?;
-        if out_len != MOD_SIZE {
-            return Err(CryptoError::Internal);
-        }
-        Ok(())
-    }
-}
-
-impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> BoringSslRsaPrivateKey<MOD_SIZE, PRIME_SIZE> {
-    /// Decrypts `c` (`< n`) with `RSA_decrypt` and `padding`, writing the
-    /// recovered message into `out[..len]` and returning `Ok(Some(len))`, or
-    /// `Ok(None)` if decryption fails (i.e. the padding is invalid).
-    fn decrypt(
-        &self,
-        padding: c_int,
-        c: &[u8; MOD_SIZE],
-        out: &mut [u8; MOD_SIZE],
-    ) -> Result<Option<usize>, CryptoError> {
-        let mut out_len: usize = 0;
-        let ok = unsafe {
-            bssl_sys::RSA_decrypt(
-                self.rsa.as_ptr(),
-                &raw mut out_len,
-                out.as_mut_ptr(),
-                MOD_SIZE,
-                c.as_ptr(),
-                MOD_SIZE,
-                padding,
-            )
-        };
-        if ok != 1 {
-            return Ok(None);
-        }
-        if out_len > MOD_SIZE {
-            return Err(CryptoError::Internal);
-        }
-        Ok(Some(out_len))
-    }
-}
-
 fn hash_alg_to_md(alg: TpmiAlgHash) -> Result<*const EVP_MD, CryptoError> {
     unsafe {
         Ok(match Alg::from(alg) {
-            Alg::SHA1 => bssl_sys::EVP_sha1(),
             Alg::SHA256 => bssl_sys::EVP_sha256(),
             Alg::SHA384 => bssl_sys::EVP_sha384(),
             Alg::SHA512 => bssl_sys::EVP_sha512(),
@@ -381,35 +320,6 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> RsaKey<MOD_SIZE, PRIME_SIZE
     }
 
     #[inline(never)]
-    fn raw_encrypt(
-        public: &Self::PublicKey,
-        m: &[u8; MOD_SIZE],
-        out: &mut [u8; MOD_SIZE],
-    ) -> Result<Option<()>, CryptoError> {
-        if m >= &public.modulus {
-            return Ok(None);
-        }
-        public.encrypt(bssl_sys::RSA_NO_PADDING, m, out).map(Some)
-    }
-
-    #[inline(never)]
-    fn raw_decrypt(
-        &self,
-        _rng: &mut BoringSslRng,
-        c: &[u8; MOD_SIZE],
-        out: &mut [u8; MOD_SIZE],
-    ) -> Result<Option<()>, CryptoError> {
-        if c >= &self.public.modulus {
-            return Ok(None);
-        }
-        // `c < n`, so raw decryption cannot fail.
-        match self.decrypt(bssl_sys::RSA_NO_PADDING, c, out)? {
-            Some(len) if len == MOD_SIZE => Ok(Some(())),
-            _ => Err(CryptoError::Internal),
-        }
-    }
-
-    #[inline(never)]
     fn oaep_encrypt(
         public: &Self::PublicKey,
         _rng: &mut BoringSslRng,
@@ -474,36 +384,6 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> RsaKey<MOD_SIZE, PRIME_SIZE
             return Err(CryptoError::Internal);
         }
         Ok(Some(out_len))
-    }
-
-    #[inline(never)]
-    fn rsaes_encrypt(
-        public: &Self::PublicKey,
-        _rng: &mut BoringSslRng,
-        m: &[u8],
-        out: &mut [u8; MOD_SIZE],
-    ) -> Result<Option<()>, CryptoError> {
-        // `RSAES-PKCS1-v1_5` requires at least 11 bytes of padding.
-        if m.len() > MOD_SIZE - 11 {
-            return Ok(None);
-        }
-        // The padding comes from BoringSSL's system RNG.
-        public
-            .encrypt(bssl_sys::RSA_PKCS1_PADDING, m, out)
-            .map(Some)
-    }
-
-    #[inline(never)]
-    fn rsaes_decrypt(
-        &self,
-        _rng: &mut BoringSslRng,
-        c: &[u8; MOD_SIZE],
-        out: &mut [u8; MOD_SIZE],
-    ) -> Result<Option<usize>, CryptoError> {
-        if c >= &self.public.modulus {
-            return Ok(None);
-        }
-        self.decrypt(bssl_sys::RSA_PKCS1_PADDING, c, out)
     }
 
     #[inline(never)]
@@ -612,7 +492,6 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> RsaKey<MOD_SIZE, PRIME_SIZE
 }
 
 impl Rsa for BoringSsl {
-    type Rsa1024 = BoringSslRsaPrivateKey<128, 64>;
     type Rsa2048 = BoringSslRsaPrivateKey<256, 128>;
     type Rsa3072 = BoringSslRsaPrivateKey<384, 192>;
     type Rsa4096 = BoringSslRsaPrivateKey<512, 256>;

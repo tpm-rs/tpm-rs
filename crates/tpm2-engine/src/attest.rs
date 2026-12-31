@@ -5,18 +5,21 @@
 
 use core::ffi::CStr;
 
-use tpm2::crypto::backend::{EccCurve, PrivateKey, Random};
 use tpm2::crypto::{
-    Crypto, CryptoError, EccCoordBuffer, EccPrivateKey, EccPublicKey, HashContext, HmacContext,
+    Crypto, EccCoordBuffer, EccPrivateKey, EccPublicKey, HashContext, HmacContext,
     MlkemPubKeyBuffer, MlkemSharedSecretBuffer, Rng, RsaEncryptScheme, RsaModulusBuffer,
-    SignatureBuffer, check_hash_supported, hash, hmac, kdfa, kdfe,
+    SignatureBuffer, any_ecdsa_supported, any_hash_mldsa_supported, any_mldsa_supported,
+    any_rsa_supported, check_hash_supported, eddsa_supported, hash, hash_supported, hmac,
+    hmac_supported, kdfa, kdfe,
 };
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{
-    Alg, Handle, Marshal, Name, Tpm2bData, Tpm2bEncryptedSecret, Tpm2bKemCiphertext, TpmEccCurve,
+    Alg, Handle, Marshal, Name, Tpm2bData, Tpm2bEccParameter, Tpm2bEncryptedSecret,
+    Tpm2bKemCiphertext, Tpm2bPublicKeyRsa, Tpm2bSignatureEddsa, Tpm2bSignatureMldsa, TpmEccCurve,
     TpmGenerated, TpmaObject, TpmiAlgHash, TpmiMlkemParms, TpmiRsaKeyBits, TpmlPcrSelection,
-    TpmsAttest, TpmsEccParms, TpmsEccPoint, TpmsPcrSelect, TpmsPcrSelection, TpmtEccScheme,
-    TpmtKeyedHashScheme, TpmtRsaScheme, TpmtSigScheme, TpmtSignature, Unmarshal,
+    TpmsAttest, TpmsEccParms, TpmsEccPoint, TpmsPcrSelect, TpmsPcrSelection, TpmsSignatureEcc,
+    TpmsSignatureHashMldsa, TpmsSignatureRsa, TpmtEccScheme, TpmtHa, TpmtKeyedHashScheme,
+    TpmtRsaScheme, TpmtSigScheme, TpmtSignature, Unmarshal,
 };
 use zeroize::Zeroizing;
 
@@ -64,125 +67,35 @@ pub(crate) const fn attest_hash_alg<C: Crypto>(
     }
 }
 
-/// Zero-filled probe buffer large enough for any key type's public key
-/// (`ML-DSA-87` = 2592 bytes). Used to distinguish `PrivateKey::load_public`
-/// returning `Err(CryptoError::Unsupported)` (disabled backend type `!`) from
-/// `Ok(_)` (supported backend type).
-static ZERO_KEY_PROBE: [u8; 2592] = [0u8; 2592];
-
-/// Standard SM2P256 generator point `G = (Gx, Gy)` (GB/T 32918.5), used to
-/// probe whether `SM2P256` supports `ECDSA` or `SM2` verification.
-const SM2_P256_G: [u8; 64] = [
-    0x32, 0xC4, 0xAE, 0x2C, 0x1F, 0x19, 0x81, 0x19, 0x5F, 0x99, 0x04, 0x46, 0x6A, 0x39, 0xC9, 0x94,
-    0x8F, 0xE3, 0x0B, 0xBF, 0xF2, 0x66, 0x0B, 0xE1, 0x71, 0x5A, 0x45, 0x89, 0x33, 0x4C, 0x74, 0xC7,
-    0xBC, 0x37, 0x36, 0xA2, 0xF4, 0xF6, 0x77, 0x9C, 0x59, 0xBD, 0xCE, 0xE3, 0x6B, 0x69, 0x21, 0x53,
-    0xD0, 0xA9, 0x87, 0x7C, 0xC6, 0x2A, 0x47, 0x40, 0x02, 0xDF, 0x32, 0xE5, 0x21, 0x39, 0xF0, 0xA0,
-];
-
-fn probe_key_supported<const PUB: usize, const PRIV: usize, R, Params, K>(
-    params: Params,
-) -> Result<bool, CryptoError>
-where
-    R: Random + ?Sized,
-    K: PrivateKey<PUB, PRIV, R, Params>,
-{
-    let zero: &[u8; PUB] = ZERO_KEY_PROBE[..PUB]
-        .try_into()
-        .map_err(|_| CryptoError::Internal)?;
-    match K::load_public(params, zero) {
-        Ok(_) => Ok(true),
-        Err(CryptoError::Unsupported) => Ok(false),
-        Err(CryptoError::Internal) => Err(CryptoError::Internal),
-    }
+fn any_hmac_supported<C: Crypto>() -> bool {
+    TpmiAlgHash::ALL
+        .iter()
+        .copied()
+        .any(|cand| hash_supported::<C>(cand) && hmac_supported::<C>(cand))
 }
 
-fn any_hmac_supported<C: Crypto>() -> Result<bool, TpmRc> {
-    for &cand in TpmiAlgHash::ALL {
-        match HmacContext::<C>::new(cand, &[]) {
-            Ok(_) => return Ok(true),
-            Err(CryptoError::Unsupported) => {}
-            Err(CryptoError::Internal) => return Err(TpmRc::FAILURE),
-        }
-    }
-    Ok(false)
+fn rsa_scheme_supported<C: Crypto>() -> bool {
+    any_rsa_supported::<C>()
 }
 
-fn rsa_scheme_supported<C: Crypto>() -> Result<bool, TpmRc> {
-    (|| -> Result<bool, CryptoError> {
-        Ok(probe_key_supported::<256, 128, C, u32, C::Rsa2048>(65537)?
-            || probe_key_supported::<384, 192, C, u32, C::Rsa3072>(65537)?
-            || probe_key_supported::<512, 256, C, u32, C::Rsa4096>(65537)?
-            || probe_key_supported::<128, 64, C, u32, C::Rsa1024>(65537)?)
-    })()
-    .map_err(|_| TpmRc::FAILURE)
+fn ecdsa_scheme_supported<C: Crypto>() -> bool {
+    any_ecdsa_supported::<C>()
 }
 
-fn ecdsa_scheme_supported<C: Crypto>() -> Result<bool, TpmRc> {
-    (|| -> Result<bool, CryptoError> {
-        if probe_key_supported::<64, 32, C, (), C::NistP256>(())?
-            || probe_key_supported::<96, 48, C, (), C::NistP384>(())?
-            || probe_key_supported::<132, 66, C, (), C::NistP521>(())?
-            || probe_key_supported::<56, 28, C, (), C::NistP224>(())?
-            || probe_key_supported::<48, 24, C, (), C::NistP192>(())?
-            || probe_key_supported::<64, 32, C, (), C::BpP256R1>(())?
-            || probe_key_supported::<96, 48, C, (), C::BpP384R1>(())?
-            || probe_key_supported::<128, 64, C, (), C::BpP512R1>(())?
-            || probe_key_supported::<64, 32, C, (), C::BNP256>(())?
-            || probe_key_supported::<160, 80, C, (), C::BNP638>(())?
-        {
-            return Ok(true);
-        }
-        match C::SM2P256::load_public((), &SM2_P256_G) {
-            Ok(Some(pk)) => match C::SM2P256::verify(&pk, &[0u8; 32], &[0u8; 32], &[0u8; 32]) {
-                Ok(_) => Ok(true),
-                Err(CryptoError::Unsupported) => Ok(false),
-                Err(CryptoError::Internal) => Err(CryptoError::Internal),
-            },
-            Ok(None) | Err(CryptoError::Unsupported) => Ok(false),
-            Err(CryptoError::Internal) => Err(CryptoError::Internal),
-        }
-    })()
-    .map_err(|_| TpmRc::FAILURE)
+fn eddsa_scheme_supported<C: Crypto>() -> bool {
+    TpmEccCurve::ALL.iter().copied().any(eddsa_supported::<C>)
 }
 
-fn sm2_scheme_supported<C: Crypto>() -> Result<bool, TpmRc> {
-    match C::SM2P256::load_public((), &SM2_P256_G) {
-        Ok(Some(pk)) => match C::SM2P256::sm2_verify(&pk, &[0u8; 32], &[0u8; 32], &[0u8; 32]) {
-            Ok(_) => Ok(true),
-            Err(CryptoError::Unsupported) => Ok(false),
-            Err(CryptoError::Internal) => Err(TpmRc::FAILURE),
-        },
-        Ok(None) | Err(CryptoError::Unsupported) => Ok(false),
-        Err(CryptoError::Internal) => Err(TpmRc::FAILURE),
-    }
+fn hash_eddsa_scheme_supported<C: Crypto>() -> bool {
+    eddsa_supported::<C>(TpmEccCurve::Curve25519) && hash_supported::<C>(TpmiAlgHash::Sha512)
 }
 
-fn eddsa_scheme_supported<C: Crypto>() -> Result<bool, TpmRc> {
-    (|| -> Result<bool, CryptoError> {
-        Ok(probe_key_supported::<32, 32, C, (), C::Ed25519>(())?
-            || probe_key_supported::<57, 57, C, (), C::Ed448>(())?)
-    })()
-    .map_err(|_| TpmRc::FAILURE)
+fn mldsa_scheme_supported<C: Crypto>() -> bool {
+    any_mldsa_supported::<C>()
 }
 
-fn hash_eddsa_scheme_supported<C: Crypto>() -> Result<bool, TpmRc> {
-    if !probe_key_supported::<32, 32, C, (), C::Ed25519>(()).map_err(|_| TpmRc::FAILURE)? {
-        return Ok(false);
-    }
-    match check_hash_supported::<C>(TpmiAlgHash::Sha512) {
-        Ok(()) => Ok(true),
-        Err(CryptoError::Unsupported) => Ok(false),
-        Err(CryptoError::Internal) => Err(TpmRc::FAILURE),
-    }
-}
-
-fn mldsa_scheme_supported<C: Crypto>() -> Result<bool, TpmRc> {
-    (|| -> Result<bool, CryptoError> {
-        Ok(probe_key_supported::<1312, 32, C, (), C::Mldsa44>(())?
-            || probe_key_supported::<1952, 32, C, (), C::Mldsa65>(())?
-            || probe_key_supported::<2592, 32, C, (), C::Mldsa87>(())?)
-    })()
-    .map_err(|_| TpmRc::FAILURE)
+fn hash_mldsa_scheme_supported<C: Crypto>() -> bool {
+    any_hash_mldsa_supported::<C>()
 }
 
 /// Unmarshals and validates `inScheme` (`TPMT_SIG_SCHEME`) in strict wire
@@ -202,16 +115,16 @@ pub(crate) fn unmarshal_and_validate_in_scheme<C: Crypto>(
     }
     let scheme = match alg {
         Alg::HMAC => {
-            if !any_hmac_supported::<C>()? {
+            if !any_hmac_supported::<C>() {
                 return Err(scheme_err);
             }
             let h = TpmiAlgHash::unmarshal(src).map_err(|e| e.with(scheme_pos))?;
-            HmacContext::<C>::new(h, &[]).map_err(|e| e.map_unsupported(hash_err))?;
             check_hash_supported::<C>(h).map_err(|e| e.map_unsupported(hash_err))?;
+            HmacContext::<C>::new(h, &[]).map_err(|e| e.map_unsupported(hash_err))?;
             TpmtSigScheme::Hmac(h)
         }
         Alg::RSASSA | Alg::RSAPSS => {
-            if !rsa_scheme_supported::<C>()? {
+            if !rsa_scheme_supported::<C>() {
                 return Err(scheme_err);
             }
             let h = TpmiAlgHash::unmarshal(src).map_err(|e| e.with(scheme_pos))?;
@@ -223,50 +136,130 @@ pub(crate) fn unmarshal_and_validate_in_scheme<C: Crypto>(
             }
         }
         Alg::ECDSA => {
-            if !ecdsa_scheme_supported::<C>()? {
+            if !ecdsa_scheme_supported::<C>() {
                 return Err(scheme_err);
             }
             let h = TpmiAlgHash::unmarshal(src).map_err(|e| e.with(scheme_pos))?;
             check_hash_supported::<C>(h).map_err(|e| e.map_unsupported(hash_err))?;
             TpmtSigScheme::Ecdsa(h)
         }
-        Alg::SM2 => {
-            if !sm2_scheme_supported::<C>()? {
-                return Err(scheme_err);
-            }
-            let h = TpmiAlgHash::unmarshal(src).map_err(|e| e.with(scheme_pos))?;
-            check_hash_supported::<C>(h).map_err(|e| e.map_unsupported(hash_err))?;
-            TpmtSigScheme::Sm2(h)
-        }
         Alg::EDDSA => {
-            if !eddsa_scheme_supported::<C>()? {
+            if !eddsa_scheme_supported::<C>() {
                 return Err(scheme_err);
             }
             TpmtSigScheme::Eddsa
         }
         Alg::HASH_EDDSA => {
-            if !hash_eddsa_scheme_supported::<C>()? {
+            if !hash_eddsa_scheme_supported::<C>() {
                 return Err(scheme_err);
             }
             TpmtSigScheme::HashEddsa
         }
         Alg::MLDSA => {
-            if !mldsa_scheme_supported::<C>()? {
+            if !mldsa_scheme_supported::<C>() {
                 return Err(scheme_err);
             }
             TpmtSigScheme::Mldsa
         }
         Alg::HASH_MLDSA => {
-            if !mldsa_scheme_supported::<C>()? {
+            if !hash_mldsa_scheme_supported::<C>() {
                 return Err(scheme_err);
             }
             TpmtSigScheme::HashMldsa
         }
-        // Unimplemented (`ECDAA`, `ECSCHNORR`) and unknown selectors fail
-        // immediately before reading scheme details.
+        // Unknown selectors fail immediately before reading scheme details.
         _ => return Err(scheme_err),
     };
     Ok(Some(scheme))
+}
+
+/// Unmarshals and validates a `TPMT_SIGNATURE` parameter in strict wire order
+/// (Part 2 §9.37 & §11.3.6, Part 3 §5.8.2): validates `sigAlg`
+/// (`TPM_RC_SCHEME + pos`) before reading `TPMU_SIGNATURE` details, then
+/// validates any embedded `TPMI_ALG_HASH` (`TPM_RC_HASH + pos`) before reading
+/// the remaining signature fields.
+pub(crate) fn unmarshal_and_validate_signature<'a, C: Crypto>(
+    src: &mut &'a [u8],
+    pos: Position,
+) -> Result<TpmtSignature<'a>, TpmRc> {
+    let scheme_err = TpmRc::SCHEME.with(pos);
+    let hash_err = TpmRc::HASH.with(pos);
+    let alg = Alg::unmarshal(src).map_err(|e| e.with(pos))?;
+    let sig = match alg {
+        Alg::HMAC => {
+            if !any_hmac_supported::<C>() {
+                return Err(scheme_err);
+            }
+            let h = TpmiAlgHash::unmarshal(src).map_err(|e| e.with(pos))?;
+            check_hash_supported::<C>(h).map_err(|e| e.map_unsupported(hash_err))?;
+            HmacContext::<C>::new(h, &[]).map_err(|e| e.map_unsupported(hash_err))?;
+            let (digest, rest) = src
+                .split_at_checked(h.digest_size())
+                .ok_or_else(|| TpmRc::INSUFFICIENT.with(pos))?;
+            *src = rest;
+            TpmtSignature::Hmac(TpmtHa::new(h, digest).ok_or(TpmRc::FAILURE)?)
+        }
+        Alg::RSASSA | Alg::RSAPSS => {
+            if !rsa_scheme_supported::<C>() {
+                return Err(scheme_err);
+            }
+            let hash = TpmiAlgHash::unmarshal(src).map_err(|e| e.with(pos))?;
+            check_hash_supported::<C>(hash).map_err(|e| e.map_unsupported(hash_err))?;
+            let sig = Tpm2bPublicKeyRsa::unmarshal(src).map_err(|e| e.with(pos))?;
+            let rsa_sig = TpmsSignatureRsa { hash, sig };
+            if alg == Alg::RSASSA {
+                TpmtSignature::Rsassa(rsa_sig)
+            } else {
+                TpmtSignature::Rsapss(rsa_sig)
+            }
+        }
+        Alg::ECDSA => {
+            if !ecdsa_scheme_supported::<C>() {
+                return Err(scheme_err);
+            }
+            let hash = TpmiAlgHash::unmarshal(src).map_err(|e| e.with(pos))?;
+            check_hash_supported::<C>(hash).map_err(|e| e.map_unsupported(hash_err))?;
+            let signature_r = Tpm2bEccParameter::unmarshal(src).map_err(|e| e.with(pos))?;
+            let signature_s = Tpm2bEccParameter::unmarshal(src).map_err(|e| e.with(pos))?;
+            TpmtSignature::Ecdsa(TpmsSignatureEcc {
+                hash,
+                signature_r,
+                signature_s,
+            })
+        }
+        Alg::EDDSA => {
+            if !eddsa_scheme_supported::<C>() {
+                return Err(scheme_err);
+            }
+            let sig = Tpm2bSignatureEddsa::unmarshal(src).map_err(|e| e.with(pos))?;
+            TpmtSignature::Eddsa(sig)
+        }
+        Alg::HASH_EDDSA => {
+            if !hash_eddsa_scheme_supported::<C>() {
+                return Err(scheme_err);
+            }
+            let sig = Tpm2bSignatureEddsa::unmarshal(src).map_err(|e| e.with(pos))?;
+            TpmtSignature::HashEddsa(sig)
+        }
+        Alg::MLDSA => {
+            if !mldsa_scheme_supported::<C>() {
+                return Err(scheme_err);
+            }
+            let sig = Tpm2bSignatureMldsa::unmarshal(src).map_err(|e| e.with(pos))?;
+            TpmtSignature::Mldsa(sig)
+        }
+        Alg::HASH_MLDSA => {
+            if !hash_mldsa_scheme_supported::<C>() {
+                return Err(scheme_err);
+            }
+            let hash = TpmiAlgHash::unmarshal(src).map_err(|e| e.with(pos))?;
+            check_hash_supported::<C>(hash).map_err(|e| e.map_unsupported(hash_err))?;
+            let signature = Tpm2bSignatureMldsa::unmarshal(src).map_err(|e| e.with(pos))?;
+            TpmtSignature::HashMldsa(TpmsSignatureHashMldsa { hash, signature })
+        }
+        _ => return Err(scheme_err),
+    };
+    Ok(sig)
 }
 
 /// Validates that `in_scheme` (when `Some`) uses an implemented,
@@ -283,50 +276,42 @@ pub(crate) fn validate_in_scheme<C: Crypto>(
     let hash_err = TpmRc::HASH.with(scheme_pos);
 
     match scheme {
-        TpmtSigScheme::Ecdaa(_) | TpmtSigScheme::Ecschnorr(_) => return Err(scheme_err),
-        TpmtSigScheme::Hmac(h) => match HmacContext::<C>::new(h, &[]) {
-            Ok(_) => {
-                check_hash_supported::<C>(h).map_err(|e| e.map_unsupported(hash_err))?;
+        TpmtSigScheme::Hmac(h) => {
+            if !any_hmac_supported::<C>() {
+                return Err(scheme_err);
             }
-            Err(CryptoError::Internal) => return Err(TpmRc::FAILURE),
-            Err(CryptoError::Unsupported) => {
-                return Err(if any_hmac_supported::<C>()? {
-                    hash_err
-                } else {
-                    scheme_err
-                });
-            }
-        },
+            check_hash_supported::<C>(h).map_err(|e| e.map_unsupported(hash_err))?;
+            HmacContext::<C>::new(h, &[]).map_err(|e| e.map_unsupported(hash_err))?;
+        }
         TpmtSigScheme::Rsassa(h) | TpmtSigScheme::Rsapss(h) => {
-            if !rsa_scheme_supported::<C>()? {
+            if !rsa_scheme_supported::<C>() {
                 return Err(scheme_err);
             }
             check_hash_supported::<C>(h).map_err(|e| e.map_unsupported(hash_err))?;
         }
         TpmtSigScheme::Ecdsa(h) => {
-            if !ecdsa_scheme_supported::<C>()? {
-                return Err(scheme_err);
-            }
-            check_hash_supported::<C>(h).map_err(|e| e.map_unsupported(hash_err))?;
-        }
-        TpmtSigScheme::Sm2(h) => {
-            if !sm2_scheme_supported::<C>()? {
+            if !ecdsa_scheme_supported::<C>() {
                 return Err(scheme_err);
             }
             check_hash_supported::<C>(h).map_err(|e| e.map_unsupported(hash_err))?;
         }
         TpmtSigScheme::Eddsa => {
-            if !eddsa_scheme_supported::<C>()? {
+            if !eddsa_scheme_supported::<C>() {
                 return Err(scheme_err);
             }
         }
         TpmtSigScheme::HashEddsa => {
-            if !hash_eddsa_scheme_supported::<C>()? {
+            if !hash_eddsa_scheme_supported::<C>() {
                 return Err(scheme_err);
             }
         }
-        TpmtSigScheme::Mldsa | TpmtSigScheme::HashMldsa => {
-            if !mldsa_scheme_supported::<C>()? {
+        TpmtSigScheme::Mldsa => {
+            if !mldsa_scheme_supported::<C>() {
+                return Err(scheme_err);
+            }
+        }
+        TpmtSigScheme::HashMldsa => {
+            if !hash_mldsa_scheme_supported::<C>() {
                 return Err(scheme_err);
             }
         }
@@ -414,16 +399,14 @@ pub(crate) fn resolve_attest_scheme<C: Crypto>(
         },
         ObjectKey::Ecc { parms, .. } => match parms.scheme {
             Some(TpmtEccScheme::Ecdsa(h)) => KeySignScheme::Sign(TpmtSigScheme::Ecdsa(h)),
-            Some(TpmtEccScheme::Sm2(h)) => KeySignScheme::Sign(TpmtSigScheme::Sm2(h)),
             Some(TpmtEccScheme::Eddsa) => KeySignScheme::Sign(TpmtSigScheme::Eddsa),
             Some(TpmtEccScheme::HashEddsa) => KeySignScheme::Sign(TpmtSigScheme::HashEddsa),
-            // ECDAA/ECSchnorr signing is not yet implemented, and wildcard `None`
-            // is excluded per #364.
+            // Wildcard `None` and non-signing schemes (`ECDH`) are excluded per #364.
             None | Some(_) => KeySignScheme::NonSign,
         },
         ObjectKey::KeyedHash { scheme, .. } => match scheme {
             Some(TpmtKeyedHashScheme::Hmac(h)) => KeySignScheme::Sign(TpmtSigScheme::Hmac(*h)),
-            None | Some(_) => KeySignScheme::NonSign,
+            None | Some(TpmtKeyedHashScheme::Xor(_)) => KeySignScheme::NonSign,
         },
         _ => return Err(scheme_err),
     };
@@ -448,7 +431,7 @@ pub(crate) fn resolve_attest_scheme<C: Crypto>(
                 matches!(scheme, TpmtSigScheme::Eddsa | TpmtSigScheme::HashEddsa)
             }
             TpmEccCurve::Curve448 => matches!(scheme, TpmtSigScheme::Eddsa),
-            _ => matches!(scheme, TpmtSigScheme::Ecdsa(_) | TpmtSigScheme::Sm2(_)),
+            _ => matches!(scheme, TpmtSigScheme::Ecdsa(_)),
         },
         _ => false,
     };
@@ -530,21 +513,15 @@ impl<P: Platform> Engine<'_, P> {
         &self,
         attest: &mut TpmsAttest<'c>,
         signer: Option<&'c LoadedObject<P::Crypto>>,
-        scheme: Option<TpmtSigScheme>,
+        _scheme: Option<TpmtSigScheme>,
         qualifying_data: Tpm2bData<'c>,
     ) -> Result<(), TpmRc> {
-        let is_anonymous = matches!(scheme, Some(TpmtSigScheme::Ecdaa(_)));
         attest.magic = TpmGenerated;
         attest.qualified_signer = match signer {
             None => Name::Handle(Handle::RH_NULL),
-            Some(_) if is_anonymous => Name::Empty,
             Some(s) => s.qualified_name.as_name(),
         };
-        attest.extra_data = if is_anonymous {
-            Tpm2bData::default()
-        } else {
-            qualifying_data
-        };
+        attest.extra_data = qualifying_data;
         attest.clock_info = self.clock_info();
         attest.firmware_version = self.platform.firmware_version();
 
@@ -636,10 +613,7 @@ impl<P: Platform> Engine<'_, P> {
                     .sign(&mut state.rng, scheme, digest.digest(), sig_buf)
                     .map_err(|e| e.map_unsupported(scheme_err()))?
             }
-            (
-                ObjectKey::Ecc { private, .. },
-                TpmtSigScheme::Ecdsa(hash_alg) | TpmtSigScheme::Sm2(hash_alg),
-            ) => {
+            (ObjectKey::Ecc { private, .. }, TpmtSigScheme::Ecdsa(hash_alg)) => {
                 let priv_key = private.as_ref().ok_or(TpmRc::AUTH_UNAVAILABLE)?;
                 let mut digest_buf = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
                 let digest = hash::<P::Crypto>(hash_alg, &[attest_bytes], &mut digest_buf)
@@ -1012,8 +986,7 @@ impl<P: Platform> Engine<'_, P> {
 #[cfg(test)]
 mod tests {
     use tpm2::crypto::backend::{
-        Cmac, Ecc, EdwardsCurve, Hash, HashState, Hmac, Mldsa, Mlkem, PrivateKey, Random, Rsa,
-        Symmetric,
+        Ecc, EdwardsCurve, Hash, HashState, Hmac, Mldsa, Mlkem, PrivateKey, Random, Rsa, Symmetric,
     };
     use tpm2::crypto::{Crypto, CryptoError, Drbg, EccPrivateKey, EccPublicKey, Rng};
     use tpm2::errors::{Position, TpmRc};
@@ -1129,66 +1102,38 @@ mod tests {
     }
 
     impl Hash for StubCrypto {
-        type Sha1 = !;
         type Sha256 = !;
         type Sha384 = !;
         type Sha512 = StubSha512;
-        type Sm3_256 = !;
         type Sha3_256 = !;
         type Sha3_384 = !;
         type Sha3_512 = !;
     }
 
     impl Hmac for StubCrypto {
-        type Sha1 = !;
         type Sha256 = !;
         type Sha384 = !;
         type Sha512 = !;
-        type Sm3_256 = !;
         type Sha3_256 = !;
         type Sha3_384 = !;
         type Sha3_512 = !;
     }
 
-    impl Cmac for StubCrypto {
-        type Aes128 = !;
-        type Aes192 = !;
-        type Aes256 = !;
-        type Sm4_128 = !;
-        type Camellia128 = !;
-        type Camellia192 = !;
-        type Camellia256 = !;
-    }
-
     impl Symmetric for StubCrypto {
         type Aes128 = !;
-        type Aes192 = !;
         type Aes256 = !;
-        type Sm4_128 = !;
-        type Camellia128 = !;
-        type Camellia192 = !;
-        type Camellia256 = !;
     }
 
     impl Rsa for StubCrypto {
-        type Rsa1024 = !;
         type Rsa2048 = !;
         type Rsa3072 = !;
         type Rsa4096 = !;
     }
 
     impl Ecc for StubCrypto {
-        type NistP192 = !;
-        type NistP224 = !;
         type NistP256 = !;
         type NistP384 = !;
         type NistP521 = !;
-        type BNP256 = !;
-        type BNP638 = !;
-        type SM2P256 = !;
-        type BpP256R1 = !;
-        type BpP384R1 = !;
-        type BpP512R1 = !;
         type Ed25519 = StubEdwards<32>;
         type Ed448 = StubEdwards<57>;
         type X25519 = !;

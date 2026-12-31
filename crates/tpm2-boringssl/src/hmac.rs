@@ -1,5 +1,5 @@
-//! HMAC implementations for SHA-1 and SHA-2 (`SHA-256`, `SHA-384`, `SHA-512`)
-//! via BoringSSL's `HMAC_*` API.
+//! HMAC implementations for SHA-2 (`SHA-256`, `SHA-384`, `SHA-512`) via
+//! BoringSSL's `HMAC_*` API.
 
 use core::{ffi::c_uint, ptr};
 
@@ -22,7 +22,6 @@ impl<const DIGEST_SIZE: usize> HmacState<DIGEST_SIZE> for BoringSslHmacState<DIG
     fn init(key: &[u8]) -> Result<Self, CryptoError> {
         let md = unsafe {
             match DIGEST_SIZE {
-                20 => bssl_sys::EVP_sha1(),
                 32 => bssl_sys::EVP_sha256(),
                 48 => bssl_sys::EVP_sha384(),
                 64 => bssl_sys::EVP_sha512(),
@@ -60,11 +59,9 @@ impl<const DIGEST_SIZE: usize> HmacState<DIGEST_SIZE> for BoringSslHmacState<DIG
 }
 
 impl Hmac for BoringSsl {
-    type Sha1 = BoringSslHmacState<20>;
     type Sha256 = BoringSslHmacState<32>;
     type Sha384 = BoringSslHmacState<48>;
     type Sha512 = BoringSslHmacState<64>;
-    type Sm3_256 = !;
     type Sha3_256 = !;
     type Sha3_384 = !;
     type Sha3_512 = !;

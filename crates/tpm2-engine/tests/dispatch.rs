@@ -47,7 +47,7 @@ fn header_validation_and_precedence() {
         (b"\x80\x01\x00\x00\x00\x06", TpmRc::INSUFFICIENT.to_rc()),
         // Size mismatch and MAX_COMMAND_SIZE win over command code.
         (
-            &raw_cmd(NO_SESSIONS, 99, TpmCc::FieldUpgradeStart, &[]),
+            &raw_cmd(NO_SESSIONS, 99, TpmCc::new(0x0000_012F), &[]),
             TpmRc::COMMAND_SIZE,
         ),
         (
@@ -57,11 +57,11 @@ fn header_validation_and_precedence() {
         (&oversized, TpmRc::COMMAND_SIZE),
         // Unimplemented commands fail with COMMAND_CODE before INITIALIZE or AUTH_CONTEXT.
         (
-            &raw_cmd(NO_SESSIONS, 10, TpmCc::FieldUpgradeStart, &[]),
+            &raw_cmd(NO_SESSIONS, 10, TpmCc::new(0x0000_012F), &[]),
             TpmRc::COMMAND_CODE,
         ),
         (
-            &raw_cmd(SESSIONS, 10, TpmCc::FieldUpgradeStart, &[]),
+            &raw_cmd(SESSIONS, 10, TpmCc::new(0x0000_012F), &[]),
             TpmRc::COMMAND_CODE,
         ),
         (
@@ -90,11 +90,11 @@ fn header_validation_and_precedence() {
 
     let post_startup: &[(&[u8], TpmRc)] = &[
         (
-            &raw_cmd(NO_SESSIONS, 10, TpmCc::FieldUpgradeStart, &[]),
+            &raw_cmd(NO_SESSIONS, 10, TpmCc::new(0x0000_012F), &[]),
             TpmRc::COMMAND_CODE,
         ),
         (
-            &raw_cmd(SESSIONS, 10, TpmCc::FieldUpgradeStart, &[]),
+            &raw_cmd(SESSIONS, 10, TpmCc::new(0x0000_012F), &[]),
             TpmRc::COMMAND_CODE,
         ),
         (

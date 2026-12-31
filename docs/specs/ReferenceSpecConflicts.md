@@ -21,9 +21,8 @@ TPM 2.0 Library Specification (Version 185 with Errata v1). See
   mode (`FATAL_ERROR_INTERNAL`). Neither command needs authorization, so any
   caller can trigger this.
 - **tpm-rs:** Rejects a *nameAlg* of `TPM_ALG_NULL` in `TPM2_LoadExternal`
-  (`TPM_RC_HASH + P2`), which matches the second option. The `tpm2` crate still
-  accepts it when unmarshaling (`TpmtPublic::name_alg` is
-  `Option<TpmiAlgHash>`).
+  (`TPM_RC_HASH + P2`), which matches the second option; `TpmtPublic::name_alg`
+  is a non-optional `TpmiAlgHash` in `tpm2`.
 
 ### Spec Conflict 2: Missing checks in `TPM2_VerifyDigestSignature` and `TPM2_SignDigest`
 

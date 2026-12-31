@@ -11,7 +11,6 @@
 //! - [`Random`]
 //! - [`Hash`]
 //! - [`Hmac`]
-//! - [`Cmac`]
 //! - [`Symmetric`]
 //! - [`Rsa`]
 //! - [`Ecc`]
@@ -22,7 +21,6 @@
 //! Each associated type implements the family's *state trait* or *key trait*:
 //! - [`HashState`]
 //! - [`HmacState`]
-//! - [`CmacState`]
 //! - [`SymmetricState`]
 //! - [`RsaKey`]
 //! - [`EccCurve`], [`EdwardsCurve`], or [`MontgomeryCurve`]
@@ -60,7 +58,7 @@
 //! can leave out an entire family this way (see the example below).
 //!
 //! A backend which supports a key type but not one of its schemes (e.g.
-//! `RSAES-PKCS1-v1_5`) returns
+//! `RSASSA-PSS`) returns
 //! `Err(`[`CryptoError::Unsupported`](super::CryptoError::Unsupported)`)` from
 //! that scheme's methods.
 //!
@@ -85,9 +83,7 @@
 //!
 //! Asymmetric operations (e.g. [`RsaKey::rsassa_sign`] or [`EccCurve::ecdh`])
 //! have no default implementations, as backends must implement them securely
-//! (e.g. in constant time). The exceptions are [`EccCurve::sm2_sign`] and
-//! [`EccCurve::sm2_verify`], which default to returning
-//! `Err(`[`CryptoError::Unsupported`](super::CryptoError::Unsupported)`)`.
+//! (e.g. in constant time).
 //!
 //! ## Example
 //!
@@ -96,7 +92,7 @@
 //! ```
 //! use tpm2::crypto::{
 //!     Crypto, CryptoError, Drbg, Rng,
-//!     backend::{Cmac, Ecc, Hash, HashState, Hmac, Mldsa, Mlkem, Random, Rsa, Symmetric},
+//!     backend::{Ecc, Hash, HashState, Hmac, Mldsa, Mlkem, Random, Rsa, Symmetric},
 //! };
 //!
 //! struct MyBackend;
@@ -116,10 +112,8 @@
 //!
 //! impl Hash for MyBackend {
 //!     type Sha256 = MySha256;
-//!     type Sha1 = !;
 //!     type Sha384 = !;
 //!     type Sha512 = !;
-//!     type Sm3_256 = !;
 //!     type Sha3_256 = !;
 //!     type Sha3_384 = !;
 //!     type Sha3_512 = !;
@@ -127,51 +121,26 @@
 //!
 //! // Families which aren't implemented at all bind every type to `!`.
 //! impl Hmac for MyBackend {
-//!     type Sha1 = !;
 //!     type Sha256 = !;
 //!     type Sha384 = !;
 //!     type Sha512 = !;
-//!     type Sm3_256 = !;
 //!     type Sha3_256 = !;
 //!     type Sha3_384 = !;
 //!     type Sha3_512 = !;
 //! }
-//! impl Cmac for MyBackend {
-//!     type Aes128 = !;
-//!     type Aes192 = !;
-//!     type Aes256 = !;
-//!     type Sm4_128 = !;
-//!     type Camellia128 = !;
-//!     type Camellia192 = !;
-//!     type Camellia256 = !;
-//! }
 //! impl Symmetric for MyBackend {
 //!     type Aes128 = !;
-//!     type Aes192 = !;
 //!     type Aes256 = !;
-//!     type Sm4_128 = !;
-//!     type Camellia128 = !;
-//!     type Camellia192 = !;
-//!     type Camellia256 = !;
 //! }
 //! impl Rsa for MyBackend {
-//!     type Rsa1024 = !;
 //!     type Rsa2048 = !;
 //!     type Rsa3072 = !;
 //!     type Rsa4096 = !;
 //! }
 //! impl Ecc for MyBackend {
-//!     type NistP192 = !;
-//!     type NistP224 = !;
 //!     type NistP256 = !;
 //!     type NistP384 = !;
 //!     type NistP521 = !;
-//!     type BNP256 = !;
-//!     type BNP638 = !;
-//!     type SM2P256 = !;
-//!     type BpP256R1 = !;
-//!     type BpP384R1 = !;
-//!     type BpP512R1 = !;
 //!     type Ed25519 = !;
 //!     type Ed448 = !;
 //!     type X25519 = !;
@@ -245,7 +214,7 @@
 //!   stack). Operating on an already-stored enum (e.g. `&mut HashContext`)
 //!   copies nothing.
 //! - **Disable unused [algorithm features](crate#algorithm-feature-flags).**
-//!   Dropping `sha384`, `sha512`, `aes256`, `rsa4096`, `bn_p638`, or unused
+//!   Dropping `sha384`, `sha512`, `aes256`, `rsa4096`, `nist_p521`, or unused
 //!   cipher modes shrinks the dispatch enums and scratch buffers and removes
 //!   those algorithms from runtime dispatch.
 //! - **Use `opt-level = "s"` (or higher), not `"z"`.** `"z"` suppresses
@@ -281,7 +250,6 @@
 //!   simplicity.
 
 mod asymmetric;
-mod cmac;
 mod ecc;
 mod hash;
 mod hmac;
@@ -292,6 +260,6 @@ mod random;
 mod rsa;
 mod symmetric;
 pub use {
-    asymmetric::*, cmac::*, ecc::*, hash::*, hmac::*, kdf::*, mldsa::*, mlkem::*, random::*,
-    rsa::*, symmetric::*,
+    asymmetric::*, ecc::*, hash::*, hmac::*, kdf::*, mldsa::*, mlkem::*, random::*, rsa::*,
+    symmetric::*,
 };

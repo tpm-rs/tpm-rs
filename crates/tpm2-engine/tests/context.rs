@@ -15,11 +15,11 @@ use tpm2::{
     NameBuf, ObjectHandle, PublicParmsAndId, ResponseHeader, Tpm2b, Tpm2bAuth, Tpm2bContextData,
     Tpm2bData, Tpm2bDigest, Tpm2bEncryptedSecret, Tpm2bMaxBuffer, Tpm2bNonce, Tpm2bPrivate,
     Tpm2bSensitiveData, TpmCap, TpmCc, TpmEccCurve, TpmPt, TpmSe, TpmSu, TpmaObject,
-    TpmiAlgCipherMode, TpmiAlgHash, TpmiAlgSymMode, TpmiMlkemParms, TpmiStCommandTag,
-    TpmlDigestValues, TpmlPcrSelection, TpmsCapabilityData, TpmsContext, TpmsEccParms,
-    TpmsEccPoint, TpmsMlkemParms, TpmsPcrSelect, TpmsPcrSelection, TpmsSensitiveCreate,
-    TpmtEccScheme, TpmtHa, TpmtHaBuf, TpmtKeyedHashScheme, TpmtPublic, TpmtSymDef,
-    TpmtSymDefObject, TpmtTkHashcheck, TpmuAttest, Unmarshal,
+    TpmiAlgCipherMode, TpmiAlgHash, TpmiMlkemParms, TpmiStCommandTag, TpmlDigestValues,
+    TpmlPcrSelection, TpmsCapabilityData, TpmsContext, TpmsEccParms, TpmsEccPoint, TpmsMlkemParms,
+    TpmsPcrSelect, TpmsPcrSelection, TpmsSensitiveCreate, TpmtEccScheme, TpmtHa, TpmtHaBuf,
+    TpmtKeyedHashScheme, TpmtPublic, TpmtSymDef, TpmtSymDefObject, TpmtTkHashcheck, TpmuAttest,
+    Unmarshal,
 };
 use tpm2_boringssl::BoringSsl as CryptoBackend;
 use tpm2_client::protocol::unmarshal_response;
@@ -207,13 +207,13 @@ fn flush(engine: &mut Engine<'_, ContextPlatform>, handle: Handle) -> Result<(),
 fn aes128_cfb() -> TpmtSymDefObject {
     TpmtSymDefObject {
         alg: AlgSym::Aes128,
-        mode: Some(TpmiAlgSymMode::Cipher(TpmiAlgCipherMode::Cfb)),
+        mode: Some(TpmiAlgCipherMode::Cfb),
     }
 }
 
 fn ecc_storage_template(attrs: TpmaObject) -> TpmtPublic<'static> {
     TpmtPublic {
-        name_alg: Some(TpmiAlgHash::Sha256),
+        name_alg: TpmiAlgHash::Sha256,
         object_attributes: attrs,
         auth_policy: Tpm2bDigest::default(),
         parms_and_id: PublicParmsAndId::Ecc(
@@ -419,7 +419,7 @@ fn context_save_and_load_objects_hierarchies_clear_and_st_clear() {
             srk,
             b"srkpw",
             TpmtPublic {
-                name_alg: Some(TpmiAlgHash::Sha256),
+                name_alg: TpmiAlgHash::Sha256,
                 object_attributes: TpmaObject::FIXED_TPM
                     | TpmaObject::FIXED_PARENT
                     | TpmaObject::SENSITIVE_DATA_ORIGIN
@@ -451,7 +451,7 @@ fn context_save_and_load_objects_hierarchies_clear_and_st_clear() {
             srk,
             b"srkpw",
             TpmtPublic {
-                name_alg: Some(TpmiAlgHash::Sha256),
+                name_alg: TpmiAlgHash::Sha256,
                 object_attributes: TpmaObject::FIXED_TPM
                     | TpmaObject::FIXED_PARENT
                     | TpmaObject::SENSITIVE_DATA_ORIGIN
@@ -477,7 +477,7 @@ fn context_save_and_load_objects_hierarchies_clear_and_st_clear() {
             srk,
             b"srkpw",
             TpmtPublic {
-                name_alg: Some(TpmiAlgHash::Sha256),
+                name_alg: TpmiAlgHash::Sha256,
                 object_attributes: TpmaObject::FIXED_TPM
                     | TpmaObject::FIXED_PARENT
                     | TpmaObject::USER_WITH_AUTH,
@@ -495,7 +495,7 @@ fn context_save_and_load_objects_hierarchies_clear_and_st_clear() {
             srk,
             b"srkpw",
             TpmtPublic {
-                name_alg: Some(TpmiAlgHash::Sha256),
+                name_alg: TpmiAlgHash::Sha256,
                 object_attributes: TpmaObject::FIXED_TPM
                     | TpmaObject::FIXED_PARENT
                     | TpmaObject::USER_WITH_AUTH
@@ -529,7 +529,7 @@ fn context_save_and_load_objects_hierarchies_clear_and_st_clear() {
             st_prim,
             b"stpw",
             TpmtPublic {
-                name_alg: Some(TpmiAlgHash::Sha256),
+                name_alg: TpmiAlgHash::Sha256,
                 object_attributes: TpmaObject::FIXED_TPM
                     | TpmaObject::FIXED_PARENT
                     | TpmaObject::USER_WITH_AUTH,
@@ -1583,33 +1583,6 @@ fn context_wire_errors_tampering_and_failure_mode() {
         );
     }
 
-    // StartAuthSession rejects `Cmac` symmetric mode at parameter validation
-    // (P4 -> `MODE + P4`) BEFORE command actions (e.g. non-empty `encryptedSalt`
-    // with `RH_NULL` `tpmKey`, which would otherwise return `VALUE + P2`).
-    {
-        let mut rsp_sas = [0u8; MAX_RESPONSE_SIZE];
-        assert_eq!(
-            run_command(
-                &StartAuthSession {
-                    tpm_key: None,
-                    bind: EntityHandle::Handle(Handle::RH_NULL),
-                    nonce_caller: Tpm2bNonce::new(&[0x37u8; 16]).unwrap(),
-                    encrypted_salt: Tpm2bEncryptedSecret::new(&[1, 2, 3]).unwrap(),
-                    session_type: TpmSe::HMAC,
-                    symmetric: Some(TpmtSymDef::Obj(TpmtSymDefObject {
-                        alg: AlgSym::Aes128,
-                        mode: Some(TpmiAlgSymMode::Cmac),
-                    })),
-                    auth_hash: TpmiAlgHash::Sha256,
-                },
-                &mut engine,
-                &mut rsp_sas,
-            )
-            .unwrap_err(),
-            ClientError::Tpm(TpmRc::MODE.with(Position::parameter(4)))
-        );
-    }
-
     // 3. ContextLoad malformed fields and tampering checks.
     let (srk, _) = create_primary(
         &mut engine,
@@ -1850,7 +1823,7 @@ fn context_wire_errors_tampering_and_failure_mode() {
 #[test]
 fn context_encrypt_alg_auto_selects_backend_supported_cipher() {
     use tpm2::crypto::Crypto;
-    use tpm2::crypto::backend::{Cmac, Ecc, Hash, Hmac, Mldsa, Mlkem, Random, Rsa, Symmetric};
+    use tpm2::crypto::backend::{Ecc, Hash, Hmac, Mldsa, Mlkem, Random, Rsa, Symmetric};
 
     struct Aes128OnlyCrypto;
     impl Random for Aes128OnlyCrypto {
@@ -1858,61 +1831,34 @@ fn context_encrypt_alg_auto_selects_backend_supported_cipher() {
         type Drbg = <CryptoBackend as Random>::Drbg;
     }
     impl Hash for Aes128OnlyCrypto {
-        type Sha1 = !;
         type Sha256 = <CryptoBackend as Hash>::Sha256;
         type Sha384 = !;
         type Sha512 = !;
-        type Sm3_256 = !;
         type Sha3_256 = !;
         type Sha3_384 = !;
         type Sha3_512 = !;
     }
     impl Hmac for Aes128OnlyCrypto {
-        type Sha1 = !;
         type Sha256 = <CryptoBackend as Hmac>::Sha256;
         type Sha384 = !;
         type Sha512 = !;
-        type Sm3_256 = !;
         type Sha3_256 = !;
         type Sha3_384 = !;
         type Sha3_512 = !;
     }
     impl Symmetric for Aes128OnlyCrypto {
         type Aes128 = <CryptoBackend as Symmetric>::Aes128;
-        type Aes192 = !;
         type Aes256 = !;
-        type Sm4_128 = !;
-        type Camellia128 = !;
-        type Camellia192 = !;
-        type Camellia256 = !;
-    }
-    impl Cmac for Aes128OnlyCrypto {
-        type Aes128 = !;
-        type Aes192 = !;
-        type Aes256 = !;
-        type Sm4_128 = !;
-        type Camellia128 = !;
-        type Camellia192 = !;
-        type Camellia256 = !;
     }
     impl Rsa for Aes128OnlyCrypto {
-        type Rsa1024 = !;
         type Rsa2048 = !;
         type Rsa3072 = !;
         type Rsa4096 = !;
     }
     impl Ecc for Aes128OnlyCrypto {
-        type NistP192 = !;
-        type NistP224 = !;
         type NistP256 = !;
         type NistP384 = !;
         type NistP521 = !;
-        type BNP256 = !;
-        type BNP638 = !;
-        type SM2P256 = !;
-        type BpP256R1 = !;
-        type BpP384R1 = !;
-        type BpP512R1 = !;
         type X25519 = !;
         type X448 = !;
         type Ed25519 = !;

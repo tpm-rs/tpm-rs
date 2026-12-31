@@ -221,11 +221,6 @@ impl<C: Crypto> PolicyDigest<C> {
         self.update(TpmCc::PolicyCommandCode, [&code.code().to_be_bytes()])
     }
 
-    /// `TPM2_PolicyPhysicalPresence`.
-    pub fn policy_physical_presence(&mut self) -> Result<(), CryptoError> {
-        self.update(TpmCc::PolicyPhysicalPresence, NO_PARTS)
-    }
-
     /// `TPM2_PolicyCpHash`. See `CommandData::cp_hash` in `tpm2-client`
     /// to compute `cp_hash_a`.
     pub fn policy_cp_hash(&mut self, cp_hash_a: Tpm2bDigest<'_>) -> Result<(), CryptoError> {

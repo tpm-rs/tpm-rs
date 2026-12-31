@@ -1,18 +1,17 @@
 //! Handler for `TPM2_LoadExternal` (`0x00000167`, Part 3 §12.3).
 
-use tpm2::commands::{LoadExternal, responses};
+use tpm2::commands::responses;
 use tpm2::crypto::check_hash_supported;
 use tpm2::errors::{Position, TpmRc};
-use tpm2::{Handle, Locality, TpmaObject, TpmiStCommandTag};
+use tpm2::{Handle, Locality, TpmaObject, TpmiStCommandTag, Unmarshal};
 
 use crate::Engine;
 use crate::dispatch::MAX_RESPONSE_BODY;
-use crate::handler::unmarshal_command;
 use crate::object::{AuthBuf, DigestBuf, LoadedObject, SeedBuf};
 use crate::object_protection::compute_public_name;
 use crate::object_validation::{
-    attach_position, load_object_key, validate_public_attributes, validate_public_backend_support,
-    validate_scheme_checks, validate_sensitive_backend_support,
+    attach_position, load_object_key, unmarshal_and_validate_tpm2b_public,
+    unmarshal_and_validate_tpm2b_sensitive, validate_public_attributes, validate_scheme_checks,
 };
 use crate::platform::Platform;
 use crate::session::{marshal_handle_response_with_sessions, parse_sessions, strip_trailing_zeros};
@@ -54,27 +53,31 @@ pub(crate) fn load_external<P: Platform>(
     rsp_body: &mut [u8; MAX_RESPONSE_BODY],
 ) -> Result<usize, TpmRc> {
     let sessions = parse_sessions(tag, &mut body, 0, &engine.state.sessions)?;
-    let cmd: LoadExternal<'_> = unmarshal_command(&[], body)?;
 
-    // Part 3 §5.8.2: validate backend support for `inPrivate.sensitiveType` (P1)
-    // and `inPublic` (P2) in wire order before command actions (including slot
-    // allocation and hierarchy checks).
-    if let Some(in_priv) = &cmd.in_private {
-        validate_sensitive_backend_support::<P::Crypto>(&in_priv.0, Position::parameter(1))?;
+    // Unmarshal and validate command parameters in strict wire order
+    // (P1: `inPrivate`, P2: `inPublic`, P3: `hierarchy`, Part 3 §5.8.2).
+    let in_private =
+        unmarshal_and_validate_tpm2b_sensitive::<P::Crypto>(&mut body, Position::parameter(1))?;
+    let in_public =
+        unmarshal_and_validate_tpm2b_public::<P::Crypto>(&mut body, Position::parameter(2))?;
+    let hierarchy = Handle::unmarshal(&mut body).map_err(|e| e.with(Position::parameter(3)))?;
+    if !matches!(
+        hierarchy.normalize_hierarchy(),
+        Handle::RH_OWNER | Handle::RH_ENDORSEMENT | Handle::RH_PLATFORM | Handle::RH_NULL
+    ) {
+        return Err(TpmRc::VALUE.with(Position::parameter(3)));
     }
-    validate_public_backend_support::<P::Crypto>(&cmd.in_public.0, Position::parameter(2))?;
+    if !body.is_empty() {
+        return Err(TpmRc::SIZE.to_rc());
+    }
 
     // Check for a free object slot before doing heavy validation (matching `LoadExternal.c`).
     let object_handle = engine.state.objects.allocate_transient_handle()?;
 
-    check_external_hierarchy(engine, cmd.hierarchy, Position::parameter(3))?;
+    check_external_hierarchy(engine, hierarchy, Position::parameter(3))?;
 
-    // Per `docs/specs/ReferenceSpecConflicts.md` (Conflict 1) and `#364`,
-    // `nameAlg == TPM_ALG_NULL` is rejected even in `TPM2_LoadExternal`.
-    let public = &cmd.in_public.0;
-    let name_alg = public
-        .name_alg
-        .ok_or_else(|| TpmRc::HASH.with(Position::parameter(2)))?;
+    let public = &in_public.0;
+    let name_alg = public.name_alg;
     check_hash_supported::<P::Crypto>(name_alg)
         .map_err(|e| e.map_unsupported(TpmRc::HASH.with(Position::parameter(2))))?;
 
@@ -89,8 +92,8 @@ pub(crate) fn load_external<P: Platform>(
         return Err(TpmRc::SIZE.with(Position::parameter(2)));
     }
 
-    if let Some(in_priv) = &cmd.in_private {
-        if cmd.hierarchy != Handle::RH_NULL {
+    if let Some(in_priv) = &in_private {
+        if hierarchy != Handle::RH_NULL {
             return Err(TpmRc::HIERARCHY.with(Position::parameter(3)));
         }
         if attrs
@@ -108,7 +111,7 @@ pub(crate) fn load_external<P: Platform>(
             .map_err(|rc| attach_position(rc, Position::parameter(2)))?;
     }
 
-    let sensitive = cmd.in_private.as_ref().map(|s| &s.0);
+    let sensitive = in_private.as_ref().map(|s| &s.0);
     let key = load_object_key::<P::Crypto>(
         public,
         name_alg,
@@ -131,7 +134,7 @@ pub(crate) fn load_external<P: Platform>(
 
     let loaded = LoadedObject {
         handle: object_handle,
-        hierarchy: cmd.hierarchy,
+        hierarchy,
         object_attributes: attrs,
         name_alg,
         name: name.clone(),

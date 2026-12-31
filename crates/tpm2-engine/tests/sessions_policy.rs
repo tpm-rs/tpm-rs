@@ -9,7 +9,7 @@ use tpm2::commands::{
     VerifyDigestSignature,
 };
 use tpm2::crypto::backend::{
-    Cmac, Ecc, EccCurve, EdwardsCurve, Hash, Hmac, Mldsa, Mlkem, PrivateKey, Random, Rsa, Symmetric,
+    Ecc, EccCurve, EdwardsCurve, Hash, Hmac, Mldsa, Mlkem, PrivateKey, Random, Rsa, Symmetric,
 };
 use tpm2::crypto::{
     Crypto, CryptoError, EccCoordBuffer, EccPrivateKey, EccPublicKey, MAX_SIGNATURE_BYTES,
@@ -23,12 +23,12 @@ use tpm2::{
     Tpm2bEccParameter, Tpm2bEncryptedSecret, Tpm2bMaxNvBuffer, Tpm2bNonce, Tpm2bOperand,
     Tpm2bPublicKeyRsa, Tpm2bSignatureCtx, Tpm2bSignatureEddsa, Tpm2bSignatureMldsa, TpmCc,
     TpmEccCurve, TpmEo, TpmHt, TpmSe, TpmSt, TpmSu, TpmaNv, TpmaObject, TpmiAlgCipherMode,
-    TpmiAlgHash, TpmiAlgSymMode, TpmiMldsaParms, TpmiMlkemParms, TpmiStCommandTag, TpmlDigest,
-    TpmlDigestValues, TpmlElement, TpmlPcrSelection, TpmsEccParms, TpmsEccPoint,
-    TpmsHashMldsaParms, TpmsMldsaParms, TpmsMlkemParms, TpmsNvPublic, TpmsPcrSelect,
-    TpmsPcrSelection, TpmsSignatureEcc, TpmsSignatureHashMldsa, TpmsSignatureRsa, TpmtEccScheme,
-    TpmtHa, TpmtHaBuf, TpmtKeyedHashScheme, TpmtSigScheme, TpmtSignature, TpmtSymDef,
-    TpmtSymDefObject, TpmtTkAuth, TpmtTkVerified, Unmarshal, UnmarshalResponse,
+    TpmiAlgHash, TpmiMldsaParms, TpmiMlkemParms, TpmiStCommandTag, TpmlDigest, TpmlDigestValues,
+    TpmlElement, TpmlPcrSelection, TpmsEccParms, TpmsEccPoint, TpmsHashMldsaParms, TpmsMldsaParms,
+    TpmsMlkemParms, TpmsNvPublic, TpmsPcrSelect, TpmsPcrSelection, TpmsSignatureEcc,
+    TpmsSignatureHashMldsa, TpmsSignatureRsa, TpmtEccScheme, TpmtHa, TpmtHaBuf,
+    TpmtKeyedHashScheme, TpmtSigScheme, TpmtSignature, TpmtSymDef, TpmtSymDefObject, TpmtTkAuth,
+    TpmtTkVerified, Unmarshal, UnmarshalResponse,
 };
 use tpm2_boringssl::BoringSsl as CryptoBackend;
 use tpm2_client::sessions::PasswordSession;
@@ -393,7 +393,7 @@ fn start_auth_session_unbound_salted_bound_and_errors() {
         TpmSe::HMAC,
         Some(TpmtSymDef::Obj(TpmtSymDefObject {
             alg: AlgSym::Aes128,
-            mode: Some(TpmiAlgSymMode::Cipher(TpmiAlgCipherMode::Cfb)),
+            mode: Some(TpmiAlgCipherMode::Cfb),
         })),
         TpmiAlgHash::Sha256,
     )
@@ -732,7 +732,7 @@ fn start_auth_session_unbound_salted_bound_and_errors() {
             TpmSe::HMAC,
             Some(TpmtSymDef::Obj(TpmtSymDefObject {
                 alg: AlgSym::Aes128,
-                mode: Some(TpmiAlgSymMode::Cipher(TpmiAlgCipherMode::Cbc)),
+                mode: Some(TpmiAlgCipherMode::Cbc),
             })),
             TpmiAlgHash::Sha256,
         ),
@@ -898,7 +898,7 @@ fn start_auth_session_unbound_salted_bound_and_errors() {
     );
 }
 
-/// Backend supporting AES-128 (not AES-192 or SM4) and Hash-SHA384 (not
+/// Backend supporting AES-128 (not AES-256) and Hash-SHA384 (not
 /// HMAC-SHA384), used to test backend-level symmetric key-size and HMAC error
 /// codes in `TPM2_StartAuthSession`.
 struct PartialCrypto;
@@ -907,42 +907,24 @@ impl tpm2::crypto::backend::Random for PartialCrypto {
     type Drbg = <CryptoBackend as Random>::Drbg;
 }
 impl tpm2::crypto::backend::Hash for PartialCrypto {
-    type Sha1 = !;
     type Sha256 = <CryptoBackend as tpm2::crypto::backend::Hash>::Sha256;
     type Sha384 = <CryptoBackend as tpm2::crypto::backend::Hash>::Sha384;
     type Sha512 = !;
-    type Sm3_256 = !;
     type Sha3_256 = !;
     type Sha3_384 = !;
     type Sha3_512 = !;
 }
 impl tpm2::crypto::backend::Hmac for PartialCrypto {
-    type Sha1 = !;
     type Sha256 = <CryptoBackend as tpm2::crypto::backend::Hmac>::Sha256;
     type Sha384 = !;
     type Sha512 = !;
-    type Sm3_256 = !;
     type Sha3_256 = !;
     type Sha3_384 = !;
     type Sha3_512 = !;
 }
-impl tpm2::crypto::backend::Cmac for PartialCrypto {
-    type Aes128 = !;
-    type Aes192 = !;
-    type Aes256 = !;
-    type Sm4_128 = !;
-    type Camellia128 = !;
-    type Camellia192 = !;
-    type Camellia256 = !;
-}
 impl tpm2::crypto::backend::Symmetric for PartialCrypto {
     type Aes128 = <CryptoBackend as tpm2::crypto::backend::Symmetric>::Aes128;
-    type Aes192 = !;
     type Aes256 = !;
-    type Sm4_128 = !;
-    type Camellia128 = !;
-    type Camellia192 = !;
-    type Camellia256 = !;
 }
 struct DummyRsa2048;
 
@@ -980,21 +962,6 @@ impl tpm2::crypto::backend::RsaKey<256, 128, PartialCrypto> for DummyRsa2048 {
     fn exponent(_: &Self::PublicKey) -> u32 {
         65537
     }
-    fn raw_encrypt(
-        _: &Self::PublicKey,
-        _: &[u8; 256],
-        _: &mut [u8; 256],
-    ) -> Result<Option<()>, CryptoError> {
-        Err(CryptoError::Unsupported)
-    }
-    fn raw_decrypt(
-        &self,
-        _: &mut <PartialCrypto as Random>::Rng,
-        _: &[u8; 256],
-        _: &mut [u8; 256],
-    ) -> Result<Option<()>, CryptoError> {
-        Err(CryptoError::Unsupported)
-    }
     fn oaep_encrypt(
         _: &Self::PublicKey,
         _: &mut <PartialCrypto as Random>::Rng,
@@ -1010,22 +977,6 @@ impl tpm2::crypto::backend::RsaKey<256, 128, PartialCrypto> for DummyRsa2048 {
         _: &mut <PartialCrypto as Random>::Rng,
         _: TpmiAlgHash,
         _: &[u8],
-        _: &[u8; 256],
-        _: &mut [u8; 256],
-    ) -> Result<Option<usize>, CryptoError> {
-        Err(CryptoError::Unsupported)
-    }
-    fn rsaes_encrypt(
-        _: &Self::PublicKey,
-        _: &mut <PartialCrypto as Random>::Rng,
-        _: &[u8],
-        _: &mut [u8; 256],
-    ) -> Result<Option<()>, CryptoError> {
-        Err(CryptoError::Unsupported)
-    }
-    fn rsaes_decrypt(
-        &self,
-        _: &mut <PartialCrypto as Random>::Rng,
         _: &[u8; 256],
         _: &mut [u8; 256],
     ) -> Result<Option<usize>, CryptoError> {
@@ -1064,23 +1015,14 @@ impl tpm2::crypto::backend::RsaKey<256, 128, PartialCrypto> for DummyRsa2048 {
 }
 
 impl tpm2::crypto::backend::Rsa for PartialCrypto {
-    type Rsa1024 = !;
     type Rsa2048 = DummyRsa2048;
     type Rsa3072 = !;
     type Rsa4096 = !;
 }
 impl tpm2::crypto::backend::Ecc for PartialCrypto {
-    type NistP192 = !;
-    type NistP224 = !;
     type NistP256 = !;
     type NistP384 = !;
     type NistP521 = !;
-    type BNP256 = !;
-    type BNP638 = !;
-    type SM2P256 = !;
-    type BpP256R1 = !;
-    type BpP384R1 = !;
-    type BpP512R1 = !;
     type Ed25519 = !;
     type Ed448 = !;
     type X25519 = !;
@@ -1140,7 +1082,7 @@ fn start_auth_session_partial_backend_error_codes() {
 
     let nonce_caller = [0x11u8; 20];
 
-    // Unsupported key size in a supported cipher family (AES-192 when AES-128 is supported) -> VALUE + P4.
+    // Unsupported key size in a supported cipher family (AES-256 when AES-128 is supported) -> VALUE + P4.
     assert_eq!(
         run_command(
             &StartAuthSession {
@@ -1150,8 +1092,8 @@ fn start_auth_session_partial_backend_error_codes() {
                 encrypted_salt: Tpm2bEncryptedSecret::new(&[]).unwrap(),
                 session_type: TpmSe::HMAC,
                 symmetric: Some(TpmtSymDef::Obj(TpmtSymDefObject {
-                    alg: AlgSym::Aes192,
-                    mode: Some(TpmiAlgSymMode::Cipher(TpmiAlgCipherMode::Cfb)),
+                    alg: AlgSym::Aes256,
+                    mode: Some(TpmiAlgCipherMode::Cfb),
                 })),
                 auth_hash: TpmiAlgHash::Sha256,
             },
@@ -1160,28 +1102,6 @@ fn start_auth_session_partial_backend_error_codes() {
         )
         .unwrap_err(),
         ClientError::Tpm(TpmRc::VALUE.with(Position::parameter(4)))
-    );
-
-    // Unsupported cipher family (SM4) -> SYMMETRIC + P4.
-    assert_eq!(
-        run_command(
-            &StartAuthSession {
-                tpm_key: None,
-                bind: EntityHandle::Handle(Handle::RH_NULL),
-                nonce_caller: Tpm2bNonce::new(&nonce_caller).unwrap(),
-                encrypted_salt: Tpm2bEncryptedSecret::new(&[]).unwrap(),
-                session_type: TpmSe::HMAC,
-                symmetric: Some(TpmtSymDef::Obj(TpmtSymDefObject {
-                    alg: AlgSym::Sm4_128,
-                    mode: Some(TpmiAlgSymMode::Cipher(TpmiAlgCipherMode::Cfb)),
-                })),
-                auth_hash: TpmiAlgHash::Sha256,
-            },
-            &mut engine,
-            &mut rsp,
-        )
-        .unwrap_err(),
-        ClientError::Tpm(TpmRc::SYMMETRIC.with(Position::parameter(4)))
     );
 
     // Hash supported for Hash but NOT Hmac (Sha384): rejected on both xor (P4) and authHash (P5).
@@ -1220,9 +1140,9 @@ fn start_auth_session_partial_backend_error_codes() {
         ClientError::Tpm(TpmRc::HASH.with(Position::parameter(5)))
     );
 
-    // RSA tpmKey with non-OAEP/non-NULL scheme (RSAES) -> VALUE + H1 (Part 3 §11.1).
+    // RSA tpmKey with non-OAEP/non-NULL scheme (RSASSA) -> VALUE + H1 (Part 3 §11.1).
     let mut rng = <PartialCrypto as Random>::Rng::default();
-    let h_rsa_rsaes = Handle(0x8000_0001);
+    let h_rsa_rsassa = Handle(0x8000_0001);
     let rsa_priv = tpm2::crypto::RsaPrivateKey::<PartialCrypto>::generate(
         &mut rng,
         tpm2::TpmiRsaKeyBits::Rsa2048,
@@ -1242,7 +1162,7 @@ fn start_auth_session_partial_backend_error_codes() {
         .state_mut()
         .objects
         .insert(LoadedObject {
-            handle: h_rsa_rsaes,
+            handle: h_rsa_rsassa,
             hierarchy: Handle::RH_OWNER,
             object_attributes: TpmaObject::DECRYPT,
             name_alg: TpmiAlgHash::Sha256,
@@ -1258,7 +1178,7 @@ fn start_auth_session_partial_backend_error_codes() {
             key: ObjectKey::Rsa {
                 parms: tpm2::TpmsRsaParms {
                     symmetric: None,
-                    scheme: Some(tpm2::TpmtRsaScheme::Rsaes),
+                    scheme: Some(tpm2::TpmtRsaScheme::Rsassa(TpmiAlgHash::Sha256)),
                     key_bits: tpm2::TpmiRsaKeyBits::Rsa2048,
                     exponent: 0,
                 },
@@ -1270,7 +1190,7 @@ fn start_auth_session_partial_backend_error_codes() {
     assert_eq!(
         run_command(
             &StartAuthSession {
-                tpm_key: Some(obj_handle(h_rsa_rsaes)),
+                tpm_key: Some(obj_handle(h_rsa_rsassa)),
                 bind: EntityHandle::Handle(Handle::RH_NULL),
                 nonce_caller: Tpm2bNonce::new(&nonce_caller).unwrap(),
                 encrypted_salt: Tpm2bEncryptedSecret::new(&[1, 2, 3]).unwrap(),
@@ -1493,7 +1413,7 @@ fn policy_basic_commands_or_and_restart() {
         run_command(
             &PolicyCommandCode {
                 policy_session: h_policy,
-                code: TpmCc::FieldUpgradeStart,
+                code: TpmCc::new(0x0000_012F),
             },
             &mut engine,
             &mut rsp,
@@ -1525,7 +1445,7 @@ fn policy_basic_commands_or_and_restart() {
         run_command(
             &PolicyCommandCode {
                 policy_session: h_policy,
-                code: TpmCc::FieldUpgradeStart,
+                code: TpmCc::new(0x0000_012F),
             },
             &mut engine,
             &mut rsp,
@@ -2544,16 +2464,16 @@ fn policy_authorize_rejects_backend_unsupported_key_sign_hash_before_size() {
         ))
         .unwrap();
 
-    // `TestCrypto` omits `Sm3_256` (`type Sm3_256 = !`). A `keySign` starting with
-    // `TPM_ALG_SM3_256` (`0x0012`) must fail with `TPM_RC_HASH + P3` regardless
-    // of whether its length matches SM3-256's digest size (Part 3 §23.16.1).
-    let sm3_id = tpm2::Alg::SM3_256.id().to_be_bytes();
-    for total_len in [2usize, 3, 4, 33, 34, 35] {
+    // `TestCrypto` omits `Sha384` (`type Sha384 = !`). A `keySign` starting with
+    // `TPM_ALG_SHA384` (`0x000C`) must fail with `TPM_RC_HASH + P3` regardless
+    // of whether its length matches SHA-384's digest size (Part 3 §23.16.1).
+    let sha384_id = tpm2::Alg::SHA384.id().to_be_bytes();
+    for total_len in [2usize, 3, 4, 49, 50, 51] {
         let mut params = Vec::new();
         params.extend_from_slice(&0u16.to_be_bytes()); // approvedPolicy
         params.extend_from_slice(&0u16.to_be_bytes()); // policyRef
         params.extend_from_slice(&(total_len as u16).to_be_bytes());
-        params.extend_from_slice(&sm3_id);
+        params.extend_from_slice(&sha384_id);
         params.resize(params.len() + (total_len - 2), 0xAB);
         // Valid NULL `TPM_ST_VERIFIED` checkTicket.
         params.extend_from_slice(&TpmSt::VERIFIED.id().to_be_bytes());
@@ -2797,7 +2717,7 @@ fn policy_secret_entities_timeouts_tickets_and_epoch() {
             key: ObjectKey::Sym {
                 parms: tpm2::TpmtSymDefObject {
                     alg: tpm2::AlgSym::Aes128,
-                    mode: Some(tpm2::TpmiAlgSymMode::Cipher(tpm2::TpmiAlgCipherMode::Cfb)),
+                    mode: Some(tpm2::TpmiAlgCipherMode::Cfb),
                 },
                 unique: Default::default(),
                 key: None,
@@ -3388,39 +3308,6 @@ fn policy_signed_asymmetric_keys_tickets_and_364_restrictions() {
     );
     engine.platform().now_ms.set(0);
 
-    //    - Unimplemented (`ECDAA`/`ECSchnorr`) and backend-unsupported (`SM2` on
-    //      `RustCrypto`) `cmd.auth` signature schemes are rejected with
-    //      `TPM_RC_SCHEME + P5` at parameter-unmarshaling time on both Policy
-    //      (even with bad `H1` / `P1`) and Trial sessions (Part 3 §5.8.2).
-    let ecc_dummy = TpmsSignatureEcc {
-        hash: TpmiAlgHash::Sha256,
-        signature_r: Tpm2bEccParameter::new(&[1u8; 32]).unwrap(),
-        signature_s: Tpm2bEccParameter::new(&[2u8; 32]).unwrap(),
-    };
-    for bad_sig in [
-        TpmtSignature::Ecdaa(ecc_dummy),
-        TpmtSignature::Ecschnorr(ecc_dummy),
-        TpmtSignature::Sm2(ecc_dummy),
-    ] {
-        for sess in [h_policy, h_trial] {
-            assert_eq!(
-                exec_policy_signed(
-                    &mut engine,
-                    &PolicySigned {
-                        auth_object: obj_handle(h_kh),
-                        policy_session: sess,
-                        nonce_tpm: Tpm2bNonce::new(&[0xFFu8; 16]).unwrap(),
-                        cp_hash_a: Tpm2bDigest::default(),
-                        policy_ref: Tpm2bNonce::default(),
-                        expiration: 0,
-                        auth: bad_sig,
-                    },
-                ),
-                Err(TpmRc::SCHEME.with(Position::parameter(5)))
-            );
-        }
-    }
-
     //    - Dual-use (SIGN_ENCRYPT | DECRYPT) -> ATTRIBUTES + H1.
     let h_dual = Handle(0x8000_0006);
     let (dual_obj, _) = make_ecdsa_key(
@@ -3557,45 +3444,26 @@ impl Random for PartialSigCrypto {
     type Drbg = <CryptoBackend as Random>::Drbg;
 }
 impl Hash for PartialSigCrypto {
-    type Sha1 = !;
     type Sha256 = <CryptoBackend as Hash>::Sha256;
     type Sha384 = <CryptoBackend as Hash>::Sha384;
     type Sha512 = !;
-    type Sm3_256 = !;
     type Sha3_256 = !;
     type Sha3_384 = !;
     type Sha3_512 = !;
 }
 impl Hmac for PartialSigCrypto {
-    type Sha1 = !;
     type Sha256 = <CryptoBackend as Hmac>::Sha256;
     type Sha384 = !;
     type Sha512 = !;
-    type Sm3_256 = !;
     type Sha3_256 = !;
     type Sha3_384 = !;
     type Sha3_512 = !;
 }
-impl Cmac for PartialSigCrypto {
-    type Aes128 = !;
-    type Aes192 = !;
-    type Aes256 = !;
-    type Sm4_128 = !;
-    type Camellia128 = !;
-    type Camellia192 = !;
-    type Camellia256 = !;
-}
 impl Symmetric for PartialSigCrypto {
     type Aes128 = !;
-    type Aes192 = !;
     type Aes256 = !;
-    type Sm4_128 = !;
-    type Camellia128 = !;
-    type Camellia192 = !;
-    type Camellia256 = !;
 }
 impl Rsa for PartialSigCrypto {
-    type Rsa1024 = !;
     type Rsa2048 = !;
     type Rsa3072 = !;
     type Rsa4096 = !;
@@ -3726,17 +3594,9 @@ impl EccCurve<32, 64, PartialSigCrypto> for DummyP256 {
 }
 
 impl Ecc for PartialSigCrypto {
-    type NistP192 = !;
-    type NistP224 = !;
     type NistP256 = DummyP256;
     type NistP384 = !;
     type NistP521 = !;
-    type BNP256 = !;
-    type BNP638 = !;
-    type SM2P256 = !;
-    type BpP256R1 = !;
-    type BpP384R1 = !;
-    type BpP512R1 = !;
     type Ed25519 = DummyEd25519;
     type Ed448 = !;
     type X25519 = !;
@@ -3843,7 +3703,7 @@ fn policy_signed_validates_signature_scheme_and_hash_at_unmarshal() {
             key: ObjectKey::Sym {
                 parms: tpm2::TpmtSymDefObject {
                     alg: tpm2::AlgSym::Aes128,
-                    mode: Some(tpm2::TpmiAlgSymMode::Cipher(tpm2::TpmiAlgCipherMode::Cfb)),
+                    mode: Some(tpm2::TpmiAlgCipherMode::Cfb),
                 },
                 unique: Default::default(),
                 key: None,
@@ -3892,9 +3752,6 @@ fn policy_signed_validates_signature_scheme_and_hash_at_unmarshal() {
     for sig in [
         TpmtSignature::Rsassa(rsa_sig),
         TpmtSignature::Rsapss(rsa_sig),
-        TpmtSignature::Sm2(ecc_sig),
-        TpmtSignature::Ecdaa(ecc_sig),
-        TpmtSignature::Ecschnorr(ecc_sig),
         TpmtSignature::HashEddsa(ed_sig),
         TpmtSignature::Mldsa(mldsa_sig),
         TpmtSignature::HashMldsa(hmldsa_sig),
@@ -3979,7 +3836,7 @@ fn policy_signed_validates_signature_scheme_and_hash_at_unmarshal() {
             key: ObjectKey::Sym {
                 parms: tpm2::TpmtSymDefObject {
                     alg: tpm2::AlgSym::Aes128,
-                    mode: Some(tpm2::TpmiAlgSymMode::Cipher(tpm2::TpmiAlgCipherMode::Cfb)),
+                    mode: Some(tpm2::TpmiAlgCipherMode::Cfb),
                 },
                 unique: Default::default(),
                 key: None,

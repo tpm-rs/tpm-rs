@@ -236,91 +236,31 @@ mod tests {
         }
     }
 
-    struct Aes128AndCamellia256;
-    impl Symmetric for Aes128AndCamellia256 {
+    struct Aes128Only;
+    impl Symmetric for Aes128Only {
         type Aes128 = StubSym;
-        type Aes192 = !;
         type Aes256 = !;
-        type Sm4_128 = !;
-        type Camellia128 = !;
-        type Camellia192 = !;
-        type Camellia256 = StubSym;
     }
 
-    struct Aes128AndCamellia192;
-    impl Symmetric for Aes128AndCamellia192 {
+    struct Aes128AndAes256;
+    impl Symmetric for Aes128AndAes256 {
         type Aes128 = StubSym;
-        type Aes192 = !;
-        type Aes256 = !;
-        type Sm4_128 = !;
-        type Camellia128 = !;
-        type Camellia192 = StubSym;
-        type Camellia256 = !;
-    }
-
-    struct Aes256AndCamellia256;
-    impl Symmetric for Aes256AndCamellia256 {
-        type Aes128 = !;
-        type Aes192 = !;
         type Aes256 = StubSym;
-        type Sm4_128 = !;
-        type Camellia128 = !;
-        type Camellia192 = !;
-        type Camellia256 = StubSym;
-    }
-
-    struct Aes128AndSm4;
-    impl Symmetric for Aes128AndSm4 {
-        type Aes128 = StubSym;
-        type Aes192 = !;
-        type Aes256 = !;
-        type Sm4_128 = StubSym;
-        type Camellia128 = !;
-        type Camellia192 = !;
-        type Camellia256 = !;
-    }
-
-    struct Sm4Only;
-    impl Symmetric for Sm4Only {
-        type Aes128 = !;
-        type Aes192 = !;
-        type Aes256 = !;
-        type Sm4_128 = StubSym;
-        type Camellia128 = !;
-        type Camellia192 = !;
-        type Camellia256 = !;
     }
 
     struct NoCiphers;
     impl Symmetric for NoCiphers {
         type Aes128 = !;
-        type Aes192 = !;
         type Aes256 = !;
-        type Sm4_128 = !;
-        type Camellia128 = !;
-        type Camellia192 = !;
-        type Camellia256 = !;
     }
 
     #[test]
-    fn default_context_encrypt_alg_picks_strongest_cipher_with_aes_tiebreaker() {
+    fn default_context_encrypt_alg_picks_strongest_cipher() {
+        assert_eq!(default_context_encrypt_alg::<Aes128Only>(), AlgSym::Aes128);
         assert_eq!(
-            default_context_encrypt_alg::<Aes128AndCamellia256>(),
-            AlgSym::Camellia256
-        );
-        assert_eq!(
-            default_context_encrypt_alg::<Aes128AndCamellia192>(),
-            AlgSym::Camellia192
-        );
-        assert_eq!(
-            default_context_encrypt_alg::<Aes256AndCamellia256>(),
+            default_context_encrypt_alg::<Aes128AndAes256>(),
             AlgSym::Aes256
         );
-        assert_eq!(
-            default_context_encrypt_alg::<Aes128AndSm4>(),
-            AlgSym::Aes128
-        );
-        assert_eq!(default_context_encrypt_alg::<Sm4Only>(), AlgSym::Sm4_128);
         assert_eq!(default_context_encrypt_alg::<NoCiphers>(), AlgSym::Aes256);
     }
 }

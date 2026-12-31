@@ -32,14 +32,9 @@ pub const fn any_rsa_supported<R: Rsa>() -> bool {
     false
 }
 
-/// Encryption and decryption schemes for RSA operations (`TPM_ALG_NULL`,
-/// `TPM_ALG_RSAES`, and `TPM_ALG_OAEP`).
+/// Encryption and decryption schemes for RSA operations (`TPM_ALG_OAEP`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum RsaEncryptScheme<'a> {
-    /// Raw modular exponentiation (`TPM_ALG_NULL`).
-    Raw,
-    /// `RSAES-PKCS1-v1_5` (`TPM_ALG_RSAES`).
-    Rsaes,
     /// `RSAES-OAEP` (`TPM_ALG_OAEP`) with digest algorithm `hash` and an
     /// optional `label`.
     ///
@@ -57,13 +52,13 @@ pub enum RsaEncryptScheme<'a> {
 
 impl<'a> RsaEncryptScheme<'a> {
     /// Returns the OAEP label `L`: `label.to_bytes_with_nul()`, or empty if
-    /// there is no label (or `self` is not [`Oaep`](Self::Oaep)).
+    /// there is no label.
     pub const fn label_bytes(&self) -> &'a [u8] {
         match self {
             Self::Oaep {
                 label: Some(label), ..
             } => label.to_bytes_with_nul(),
-            _ => &[],
+            Self::Oaep { label: None, .. } => &[],
         }
     }
 }
@@ -72,17 +67,12 @@ impl<'a> RsaEncryptScheme<'a> {
     /// Converts a [`TpmtRsaDecrypt`] scheme (from `TPM2_RSA_Encrypt` or
     /// `TPM2_RSA_Decrypt`) and label into an [`RsaEncryptScheme`].
     ///
-    /// Per TPM 2.0 Part 3 (`CryptRsaEncrypt` / `CryptRsaDecrypt`), `label` is
-    /// only used by `TPM_ALG_OAEP` and ignored by `TPM_ALG_NULL` and
-    /// `TPM_ALG_RSAES`. Callers convert a `TPM2B_DATA` label as follows: empty
-    /// is `None`, otherwise [`CStr::from_bytes_with_nul`] (a failure is
-    /// `TPM_RC_VALUE`). See [`RsaEncryptScheme::Oaep`].
-    pub const fn from_decrypt(scheme: Option<TpmtRsaDecrypt>, label: Option<&'a CStr>) -> Self {
+    /// Callers convert a `TPM2B_DATA` label as follows: empty is `None`,
+    /// otherwise [`CStr::from_bytes_with_nul`] (a failure is `TPM_RC_VALUE`).
+    /// See [`RsaEncryptScheme::Oaep`].
+    pub const fn from_decrypt(scheme: TpmtRsaDecrypt, label: Option<&'a CStr>) -> Self {
         match scheme {
-            None => Self::Raw,
-            #[cfg(feature = "rsaes")]
-            Some(TpmtRsaDecrypt::Rsaes) => Self::Rsaes,
-            Some(TpmtRsaDecrypt::Oaep(hash)) => Self::Oaep { hash, label },
+            TpmtRsaDecrypt::Oaep(hash) => Self::Oaep { hash, label },
         }
     }
 
@@ -91,16 +81,13 @@ impl<'a> RsaEncryptScheme<'a> {
     /// (`RSASSA`, `RSAPSS`).
     ///
     /// `label` is handled as in [`from_decrypt`](Self::from_decrypt).
-    pub const fn from_tpm(scheme: Option<TpmtRsaScheme>, label: Option<&'a CStr>) -> Option<Self> {
+    pub const fn from_tpm(scheme: TpmtRsaScheme, label: Option<&'a CStr>) -> Option<Self> {
         match scheme {
-            None => Some(Self::Raw),
-            #[cfg(feature = "rsaes")]
-            Some(TpmtRsaScheme::Rsaes) => Some(Self::Rsaes),
-            Some(TpmtRsaScheme::Oaep(hash)) => Some(Self::Oaep { hash, label }),
+            TpmtRsaScheme::Oaep(hash) => Some(Self::Oaep { hash, label }),
             #[cfg(feature = "rsassa")]
-            Some(TpmtRsaScheme::Rsassa(_)) => None,
+            TpmtRsaScheme::Rsassa(_) => None,
             #[cfg(feature = "rsapss")]
-            Some(TpmtRsaScheme::Rsapss(_)) => None,
+            TpmtRsaScheme::Rsapss(_) => None,
         }
     }
 }
@@ -121,39 +108,12 @@ const fn normalize_exponent(exponent: u32) -> Option<u32> {
     if e >= 3 && e % 2 == 1 { Some(e) } else { None }
 }
 
-/// Converts a `TPM_ALG_NULL` plaintext (a big-endian integer, which may be
-/// shorter than `N` bytes or have extra leading zero bytes, per TPM 2.0
-/// Part 3 `CryptRsaEncrypt`) into an `N`-byte big-endian integer, returning
-/// `None` if it doesn't fit.
-fn raw_input<const N: usize>(plaintext: &[u8]) -> Option<[u8; N]> {
-    let start = plaintext
-        .iter()
-        .position(|&b| b != 0)
-        .unwrap_or(plaintext.len());
-    let m = &plaintext[start..];
-    let mut out = [0u8; N];
-    out.get_mut(N.checked_sub(m.len())?..)?.copy_from_slice(m);
-    Some(out)
-}
-
-/// Returns `Err(`[`CryptoError::Unsupported`]`)` if `scheme`'s
-/// [crate feature](crate#algorithm-feature-flags) is disabled.
-const fn check_scheme(scheme: RsaEncryptScheme<'_>) -> Result<(), CryptoError> {
-    match scheme {
-        #[cfg(not(feature = "rsaes"))]
-        RsaEncryptScheme::Rsaes => Err(CryptoError::Unsupported),
-        _ => Ok(()),
-    }
-}
-
 /// Validated RSA public key for a runtime-selected key size.
 ///
 /// While an [`Rsa`] backend can implement whichever key sizes it wants, the
 /// variants of this enum will only exist if the corresponding
 /// [crate feature](crate#algorithm-feature-flags) is enabled.
 pub enum RsaPublicKey<R: Rsa> {
-    #[cfg(feature = "rsa1024")]
-    Rsa1024(<R::Rsa1024 as PrivateKey<128, 64, R, u32>>::PublicKey),
     #[cfg(feature = "rsa2048")]
     Rsa2048(<R::Rsa2048 as PrivateKey<256, 128, R, u32>>::PublicKey),
     #[cfg(feature = "rsa3072")]
@@ -224,11 +184,7 @@ impl<R: Rsa> RsaPublicKey<R> {
     ///
     /// `out` must be at least `self.bits().as_u16() / 8` bytes (e.g. an
     /// [`RsaModulusBuffer`]). Returns `Ok(None)` if `plaintext` is invalid
-    /// for the key or `scheme` (e.g. too long, or `>= modulus` for
-    /// [`RsaEncryptScheme::Raw`]), or `Err(`[`CryptoError::Unsupported`]`)`
-    /// for [`RsaEncryptScheme::Rsaes`] if the `rsaes`
-    /// [crate feature](crate#algorithm-feature-flags) is disabled or the
-    /// backend doesn't support it.
+    /// for the key or `scheme` (e.g. too long).
     pub fn encrypt<'a>(
         &self,
         rng: &mut R::Rng,
@@ -236,20 +192,12 @@ impl<R: Rsa> RsaPublicKey<R> {
         plaintext: &[u8],
         out: &'a mut [u8],
     ) -> Result<Option<Tpm2bPublicKeyRsa<'a>>, CryptoError> {
-        check_scheme(scheme)?;
         match_rsa_bits!(match self {
             Self::$Alg(k) => {
                 let Some(buf) = out.first_chunk_mut() else {
                     return Err(CryptoError::Internal);
                 };
                 let res = match scheme {
-                    RsaEncryptScheme::Raw => {
-                        let Some(m) = raw_input(plaintext) else {
-                            return Ok(None);
-                        };
-                        R::$Alg::raw_encrypt(k, &m, buf)?
-                    }
-                    RsaEncryptScheme::Rsaes => R::$Alg::rsaes_encrypt(k, rng, plaintext, buf)?,
                     RsaEncryptScheme::Oaep { hash, .. } => {
                         let label = scheme.label_bytes();
                         R::$Alg::oaep_encrypt(k, rng, hash, label, plaintext, buf)?
@@ -272,8 +220,6 @@ impl<R: Rsa> RsaPublicKey<R> {
 /// variants of this enum will only exist if the corresponding
 /// [crate feature](crate#algorithm-feature-flags) is enabled.
 pub enum RsaPrivateKey<R: Rsa> {
-    #[cfg(feature = "rsa1024")]
-    Rsa1024(R::Rsa1024),
     #[cfg(feature = "rsa2048")]
     Rsa2048(R::Rsa2048),
     #[cfg(feature = "rsa3072")]
@@ -394,10 +340,7 @@ impl<R: Rsa> RsaPrivateKey<R> {
     /// `rng` is provided for side-channel blinding. `out` must be at least
     /// `self.bits().as_u16() / 8` bytes (e.g. an [`RsaModulusBuffer`]).
     /// Returns `Ok(None)` if `ciphertext.len()` does not match the modulus
-    /// size, `ciphertext >= modulus`, or the padding is invalid, or
-    /// `Err(`[`CryptoError::Unsupported`]`)` for [`RsaEncryptScheme::Rsaes`]
-    /// if the `rsaes` [crate feature](crate#algorithm-feature-flags) is
-    /// disabled or the backend doesn't support it.
+    /// size, `ciphertext >= modulus`, or the padding is invalid.
     pub fn decrypt<'a>(
         &self,
         rng: &mut R::Rng,
@@ -405,7 +348,6 @@ impl<R: Rsa> RsaPrivateKey<R> {
         ciphertext: &[u8],
         out: &'a mut [u8],
     ) -> Result<Option<Tpm2bPublicKeyRsa<'a>>, CryptoError> {
-        check_scheme(scheme)?;
         match_rsa_bits!(match self {
             Self::$Alg(k) => {
                 let Some(buf) = out.first_chunk_mut() else {
@@ -415,10 +357,6 @@ impl<R: Rsa> RsaPrivateKey<R> {
                     return Ok(None);
                 };
                 let res = match scheme {
-                    RsaEncryptScheme::Raw => {
-                        R::$Alg::raw_decrypt(k, rng, ct, buf)?.map(|()| buf.len())
-                    }
-                    RsaEncryptScheme::Rsaes => R::$Alg::rsaes_decrypt(k, rng, ct, buf)?,
                     RsaEncryptScheme::Oaep { hash, .. } => {
                         let label = scheme.label_bytes();
                         R::$Alg::oaep_decrypt(k, rng, hash, label, ct, buf)?

@@ -130,6 +130,12 @@ pub trait MldsaKey<const PUB_SIZE: usize, const SIG_SIZE: usize, R: Random + ?Si
 impl<const PUB_SIZE: usize, const SIG_SIZE: usize, R: Random + ?Sized>
     MldsaKey<PUB_SIZE, SIG_SIZE, R> for !
 {
+    const EXT_MU_SUPPORTED: bool = false;
+
+    fn prehash_supported(_: TpmiAlgHash) -> bool {
+        false
+    }
+
     fn sign_message(
         &self,
         _: &mut R::Rng,

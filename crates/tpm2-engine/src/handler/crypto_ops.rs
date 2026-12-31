@@ -97,8 +97,7 @@ pub(crate) fn hmac_cmd<P: Platform>(
         return Err(TpmRc::ATTRIBUTES.with(Position::handle(1)));
     }
 
-    // #364: HMAC keys must declare `TPM_ALG_HMAC` (wildcard `None` and `Xor`
-    // are rejected).
+    // #364: HMAC keys must declare `TPM_ALG_HMAC` (wildcard `None` is rejected).
     let Some(TpmtKeyedHashScheme::Hmac(key_hash)) = scheme else {
         return Err(TpmRc::SCHEME.with(Position::handle(1)));
     };

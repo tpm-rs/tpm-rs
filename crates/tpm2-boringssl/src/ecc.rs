@@ -1,5 +1,5 @@
-//! Weierstrass ECC (`NIST P-224`, `NIST P-256`, `NIST P-384`, `NIST P-521`)
-//! implementations backed by BoringSSL's `EC_*` and `ECDSA_*` APIs.
+//! Weierstrass ECC (`NIST P-256`, `NIST P-384`, `NIST P-521`) implementations
+//! backed by BoringSSL's `EC_*` and `ECDSA_*` APIs.
 //!
 //! Supports key validation, scalar derivation, deterministic RNG keypair
 //! generation, ECDH (`Z = [d] * Q`), and `ECDSA` signatures.
@@ -71,7 +71,6 @@ impl<const COORD_SIZE: usize, const POINT_SIZE: usize>
     fn new_key() -> Result<Owned<EC_KEY>, CryptoError> {
         const { assert!(POINT_SIZE == 2 * COORD_SIZE) };
         let nid = match COORD_SIZE {
-            28 => bssl_sys::NID_secp224r1,
             32 => bssl_sys::NID_X9_62_prime256v1,
             48 => bssl_sys::NID_secp384r1,
             66 => bssl_sys::NID_secp521r1,
@@ -280,17 +279,9 @@ impl<const COORD_SIZE: usize, const POINT_SIZE: usize> EccCurve<COORD_SIZE, POIN
 }
 
 impl Ecc for BoringSsl {
-    type NistP192 = !;
-    type NistP224 = BoringSslEccPrivateKey<28, 56>;
     type NistP256 = BoringSslEccPrivateKey<32, 64>;
     type NistP384 = BoringSslEccPrivateKey<48, 96>;
     type NistP521 = BoringSslEccPrivateKey<66, 132>;
-    type BNP256 = !;
-    type BNP638 = !;
-    type SM2P256 = !;
-    type BpP256R1 = !;
-    type BpP384R1 = !;
-    type BpP512R1 = !;
     type Ed25519 = crate::curve25519::BoringSslEd25519PrivateKey;
     type Ed448 = !;
     type X25519 = crate::curve25519::BoringSslX25519PrivateKey;

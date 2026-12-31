@@ -2,8 +2,8 @@
 
 use super::{
     backend::{
-        Cmac, Ecc, EccCurve, EdwardsCurve, Hash, HashState, Hmac, HmacState, Mldsa, MldsaKey,
-        Mlkem, MlkemKey, MontgomeryCurve, PrivateKey, Random, Rsa, RsaKey, Symmetric,
+        Ecc, EccCurve, EdwardsCurve, Hash, HashState, Hmac, HmacState, Mldsa, MldsaKey, Mlkem,
+        MlkemKey, MontgomeryCurve, PrivateKey, Random, Rsa, RsaKey, Symmetric,
     },
     *,
 };
@@ -130,17 +130,17 @@ impl<const N: usize> HmacState<N> for ToyHmac<N> {
 }
 
 #[derive(Clone)]
-struct ToyRsa1024Pub {
+struct ToyRsa2048Pub {
     exponent: u32,
-    modulus: [u8; 128],
+    modulus: [u8; 256],
 }
 
-/// Toy 1024-bit RSA key implementing an exact bijection on `[0, n)` via
+/// Toy 2048-bit RSA key implementing an exact bijection on `[0, n)` via
 /// modular addition `(x + secret) mod n` / `(y - secret) mod n`, with toy
-/// padding for every scheme (`Raw`, `RSAES`, `OAEP`, `RSASSA`, `RSAPSS`).
-struct ToyRsa1024 {
-    public: ToyRsa1024Pub,
-    prime_p: [u8; 64],
+/// padding for every scheme (`OAEP`, `RSASSA`, `RSAPSS`).
+struct ToyRsa2048 {
+    public: ToyRsa2048Pub,
+    prime_p: [u8; 128],
 }
 
 fn be_cmp<const N: usize>(a: &[u8; N], b: &[u8; N]) -> core::cmp::Ordering {
@@ -195,28 +195,28 @@ fn be_sub_mod<const N: usize>(y: &[u8; N], delta: &[u8; N], m: &[u8; N]) -> [u8;
     diff
 }
 
-impl ToyRsa1024 {
-    fn secret_delta(pub_key: &ToyRsa1024Pub) -> [u8; 128] {
-        let mut d = [0u8; 128];
+impl ToyRsa2048 {
+    fn secret_delta(pub_key: &ToyRsa2048Pub) -> [u8; 256] {
+        let mut d = [0u8; 256];
         // Strictly `< modulus` because `modulus[0] & 0x80 != 0` and `d[0] = 0x13`.
         d[0] = 0x13;
         d[1..5].copy_from_slice(&pub_key.exponent.to_be_bytes());
-        for i in 5..128 {
+        for i in 5..256 {
             d[i] = pub_key.modulus[i] ^ 0x3a;
         }
         d
     }
 
-    fn expected_prime(modulus: &[u8; 128]) -> [u8; 64] {
-        let mut p = [0u8; 64];
-        p.copy_from_slice(&modulus[..64]);
+    fn expected_prime(modulus: &[u8; 256]) -> [u8; 128] {
+        let mut p = [0u8; 128];
+        p.copy_from_slice(&modulus[..128]);
         p[0] |= 0x80;
-        p[63] |= 0x01;
+        p[127] |= 0x01;
         p
     }
 
     /// Toy public operation `(x + secret) mod n`, or `None` if `x >= n`.
-    fn toy_public(public: &ToyRsa1024Pub, x: &[u8; 128]) -> Option<[u8; 128]> {
+    fn toy_public(public: &ToyRsa2048Pub, x: &[u8; 256]) -> Option<[u8; 256]> {
         if be_cmp(x, &public.modulus) != core::cmp::Ordering::Less {
             return None;
         }
@@ -224,38 +224,35 @@ impl ToyRsa1024 {
     }
 
     /// Toy private operation `(y - secret) mod n`, or `None` if `y >= n`.
-    fn toy_private(public: &ToyRsa1024Pub, y: &[u8; 128]) -> Option<[u8; 128]> {
+    fn toy_private(public: &ToyRsa2048Pub, y: &[u8; 256]) -> Option<[u8; 256]> {
         if be_cmp(y, &public.modulus) != core::cmp::Ordering::Less {
             return None;
         }
         Some(be_sub_mod(y, &Self::secret_delta(public), &public.modulus))
     }
 
-    /// Toy encryption padding header `0x00 || tag || len || label_tag`,
-    /// followed by the (at most 117-byte) message (`tag` 2 for `RSAES`, 3
-    /// for `OAEP`).
-    fn toy_pad_header(tag: u8, label: &[u8]) -> Result<[u8; 11], CryptoError> {
+    /// Toy OAEP encryption padding header `0x00 || 0x03 || len || label_tag`,
+    /// followed by the (at most 245-byte) message.
+    fn toy_pad_header(label: &[u8]) -> Result<[u8; 11], CryptoError> {
         let mut header = [0u8; 11];
-        header[1] = tag;
-        if tag == 3 {
-            let mut label_tag = [0u8; 32];
-            ToyHash::<32>::hash(&[label], &mut label_tag)?;
-            header[3..].copy_from_slice(&label_tag[..8]);
-        }
+        header[1] = 3;
+        let mut label_tag = [0u8; 32];
+        ToyHash::<32>::hash(&[label], &mut label_tag)?;
+        header[3..].copy_from_slice(&label_tag[..8]);
         Ok(header)
     }
 
     fn toy_pad_encrypt(
-        public: &ToyRsa1024Pub,
+        public: &ToyRsa2048Pub,
         mut header: [u8; 11],
         plaintext: &[u8],
-        out: &mut [u8; 128],
+        out: &mut [u8; 256],
     ) -> Result<Option<()>, CryptoError> {
-        if plaintext.len() > 117 {
+        if plaintext.len() > 245 {
             return Ok(None);
         }
         header[2] = plaintext.len() as u8;
-        let mut em = [0u8; 128];
+        let mut em = [0u8; 256];
         em[..11].copy_from_slice(&header);
         em[11..11 + plaintext.len()].copy_from_slice(plaintext);
         let Some(ct) = Self::toy_public(public, &em) else {
@@ -269,8 +266,8 @@ impl ToyRsa1024 {
         &self,
         rng: &mut TestRng,
         mut header: [u8; 11],
-        ciphertext: &[u8; 128],
-        out: &mut [u8; 128],
+        ciphertext: &[u8; 256],
+        out: &mut [u8; 256],
     ) -> Result<Option<usize>, CryptoError> {
         // Exercise `rng` blinding path to ensure callers pass a live RNG.
         let mut blind = [0u8; 4];
@@ -280,7 +277,7 @@ impl ToyRsa1024 {
         };
         let len = usize::from(em[2]);
         header[2] = em[2];
-        if em[..11] != header || len > 117 {
+        if em[..11] != header || len > 245 {
             return Ok(None);
         }
         out[..len].copy_from_slice(&em[11..11 + len]);
@@ -289,8 +286,8 @@ impl ToyRsa1024 {
 
     /// Toy signature encoding `0x00 || 0x01 || tag || hash_alg || digest`
     /// (`tag` 1 for `RSASSA`, 2 for `RSAPSS`).
-    fn toy_sig_encoding(tag: u8, digest: TpmtHa<'_>) -> [u8; 128] {
-        let mut em = [0u8; 128];
+    fn toy_sig_encoding(tag: u8, digest: TpmtHa<'_>) -> [u8; 256] {
+        let mut em = [0u8; 256];
         em[1] = 1;
         em[2] = tag;
         em[3..5].copy_from_slice(&(digest.hash_alg() as u16).to_be_bytes());
@@ -302,7 +299,7 @@ impl ToyRsa1024 {
         &self,
         tag: u8,
         digest: TpmtHa<'_>,
-        out: &mut [u8; 128],
+        out: &mut [u8; 256],
     ) -> Result<(), CryptoError> {
         let em = Self::toy_sig_encoding(tag, digest);
         *out = Self::toy_private(&self.public, &em).ok_or(CryptoError::Internal)?;
@@ -310,10 +307,10 @@ impl ToyRsa1024 {
     }
 
     fn toy_verify(
-        public: &ToyRsa1024Pub,
+        public: &ToyRsa2048Pub,
         tag: u8,
         digest: TpmtHa<'_>,
-        sig: &[u8; 128],
+        sig: &[u8; 256],
     ) -> Result<bool, CryptoError> {
         let Some(em) = Self::toy_public(public, sig) else {
             return Ok(false);
@@ -322,17 +319,17 @@ impl ToyRsa1024 {
     }
 }
 
-impl PrivateKey<128, 64, TestBackend, u32> for ToyRsa1024 {
-    type PublicKey = ToyRsa1024Pub;
+impl PrivateKey<256, 128, TestBackend, u32> for ToyRsa2048 {
+    type PublicKey = ToyRsa2048Pub;
 
     fn generate(rng: &mut TestRng, exponent: u32) -> Result<Self, CryptoError> {
-        let mut modulus = [0u8; 128];
+        let mut modulus = [0u8; 256];
         rng.fill_bytes(&mut modulus)?;
         modulus[0] |= 0x80;
-        modulus[127] |= 0x01;
+        modulus[255] |= 0x01;
         let prime_p = Self::expected_prime(&modulus);
-        Ok(ToyRsa1024 {
-            public: ToyRsa1024Pub { exponent, modulus },
+        Ok(ToyRsa2048 {
+            public: ToyRsa2048Pub { exponent, modulus },
             prime_p,
         })
     }
@@ -343,33 +340,33 @@ impl PrivateKey<128, 64, TestBackend, u32> for ToyRsa1024 {
 
     fn load_public(
         exponent: u32,
-        modulus: &[u8; 128],
+        modulus: &[u8; 256],
     ) -> Result<Option<Self::PublicKey>, CryptoError> {
-        if (modulus[0] & 0x80) == 0 || (modulus[127] & 1) == 0 {
+        if (modulus[0] & 0x80) == 0 || (modulus[255] & 1) == 0 {
             return Ok(None);
         }
-        Ok(Some(ToyRsa1024Pub {
+        Ok(Some(ToyRsa2048Pub {
             exponent,
             modulus: *modulus,
         }))
     }
 
-    fn store_public(public: &Self::PublicKey, out: &mut [u8; 128]) -> Result<(), CryptoError> {
+    fn store_public(public: &Self::PublicKey, out: &mut [u8; 256]) -> Result<(), CryptoError> {
         out.copy_from_slice(&public.modulus);
         Ok(())
     }
 
-    fn load(public: Self::PublicKey, prime_p: &[u8; 64]) -> Result<Option<Self>, CryptoError> {
+    fn load(public: Self::PublicKey, prime_p: &[u8; 128]) -> Result<Option<Self>, CryptoError> {
         if *prime_p != Self::expected_prime(&public.modulus) {
             return Ok(None);
         }
-        Ok(Some(ToyRsa1024 {
+        Ok(Some(ToyRsa2048 {
             public,
             prime_p: *prime_p,
         }))
     }
 
-    fn store(&self, out: &mut [u8; 64]) -> Result<(), CryptoError> {
+    fn store(&self, out: &mut [u8; 128]) -> Result<(), CryptoError> {
         out.copy_from_slice(&self.prime_p);
         Ok(())
     }
@@ -379,36 +376,9 @@ impl PrivateKey<128, 64, TestBackend, u32> for ToyRsa1024 {
     }
 }
 
-impl RsaKey<128, 64, TestBackend> for ToyRsa1024 {
+impl RsaKey<256, 128, TestBackend> for ToyRsa2048 {
     fn exponent(public: &Self::PublicKey) -> u32 {
         public.exponent
-    }
-
-    fn raw_encrypt(
-        public: &Self::PublicKey,
-        m: &[u8; 128],
-        out: &mut [u8; 128],
-    ) -> Result<Option<()>, CryptoError> {
-        let Some(ct) = Self::toy_public(public, m) else {
-            return Ok(None);
-        };
-        *out = ct;
-        Ok(Some(()))
-    }
-
-    fn raw_decrypt(
-        &self,
-        rng: &mut TestRng,
-        c: &[u8; 128],
-        out: &mut [u8; 128],
-    ) -> Result<Option<()>, CryptoError> {
-        let mut blind = [0u8; 4];
-        rng.fill_bytes(&mut blind)?;
-        let Some(m) = Self::toy_private(&self.public, c) else {
-            return Ok(None);
-        };
-        *out = m;
-        Ok(Some(()))
     }
 
     fn oaep_encrypt(
@@ -417,9 +387,9 @@ impl RsaKey<128, 64, TestBackend> for ToyRsa1024 {
         _: TpmiAlgHash,
         label: &[u8],
         m: &[u8],
-        out: &mut [u8; 128],
+        out: &mut [u8; 256],
     ) -> Result<Option<()>, CryptoError> {
-        Self::toy_pad_encrypt(public, Self::toy_pad_header(3, label)?, m, out)
+        Self::toy_pad_encrypt(public, Self::toy_pad_header(label)?, m, out)
     }
 
     fn oaep_decrypt(
@@ -427,35 +397,17 @@ impl RsaKey<128, 64, TestBackend> for ToyRsa1024 {
         rng: &mut TestRng,
         _: TpmiAlgHash,
         label: &[u8],
-        c: &[u8; 128],
-        out: &mut [u8; 128],
+        c: &[u8; 256],
+        out: &mut [u8; 256],
     ) -> Result<Option<usize>, CryptoError> {
-        self.toy_pad_decrypt(rng, Self::toy_pad_header(3, label)?, c, out)
-    }
-
-    fn rsaes_encrypt(
-        public: &Self::PublicKey,
-        _: &mut TestRng,
-        m: &[u8],
-        out: &mut [u8; 128],
-    ) -> Result<Option<()>, CryptoError> {
-        Self::toy_pad_encrypt(public, Self::toy_pad_header(2, &[])?, m, out)
-    }
-
-    fn rsaes_decrypt(
-        &self,
-        rng: &mut TestRng,
-        c: &[u8; 128],
-        out: &mut [u8; 128],
-    ) -> Result<Option<usize>, CryptoError> {
-        self.toy_pad_decrypt(rng, Self::toy_pad_header(2, &[])?, c, out)
+        self.toy_pad_decrypt(rng, Self::toy_pad_header(label)?, c, out)
     }
 
     fn rsassa_sign(
         &self,
         _: &mut TestRng,
         digest: TpmtHa<'_>,
-        out: &mut [u8; 128],
+        out: &mut [u8; 256],
     ) -> Result<(), CryptoError> {
         self.toy_sign(1, digest, out)
     }
@@ -463,7 +415,7 @@ impl RsaKey<128, 64, TestBackend> for ToyRsa1024 {
     fn rsassa_verify(
         public: &Self::PublicKey,
         digest: TpmtHa<'_>,
-        sig: &[u8; 128],
+        sig: &[u8; 256],
     ) -> Result<bool, CryptoError> {
         Self::toy_verify(public, 1, digest, sig)
     }
@@ -472,7 +424,7 @@ impl RsaKey<128, 64, TestBackend> for ToyRsa1024 {
         &self,
         _: &mut TestRng,
         digest: TpmtHa<'_>,
-        out: &mut [u8; 128],
+        out: &mut [u8; 256],
     ) -> Result<(), CryptoError> {
         self.toy_sign(2, digest, out)
     }
@@ -480,7 +432,7 @@ impl RsaKey<128, 64, TestBackend> for ToyRsa1024 {
     fn rsapss_verify(
         public: &Self::PublicKey,
         digest: TpmtHa<'_>,
-        sig: &[u8; 128],
+        sig: &[u8; 256],
     ) -> Result<bool, CryptoError> {
         Self::toy_verify(public, 2, digest, sig)
     }
@@ -512,7 +464,7 @@ impl ToyP256 {
     }
 
     /// Toy signature `(r, s)` with `r` random and `s = H(tag || x || r ||
-    /// digest)` (`tag` 1 for `ECDSA`, 2 for `SM2`).
+    /// digest)`.
     fn toy_sign(
         &self,
         rng: &mut TestRng,
@@ -634,27 +586,6 @@ impl EccCurve<32, 64, TestBackend> for ToyP256 {
         sig_s: &[u8; 32],
     ) -> Result<bool, CryptoError> {
         Self::toy_verify(public, 1, digest, sig_r, sig_s)
-    }
-
-    const SM2_SUPPORTED: bool = true;
-
-    fn sm2_sign(
-        &self,
-        rng: &mut TestRng,
-        e: &[u8],
-        out_r: &mut [u8; 32],
-        out_s: &mut [u8; 32],
-    ) -> Result<(), CryptoError> {
-        self.toy_sign(rng, 2, e, out_r, out_s)
-    }
-
-    fn sm2_verify(
-        public: &Self::PublicKey,
-        e: &[u8],
-        sig_r: &[u8; 32],
-        sig_s: &[u8; 32],
-    ) -> Result<bool, CryptoError> {
-        Self::toy_verify(public, 2, e, sig_r, sig_s)
     }
 }
 
@@ -1216,66 +1147,38 @@ impl MlkemKey<1184, 1088, TestBackend> for ToyMlkem768 {
 struct TestBackend;
 
 impl Hash for TestBackend {
-    type Sha1 = ToyHash<20>;
     type Sha256 = ToyHash<32>;
     type Sha384 = ToyHash<48>;
     type Sha512 = ToyHash<64>;
-    type Sm3_256 = ToyHash<32>;
     type Sha3_256 = ToyHash<32>;
     type Sha3_384 = ToyHash<48>;
     type Sha3_512 = ToyHash<64>;
 }
 
 impl Hmac for TestBackend {
-    type Sha1 = ToyHmac<20>;
     type Sha256 = ToyHmac<32>;
     type Sha384 = ToyHmac<48>;
     type Sha512 = ToyHmac<64>;
-    type Sm3_256 = ToyHmac<32>;
     type Sha3_256 = ToyHmac<32>;
     type Sha3_384 = ToyHmac<48>;
     type Sha3_512 = ToyHmac<64>;
 }
 
-impl Cmac for TestBackend {
-    type Aes128 = !;
-    type Aes192 = !;
-    type Aes256 = !;
-    type Sm4_128 = !;
-    type Camellia128 = !;
-    type Camellia192 = !;
-    type Camellia256 = !;
-}
-
 impl Symmetric for TestBackend {
     type Aes128 = !;
-    type Aes192 = !;
     type Aes256 = !;
-    type Sm4_128 = !;
-    type Camellia128 = !;
-    type Camellia192 = !;
-    type Camellia256 = !;
 }
 
 impl Rsa for TestBackend {
-    type Rsa1024 = ToyRsa1024;
-    type Rsa2048 = !;
+    type Rsa2048 = ToyRsa2048;
     type Rsa3072 = !;
     type Rsa4096 = !;
 }
 
 impl Ecc for TestBackend {
-    type NistP192 = !;
-    type NistP224 = !;
     type NistP256 = ToyP256;
     type NistP384 = !;
     type NistP521 = !;
-    type BNP256 = !;
-    type BNP638 = !;
-    type SM2P256 = !;
-    type BpP256R1 = !;
-    type BpP384R1 = !;
-    type BpP512R1 = !;
     type Ed25519 = ToyEdwards<32>;
     type Ed448 = ToyEdwards<57>;
     type X25519 = ToyMontgomery<32>;
@@ -1311,14 +1214,10 @@ fn first_enabled_hash() -> TpmiAlgHash {
     [
         #[cfg(feature = "sha256")]
         TpmiAlgHash::Sha256,
-        #[cfg(feature = "sha1")]
-        TpmiAlgHash::Sha1,
         #[cfg(feature = "sha384")]
         TpmiAlgHash::Sha384,
         #[cfg(feature = "sha512")]
         TpmiAlgHash::Sha512,
-        #[cfg(feature = "sm3_256")]
-        TpmiAlgHash::Sm3_256,
         #[cfg(feature = "sha3_256")]
         TpmiAlgHash::Sha3_256,
         #[cfg(feature = "sha3_384")]
@@ -1329,7 +1228,7 @@ fn first_enabled_hash() -> TpmiAlgHash {
 }
 
 /// `HMAC` is not a [`RsaPrivateKey::sign`] / [`RsaPublicKey::verify`] scheme (use [`hmac`] instead).
-#[cfg(feature = "rsa1024")]
+#[cfg(feature = "rsa2048")]
 #[test]
 fn hmac_sign_and_verify_unsupported() {
     use crate::{TpmiRsaKeyBits, TpmtSigScheme, TpmtSignature};
@@ -1337,10 +1236,10 @@ fn hmac_sign_and_verify_unsupported() {
     let alg = first_enabled_hash();
     let mut rng = TestRng::from_seed(b"hmac-test").unwrap();
     let priv_key =
-        RsaPrivateKey::<TestBackend>::generate(&mut rng, TpmiRsaKeyBits::Rsa1024, 0).unwrap();
+        RsaPrivateKey::<TestBackend>::generate(&mut rng, TpmiRsaKeyBits::Rsa2048, 0).unwrap();
     let mut mod_buf: RsaModulusBuffer = [0u8; TpmiRsaKeyBits::MAX_PUB_KEY_BYTES];
     let modulus = priv_key.modulus(&mut mod_buf).unwrap();
-    let pub_key = RsaPublicKey::<TestBackend>::load(TpmiRsaKeyBits::Rsa1024, 0, modulus)
+    let pub_key = RsaPublicKey::<TestBackend>::load(TpmiRsaKeyBits::Rsa2048, 0, modulus)
         .unwrap()
         .unwrap();
     let digest = &[0x42u8; 64][..alg.digest_size()];
@@ -1374,7 +1273,7 @@ fn hmac_dispatch() {
     assert_ne!(tag, other);
 }
 
-#[cfg(feature = "rsa1024")]
+#[cfg(feature = "rsa2048")]
 #[test]
 fn rsa_key_roundtrip_and_encrypt_schemes() {
     use core::ffi::CStr;
@@ -1386,11 +1285,11 @@ fn rsa_key_roundtrip_and_encrypt_schemes() {
 
     // Exponent 0 normalizes to 65537; invalid exponents fail gracefully.
     let priv_key =
-        RsaPrivateKey::<TestBackend>::generate(&mut rng, TpmiRsaKeyBits::Rsa1024, 0).unwrap();
-    assert_eq!(priv_key.bits(), TpmiRsaKeyBits::Rsa1024);
+        RsaPrivateKey::<TestBackend>::generate(&mut rng, TpmiRsaKeyBits::Rsa2048, 0).unwrap();
+    assert_eq!(priv_key.bits(), TpmiRsaKeyBits::Rsa2048);
     assert_eq!(priv_key.exponent(), 65537);
     assert_eq!(
-        RsaPrivateKey::<TestBackend>::generate(&mut rng, TpmiRsaKeyBits::Rsa1024, 2).err(),
+        RsaPrivateKey::<TestBackend>::generate(&mut rng, TpmiRsaKeyBits::Rsa2048, 2).err(),
         Some(CryptoError::Unsupported)
     );
 
@@ -1400,139 +1299,75 @@ fn rsa_key_roundtrip_and_encrypt_schemes() {
     let prime_p = priv_key.prime_p(&mut p_buf).unwrap();
 
     assert!(
-        RsaPublicKey::<TestBackend>::load(TpmiRsaKeyBits::Rsa1024, 4, modulus)
+        RsaPublicKey::<TestBackend>::load(TpmiRsaKeyBits::Rsa2048, 4, modulus)
             .unwrap()
             .is_none()
     );
-    let pub_key = RsaPublicKey::<TestBackend>::load(TpmiRsaKeyBits::Rsa1024, 0, modulus)
+    let pub_key = RsaPublicKey::<TestBackend>::load(TpmiRsaKeyBits::Rsa2048, 0, modulus)
         .unwrap()
         .unwrap();
     assert_eq!(pub_key.exponent(), 65537);
 
     // Wrong prime_p is rejected with Ok(None) (TPM_RC_BINDING), not failure mode.
-    let bad_p = Tpm2bPrivateKeyRsa::new(&[0xffu8; 64]).unwrap();
+    let bad_p = Tpm2bPrivateKeyRsa::new(&[0xffu8; 128]).unwrap();
     assert!(
         RsaPrivateKey::<TestBackend>::load(pub_key, bad_p)
             .unwrap()
             .is_none()
     );
 
-    let pub_key = RsaPublicKey::<TestBackend>::load(TpmiRsaKeyBits::Rsa1024, 0, modulus)
+    let pub_key = RsaPublicKey::<TestBackend>::load(TpmiRsaKeyBits::Rsa2048, 0, modulus)
         .unwrap()
         .unwrap();
     let reloaded_priv = RsaPrivateKey::<TestBackend>::load(pub_key, prime_p)
         .unwrap()
         .unwrap();
-    let pub_key = RsaPublicKey::<TestBackend>::load(TpmiRsaKeyBits::Rsa1024, 0, modulus)
+    let pub_key = RsaPublicKey::<TestBackend>::load(TpmiRsaKeyBits::Rsa2048, 0, modulus)
         .unwrap()
         .unwrap();
 
-    // 1. Raw (`TPM_ALG_NULL`): short input + extra leading zero bytes.
+    // RSAES-OAEP (`TPM_ALG_OAEP`) with non-UTF-8 label.
     let mut ct_buf: RsaModulusBuffer = [0u8; TpmiRsaKeyBits::MAX_PUB_KEY_BYTES];
     let mut pt_buf: RsaModulusBuffer = [0u8; TpmiRsaKeyBits::MAX_PUB_KEY_BYTES];
-    let mut raw_in = [0u8; 132];
-    raw_in[130] = 0xca;
-    raw_in[131] = 0xfe;
+    let label = CStr::from_bytes_with_nul(&[0xff, 0x80, b'D', b'U', b'P', 0x00]).unwrap();
+    let scheme = RsaEncryptScheme::Oaep {
+        hash: alg,
+        label: Some(label),
+    };
+    assert_eq!(scheme.label_bytes(), label.to_bytes_with_nul());
     let ct = pub_key
-        .encrypt(&mut rng, RsaEncryptScheme::Raw, &raw_in, &mut ct_buf)
+        .encrypt(&mut rng, scheme, b"oaep secret", &mut ct_buf)
         .unwrap()
         .unwrap();
     let pt = reloaded_priv
-        .decrypt(&mut rng, RsaEncryptScheme::Raw, ct.as_slice(), &mut pt_buf)
+        .decrypt(&mut rng, scheme, ct.as_slice(), &mut pt_buf)
         .unwrap()
         .unwrap();
-    assert_eq!(pt.as_slice().len(), 128);
-    assert_eq!(&pt.as_slice()[126..], &[0xca, 0xfe]);
+    assert_eq!(pt.as_slice(), b"oaep secret");
 
-    // Value >= modulus returns Ok(None).
-    assert!(
-        pub_key
-            .encrypt(&mut rng, RsaEncryptScheme::Raw, &[0xff; 128], &mut ct_buf)
-            .unwrap()
-            .is_none()
-    );
-
-    // 2. RSAES-PKCS1-v1_5 (`TPM_ALG_RSAES`), or Unsupported if disabled.
-    #[cfg(feature = "rsaes")]
-    {
-        let msg = b"hello pkcs1v1.5";
-        let ct = pub_key
-            .encrypt(&mut rng, RsaEncryptScheme::Rsaes, msg, &mut ct_buf)
-            .unwrap()
-            .unwrap();
-        let pt = reloaded_priv
-            .decrypt(
-                &mut rng,
-                RsaEncryptScheme::Rsaes,
-                ct.as_slice(),
-                &mut pt_buf,
-            )
-            .unwrap()
-            .unwrap();
-        assert_eq!(pt.as_slice(), msg);
-
-        // Overlong RSAES message (> 128 - 11 = 117) returns Ok(None).
+    // Mismatched OAEP label rejects cleanly with Ok(None).
+    for label in [Some(c"WRONG"), Some(c""), None] {
+        let wrong_label = RsaEncryptScheme::Oaep { hash: alg, label };
         assert!(
-            pub_key
-                .encrypt(&mut rng, RsaEncryptScheme::Rsaes, &[0x11; 118], &mut ct_buf)
+            reloaded_priv
+                .decrypt(&mut rng, wrong_label, ct.as_slice(), &mut pt_buf)
                 .unwrap()
                 .is_none()
         );
     }
-    #[cfg(not(feature = "rsaes"))]
+
+    // Unsupported RSA key size (`Rsa3072 = !` on TestBackend) returns CryptoError::Unsupported.
+    #[cfg(feature = "rsa3072")]
     {
+        let dummy_mod = crate::Tpm2bPublicKeyRsa::new(&[0x81; 384]).unwrap();
         assert_eq!(
-            pub_key.encrypt(&mut rng, RsaEncryptScheme::Rsaes, b"msg", &mut ct_buf),
-            Err(CryptoError::Unsupported)
-        );
-        assert_eq!(
-            reloaded_priv.decrypt(&mut rng, RsaEncryptScheme::Rsaes, &[0u8; 128], &mut pt_buf),
-            Err(CryptoError::Unsupported)
-        );
-    }
-
-    // 3. RSAES-OAEP (`TPM_ALG_OAEP`) with non-UTF-8 label (if hash fits in 128B OAEP: 2*hLen + 2 <= 128, i.e. hLen <= 63).
-    if alg.digest_size() <= 48 {
-        let label = CStr::from_bytes_with_nul(&[0xff, 0x80, b'D', b'U', b'P', 0x00]).unwrap();
-        let scheme = RsaEncryptScheme::Oaep {
-            hash: alg,
-            label: Some(label),
-        };
-        assert_eq!(scheme.label_bytes(), label.to_bytes_with_nul());
-        let ct = pub_key
-            .encrypt(&mut rng, scheme, b"oaep secret", &mut ct_buf)
-            .unwrap()
-            .unwrap();
-        let pt = reloaded_priv
-            .decrypt(&mut rng, scheme, ct.as_slice(), &mut pt_buf)
-            .unwrap()
-            .unwrap();
-        assert_eq!(pt.as_slice(), b"oaep secret");
-
-        // Mismatched OAEP label rejects cleanly with Ok(None).
-        for label in [Some(c"WRONG"), Some(c""), None] {
-            let wrong_label = RsaEncryptScheme::Oaep { hash: alg, label };
-            assert!(
-                reloaded_priv
-                    .decrypt(&mut rng, wrong_label, ct.as_slice(), &mut pt_buf)
-                    .unwrap()
-                    .is_none()
-            );
-        }
-    }
-
-    // Unsupported RSA key size (`Rsa2048 = !` on TestBackend) returns CryptoError::Unsupported.
-    #[cfg(feature = "rsa2048")]
-    {
-        let dummy_mod = crate::Tpm2bPublicKeyRsa::new(&[0x81; 256]).unwrap();
-        assert_eq!(
-            RsaPublicKey::<TestBackend>::load(TpmiRsaKeyBits::Rsa2048, 0, dummy_mod).err(),
+            RsaPublicKey::<TestBackend>::load(TpmiRsaKeyBits::Rsa3072, 0, dummy_mod).err(),
             Some(CryptoError::Unsupported)
         );
     }
 }
 
-#[cfg(all(feature = "rsa1024", any(feature = "rsassa", feature = "rsapss")))]
+#[cfg(all(feature = "rsa2048", any(feature = "rsassa", feature = "rsapss")))]
 #[test]
 fn rsa_sign_and_verify_rsassa_and_rsapss() {
     use crate::{TpmiRsaKeyBits, TpmtSigScheme};
@@ -1540,10 +1375,10 @@ fn rsa_sign_and_verify_rsassa_and_rsapss() {
     let alg = first_enabled_hash();
     let mut rng = TestRng::from_seed(b"rsa-sig").unwrap();
     let priv_key =
-        RsaPrivateKey::<TestBackend>::generate(&mut rng, TpmiRsaKeyBits::Rsa1024, 0).unwrap();
+        RsaPrivateKey::<TestBackend>::generate(&mut rng, TpmiRsaKeyBits::Rsa2048, 0).unwrap();
     let mut mod_buf: RsaModulusBuffer = [0u8; TpmiRsaKeyBits::MAX_PUB_KEY_BYTES];
     let modulus = priv_key.modulus(&mut mod_buf).unwrap();
-    let pub_key = RsaPublicKey::<TestBackend>::load(TpmiRsaKeyBits::Rsa1024, 0, modulus)
+    let pub_key = RsaPublicKey::<TestBackend>::load(TpmiRsaKeyBits::Rsa2048, 0, modulus)
         .unwrap()
         .unwrap();
 
@@ -1703,7 +1538,7 @@ fn ecc_padding_and_ecdh() {
     }
 }
 
-#[cfg(all(feature = "nist_p256", any(feature = "ecdsa", feature = "sm2")))]
+#[cfg(all(feature = "nist_p256", feature = "ecdsa"))]
 #[test]
 fn ecc_signing() {
     use crate::{TpmEccCurve, TpmtSigScheme};
@@ -1722,88 +1557,12 @@ fn ecc_signing() {
     .unwrap();
     let digest = &[0x33u8; 64][..alg.digest_size()];
 
-    // ECDSA and SM2 sign & verify (including short `(r, s)` padding on verify).
-    let mut check = |scheme| {
-        let mut sig_buf: SignatureBuffer = [0u8; MAX_SIGNATURE_BYTES];
-        let sig = alice.sign(&mut rng, scheme, digest, &mut sig_buf).unwrap();
-        assert!(alice_pub.verify(digest, sig).unwrap());
-    };
-    #[cfg(feature = "ecdsa")]
-    check(TpmtSigScheme::Ecdsa(alg));
-    #[cfg(feature = "sm2")]
-    check(TpmtSigScheme::Sm2(alg));
-}
-
-/// `ECSchnorr` is not yet supported by [`EccPrivateKey::sign`] / [`EccPublicKey::verify`].
-#[cfg(all(feature = "nist_p256", feature = "ecschnorr"))]
-#[test]
-fn ecschnorr_sign_and_verify_unsupported() {
-    use crate::{Tpm2bEccParameter, TpmEccCurve, TpmsSignatureEcc, TpmtSigScheme, TpmtSignature};
-
-    let alg = first_enabled_hash();
-    let mut rng = TestRng::from_seed(b"ecschnorr").unwrap();
-    let key =
-        EccPrivateKey::<TestBackend>::generate(&mut rng, TpmEccCurve::NistP256, None).unwrap();
-    let (mut x, mut y) = ([0u8; MAX_ECC_COORD_BYTES], [0u8; MAX_ECC_COORD_BYTES]);
-    let point = key.point(&mut x, &mut y).unwrap();
-    let pub_key = EccPublicKey::<TestBackend>::load(TpmEccCurve::NistP256, None, point)
-        .unwrap()
-        .unwrap();
-    let digest = &[0x33u8; 64][..alg.digest_size()];
-
+    // ECDSA sign & verify.
     let mut sig_buf: SignatureBuffer = [0u8; MAX_SIGNATURE_BYTES];
-    assert_eq!(
-        key.sign(
-            &mut rng,
-            TpmtSigScheme::Ecschnorr(alg),
-            digest,
-            &mut sig_buf
-        ),
-        Err(CryptoError::Unsupported)
-    );
-    let sig = TpmtSignature::Ecschnorr(TpmsSignatureEcc {
-        hash: alg,
-        signature_r: Tpm2bEccParameter::new(&[1; 32]).unwrap(),
-        signature_s: Tpm2bEccParameter::new(&[1; 32]).unwrap(),
-    });
-    assert_eq!(pub_key.verify(digest, sig), Err(CryptoError::Unsupported));
-}
-
-/// `ECDAA` is not an [`EccPrivateKey::sign`] / [`EccPublicKey::verify`] scheme.
-#[cfg(all(feature = "nist_p256", feature = "ecdaa"))]
-#[test]
-fn ecdaa_sign_and_verify_unsupported() {
-    use crate::{
-        Tpm2bEccParameter, TpmEccCurve, TpmsSchemeEcdaa, TpmsSignatureEcc, TpmtSigScheme,
-        TpmtSignature,
-    };
-
-    let alg = first_enabled_hash();
-    let mut rng = TestRng::from_seed(b"ecdaa").unwrap();
-    let key =
-        EccPrivateKey::<TestBackend>::generate(&mut rng, TpmEccCurve::NistP256, None).unwrap();
-    let (mut x, mut y) = ([0u8; MAX_ECC_COORD_BYTES], [0u8; MAX_ECC_COORD_BYTES]);
-    let point = key.point(&mut x, &mut y).unwrap();
-    let pub_key = EccPublicKey::<TestBackend>::load(TpmEccCurve::NistP256, None, point)
-        .unwrap()
+    let sig = alice
+        .sign(&mut rng, TpmtSigScheme::Ecdsa(alg), digest, &mut sig_buf)
         .unwrap();
-    let digest = &[0x33u8; 64][..alg.digest_size()];
-
-    let mut sig_buf: SignatureBuffer = [0u8; MAX_SIGNATURE_BYTES];
-    let scheme = TpmtSigScheme::Ecdaa(TpmsSchemeEcdaa {
-        hash_alg: alg,
-        count: 1,
-    });
-    assert_eq!(
-        key.sign(&mut rng, scheme, digest, &mut sig_buf),
-        Err(CryptoError::Unsupported)
-    );
-    let sig = TpmtSignature::Ecdaa(TpmsSignatureEcc {
-        hash: alg,
-        signature_r: Tpm2bEccParameter::new(&[1; 32]).unwrap(),
-        signature_s: Tpm2bEccParameter::new(&[1; 32]).unwrap(),
-    });
-    assert_eq!(pub_key.verify(digest, sig), Err(CryptoError::Unsupported));
+    assert!(alice_pub.verify(digest, sig).unwrap());
 }
 
 #[cfg(feature = "curve25519")]
@@ -2138,50 +1897,27 @@ fn mldsa_message_mu_and_hash_mldsa() {
     // 3. HashML-DSA prehash signing (`sign` / `verify` with `TpmtSigScheme::HashMldsa`).
     #[cfg(feature = "hash_mldsa")]
     {
-        let approved_prehashes: &[TpmiAlgHash] = &[
-            #[cfg(feature = "sha256")]
-            TpmiAlgHash::Sha256,
-            #[cfg(feature = "sha384")]
-            TpmiAlgHash::Sha384,
-            #[cfg(feature = "sha512")]
-            TpmiAlgHash::Sha512,
-            #[cfg(feature = "sha3_256")]
-            TpmiAlgHash::Sha3_256,
-            #[cfg(feature = "sha3_384")]
-            TpmiAlgHash::Sha3_384,
-            #[cfg(feature = "sha3_512")]
-            TpmiAlgHash::Sha3_512,
-        ];
+        let alg = first_enabled_hash();
         let mut ph_buf: SignatureBuffer = [0u8; MAX_SIGNATURE_BYTES];
-        if let Some(&alg) = approved_prehashes.first() {
-            let digest = &[0x7bu8; 64][..alg.digest_size()];
-            assert_eq!(
-                priv_key.sign_prehash(&mut rng, alg, &overlong_ctx, digest, &mut ph_buf),
-                Err(CryptoError::Internal)
-            );
-            let ph_sig = priv_key
-                .sign_prehash(&mut rng, alg, ctx, digest, &mut ph_buf)
-                .unwrap();
-            assert!(
-                matches!(ph_sig, TpmtSignature::HashMldsa(s) if s.hash == alg && s.signature.as_slice().len() == 2420)
-            );
-            assert!(pub_key.verify(ctx, digest, ph_sig).unwrap());
-            assert!(!pub_key.verify(b"wrong-ctx", digest, ph_sig).unwrap());
-            assert!(!pub_key.verify(&overlong_ctx, digest, ph_sig).unwrap());
-            assert!(
-                !pub_key
-                    .verify(ctx, &[0u8; 64][..alg.digest_size()], ph_sig)
-                    .unwrap()
-            );
-        } else {
-            // Only non-approved pre-hashes (e.g., SHA-1 or SM3-256) are enabled.
-            let alg = first_enabled_hash();
-            let digest = &[0x7bu8; 64][..alg.digest_size()];
-            assert_eq!(
-                priv_key.sign_prehash(&mut rng, alg, ctx, digest, &mut ph_buf),
-                Err(CryptoError::Unsupported)
-            );
-        }
+        let digest = &[0x7bu8; 64][..alg.digest_size()];
+        assert_eq!(
+            priv_key.sign_prehash(&mut rng, alg, &overlong_ctx, digest, &mut ph_buf),
+            Err(CryptoError::Internal)
+        );
+        let ph_sig = priv_key
+            .sign_prehash(&mut rng, alg, ctx, digest, &mut ph_buf)
+            .unwrap();
+        assert!(
+            matches!(ph_sig, TpmtSignature::HashMldsa(s) if s.hash == alg && s.signature.as_slice().len() == 2420)
+        );
+        assert!(pub_key.verify(ctx, digest, ph_sig).unwrap());
+        assert!(!pub_key.verify(b"wrong-ctx", digest, ph_sig).unwrap());
+        assert!(!pub_key.verify(&overlong_ctx, digest, ph_sig).unwrap());
+        assert!(
+            !pub_key
+                .verify(ctx, &[0u8; 64][..alg.digest_size()], ph_sig)
+                .unwrap()
+        );
     }
 
     // `!`-bound parameter set (`Mldsa65 = !`) returns Unsupported.

@@ -32,17 +32,6 @@ pub const CASES: &[(&[u8], &[u8])] = &[
     (b"", b""),
 ];
 
-/// HMAC-Sha1 of each entry of [`CASES`] (Python `hmac`).
-pub const SHA1: &[&[u8]] = &[
-    &hex!("b617318655057264e28bc0b6fb378c8ef146be00"),
-    &hex!("effcdf6ae5eb2fa2d27416d5f184df9c259a7c79"),
-    &hex!("125d7342b9ac11cd91a39af48aa17b4f63f175d3"),
-    &hex!("4c9007f4026250c6bc8414f9bf50c86c2d7235da"),
-    &hex!("90d0dace1c1bdc957339307803160335bde6df2b"),
-    &hex!("217e44bb08b6e06a2d6c30f3cb9f537f97c63356"),
-    &hex!("fbdb1d1b18aa6c08324b7d64b71fb76370690e1d"),
-];
-
 /// HMAC-Sha256 of each entry of [`CASES`] (Python `hmac`).
 pub const SHA256: &[&[u8]] = &[
     &hex!("b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7"),
@@ -116,17 +105,6 @@ pub const SHA512: &[&[u8]] = &[
         "b936cee86c9f87aa5d3c6f2e84cb5a4239a5fe50480a6ec66b70ab5b1f4ac673"
         "0c6c515421b327ec1d69402e53dfb49ad7381eb067b338fd7b0cb22247225d47"
     ),
-];
-
-/// HMAC-Sm3_256 of each entry of [`CASES`] (Python `hmac`).
-pub const SM3_256: &[&[u8]] = &[
-    &hex!("51b00d1fb49832bfb01c3ce27848e59f871d9ba938dc563b338ca964755cce70"),
-    &hex!("2e87f1d16862e6d964b50a5200bf2b10b764faa9680a296a2405f24bec39f882"),
-    &hex!("dd9421e1c725bdf52ec1aa34edadb3c97f5951a83a2fa93f73a7902bc1dcc777"),
-    &hex!("b57c79be03472aeb8cada581dea332cb2ba83d19cb1b052dd07194def75fb8cd"),
-    &hex!("b4fd844e13342002f0b2e0690ea7741f1497d993a70494cea601e657bedf67a0"),
-    &hex!("5acbdeb0c8c1ef3a99088fe51c0a1d5f4e1c175935f016aee74eb8056db18acb"),
-    &hex!("0d23f72ba15e9c189a879aefc70996b06091de6e64d31b7a84004356dd915261"),
 ];
 
 /// HMAC-Sha3_256 of each entry of [`CASES`] (Python `hmac`).

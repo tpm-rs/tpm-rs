@@ -27,41 +27,11 @@ impl Modes {
                 Cipher::aes_128_cfb128(),
                 Cipher::aes_128_ofb(),
             ],
-            ffi::NID_aes_192_cbc => [
-                Cipher::aes_192_ecb(),
-                Cipher::aes_192_cbc(),
-                Cipher::aes_192_cfb128(),
-                Cipher::aes_192_ofb(),
-            ],
             ffi::NID_aes_256_cbc => [
                 Cipher::aes_256_ecb(),
                 Cipher::aes_256_cbc(),
                 Cipher::aes_256_cfb128(),
                 Cipher::aes_256_ofb(),
-            ],
-            ffi::NID_sm4_cbc => [
-                Cipher::sm4_ecb(),
-                Cipher::sm4_cbc(),
-                Cipher::sm4_cfb128(),
-                Cipher::sm4_ofb(),
-            ],
-            ffi::NID_camellia_128_cbc => [
-                Cipher::camellia_128_ecb(),
-                Cipher::camellia_128_cbc(),
-                Cipher::camellia_128_cfb128(),
-                Cipher::camellia_128_ofb(),
-            ],
-            ffi::NID_camellia_192_cbc => [
-                Cipher::camellia_192_ecb(),
-                Cipher::camellia_192_cbc(),
-                Cipher::camellia_192_cfb128(),
-                Cipher::camellia_192_ofb(),
-            ],
-            ffi::NID_camellia_256_cbc => [
-                Cipher::camellia_256_ecb(),
-                Cipher::camellia_256_cbc(),
-                Cipher::camellia_256_cfb128(),
-                Cipher::camellia_256_ofb(),
             ],
             _ => return Err(CryptoError::Unsupported),
         };
@@ -180,10 +150,5 @@ impl<const CBC: c_int, const KEY_SIZE: usize> SymmetricState<KEY_SIZE>
 
 impl Symmetric for super::OpensslBackend {
     type Aes128 = OpensslCipher<{ ffi::NID_aes_128_cbc }, 16>;
-    type Aes192 = OpensslCipher<{ ffi::NID_aes_192_cbc }, 24>;
     type Aes256 = OpensslCipher<{ ffi::NID_aes_256_cbc }, 32>;
-    type Sm4_128 = OpensslCipher<{ ffi::NID_sm4_cbc }, 16>;
-    type Camellia128 = OpensslCipher<{ ffi::NID_camellia_128_cbc }, 16>;
-    type Camellia192 = OpensslCipher<{ ffi::NID_camellia_192_cbc }, 24>;
-    type Camellia256 = OpensslCipher<{ ffi::NID_camellia_256_cbc }, 32>;
 }

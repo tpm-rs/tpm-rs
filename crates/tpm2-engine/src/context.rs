@@ -507,7 +507,7 @@ pub(crate) fn decode_context_sequence<C: Crypto>(
     let auth_value = AuthBuf::from_slice(auth.as_slice()).ok_or(TpmRc::FAILURE)?;
     let pub_2b = Tpm2bPublic::unmarshal(&mut cursor).map_err(|_| TpmRc::FAILURE)?;
     let public = &pub_2b.0;
-    let name_alg = public.name_alg.ok_or(TpmRc::FAILURE)?;
+    let name_alg = public.name_alg;
 
     let sensitive = if has_sensitive {
         let sens_len = usize::from(u16::unmarshal(&mut cursor).map_err(|_| TpmRc::FAILURE)?);
@@ -858,7 +858,7 @@ mod tests {
     use tpm2::crypto::{CryptoError, hmac, kdfa};
     use tpm2::{
         AlgSym, Handle, NameBuf, TpmCc, TpmSe, TpmaObject, TpmiAlgCipherMode, TpmiAlgHash,
-        TpmiAlgSymMode, TpmtHaBuf, TpmtSymDef, TpmtSymDefObject,
+        TpmtHaBuf, TpmtSymDef, TpmtSymDefObject,
     };
     use tpm2_boringssl::BoringSsl as CryptoBackend;
 
@@ -1069,7 +1069,7 @@ mod tests {
                 session_key: AuthBuf::from_slice(&[0xBB; 32]).unwrap(),
                 symmetric: Some(TpmtSymDef::Obj(TpmtSymDefObject {
                     alg: AlgSym::Aes128,
-                    mode: Some(TpmiAlgSymMode::Cipher(TpmiAlgCipherMode::Cfb)),
+                    mode: Some(TpmiAlgCipherMode::Cfb),
                 })),
                 bound_entity: Some([0xCC; Name::MAX_BYTES]),
                 is_da_bound: true,
@@ -1167,7 +1167,7 @@ mod tests {
             key: ObjectKey::Sym {
                 parms: TpmtSymDefObject {
                     alg: AlgSym::Aes128,
-                    mode: Some(TpmiAlgSymMode::Cipher(TpmiAlgCipherMode::Cfb)),
+                    mode: Some(TpmiAlgCipherMode::Cfb),
                 },
                 unique: DigestBuf::default(),
                 key: None,

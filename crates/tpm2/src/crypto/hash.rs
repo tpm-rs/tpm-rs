@@ -17,16 +17,12 @@ use crate::{TpmiAlgHash, TpmtHa};
 /// wants, the variants of this enum will only exist if the corresponding
 /// [crate feature](crate#algorithm-feature-flags) is enabled.
 pub enum HashContext<H: Hash> {
-    #[cfg(feature = "sha1")]
-    Sha1(H::Sha1),
     #[cfg(feature = "sha256")]
     Sha256(H::Sha256),
     #[cfg(feature = "sha384")]
     Sha384(H::Sha384),
     #[cfg(feature = "sha512")]
     Sha512(H::Sha512),
-    #[cfg(feature = "sm3_256")]
-    Sm3_256(H::Sm3_256),
     #[cfg(feature = "sha3_256")]
     Sha3_256(H::Sha3_256),
     #[cfg(feature = "sha3_384")]

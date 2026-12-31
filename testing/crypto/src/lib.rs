@@ -9,7 +9,7 @@
 //! ## Sources
 //!
 //! Each vector's documentation names its source. These are published test
-//! vectors (FIPS-197, NIST SP 800-38A/B, RFC 4231, RFC 5903, RFC 6979, RFC 7748,
+//! vectors (FIPS-197, NIST SP 800-38A, RFC 4231, RFC 5903, RFC 6979, RFC 7748,
 //! RFC 8032, and TPM KATs), or outputs of independent implementations (Python
 //! `hashlib`/`hmac`, Python big-integer arithmetic, and pyca/cryptography).
 #![no_std]

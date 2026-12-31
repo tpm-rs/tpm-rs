@@ -67,7 +67,7 @@ impl<'a> UnmarshalCommand<'a> for Create<'a> {
         Ok(Self {
             parent_handle: try_from_entity_handle::<1, _>(parent_handle)?,
             in_sensitive: unmarshal_parameter::<1, _>(src, None)?,
-            in_public: unmarshal_parameter::<2, _>(src, Some(Tpm2bPublic::validate_name_alg))?,
+            in_public: unmarshal_parameter::<2, _>(src, None)?,
             outside_info: unmarshal_parameter::<3, _>(src, None)?,
             creation_pcr: unmarshal_parameter::<4, _>(src, None)?,
         })
@@ -150,7 +150,7 @@ impl<'a> UnmarshalCommand<'a> for Load<'a> {
         Ok(Self {
             parent_handle: try_from_entity_handle::<1, _>(parent_handle)?,
             in_private: unmarshal_parameter::<1, _>(src, None)?,
-            in_public: unmarshal_parameter::<2, _>(src, Some(Tpm2bPublic::validate_name_alg))?,
+            in_public: unmarshal_parameter::<2, _>(src, None)?,
         })
     }
 }
@@ -241,7 +241,6 @@ impl Marshal for ReadPublicRsp<'_> {
 impl<'a> UnmarshalResponse<'a> for ReadPublicRsp<'a> {
     fn unmarshal((): (), src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(Self {
-            // The public area may have a `TPM_ALG_NULL` name algorithm.
             out_public: Unmarshal::unmarshal(src)?,
             name: Unmarshal::unmarshal(src)?,
             qualified_name: Unmarshal::unmarshal(src)?,
@@ -563,7 +562,6 @@ impl<'a> UnmarshalCommand<'a> for LoadExternal<'a> {
     fn unmarshal(&[]: &[EntityHandle<'a>; 0], src: &mut &'a [u8]) -> Result<Self, TpmRc> {
         Ok(Self {
             in_private: unmarshal_parameter::<1, _>(src, None)?,
-            // The public area may have a `TPM_ALG_NULL` name algorithm.
             in_public: unmarshal_parameter::<2, _>(src, None)?,
             // `hierarchy` is a `TPMI_RH_HIERARCHY+` command parameter.
             hierarchy: unmarshal_parameter::<3, _>(src, Some(Handle::validate_hierarchy))?,

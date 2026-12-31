@@ -16,7 +16,6 @@
 //! - HMACs: [`hmac`](hmac::hmac)
 //! - KDFs: [`kdfa`], [`kdfa_xor`], [`kdfe`]
 //! - Encryption and Decryption: [`SymmetricKey::crypt`]
-//! - CMACs: [`SymmetricKey::cmac`]
 //!
 //! ## Stateful `enum`s and RNG
 //!
@@ -25,7 +24,6 @@
 //! - Hashing: [`HashContext`]
 //! - HMACs: [`HmacContext`]
 //! - Encryption and Decryption: [`SymmetricContext`]
-//! - CMACs: [`CmacContext`]
 //! - Random number generation: [`Rng`] (non-deterministic, created via
 //!   [`Default::default`]) and [`Drbg`] (deterministic, created via
 //!   [`Drbg::from_seed`])
@@ -41,8 +39,6 @@
 //! For stack usage and code size guidance, see the
 //! [backend optimization notes](backend#optimization-notes).
 
-#[cfg(feature = "cmac")]
-mod cmac;
 #[cfg(feature = "ecc")]
 mod ecc;
 mod hash;
@@ -59,8 +55,6 @@ mod signing;
 mod symmetric;
 
 pub mod backend;
-#[cfg(feature = "cmac")]
-pub use cmac::*;
 #[cfg(feature = "ecc")]
 pub use ecc::*;
 #[cfg(feature = "mldsa")]
@@ -125,7 +119,6 @@ pub trait Crypto:
     backend::Random
     + backend::Hash
     + backend::Hmac
-    + backend::Cmac
     + backend::Symmetric
     + backend::Rsa
     + backend::Ecc
@@ -195,11 +188,9 @@ macro_rules! match_variants {
 macro_rules! match_hash_alg {
     ($($t:tt)*) => {
         $crate::crypto::match_variants!([
-            #[cfg(feature = "sha1")] Sha1,
             #[cfg(feature = "sha256")] Sha256,
             #[cfg(feature = "sha384")] Sha384,
             #[cfg(feature = "sha512")] Sha512,
-            #[cfg(feature = "sm3_256")] Sm3_256,
             #[cfg(feature = "sha3_256")] Sha3_256,
             #[cfg(feature = "sha3_384")] Sha3_384,
             #[cfg(feature = "sha3_512")] Sha3_512,
@@ -212,12 +203,7 @@ macro_rules! match_sym_alg {
     ($($t:tt)*) => {
         $crate::crypto::match_variants!([
             #[cfg(feature = "aes128")] Aes128,
-            #[cfg(feature = "aes192")] Aes192,
             #[cfg(feature = "aes256")] Aes256,
-            #[cfg(feature = "sm4_128")] Sm4_128,
-            #[cfg(feature = "camellia128")] Camellia128,
-            #[cfg(feature = "camellia192")] Camellia192,
-            #[cfg(feature = "camellia256")] Camellia256,
         ] $($t)*)
     };
 }
@@ -228,7 +214,6 @@ macro_rules! match_sym_alg {
 macro_rules! match_rsa_bits {
     ($($t:tt)*) => {
         $crate::crypto::match_variants!([
-            #[cfg(feature = "rsa1024")] Rsa1024,
             #[cfg(feature = "rsa2048")] Rsa2048,
             #[cfg(feature = "rsa3072")] Rsa3072,
             #[cfg(feature = "rsa4096")] Rsa4096,
@@ -244,17 +229,9 @@ use match_rsa_bits;
 macro_rules! match_ecc_curve {
     ($($t:tt)*) => {
         $crate::crypto::match_variants!([
-            #[cfg(feature = "nist_p192")] NistP192,
-            #[cfg(feature = "nist_p224")] NistP224,
             #[cfg(feature = "nist_p256")] NistP256,
             #[cfg(feature = "nist_p384")] NistP384,
             #[cfg(feature = "nist_p521")] NistP521,
-            #[cfg(feature = "bn_p256")] BNP256,
-            #[cfg(feature = "bn_p638")] BNP638,
-            #[cfg(feature = "sm2_p256")] SM2P256,
-            #[cfg(feature = "bp_p256_r1")] BpP256R1,
-            #[cfg(feature = "bp_p384_r1")] BpP384R1,
-            #[cfg(feature = "bp_p512_r1")] BpP512R1,
         ] $($t)*)
     };
 }

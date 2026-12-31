@@ -43,20 +43,19 @@
 //!
 //! ### Intentionally omitted commands
 //!
-//! While we intend to have comprehensive definitions for most commands, we
-//! intentionally omit definitions for:
-//! - [`CreateLoaded`](TpmCc::CreateLoaded): deprecated in v184
-//!   - Avoids issues with "Derived Objects" and "Derivation Parents".
-//!   - Users can just use [`Create`]/[`CreatePrimary`] and [`Load`].
-//! - [`CertifyX509`](TpmCc::CertifyX509): deprecated in v184
-//!   - Very difficult to implement correctly.
-//! - "Attached Components": deprecated in v184
-//!   - [`ACGetCapability`](TpmCc::ACGetCapability)
-//!   - [`ACSend`](TpmCc::ACSend)
-//!   - [`PolicyACSendSelect`](TpmCc::PolicyACSendSelect)
-//! - [`SetCapability`](TpmCc::SetCapability): added in v1.83
-//!   - Currently impossible to define as `TPMU_SET_CAPABILITIES` is not defined
-//!     anywhere in the specification.
+//! We intentionally omit definitions for deprecated, obsolete, and unsupported
+//! commands (per `#330` and `#364`), including:
+//! - [`CreateLoaded`](TpmCc::CreateLoaded): deprecated in v184 (users can use
+//!   [`Create`]/[`CreatePrimary`] and [`Load`]).
+//! - `CertifyX509`, Attached Component commands (`AC_GetCapability`, `AC_Send`,
+//!   `Policy_AC_SendSelect`), `SetCapability`, `Vendor_TCG_Test`.
+//! - `TPM2_MAC` / `TPM2_MAC_Start` (only [`HMAC`] / [`HMACStart`] are
+//!   supported on `0x00000155` / `0x0000015B`).
+//! - `Commit`, `ZGen_2Phase`, `EC_Ephemeral`, `ECC_Encrypt`, `ECC_Decrypt`.
+//! - `PCR_SetAuthPolicy`, `PCR_SetAuthValue`.
+//! - `FieldUpgradeStart`, `FieldUpgradeData`, `FirmwareRead`.
+//! - `PP_Commands`, `PolicyPhysicalPresence`, `SetAlgorithmSet`,
+//!   `ACT_SetTimeout`.
 //!
 //! Any other deprecated commands are defined, but are annotated with
 //! Rust's `#[deprecated]` attribute.
@@ -69,22 +68,13 @@
 //! ### [`LoadExternal`]
 //!
 //! The [`in_public` command parameter](LoadExternal::in_public) has type
-//! `TPM2B_PUBLIC+` in the specification, but we treat this like `TPM2B_PUBLIC`,
-//! mapping it to [`Tpm2bPublic`](crate::Tpm2bPublic).
+//! `TPM2B_PUBLIC+` in the specification, but per `#364` we prohibit
+//! `TPM_ALG_NULL` name algorithms everywhere and map it to
+//! [`Tpm2bPublic`](crate::Tpm2bPublic) with a non-optional `name_alg`.
 //!
 //! The [`in_private` command parameter](LoadExternal::in_private) allows for
 //! an empty buffer to be provided (for a "public-only load"). We represent this
 //! using [`Option<Tpm2bSensitive<'a>>`](crate::Tpm2bSensitive).
-//!
-//! ### Shared `HMAC` / `MAC` Command Codes
-//!
-//! In the specification:
-//! - [`TpmCc::HMAC`] and [`TpmCc::MAC`] are the same (`0x00000155`).
-//! - [`TpmCc::HMACStart`] and [`TpmCc::MACStart`] are the same (`0x0000015B`).
-//!
-//! We choose to just define [`HMAC`] and [`HMACStart`] using
-//! [`Option<TpmiAlgHash>`](crate::TpmiAlgHash) (`TPMI_ALG_HASH+`) rather than
-//! the `MAC` command using `TPMI_ALG_MAC_SCHEME+`.
 //!
 //! ## [`Command`] / [`Response`] implementations
 //!
@@ -235,11 +225,8 @@ mod context;
 mod dictionary_attack;
 mod duplication;
 mod enhanced_auth;
-mod ephemeral;
-mod field_upgrade;
 mod hash_hmac_event;
 mod hierarchy;
-mod miscellaneous;
 mod nv_storage;
 mod object;
 mod pcr;
@@ -252,14 +239,13 @@ mod testing;
 
 pub use {
     asymmetric::{
-        Decapsulate, ECCDecrypt, ECCEncrypt, ECCParameters, ECDHKeyGen, ECDHZGen, Encapsulate,
-        RSADecrypt, RSAEncrypt, ZGen2Phase,
+        Decapsulate, ECCParameters, ECDHKeyGen, ECDHZGen, Encapsulate, RSADecrypt, RSAEncrypt,
     },
     attestation::{
         Certify, CertifyCreation, GetCommandAuditDigest, GetSessionAuditDigest, GetTime, Quote,
     },
     capability::{GetCapability, TestParms},
-    clock_timer::{ACTSetTimeout, ClockRateAdjust, ClockSet, ReadClock},
+    clock_timer::{ClockRateAdjust, ClockSet, ReadClock},
     command_audit::SetCommandCodeAuditStatus,
     context::{ContextLoad, ContextSave, EvictControl, FlushContext},
     dictionary_attack::{DictionaryAttackLockReset, DictionaryAttackParameters},
@@ -268,11 +254,9 @@ pub use {
         PolicyAuthValue, PolicyAuthorize, PolicyAuthorizeNV, PolicyCapability, PolicyCommandCode,
         PolicyCounterTimer, PolicyCpHash, PolicyDuplicationSelect, PolicyGetDigest, PolicyLocality,
         PolicyNV, PolicyNameHash, PolicyNvWritten, PolicyOR, PolicyPCR, PolicyParameters,
-        PolicyPassword, PolicyPhysicalPresence, PolicySecret, PolicySigned, PolicyTemplate,
-        PolicyTicket, PolicyTransportSPDM,
+        PolicyPassword, PolicySecret, PolicySigned, PolicyTemplate, PolicyTicket,
+        PolicyTransportSPDM,
     },
-    ephemeral::{Commit, ECEphemeral},
-    field_upgrade::{FieldUpgradeData, FieldUpgradeStart, FirmwareRead},
     hash_hmac_event::{
         EventSequenceComplete, HMACStart, HashSequenceStart, SequenceComplete, SequenceUpdate,
         SignSequenceStart, VerifySequenceStart,
@@ -281,7 +265,6 @@ pub use {
         ChangeEPS, ChangePPS, Clear, ClearControl, CreatePrimary, HierarchyChangeAuth,
         HierarchyControl, ReadOnlyControl, SetPrimaryPolicy,
     },
-    miscellaneous::{PPCommands, SetAlgorithmSet},
     nv_storage::{
         NVCertify, NVChangeAuth, NVDefineSpace, NVDefineSpace2, NVExtend, NVGlobalWriteLock,
         NVIncrement, NVRead, NVReadLock, NVReadPublic, NVReadPublic2, NVSetBits, NVUndefineSpace,
@@ -291,7 +274,7 @@ pub use {
         ActivateCredential, Create, Load, LoadExternal, MakeCredential, ObjectChangeAuth,
         ReadPublic, Unseal,
     },
-    pcr::{PCRAllocate, PCREvent, PCRExtend, PCRRead, PCRReset, PCRSetAuthPolicy, PCRSetAuthValue},
+    pcr::{PCRAllocate, PCREvent, PCRExtend, PCRRead, PCRReset},
     random::{GetRandom, StirRandom},
     session::{PolicyRestart, StartAuthSession},
     signature::{
@@ -306,15 +289,12 @@ pub use {
 /// [`Response`] types corresponding to commands in [`crate::commands`].
 pub mod responses {
     pub use super::asymmetric::DecapsulateRsp as Decapsulate;
-    pub use super::asymmetric::ECCDecryptRsp as ECCDecrypt;
-    pub use super::asymmetric::ECCEncryptRsp as ECCEncrypt;
     pub use super::asymmetric::ECCParametersRsp as ECCParameters;
     pub use super::asymmetric::ECDHKeyGenRsp as ECDHKeyGen;
     pub use super::asymmetric::ECDHZGenRsp as ECDHZGen;
     pub use super::asymmetric::EncapsulateRsp as Encapsulate;
     pub use super::asymmetric::RSADecryptRsp as RSADecrypt;
     pub use super::asymmetric::RSAEncryptRsp as RSAEncrypt;
-    pub use super::asymmetric::ZGen2PhaseRsp as ZGen2Phase;
     pub use super::attestation::CertifyCreationRsp as CertifyCreation;
     pub use super::attestation::CertifyRsp as Certify;
     pub use super::attestation::GetCommandAuditDigestRsp as GetCommandAuditDigest;
@@ -331,10 +311,6 @@ pub mod responses {
     pub use super::enhanced_auth::PolicyGetDigestRsp as PolicyGetDigest;
     pub use super::enhanced_auth::PolicySecretRsp as PolicySecret;
     pub use super::enhanced_auth::PolicySignedRsp as PolicySigned;
-    pub use super::ephemeral::CommitRsp as Commit;
-    pub use super::ephemeral::ECEphemeralRsp as ECEphemeral;
-    pub use super::field_upgrade::FieldUpgradeDataRsp as FieldUpgradeData;
-    pub use super::field_upgrade::FirmwareReadRsp as FirmwareRead;
     pub use super::hash_hmac_event::EventSequenceCompleteRsp as EventSequenceComplete;
     pub use super::hash_hmac_event::HMACStartRsp as HMACStart;
     pub use super::hash_hmac_event::HashSequenceStartRsp as HashSequenceStart;

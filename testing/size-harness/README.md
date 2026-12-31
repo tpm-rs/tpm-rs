@@ -23,8 +23,8 @@ host `cargo test` or Miri runs.
 
 ## Specification Profiles
 
-- `v184`: Classical pre-Rev 1.85 TPM 2.0 algorithms (SHA-1/2/3, SM3, AES, SM4,
-  Camellia, CMAC, RSA-1024..4096, and Weierstrass ECC curves/schemes).
+- `v184`: Classical pre-Rev 1.85 TPM 2.0 algorithms (SHA-2/3, AES-128/256,
+  RSA-2048..4096, and NIST P-256/384/521 ECDSA/ECDH).
 - `v185` (default): Full TPM 2.0 Rev 1.85 algorithm set (`v184` plus
   Curve25519/Curve448, EdDSA/HashEdDSA, ML-DSA, and ML-KEM).
 

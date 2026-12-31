@@ -1,15 +1,15 @@
 //! Handler for `TPM2_PolicyPCR` (`0x0000017F`).
 
 use tpm2::commands::PolicyPCR;
-use tpm2::crypto::check_hash_supported;
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{
-    Locality, Marshal, TpmCc, TpmiAlgHash, TpmiStCommandTag, TpmlPcrSelection, UnmarshalCommand,
+    Locality, Marshal, Tpm2bDigest, TpmCc, TpmiAlgHash, TpmiStCommandTag, TpmlPcrSelection,
+    Unmarshal, UnmarshalCommand,
 };
 
 use crate::Engine;
 use crate::dispatch::MAX_RESPONSE_BODY;
-use crate::handler::{to_entity_handles, unmarshal_command};
+use crate::object_validation::unmarshal_and_validate_pcr_selection;
 use crate::platform::Platform;
 use crate::policy::extend_policy_digest;
 use crate::session::{marshal_empty_response_with_sessions, parse_sessions};
@@ -29,13 +29,15 @@ pub(crate) fn policy_pcr<P: Platform>(
     let session_pcr_counter = session.policy().ok_or(TpmRc::FAILURE)?.pcr_counter;
 
     let sessions = parse_sessions(tag, &mut body, 0, &engine.state.sessions)?;
-    let handles = to_entity_handles(raw_handles);
-    let cmd: PolicyPCR<'_> = unmarshal_command(&handles, body)?;
 
-    // Validate backend hash support for each PCR bank selection (Part 3 §5.8.2).
-    for sel in cmd.pcrs.as_slice() {
-        check_hash_supported::<P::Crypto>(sel.hash)
-            .map_err(|e| e.map_unsupported(TpmRc::HASH.with(Position::parameter(2))))?;
+    // Unmarshal and validate parameters in strict wire order (P1: `pcrDigest`,
+    // P2: `pcrs`, Part 2 §9.31 & Part 3 §5.8.2).
+    let pcr_digest =
+        Tpm2bDigest::unmarshal(&mut body).map_err(|e| e.with(Position::parameter(1)))?;
+    let pcrs =
+        unmarshal_and_validate_pcr_selection::<P::Crypto>(&mut body, Position::parameter(2))?;
+    if !body.is_empty() {
+        return Err(TpmRc::SIZE.to_rc());
     }
 
     let current_pcr_counter = engine.state.nv.reset.pcr_update_counter;
@@ -46,7 +48,7 @@ pub(crate) fn policy_pcr<P: Platform>(
         // Filter `pcrs` against allocated banks, preserving the caller's bank
         // order and `sizeofSelect`, then compute the composite PCR digest
         // (`PCRComputeCurrentDigest`, Part 3 §23.7.1).
-        let filtered = engine.filter_pcr_selection(&cmd.pcrs);
+        let filtered = engine.filter_pcr_selection(&pcrs);
         let (buf, len) = engine.compute_pcr_digest(&filtered, auth_hash)?;
         current_buf[..len].copy_from_slice(&buf[..len]);
         let current_digest = &current_buf[..len];
@@ -56,18 +58,18 @@ pub(crate) fn policy_pcr<P: Platform>(
         {
             return Err(TpmRc::PCR_CHANGED);
         }
-        if !cmd.pcr_digest.as_slice().is_empty() && cmd.pcr_digest.as_slice() != current_digest {
+        if !pcr_digest.as_slice().is_empty() && pcr_digest.as_slice() != current_digest {
             return Err(TpmRc::VALUE.with(Position::parameter(1)));
         }
         let pcrs_len = filtered.marshal(&mut pcrs_bytes);
         (pcrs_len, current_digest)
     } else {
         // Part 3 §23.7.1: on a trial session, hash unmodified input `pcrs`.
-        let pcrs_len = cmd.pcrs.marshal(&mut pcrs_bytes);
-        if !cmd.pcr_digest.as_slice().is_empty() {
-            (pcrs_len, cmd.pcr_digest.as_slice())
+        let pcrs_len = pcrs.marshal(&mut pcrs_bytes);
+        if !pcr_digest.as_slice().is_empty() {
+            (pcrs_len, pcr_digest.as_slice())
         } else {
-            let filtered = engine.filter_pcr_selection(&cmd.pcrs);
+            let filtered = engine.filter_pcr_selection(&pcrs);
             let (buf, len) = engine.compute_pcr_digest(&filtered, auth_hash)?;
             current_buf[..len].copy_from_slice(&buf[..len]);
             (pcrs_len, &current_buf[..len])

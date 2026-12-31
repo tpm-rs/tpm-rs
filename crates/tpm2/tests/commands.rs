@@ -2,14 +2,14 @@
 
 use tpm2::commands::{
     ContextSave, Create, CreatePrimary, EvictControl, FlushContext, Hash, HierarchyControl, Import,
-    Load, LoadExternal, NVRead, PCRSetAuthPolicy, PolicyOR, SequenceComplete, responses,
+    Load, LoadExternal, NVRead, PolicyOR, SequenceComplete, responses,
 };
-use tpm2::errors::{Position, TpmRc};
+use tpm2::errors::{Position, TpmRc, UnmarshalError};
 use tpm2::{
     Alg, Command, EntityHandle, Handle, Marshal, Name, NvHandle, ObjectHandle, PublicParmsAndId,
     Response, SequenceHandle, Tpm2b, Tpm2bData, Tpm2bDigest, Tpm2bEncryptedSecret, Tpm2bPrivate,
-    Tpm2bPublic, TpmaObject, TpmiAlgHash, TpmlDigest, TpmlPcrSelection, TpmsPcrSelect,
-    TpmsSensitiveCreate, TpmtHa, TpmtPublic, Unmarshal, UnmarshalCommand, UnmarshalResponse,
+    Tpm2bPublic, TpmaObject, TpmiAlgHash, TpmlDigest, TpmlPcrSelection, TpmsSensitiveCreate,
+    TpmtHa, TpmtPublic, Unmarshal, UnmarshalCommand, UnmarshalResponse,
 };
 
 const DIGEST: [u8; 32] = [7; 32];
@@ -204,28 +204,6 @@ fn hierarchy_control_validates_enable_handle() {
 }
 
 #[test]
-fn pcr_set_auth_policy_validates_pcr_num() {
-    let mut buf = [0u8; 8];
-    buf[0..2].copy_from_slice(&0u16.to_be_bytes()); // empty auth_policy
-    buf[2..4].copy_from_slice(&Alg::NULL.id().to_be_bytes()); // hash_alg = NULL
-
-    for invalid in [Handle::RH_NULL.0, TpmsPcrSelect::MAX_PCRS as u32] {
-        buf[4..8].copy_from_slice(&invalid.to_be_bytes());
-        assert_eq!(
-            PCRSetAuthPolicy::unmarshal(&[EntityHandle::PLATFORM], &mut &buf[..]),
-            Err(TpmRc::VALUE.with(Position::parameter(3)))
-        );
-    }
-    for valid in [0u32, (TpmsPcrSelect::MAX_PCRS - 1) as u32] {
-        buf[4..8].copy_from_slice(&valid.to_be_bytes());
-        let mut rest = &buf[..];
-        let cmd = PCRSetAuthPolicy::unmarshal(&[EntityHandle::PLATFORM], &mut rest).unwrap();
-        assert_eq!(cmd.pcr_num, Handle(valid));
-        assert!(rest.is_empty());
-    }
-}
-
-#[test]
 fn hierarchy_parameters_validated_on_unmarshal() {
     // Hash: param 3 = hierarchy
     let mut hash_buf = [0u8; 8];
@@ -273,23 +251,33 @@ fn hierarchy_parameters_validated_on_unmarshal() {
 }
 
 #[test]
-fn nullable_public_name_alg_unmarshalling() {
-    let null_pub = Tpm2b(TpmtPublic {
-        name_alg: None,
+fn public_name_alg_rejects_null_on_unmarshal() {
+    let sha256_pub = Tpm2b(TpmtPublic {
+        name_alg: TpmiAlgHash::Sha256,
         object_attributes: TpmaObject::default(),
         auth_policy: Tpm2bDigest::default(),
         parms_and_id: PublicParmsAndId::KeyedHash(None, Tpm2bDigest::default()),
     });
     let mut pub_buf = [0u8; Tpm2bPublic::MAX_SIZE];
-    let pub_len = null_pub.marshal(&mut pub_buf);
-
-    // Tpm2bPublic::unmarshal accepts TPM_ALG_NULL name_alg (validated per-command).
+    let pub_len = sha256_pub.marshal(&mut pub_buf);
     assert_eq!(
         Tpm2bPublic::unmarshal(&mut &pub_buf[..pub_len]),
-        Ok(null_pub)
+        Ok(sha256_pub)
     );
 
-    // Create rejects TPM_ALG_NULL name_alg at parameter 2.
+    // Patch `nameAlg` (offset 4..6 inside TPM2B_PUBLIC: 2B size + 2B type) to `TPM_ALG_NULL`.
+    let mut null_pub_buf = pub_buf;
+    assert_eq!(&null_pub_buf[4..6], &Alg::SHA256.id().to_be_bytes());
+    null_pub_buf[4..6].copy_from_slice(&Alg::NULL.id().to_be_bytes());
+    let null_pub_bytes = &null_pub_buf[..pub_len];
+
+    // Tpm2bPublic::unmarshal rejects TPM_ALG_NULL name_alg directly.
+    assert_eq!(
+        Tpm2bPublic::unmarshal(&mut &null_pub_bytes[..]),
+        Err(UnmarshalError::Hash)
+    );
+
+    // Commands taking Tpm2bPublic reject TPM_ALG_NULL name_alg with TPM_RC_HASH + P2.
     let parent = ObjectHandle {
         handle: Handle(0x8000_0001),
         digest: Some(TpmtHa::Sha256(&DIGEST)),
@@ -297,65 +285,71 @@ fn nullable_public_name_alg_unmarshalling() {
     let create = Create {
         parent_handle: parent,
         in_sensitive: Tpm2b(TpmsSensitiveCreate::default()),
-        in_public: null_pub,
+        in_public: sha256_pub,
         outside_info: Tpm2bData::default(),
         creation_pcr: TpmlPcrSelection::default(),
     };
     let mut create_buf = [0u8; Create::MAX_SIZE];
     let create_len = create.marshal(&mut create_buf);
+    // Replace marshalled `in_public` bytes with `null_pub_bytes`.
+    let in_sens_len = create.in_sensitive.marshal(&mut [0u8; _]);
+    create_buf[in_sens_len..in_sens_len + pub_len].copy_from_slice(null_pub_bytes);
     assert_eq!(
         Create::unmarshal(&create.handles(), &mut &create_buf[..create_len]),
         Err(TpmRc::HASH.with(Position::parameter(2)))
     );
 
-    // CreatePrimary rejects TPM_ALG_NULL name_alg at parameter 2.
     let create_primary = CreatePrimary {
         primary_handle: Handle::RH_OWNER,
         in_sensitive: Tpm2b(TpmsSensitiveCreate::default()),
-        in_public: null_pub,
+        in_public: sha256_pub,
         outside_info: Tpm2bData::default(),
         creation_pcr: TpmlPcrSelection::default(),
     };
     let mut cp_buf = [0u8; CreatePrimary::MAX_SIZE];
     let cp_len = create_primary.marshal(&mut cp_buf);
+    cp_buf[in_sens_len..in_sens_len + pub_len].copy_from_slice(null_pub_bytes);
     assert_eq!(
         CreatePrimary::unmarshal(&create_primary.handles(), &mut &cp_buf[..cp_len]),
         Err(TpmRc::HASH.with(Position::parameter(2)))
     );
 
-    // Load rejects TPM_ALG_NULL name_alg at parameter 2.
     let load = Load {
         parent_handle: parent,
         in_private: Tpm2bPrivate::default(),
-        in_public: null_pub,
+        in_public: sha256_pub,
     };
     let mut load_buf = [0u8; Load::MAX_SIZE];
     let load_len = load.marshal(&mut load_buf);
+    let in_priv_len = load.in_private.marshal(&mut [0u8; _]);
+    load_buf[in_priv_len..in_priv_len + pub_len].copy_from_slice(null_pub_bytes);
     assert_eq!(
         Load::unmarshal(&load.handles(), &mut &load_buf[..load_len]),
         Err(TpmRc::HASH.with(Position::parameter(2)))
     );
 
-    // Import rejects TPM_ALG_NULL name_alg at parameter 2.
     let import = Import {
         parent_handle: parent,
         encryption_key: Tpm2bData::default(),
-        object_public: null_pub,
+        object_public: sha256_pub,
         duplicate: Tpm2bPrivate::default(),
         in_sym_seed: Tpm2bEncryptedSecret::default(),
         symmetric_alg: None,
     };
     let mut import_buf = [0u8; Import::MAX_SIZE];
     let import_len = import.marshal(&mut import_buf);
+    let enc_key_len = import.encryption_key.marshal(&mut [0u8; _]);
+    import_buf[enc_key_len..enc_key_len + pub_len].copy_from_slice(null_pub_bytes);
     assert_eq!(
         Import::unmarshal(&import.handles(), &mut &import_buf[..import_len]),
         Err(TpmRc::HASH.with(Position::parameter(2)))
     );
 
-    // LoadExternal accepts TPM_ALG_NULL name_alg, and validates hierarchy at parameter 3.
+    // LoadExternal also rejects TPM_ALG_NULL name_alg at parameter 2, and
+    // validates hierarchy at parameter 3 when name_alg is valid.
     let le = LoadExternal {
         in_private: None,
-        in_public: null_pub,
+        in_public: sha256_pub,
         hierarchy: Handle::RH_NULL,
     };
     let mut le_buf = [0u8; LoadExternal::MAX_SIZE];
@@ -363,6 +357,13 @@ fn nullable_public_name_alg_unmarshalling() {
     let mut rest = &le_buf[..le_len];
     assert_eq!(LoadExternal::unmarshal(&[], &mut rest), Ok(le));
     assert!(rest.is_empty());
+
+    let mut le_null_buf = le_buf;
+    le_null_buf[2..2 + pub_len].copy_from_slice(null_pub_bytes);
+    assert_eq!(
+        LoadExternal::unmarshal(&[], &mut &le_null_buf[..le_len]),
+        Err(TpmRc::HASH.with(Position::parameter(2)))
+    );
 
     let le_bad_hierarchy = LoadExternal {
         hierarchy: Handle(0x8000_0001),
@@ -374,28 +375,17 @@ fn nullable_public_name_alg_unmarshalling() {
         Err(TpmRc::VALUE.with(Position::parameter(3)))
     );
 
-    // ReadPublicRsp accepts TPM_ALG_NULL name_alg.
+    // ReadPublicRsp round-trips with non-null name_alg.
     let rsp = responses::ReadPublic {
-        out_public: null_pub,
-        name: Name::Empty,
-        qualified_name: Name::Empty,
+        out_public: sha256_pub,
+        name: Name::Digest(TpmtHa::Sha256(&DIGEST)),
+        qualified_name: Name::Digest(TpmtHa::Sha256(&DIGEST)),
     };
     let mut rsp_buf = [0u8; responses::ReadPublic::MAX_SIZE];
     let rsp_len = rsp.marshal(&mut rsp_buf);
     let mut rest = &rsp_buf[..rsp_len];
     assert_eq!(responses::ReadPublic::unmarshal((), &mut rest), Ok(rsp));
     assert!(rest.is_empty());
-
-    // Sanity check: non-null name_alg still unmarshals via default Tpm2bPublic::unmarshal.
-    let sha256_pub = Tpm2b(TpmtPublic {
-        name_alg: Some(TpmiAlgHash::Sha256),
-        ..null_pub.0
-    });
-    let sha256_len = sha256_pub.marshal(&mut pub_buf);
-    assert_eq!(
-        Tpm2bPublic::unmarshal(&mut &pub_buf[..sha256_len]),
-        Ok(sha256_pub)
-    );
 }
 
 #[test]

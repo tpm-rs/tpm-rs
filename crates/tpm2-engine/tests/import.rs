@@ -15,10 +15,10 @@ use tpm2::{
     PublicParmsAndId, Tpm2b, Tpm2bAuth, Tpm2bData, Tpm2bDigest, Tpm2bEccParameter,
     Tpm2bEncryptedSecret, Tpm2bKemCiphertext, Tpm2bMaxBuffer, Tpm2bPrivate, Tpm2bPublicKeyMlkem,
     Tpm2bSensitiveData, Tpm2bSignatureCtx, Tpm2bSymKey, TpmEccCurve, TpmSu, TpmaObject,
-    TpmiAlgCipherMode, TpmiAlgHash, TpmiAlgSymMode, TpmiMlkemParms, TpmiStCommandTag,
-    TpmlPcrSelection, TpmsEccParms, TpmsEccPoint, TpmsMlkemParms, TpmsSensitiveCreate,
-    TpmtEccScheme, TpmtKeyedHashScheme, TpmtPublic, TpmtSensitive, TpmtSymDefObject,
-    TpmtTkHashcheck, TpmtTkVerified, TpmuSensitiveComposite, Unmarshal,
+    TpmiAlgCipherMode, TpmiAlgHash, TpmiMlkemParms, TpmiStCommandTag, TpmlPcrSelection,
+    TpmsEccParms, TpmsEccPoint, TpmsMlkemParms, TpmsSensitiveCreate, TpmtEccScheme,
+    TpmtKeyedHashScheme, TpmtPublic, TpmtSensitive, TpmtSymDefObject, TpmtTkHashcheck,
+    TpmtTkVerified, TpmuSensitiveComposite, Unmarshal,
 };
 use tpm2_boringssl::BoringSsl as CryptoBackend;
 use tpm2_client::protocol::unmarshal_response;
@@ -84,7 +84,7 @@ fn obj_handle(handle: Handle) -> ObjectHandle<'static> {
 fn aes128_cfb() -> TpmtSymDefObject {
     TpmtSymDefObject {
         alg: AlgSym::Aes128,
-        mode: Some(TpmiAlgSymMode::Cipher(TpmiAlgCipherMode::Cfb)),
+        mode: Some(TpmiAlgCipherMode::Cfb),
     }
 }
 
@@ -152,7 +152,7 @@ fn run_large<'a, C: Command<MaxBuffer = [u8; N]>, T: Connection, const N: usize>
 }
 
 fn compute_name(public: &TpmtPublic<'_>) -> Vec<u8> {
-    let alg = public.name_alg.unwrap();
+    let alg = public.name_alg;
     let mut pub_buf = [0u8; TpmtPublic::MAX_SIZE];
     let pub_len = public.marshal(&mut pub_buf);
     let mut d_buf = [0u8; TpmiAlgHash::MAX_DIGEST_BYTES];
@@ -167,7 +167,7 @@ fn encapsulate_duplicate_seed(
     parent_pub: &TpmtPublic<'_>,
     rng: &mut <CryptoBackend as Random>::Rng,
 ) -> (Vec<u8>, Vec<u8>) {
-    let parent_name_alg = parent_pub.name_alg.unwrap();
+    let parent_name_alg = parent_pub.name_alg;
     let digest_size = parent_name_alg.digest_size();
     let mut seed = vec![0u8; digest_size];
     match parent_pub.parms_and_id {
@@ -228,7 +228,7 @@ fn build_duplication_package(
     use_outer: bool,
     rng: &mut <CryptoBackend as Random>::Rng,
 ) -> (Vec<u8>, Vec<u8>) {
-    let obj_name_alg = public.name_alg.unwrap();
+    let obj_name_alg = public.name_alg;
     let obj_name = compute_name(public);
 
     let mut sens_buf = [0u8; TpmtSensitive::MAX_SIZE];
@@ -260,7 +260,7 @@ fn build_duplication_package(
     // Optional outer wrapper: encapsulate seed, CFB-encrypt (zero IV), prepend outer HMAC.
     let mut in_sym_seed = Vec::new();
     if use_outer {
-        let parent_name_alg = parent_pub.name_alg.unwrap();
+        let parent_name_alg = parent_pub.name_alg;
         let parent_sym = match parent_pub.parms_and_id {
             PublicParmsAndId::Ecc(p, _) => p.symmetric.unwrap(),
             PublicParmsAndId::Mlkem(p, _) => p.symmetric.unwrap(),
@@ -358,7 +358,7 @@ fn import_all_wrapper_combos_across_ecc_and_mlkem_parents_and_use_keys() {
     let (h_ecc_srk, ecc_srk_pub_bytes) = create_primary_storage(
         &mut engine,
         TpmtPublic {
-            name_alg: Some(TpmiAlgHash::Sha256),
+            name_alg: TpmiAlgHash::Sha256,
             object_attributes: storage_attrs,
             auth_policy: Tpm2bDigest::default(),
             parms_and_id: PublicParmsAndId::Ecc(
@@ -375,7 +375,7 @@ fn import_all_wrapper_combos_across_ecc_and_mlkem_parents_and_use_keys() {
     let (h_mlkem_srk, mlkem_srk_pub_bytes) = create_primary_storage(
         &mut engine,
         TpmtPublic {
-            name_alg: Some(TpmiAlgHash::Sha256),
+            name_alg: TpmiAlgHash::Sha256,
             object_attributes: storage_attrs,
             auth_policy: Tpm2bDigest::default(),
             parms_and_id: PublicParmsAndId::Mlkem(
@@ -438,7 +438,7 @@ fn import_all_wrapper_combos_across_ecc_and_mlkem_parents_and_use_keys() {
                 attrs |= TpmaObject::ENCRYPTED_DUPLICATION;
             }
             let obj_pub = TpmtPublic {
-                name_alg: Some(TpmiAlgHash::Sha256),
+                name_alg: TpmiAlgHash::Sha256,
                 object_attributes: attrs,
                 auth_policy: Tpm2bDigest::default(),
                 parms_and_id: PublicParmsAndId::Ecc(
@@ -573,7 +573,7 @@ fn import_all_wrapper_combos_across_ecc_and_mlkem_parents_and_use_keys() {
             .digest()
             .to_vec();
         let pub_area = TpmtPublic {
-            name_alg: Some(TpmiAlgHash::Sha256),
+            name_alg: TpmiAlgHash::Sha256,
             object_attributes: TpmaObject::USER_WITH_AUTH,
             auth_policy: Tpm2bDigest::default(),
             parms_and_id: PublicParmsAndId::KeyedHash(None, Tpm2bDigest::new(&unique).unwrap()),
@@ -644,7 +644,7 @@ fn import_all_wrapper_combos_across_ecc_and_mlkem_parents_and_use_keys() {
             .digest()
             .to_vec();
         let pub_area = TpmtPublic {
-            name_alg: Some(TpmiAlgHash::Sha256),
+            name_alg: TpmiAlgHash::Sha256,
             object_attributes: TpmaObject::USER_WITH_AUTH | TpmaObject::SIGN_ENCRYPT,
             auth_policy: Tpm2bDigest::default(),
             parms_and_id: PublicParmsAndId::KeyedHash(
@@ -736,7 +736,7 @@ fn import_all_wrapper_combos_across_ecc_and_mlkem_parents_and_use_keys() {
         let mut seed_buf = [0u8; 64];
         let kem_seed = kem_priv.seed(&mut seed_buf).unwrap();
         let pub_area = TpmtPublic {
-            name_alg: Some(TpmiAlgHash::Sha256),
+            name_alg: TpmiAlgHash::Sha256,
             object_attributes: TpmaObject::USER_WITH_AUTH | TpmaObject::DECRYPT,
             auth_policy: Tpm2bDigest::default(),
             parms_and_id: PublicParmsAndId::Mlkem(
@@ -835,7 +835,7 @@ fn import_negative_error_matrix() {
     let (h_srk, srk_pub_bytes) = create_primary_storage(
         &mut engine,
         TpmtPublic {
-            name_alg: Some(TpmiAlgHash::Sha256),
+            name_alg: TpmiAlgHash::Sha256,
             object_attributes: storage_attrs,
             auth_policy: Tpm2bDigest::default(),
             parms_and_id: PublicParmsAndId::Ecc(
@@ -855,7 +855,7 @@ fn import_negative_error_matrix() {
     let (h_sym_parent, _) = create_primary_storage(
         &mut engine,
         TpmtPublic {
-            name_alg: Some(TpmiAlgHash::Sha256),
+            name_alg: TpmiAlgHash::Sha256,
             object_attributes: storage_attrs,
             auth_policy: Tpm2bDigest::default(),
             parms_and_id: PublicParmsAndId::Sym(aes128_cfb(), Tpm2bDigest::default()),
@@ -864,7 +864,7 @@ fn import_negative_error_matrix() {
     let (h_non_parent, _) = create_primary_storage(
         &mut engine,
         TpmtPublic {
-            name_alg: Some(TpmiAlgHash::Sha256),
+            name_alg: TpmiAlgHash::Sha256,
             object_attributes: TpmaObject::FIXED_TPM
                 | TpmaObject::FIXED_PARENT
                 | TpmaObject::SENSITIVE_DATA_ORIGIN
@@ -896,7 +896,7 @@ fn import_negative_error_matrix() {
     let scalar = key_priv.scalar(&mut kd).unwrap();
 
     let base_pub = TpmtPublic {
-        name_alg: Some(TpmiAlgHash::Sha256),
+        name_alg: TpmiAlgHash::Sha256,
         object_attributes: TpmaObject::USER_WITH_AUTH | TpmaObject::SIGN_ENCRYPT,
         auth_policy: Tpm2bDigest::default(),
         parms_and_id: PublicParmsAndId::Ecc(
@@ -1063,31 +1063,9 @@ fn import_negative_error_matrix() {
     );
 
     // 6. `symmetricAlg` mode validation (Part 2 Table 152):
-    //    `Cmac` is rejected at parameter validation with `MODE + P5` (even
-    //    before command actions such as non-storage parent `TYPE + H1`), while
     //    `None` and non-CFB cipher modes (e.g. `Ctr`) are accepted and unwrap
     //    using CFB!
-    assert_eq!(
-        run_large_with_sessions(
-            &Import {
-                parent_handle: obj_handle(h_non_parent),
-                encryption_key: Tpm2bData::new(&inner_key).unwrap(),
-                object_public: Tpm2b(base_pub),
-                duplicate: Tpm2bPrivate::new(&valid_dup).unwrap(),
-                in_sym_seed: Tpm2bEncryptedSecret::new(&valid_seed).unwrap(),
-                symmetric_alg: Some(TpmtSymDefObject {
-                    alg: AlgSym::Aes128,
-                    mode: Some(TpmiAlgSymMode::Cmac),
-                }),
-            },
-            PasswordSession::new(b"parentpw").unwrap(),
-            &mut engine,
-            &mut rsp,
-        )
-        .unwrap_err(),
-        ClientError::Tpm(TpmRc::MODE.with(Position::parameter(5)))
-    );
-    for allowed_mode in [None, Some(TpmiAlgSymMode::Cipher(TpmiAlgCipherMode::Ctr))] {
+    for allowed_mode in [None, Some(TpmiAlgCipherMode::Ctr)] {
         let imported = run_large_with_sessions(
             &Import {
                 parent_handle: obj_handle(h_srk),
@@ -1304,18 +1282,18 @@ fn import_negative_error_matrix() {
     )
     .unwrap();
 
-    // 13. Part 3 §5.8.2: unsupported algorithm/scheme in `objectPublic` (P2)
+    // 13. Part 3 §5.8.2: unsupported algorithm/hash in `objectPublic` (P2)
     //     is rejected at parameter validation BEFORE command actions (even
     //     when `parentHandle` is a non-storage key that would otherwise return
     //     `TYPE + H1`).
     let unsupported_scheme_pub = TpmtPublic {
-        name_alg: Some(TpmiAlgHash::Sha256),
+        name_alg: TpmiAlgHash::Sha256,
         object_attributes: TpmaObject::USER_WITH_AUTH | TpmaObject::SIGN_ENCRYPT,
         auth_policy: Tpm2bDigest::default(),
         parms_and_id: PublicParmsAndId::Ecc(
             TpmsEccParms {
                 symmetric: None,
-                scheme: Some(TpmtEccScheme::Ecmqv(TpmiAlgHash::Sha256)),
+                scheme: Some(TpmtEccScheme::Ecdsa(TpmiAlgHash::Sha3_256)),
                 curve_id: TpmEccCurve::NistP256,
                 kdf: None,
             },
@@ -1337,6 +1315,6 @@ fn import_negative_error_matrix() {
             &mut rsp,
         )
         .unwrap_err(),
-        ClientError::Tpm(TpmRc::SCHEME.with(Position::parameter(2)))
+        ClientError::Tpm(TpmRc::HASH.with(Position::parameter(2)))
     );
 }

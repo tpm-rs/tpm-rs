@@ -1,7 +1,115 @@
+#![cfg(feature = "sha256")]
+
+use sha2::Digest as _;
+use tpm2::crypto::backend::{Ecc, Hash, HashState, Hmac, Mldsa, Mlkem, Random, Rsa, Symmetric};
+use tpm2::crypto::{Crypto, CryptoError, Drbg, Rng};
 use tpm2::{Handle, Name, Tpm2bDigest, Tpm2bNonce, TpmCc, TpmiAlgHash, TpmtHa};
 
+/// Minimal SHA-256 backend so `tpm2` tests do not pull `tpm2-rustcrypto`
+/// (and therefore `tpm2/default`) into `--no-default-features` test runs.
+struct Sha256Backend;
+
+#[derive(Default)]
+struct DummyRng;
+
+impl Rng for DummyRng {
+    fn fill_bytes(&mut self, _: &mut [u8]) -> Result<(), CryptoError> {
+        Err(CryptoError::Unsupported)
+    }
+
+    fn stir_bytes(&mut self, _: &[u8]) -> Result<(), CryptoError> {
+        Err(CryptoError::Unsupported)
+    }
+}
+
+impl Drbg for DummyRng {
+    fn from_seed(_: &[u8]) -> Result<Self, CryptoError> {
+        Err(CryptoError::Unsupported)
+    }
+}
+
+struct Sha256State(sha2::Sha256);
+
+impl HashState<32> for Sha256State {
+    fn init() -> Result<Self, CryptoError> {
+        Ok(Self(sha2::Sha256::new()))
+    }
+
+    fn update(&mut self, data: &[u8]) -> Result<(), CryptoError> {
+        self.0.update(data);
+        Ok(())
+    }
+
+    fn finalize(&mut self, out: &mut [u8; 32]) -> Result<(), CryptoError> {
+        out.copy_from_slice(&self.0.finalize_reset());
+        Ok(())
+    }
+}
+
+impl Random for Sha256Backend {
+    type Rng = DummyRng;
+    type Drbg = DummyRng;
+}
+
+impl Hash for Sha256Backend {
+    type Sha256 = Sha256State;
+    type Sha384 = !;
+    type Sha512 = !;
+    type Sha3_256 = !;
+    type Sha3_384 = !;
+    type Sha3_512 = !;
+}
+
+impl Hmac for Sha256Backend {
+    type Sha256 = !;
+    type Sha384 = !;
+    type Sha512 = !;
+    type Sha3_256 = !;
+    type Sha3_384 = !;
+    type Sha3_512 = !;
+}
+
+impl Symmetric for Sha256Backend {
+    type Aes128 = !;
+    type Aes256 = !;
+}
+
+impl Rsa for Sha256Backend {
+    type Rsa2048 = !;
+    type Rsa3072 = !;
+    type Rsa4096 = !;
+}
+
+impl Ecc for Sha256Backend {
+    type NistP256 = !;
+    type NistP384 = !;
+    type NistP521 = !;
+    type Ed25519 = !;
+    type Ed448 = !;
+    type X25519 = !;
+    type X448 = !;
+}
+
+impl Mldsa for Sha256Backend {
+    type Mldsa44 = !;
+    type Mldsa65 = !;
+    type Mldsa87 = !;
+}
+
+impl Mlkem for Sha256Backend {
+    type Mlkem512 = !;
+    type Mlkem768 = !;
+    type Mlkem1024 = !;
+}
+
+impl Crypto for Sha256Backend {
+    fn ct_eq(a: &[u8], b: &[u8]) -> bool {
+        a == b
+    }
+}
+
 /// The cryptography backend used to compute policy digests.
-type CryptoBackend = tpm2_rustcrypto::RustCrypto;
+type CryptoBackend = Sha256Backend;
 
 type PolicyDigest = tpm2::PolicyDigest<CryptoBackend>;
 
@@ -161,11 +269,6 @@ fn test_policy_digest_commands() {
     assert_eq!(
         digest_after(|p| p.policy_counter_timer(operand, 8, tpm2::TpmEo::SignedGE)),
         hex("8f83bc6f6028e45eaab8c1d693efea3360a3893ae2a3f7b5061dac969916df30")
-    );
-    // H(0 || TPM_CC_PolicyPhysicalPresence)
-    assert_eq!(
-        digest_after(|p| p.policy_physical_presence()),
-        hex("0d7c6747b1b9facbba03492097aa9d5af792e5efc07346e05f9daa8b3d9e13b5")
     );
     // H(0 || TPM_CC_PolicyCpHash || 44...)
     assert_eq!(

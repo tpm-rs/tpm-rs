@@ -4,7 +4,6 @@ use openssl::{
     ecdsa::EcdsaSig,
     nid::Nid,
     pkey::{PKey, Private, Public},
-    pkey_ctx::PkeyCtx,
 };
 use tpm2::crypto::{
     CryptoError, Rng,
@@ -148,20 +147,8 @@ impl<const NID: c_int, const COORD_SIZE: usize, const POINT_SIZE: usize>
             .order(&mut order, &mut ctx)
             .map_err(|_| CryptoError::Internal)?;
 
-        // `0 < d < n` (or `0 < d < n - 1` for SM2, since SM2 signing inverts
-        // `1 + d mod n` per Part 1 §45.2.2 and OpenSSL's `sm2_sig_gen` loops
-        // infinitely when `d == n - 1`).
-        let max_exclusive = if NID == ffi::NID_sm2 {
-            let one = BigNum::from_u32(1).map_err(|_| CryptoError::Internal)?;
-            let mut limit = BigNum::new().map_err(|_| CryptoError::Internal)?;
-            limit
-                .checked_sub(&order, &one)
-                .map_err(|_| CryptoError::Internal)?;
-            limit
-        } else {
-            order
-        };
-        if d == BigNum::new().unwrap() || d >= max_exclusive {
+        // `0 < d < n`.
+        if d == BigNum::new().unwrap() || d >= order {
             return Ok(None);
         }
 
@@ -226,21 +213,13 @@ impl<const NID: c_int, const COORD_SIZE: usize, const POINT_SIZE: usize>
         let mut order = BigNum::new().map_err(internal)?;
         group.order(&mut order, &mut ctx).map_err(internal)?;
         let excess_bits = COORD_SIZE * 8 - group.order_bits() as usize;
-        let max_exclusive = if NID == ffi::NID_sm2 {
-            let one = BigNum::from_u32(1).map_err(internal)?;
-            let mut limit = BigNum::new().map_err(internal)?;
-            limit.checked_sub(&order, &one).map_err(internal)?;
-            limit
-        } else {
-            order
-        };
 
         let mut bytes = [0u8; COORD_SIZE];
         let d = loop {
             rng.fill_bytes(&mut bytes)?;
             bytes[0] &= 0xff >> excess_bits;
             let d = BigNum::from_slice(&bytes).map_err(internal)?;
-            if d.num_bits() > 0 && d < max_exclusive {
+            if d.num_bits() > 0 && d < order {
                 break d;
             }
         };
@@ -323,61 +302,12 @@ impl<const NID: c_int, const COORD_SIZE: usize, const POINT_SIZE: usize>
         let sig = load_sig(sig_r, sig_s)?;
         Ok(sig.verify(digest, public).unwrap_or(false))
     }
-
-    // OpenSSL only implements `SM2` signatures on the `SM2` curve with 32-byte
-    // digests (`SM3-256` / `SHA-256`).
-    const SM2_SUPPORTED: bool = NID == ffi::NID_sm2;
-
-    fn sm2_sign(
-        &self,
-        _rng: &mut OpensslRng,
-        e: &[u8],
-        out_r: &mut [u8; COORD_SIZE],
-        out_s: &mut [u8; COORD_SIZE],
-    ) -> Result<(), CryptoError> {
-        if NID != ffi::NID_sm2 || e.len() != 32 {
-            return Err(CryptoError::Unsupported);
-        }
-        let pkey = PKey::from_ec_key(self.priv_key.clone()).map_err(|_| CryptoError::Internal)?;
-        let mut pctx = PkeyCtx::new(&pkey).map_err(|_| CryptoError::Internal)?;
-        pctx.sign_init().map_err(|_| CryptoError::Internal)?;
-        let mut sig_out = vec![];
-        pctx.sign_to_vec(e, &mut sig_out)
-            .map_err(|_| CryptoError::Internal)?;
-        let sig = EcdsaSig::from_der(&sig_out).map_err(|_| CryptoError::Internal)?;
-        store_sig(&sig, out_r, out_s)
-    }
-
-    fn sm2_verify(
-        public: &Self::PublicKey,
-        e: &[u8],
-        sig_r: &[u8; COORD_SIZE],
-        sig_s: &[u8; COORD_SIZE],
-    ) -> Result<bool, CryptoError> {
-        if NID != ffi::NID_sm2 || e.len() != 32 {
-            return Err(CryptoError::Unsupported);
-        }
-        let sig = load_sig(sig_r, sig_s)?;
-        let sig_der = sig.to_der().map_err(|_| CryptoError::Internal)?;
-        let pkey = PKey::from_ec_key(public.clone()).map_err(|_| CryptoError::Internal)?;
-        let mut pctx = PkeyCtx::new(&pkey).map_err(|_| CryptoError::Internal)?;
-        pctx.verify_init().map_err(|_| CryptoError::Internal)?;
-        Ok(pctx.verify(e, &sig_der).unwrap_or(false))
-    }
 }
 
 impl Ecc for super::OpensslBackend {
-    type NistP192 = OpensslEccKey<{ ffi::NID_X9_62_prime192v1 }, 24, 48>;
-    type NistP224 = OpensslEccKey<{ ffi::NID_secp224r1 }, 28, 56>;
     type NistP256 = OpensslEccKey<{ ffi::NID_X9_62_prime256v1 }, 32, 64>;
     type NistP384 = OpensslEccKey<{ ffi::NID_secp384r1 }, 48, 96>;
     type NistP521 = OpensslEccKey<{ ffi::NID_secp521r1 }, 66, 132>;
-    type SM2P256 = OpensslEccKey<{ ffi::NID_sm2 }, 32, 64>;
-    type BpP256R1 = OpensslEccKey<{ ffi::NID_brainpoolP256r1 }, 32, 64>;
-    type BpP384R1 = OpensslEccKey<{ ffi::NID_brainpoolP384r1 }, 48, 96>;
-    type BpP512R1 = OpensslEccKey<{ ffi::NID_brainpoolP512r1 }, 64, 128>;
-    type BNP256 = !;
-    type BNP638 = !;
     type Ed25519 = OpensslEdwardsKey<{ ffi::EVP_PKEY_ED25519 }, 32>;
     type Ed448 = OpensslEdwardsKey<{ ffi::EVP_PKEY_ED448 }, 57>;
     type X25519 = OpensslMontgomeryKey<{ ffi::EVP_PKEY_X25519 }, 32>;

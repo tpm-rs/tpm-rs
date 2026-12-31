@@ -128,18 +128,8 @@ fn as_blocks(data: &mut [u8]) -> Option<&mut [Block]> {
 pub enum SymmetricContext<S: Symmetric> {
     #[cfg(feature = "aes128")]
     Aes128(S::Aes128),
-    #[cfg(feature = "aes192")]
-    Aes192(S::Aes192),
     #[cfg(feature = "aes256")]
     Aes256(S::Aes256),
-    #[cfg(feature = "sm4_128")]
-    Sm4_128(S::Sm4_128),
-    #[cfg(feature = "camellia128")]
-    Camellia128(S::Camellia128),
-    #[cfg(feature = "camellia192")]
-    Camellia192(S::Camellia192),
-    #[cfg(feature = "camellia256")]
-    Camellia256(S::Camellia256),
 }
 
 impl<S: Symmetric> SymmetricContext<S> {
@@ -178,18 +168,8 @@ impl<S: Symmetric> SymmetricContext<S> {
 pub enum SymmetricKey<'a> {
     #[cfg(feature = "aes128")]
     Aes128(&'a [u8; 16]),
-    #[cfg(feature = "aes192")]
-    Aes192(&'a [u8; 24]),
     #[cfg(feature = "aes256")]
     Aes256(&'a [u8; 32]),
-    #[cfg(feature = "sm4_128")]
-    Sm4_128(&'a [u8; 16]),
-    #[cfg(feature = "camellia128")]
-    Camellia128(&'a [u8; 16]),
-    #[cfg(feature = "camellia192")]
-    Camellia192(&'a [u8; 24]),
-    #[cfg(feature = "camellia256")]
-    Camellia256(&'a [u8; 32]),
 }
 
 impl<'a> SymmetricKey<'a> {

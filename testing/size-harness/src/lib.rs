@@ -13,9 +13,8 @@ use core::hint::black_box;
 
 use tpm2::TpmiAlgHash;
 use tpm2::crypto::backend::{
-    Cmac, CmacState, Ecc, EccCurve, EdwardsCurve, Hash, HashState, Hmac, HmacState, Mldsa,
-    MldsaKey, Mlkem, MlkemKey, MontgomeryCurve, PrivateKey, Random, Rsa, RsaKey, Symmetric,
-    SymmetricState,
+    Ecc, EccCurve, EdwardsCurve, Hash, HashState, Hmac, HmacState, Mldsa, MldsaKey, Mlkem,
+    MlkemKey, MontgomeryCurve, PrivateKey, Random, Rsa, RsaKey, Symmetric, SymmetricState,
 };
 use tpm2::crypto::{Block, Crypto, CryptoError, Direction, Drbg, Rng};
 
@@ -89,11 +88,9 @@ impl<const DIGEST_SIZE: usize> HashState<DIGEST_SIZE> for StubState {
 }
 
 impl Hash for StubCrypto {
-    type Sha1 = StubState;
     type Sha256 = StubState;
     type Sha384 = StubState;
     type Sha512 = StubState;
-    type Sm3_256 = StubState;
     type Sha3_256 = StubState;
     type Sha3_384 = StubState;
     type Sha3_512 = StubState;
@@ -116,40 +113,12 @@ impl<const DIGEST_SIZE: usize> HmacState<DIGEST_SIZE> for StubState {
 }
 
 impl Hmac for StubCrypto {
-    type Sha1 = StubState;
     type Sha256 = StubState;
     type Sha384 = StubState;
     type Sha512 = StubState;
-    type Sm3_256 = StubState;
     type Sha3_256 = StubState;
     type Sha3_384 = StubState;
     type Sha3_512 = StubState;
-}
-
-impl<const KEY_SIZE: usize> CmacState<KEY_SIZE> for StubState {
-    fn init(key: &[u8; KEY_SIZE]) -> Result<Self, CryptoError> {
-        let _ = check_opaque(KEY_SIZE as u8, key)?;
-        Ok(Self(black_box(KEY_SIZE as u8)))
-    }
-
-    fn update(&mut self, data: &[u8]) -> Result<(), CryptoError> {
-        let _ = check_opaque(self.0, data)?;
-        Ok(())
-    }
-
-    fn finalize(&mut self, out: &mut Block) -> Result<(), CryptoError> {
-        fill_opaque(self.0, out)
-    }
-}
-
-impl Cmac for StubCrypto {
-    type Aes128 = StubState;
-    type Aes192 = StubState;
-    type Aes256 = StubState;
-    type Sm4_128 = StubState;
-    type Camellia128 = StubState;
-    type Camellia192 = StubState;
-    type Camellia256 = StubState;
 }
 
 impl<const KEY_SIZE: usize> SymmetricState<KEY_SIZE> for StubState {
@@ -193,12 +162,7 @@ impl<const KEY_SIZE: usize> SymmetricState<KEY_SIZE> for StubState {
 
 impl Symmetric for StubCrypto {
     type Aes128 = StubState;
-    type Aes192 = StubState;
     type Aes256 = StubState;
-    type Sm4_128 = StubState;
-    type Camellia128 = StubState;
-    type Camellia192 = StubState;
-    type Camellia256 = StubState;
 }
 
 impl<const PUB_SIZE: usize, const PRIV_SIZE: usize, P>
@@ -258,25 +222,6 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> RsaKey<MOD_SIZE, PRIME_SIZE
         u32::from(black_box(public.0)) | 0x10001
     }
 
-    fn raw_encrypt(
-        public: &StubPub,
-        m: &[u8; MOD_SIZE],
-        out: &mut [u8; MOD_SIZE],
-    ) -> Result<Option<()>, CryptoError> {
-        let _ = check_opaque(public.0, m)?;
-        fill_opaque(public.0, out).map(Some)
-    }
-
-    fn raw_decrypt(
-        &self,
-        rng: &mut StubRng,
-        c: &[u8; MOD_SIZE],
-        out: &mut [u8; MOD_SIZE],
-    ) -> Result<Option<()>, CryptoError> {
-        let _ = check_opaque(rng.0, c)?;
-        fill_opaque(self.0, out).map(Some)
-    }
-
     fn oaep_encrypt(
         public: &StubPub,
         rng: &mut StubRng,
@@ -298,27 +243,6 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> RsaKey<MOD_SIZE, PRIME_SIZE
         out: &mut [u8; MOD_SIZE],
     ) -> Result<Option<usize>, CryptoError> {
         let _ = (black_box(hash), black_box(label), check_opaque(rng.0, c)?);
-        fill_opaque(self.0, out)?;
-        Ok(Some(black_box(16)))
-    }
-
-    fn rsaes_encrypt(
-        public: &StubPub,
-        rng: &mut StubRng,
-        m: &[u8],
-        out: &mut [u8; MOD_SIZE],
-    ) -> Result<Option<()>, CryptoError> {
-        let _ = check_opaque(rng.0, m)?;
-        fill_opaque(public.0, out).map(Some)
-    }
-
-    fn rsaes_decrypt(
-        &self,
-        rng: &mut StubRng,
-        c: &[u8; MOD_SIZE],
-        out: &mut [u8; MOD_SIZE],
-    ) -> Result<Option<usize>, CryptoError> {
-        let _ = check_opaque(rng.0, c)?;
         fill_opaque(self.0, out)?;
         Ok(Some(black_box(16)))
     }
@@ -363,7 +287,6 @@ impl<const MOD_SIZE: usize, const PRIME_SIZE: usize> RsaKey<MOD_SIZE, PRIME_SIZE
 }
 
 impl Rsa for StubCrypto {
-    type Rsa1024 = StubKey;
     type Rsa2048 = StubKey;
     type Rsa3072 = StubKey;
     type Rsa4096 = StubKey;
@@ -460,17 +383,9 @@ impl<const KEY_SIZE: usize> MontgomeryCurve<KEY_SIZE, StubCrypto> for StubKey {
 }
 
 impl Ecc for StubCrypto {
-    type NistP192 = StubKey;
-    type NistP224 = StubKey;
     type NistP256 = StubKey;
     type NistP384 = StubKey;
     type NistP521 = StubKey;
-    type BNP256 = StubKey;
-    type BNP638 = StubKey;
-    type SM2P256 = StubKey;
-    type BpP256R1 = StubKey;
-    type BpP384R1 = StubKey;
-    type BpP512R1 = StubKey;
     type Ed25519 = StubKey;
     type Ed448 = StubKey;
     type X25519 = StubKey;

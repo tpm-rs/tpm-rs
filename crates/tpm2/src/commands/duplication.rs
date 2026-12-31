@@ -226,7 +226,7 @@ impl<'a> UnmarshalCommand<'a> for Import<'a> {
         Ok(Self {
             parent_handle: try_from_entity_handle::<1, _>(parent_handle)?,
             encryption_key: unmarshal_parameter::<1, _>(src, None)?,
-            object_public: unmarshal_parameter::<2, _>(src, Some(Tpm2bPublic::validate_name_alg))?,
+            object_public: unmarshal_parameter::<2, _>(src, None)?,
             duplicate: unmarshal_parameter::<3, _>(src, None)?,
             in_sym_seed: unmarshal_parameter::<4, _>(src, None)?,
             symmetric_alg: unmarshal_parameter::<5, _>(src, None)?,

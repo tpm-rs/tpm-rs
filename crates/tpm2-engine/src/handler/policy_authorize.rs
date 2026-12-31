@@ -31,6 +31,49 @@ fn unmarshal_raw_name<'a>(src: &mut &'a [u8], pos: Position) -> Result<&'a [u8],
     Ok(buf)
 }
 
+/// Unmarshals `TPMT_TK_VERIFIED` in strict wire order (Part 2 §10.6.5,
+/// Part 3 §5.8.2), validating `digest_alg` against `C` (`TPM_RC_HASH + pos`)
+/// before reading `digest` on `TPM_ST_DIGEST_VERIFIED` tickets.
+fn unmarshal_and_validate_tk_verified<'a, C: Crypto>(
+    src: &mut &'a [u8],
+    pos: Position,
+) -> Result<TpmtTkVerified<'a>, TpmRc> {
+    let tag = TpmSt::unmarshal(src).map_err(|e| e.with(pos))?;
+    let unmarshal_hierarchy = |src: &mut &'a [u8]| -> Result<Handle, TpmRc> {
+        let h = Handle::unmarshal(src).map_err(|e| e.with(pos))?;
+        if !matches!(
+            h.normalize_hierarchy(),
+            Handle::RH_OWNER | Handle::RH_ENDORSEMENT | Handle::RH_PLATFORM | Handle::RH_NULL
+        ) {
+            return Err(TpmRc::VALUE.with(pos));
+        }
+        Ok(h)
+    };
+    match tag {
+        TpmSt::VERIFIED => {
+            let hierarchy = unmarshal_hierarchy(src)?;
+            let digest = Tpm2bDigest::unmarshal(src).map_err(|e| e.with(pos))?;
+            Ok(TpmtTkVerified::Verified(hierarchy, digest))
+        }
+        TpmSt::MESSAGE_VERIFIED => {
+            let hierarchy = unmarshal_hierarchy(src)?;
+            let digest = Tpm2bDigest::unmarshal(src).map_err(|e| e.with(pos))?;
+            Ok(TpmtTkVerified::MessageVerified(hierarchy, digest))
+        }
+        TpmSt::DIGEST_VERIFIED => {
+            let hierarchy = unmarshal_hierarchy(src)?;
+            let digest_alg = TpmiAlgHash::unmarshal(src).map_err(|e| e.with(pos))?;
+            check_hash_supported::<C>(digest_alg)
+                .map_err(|e| e.map_unsupported(TpmRc::HASH.with(pos)))?;
+            let digest = Tpm2bDigest::unmarshal(src).map_err(|e| e.with(pos))?;
+            Ok(TpmtTkVerified::DigestVerified(
+                hierarchy, digest_alg, digest,
+            ))
+        }
+        _ => Err(TpmRc::TAG.with(pos)),
+    }
+}
+
 /// Handles `TPM2_PolicyAuthorize` (Part 3, Section 23.16).
 pub(crate) fn policy_authorize<P: Platform>(
     engine: &mut Engine<'_, P>,
@@ -55,13 +98,7 @@ pub(crate) fn policy_authorize<P: Platform>(
         Tpm2bNonce::unmarshal(&mut body).map_err(|e| e.with(Position::parameter(2)))?;
     let key_sign_bytes = unmarshal_raw_name(&mut body, Position::parameter(3))?;
     let check_ticket =
-        TpmtTkVerified::unmarshal(&mut body).map_err(|e| e.with(Position::parameter(4)))?;
-    // Validate backend hash support for `DigestVerified` ticket `digest_alg`
-    // at parameter-unmarshaling time, including on trial sessions (Part 3 §5.8.2).
-    if let TpmtTkVerified::DigestVerified(_, digest_alg, _) = check_ticket {
-        check_hash_supported::<P::Crypto>(digest_alg)
-            .map_err(|e| e.map_unsupported(TpmRc::HASH.with(Position::parameter(4))))?;
-    }
+        unmarshal_and_validate_tk_verified::<P::Crypto>(&mut body, Position::parameter(4))?;
     if !body.is_empty() {
         return Err(TpmRc::SIZE.to_rc());
     }

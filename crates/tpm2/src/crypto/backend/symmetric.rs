@@ -10,12 +10,7 @@ use crate::{
 /// See the [module documentation](super) for how to implement this trait.
 pub trait Symmetric {
     type Aes128: SymmetricState<16>;
-    type Aes192: SymmetricState<24>;
     type Aes256: SymmetricState<32>;
-    type Sm4_128: SymmetricState<16>;
-    type Camellia128: SymmetricState<16>;
-    type Camellia192: SymmetricState<24>;
-    type Camellia256: SymmetricState<32>;
 }
 
 /// Key state for a single symmetric cipher algorithm, with a key of

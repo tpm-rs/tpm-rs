@@ -4,14 +4,14 @@ use tpm2::commands::{CertifyCreation, responses};
 use tpm2::crypto::{Crypto, MAX_SIGNATURE_BYTES, SignatureBuffer};
 use tpm2::errors::{Position, TpmRc};
 use tpm2::{
-    Handle, Locality, Marshal, Name, Ticket, Tpm2b, TpmiStCommandTag, TpmsAttest, TpmsCreationInfo,
-    TpmuAttest, UnmarshalCommand,
+    Handle, Locality, Marshal, Name, Ticket, Tpm2b, Tpm2bData, Tpm2bDigest, TpmiStCommandTag,
+    TpmsAttest, TpmsCreationInfo, TpmtTkCreation, TpmuAttest, Unmarshal, UnmarshalCommand,
 };
 
 use crate::Engine;
-use crate::attest::{resolve_attest_scheme, validate_in_scheme};
+use crate::attest::{resolve_attest_scheme, unmarshal_and_validate_in_scheme};
 use crate::dispatch::MAX_RESPONSE_BODY;
-use crate::handler::{marshal_response, to_entity_handles, unmarshal_command};
+use crate::handler::marshal_response;
 use crate::platform::Platform;
 
 /// Handles `TPM2_CertifyCreation` (Part 3, Section 18.3).
@@ -44,9 +44,20 @@ pub(crate) fn certify_creation<P: Platform>(
         return Err(TpmRc::AUTH_UNAVAILABLE);
     }
 
-    let handles = to_entity_handles(raw_handles);
-    let cmd: CertifyCreation<'_> = unmarshal_command(&handles, body)?;
-    validate_in_scheme::<P::Crypto>(cmd.in_scheme, Position::parameter(3))?;
+    // Unmarshal and validate command parameters in strict wire order
+    // (P1: `qualifyingData`, P2: `creationHash`, P3: `inScheme`,
+    // P4: `creationTicket`, Part 2 §9.37 & Part 3 §5.8.2).
+    let qualifying_data =
+        Tpm2bData::unmarshal(&mut body).map_err(|e| e.with(Position::parameter(1)))?;
+    let creation_hash =
+        Tpm2bDigest::unmarshal(&mut body).map_err(|e| e.with(Position::parameter(2)))?;
+    let in_scheme =
+        unmarshal_and_validate_in_scheme::<P::Crypto>(&mut body, Position::parameter(3))?;
+    let creation_ticket =
+        TpmtTkCreation::unmarshal(&mut body).map_err(|e| e.with(Position::parameter(4)))?;
+    if !body.is_empty() {
+        return Err(TpmRc::SIZE.to_rc());
+    }
 
     // 1. Reject sequence objects as `objectHandle`.
     if certified.sequence.is_some() {
@@ -56,13 +67,13 @@ pub(crate) fn certify_creation<P: Platform>(
     // 2. Validate signer key and scheme before checking the creation ticket.
     let actual_scheme = resolve_attest_scheme(
         signer,
-        cmd.in_scheme,
+        in_scheme,
         Position::handle(1),
         Position::parameter(3),
     )?;
 
     // 3. Verify the creation ticket.
-    let ticket_hierarchy = cmd.creation_ticket.hierarchy();
+    let ticket_hierarchy = creation_ticket.hierarchy();
     // Part 1 §11.5 ("Hierarchy Proofs"): a ticket cannot be used when its
     // associated hierarchy is disabled. Checked after `resolve_hierarchy_proof`
     // so unsupported FW/SVN-limited hierarchies still fail consistently with
@@ -76,10 +87,10 @@ pub(crate) fn certify_creation<P: Platform>(
     let (expected_digest, expected_len) = engine.compute_creation_ticket(
         ticket_hierarchy,
         obj_name_bytes,
-        cmd.creation_hash.as_slice(),
+        creation_hash.as_slice(),
     )?;
     if !P::Crypto::ct_eq(
-        cmd.creation_ticket.digest().as_slice(),
+        creation_ticket.digest().as_slice(),
         &expected_digest[..expected_len],
     ) {
         return Err(TpmRc::TICKET.with(Position::parameter(4)));
@@ -88,9 +99,9 @@ pub(crate) fn certify_creation<P: Platform>(
     // 4. Build and marshal `TPMS_ATTEST`.
     let mut attest = TpmsAttest::new(TpmuAttest::Creation(TpmsCreationInfo {
         object_name: certified.name.as_name(),
-        creation_hash: cmd.creation_hash,
+        creation_hash,
     }));
-    engine.fill_in_attest_info(&mut attest, signer, actual_scheme, cmd.qualifying_data)?;
+    engine.fill_in_attest_info(&mut attest, signer, actual_scheme, qualifying_data)?;
 
     let mut attest_buf = [0u8; TpmsAttest::MAX_SIZE];
     let attest_len = attest.marshal(&mut attest_buf);
