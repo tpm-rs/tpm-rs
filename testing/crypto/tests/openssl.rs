@@ -55,3 +55,25 @@ fn openssl_sm2_rejects_n_minus_1_and_non_32_byte_digests() {
         );
     }
 }
+
+/// Pure ML-DSA sign and verify succeed when `context` and/or `msg` are empty
+/// without passing Rust's `0x1` dangling slice pointer into OpenSSL `memcpy`.
+#[test]
+fn mldsa_empty_context_and_message() {
+    use tpm2::crypto::backend::{Mldsa, MldsaKey, PrivateKey, Random};
+
+    type Mldsa44 = <C as Mldsa>::Mldsa44;
+    let mut rng = <C as Random>::Rng::default();
+    let key = Mldsa44::generate(&mut rng, ()).unwrap();
+    let mut sig = [0u8; 2420];
+
+    for (ctx, msg) in [
+        (&b""[..], &[][..]),
+        (&b""[..], &[&b""[..]][..]),
+        (&b""[..], &[&b"hello"[..]][..]),
+        (&b"ctx"[..], &[][..]),
+    ] {
+        key.sign_message(&mut rng, ctx, msg, &mut sig).unwrap();
+        assert!(Mldsa44::verify_message(key.as_public(), ctx, msg, &sig).unwrap());
+    }
+}

@@ -272,6 +272,19 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> PrivateKey<PUB_SIZE, 32, Open
     }
 }
 
+/// Returns a valid non-null pointer suitable for C APIs (such as OpenSSL's
+/// `EVP_DigestSign` / `EVP_DigestVerify`) that forward `(ptr, 0)` directly to
+/// C11 `memcpy`, where Rust's `0x1` dangling empty-slice pointer is undefined
+/// behavior under ISO C11 §7.24.1p2.
+fn non_dangling_ptr(slice: &[u8]) -> *const u8 {
+    static EMPTY: u8 = 0;
+    if slice.is_empty() {
+        &EMPTY
+    } else {
+        slice.as_ptr()
+    }
+}
+
 impl<const PUB_SIZE: usize, const SIG_SIZE: usize> MldsaKey<PUB_SIZE, SIG_SIZE, OpensslBackend>
     for OpensslMldsaKey<PUB_SIZE, SIG_SIZE>
 {
@@ -296,24 +309,6 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> MldsaKey<PUB_SIZE, SIG_SIZE, 
                 return Err(CryptoError::Internal);
             }
 
-            let key_str = std::ffi::CString::new("context-string").unwrap();
-            let mut params = [
-                OSSL_PARAM {
-                    key: key_str.as_ptr(),
-                    data_type: OSSL_PARAM_OCTET_STRING,
-                    data: context.as_ptr() as *mut core::ffi::c_void,
-                    data_size: context.len(),
-                    return_size: 0,
-                },
-                OSSL_PARAM {
-                    key: std::ptr::null(),
-                    data_type: 0,
-                    data: std::ptr::null_mut(),
-                    data_size: 0,
-                    return_size: 0,
-                },
-            ];
-
             if EVP_DigestSignInit(
                 mctx,
                 ptr::null_mut(),
@@ -326,10 +321,31 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> MldsaKey<PUB_SIZE, SIG_SIZE, 
                 return Err(CryptoError::Internal);
             }
 
-            let pctx = EVP_MD_CTX_get_pkey_ctx(mctx);
-            if pctx.is_null() || EVP_PKEY_CTX_set_params(pctx, params.as_mut_ptr()) != 1 {
-                EVP_MD_CTX_free(mctx);
-                return Err(CryptoError::Internal);
+            // Omit `context-string` when empty (OpenSSL defaults to an empty
+            // context) so we never pass Rust's `0x1` dangling slice pointer to
+            // `OSSL_PARAM_get_octet_string`'s unconditional `memcpy(..., 0)`.
+            if !context.is_empty() {
+                let mut params = [
+                    OSSL_PARAM {
+                        key: c"context-string".as_ptr(),
+                        data_type: OSSL_PARAM_OCTET_STRING,
+                        data: context.as_ptr() as *mut core::ffi::c_void,
+                        data_size: context.len(),
+                        return_size: 0,
+                    },
+                    OSSL_PARAM {
+                        key: std::ptr::null(),
+                        data_type: 0,
+                        data: std::ptr::null_mut(),
+                        data_size: 0,
+                        return_size: 0,
+                    },
+                ];
+                let pctx = EVP_MD_CTX_get_pkey_ctx(mctx);
+                if pctx.is_null() || EVP_PKEY_CTX_set_params(pctx, params.as_mut_ptr()) != 1 {
+                    EVP_MD_CTX_free(mctx);
+                    return Err(CryptoError::Internal);
+                }
             }
 
             let mut full_msg = Vec::new();
@@ -341,7 +357,7 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> MldsaKey<PUB_SIZE, SIG_SIZE, 
                 mctx,
                 out_sig.as_mut_ptr(),
                 &mut sig_len,
-                full_msg.as_ptr(),
+                non_dangling_ptr(&full_msg),
                 full_msg.len(),
             ) != 1
             {
@@ -372,24 +388,6 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> MldsaKey<PUB_SIZE, SIG_SIZE, 
                 return Err(CryptoError::Internal);
             }
 
-            let key_str = std::ffi::CString::new("context-string").unwrap();
-            let mut params = [
-                OSSL_PARAM {
-                    key: key_str.as_ptr(),
-                    data_type: OSSL_PARAM_OCTET_STRING,
-                    data: context.as_ptr() as *mut core::ffi::c_void,
-                    data_size: context.len(),
-                    return_size: 0,
-                },
-                OSSL_PARAM {
-                    key: std::ptr::null(),
-                    data_type: 0,
-                    data: std::ptr::null_mut(),
-                    data_size: 0,
-                    return_size: 0,
-                },
-            ];
-
             if EVP_DigestVerifyInit(
                 mctx,
                 ptr::null_mut(),
@@ -402,10 +400,28 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> MldsaKey<PUB_SIZE, SIG_SIZE, 
                 return Err(CryptoError::Internal);
             }
 
-            let pctx = EVP_MD_CTX_get_pkey_ctx(mctx);
-            if pctx.is_null() || EVP_PKEY_CTX_set_params(pctx, params.as_mut_ptr()) != 1 {
-                EVP_MD_CTX_free(mctx);
-                return Err(CryptoError::Internal);
+            if !context.is_empty() {
+                let mut params = [
+                    OSSL_PARAM {
+                        key: c"context-string".as_ptr(),
+                        data_type: OSSL_PARAM_OCTET_STRING,
+                        data: context.as_ptr() as *mut core::ffi::c_void,
+                        data_size: context.len(),
+                        return_size: 0,
+                    },
+                    OSSL_PARAM {
+                        key: std::ptr::null(),
+                        data_type: 0,
+                        data: std::ptr::null_mut(),
+                        data_size: 0,
+                        return_size: 0,
+                    },
+                ];
+                let pctx = EVP_MD_CTX_get_pkey_ctx(mctx);
+                if pctx.is_null() || EVP_PKEY_CTX_set_params(pctx, params.as_mut_ptr()) != 1 {
+                    EVP_MD_CTX_free(mctx);
+                    return Err(CryptoError::Internal);
+                }
             }
 
             let mut full_msg = Vec::new();
@@ -416,7 +432,7 @@ impl<const PUB_SIZE: usize, const SIG_SIZE: usize> MldsaKey<PUB_SIZE, SIG_SIZE, 
                 mctx,
                 sig.as_ptr(),
                 sig.len(),
-                full_msg.as_ptr(),
+                non_dangling_ptr(&full_msg),
                 full_msg.len(),
             );
             EVP_MD_CTX_free(mctx);
