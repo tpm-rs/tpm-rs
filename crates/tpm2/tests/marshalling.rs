@@ -179,6 +179,7 @@ fn test_kdf_schemes() {
             Alg::SHA256,
         ],
     );
+    #[cfg(feature = "ecc")]
     check(
         Kdf1Sp800_56a(TpmiAlgHash::Sha256),
         Alg::KDF1_SP800_56A,
@@ -190,6 +191,55 @@ fn test_kdf_schemes() {
             Alg::SHA256,
         ],
     );
+    #[cfg(not(feature = "ecc"))]
+    {
+        assert_eq!(<Option<Kdf1Sp800_56a>>::MAX_SIZE, Alg::MAX_SIZE);
+        let mut buf = [0u8; <Option<Kdf1Sp800_56a>>::MAX_SIZE];
+        let none: Option<Kdf1Sp800_56a> = None;
+        let n = none.marshal(&mut buf);
+        assert_eq!(n, 2);
+        assert_eq!(&buf[..n], &Alg::NULL.id().to_be_bytes());
+        let None = Option::<Kdf1Sp800_56a>::unmarshal(&mut &buf[..n]).unwrap();
+        for bad_alg in [Alg::KDF1_SP800_56A, Alg::HKDF, Alg::KDF2, Alg::SHA256] {
+            let wire = [bad_alg.id().to_be_bytes(), Alg::SHA256.id().to_be_bytes()].concat();
+            assert_eq!(
+                Option::<Kdf1Sp800_56a>::unmarshal(&mut wire.as_slice()),
+                Err(UnmarshalError::Kdf)
+            );
+        }
+    }
+}
+
+#[test]
+#[cfg(all(feature = "sha256", feature = "aes128"))]
+fn test_symcipher_feature_gate() {
+    let mut wire = Vec::new();
+    wire.extend_from_slice(&Alg::SYMCIPHER.id().to_be_bytes());
+    wire.extend_from_slice(&Alg::AES.id().to_be_bytes());
+    wire.extend_from_slice(&128u16.to_be_bytes());
+    wire.extend_from_slice(&Alg::CFB.id().to_be_bytes());
+
+    let parsed = TpmtPublicParms::unmarshal(&mut wire.as_slice());
+    #[cfg(feature = "symcipher")]
+    assert_eq!(
+        parsed,
+        Ok(TpmtPublicParms::Sym(TpmtSymDefObject {
+            alg: AlgSym::Aes128,
+            mode: Some(TpmiAlgCipherMode::Cfb.into()),
+        }))
+    );
+    #[cfg(not(feature = "symcipher"))]
+    assert_eq!(parsed, Err(UnmarshalError::Type));
+
+    let sens =
+        TpmuSensitiveComposite::unmarshal_variant(Alg::SYMCIPHER, &mut [0u8, 0u8].as_slice());
+    #[cfg(feature = "symcipher")]
+    assert_eq!(
+        sens,
+        Ok(TpmuSensitiveComposite::Sym(Tpm2bSymKey::default()))
+    );
+    #[cfg(not(feature = "symcipher"))]
+    assert_eq!(sens, Err(UnmarshalError::Selector));
 }
 
 #[test]

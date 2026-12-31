@@ -23,7 +23,7 @@ default = [
     # Symmetric Encryption Modes
     "ctr", "ofb", "cbc", "ecb",
     # Base Algorithm Families
-    "cmac", "rsa", "ecc", "mldsa", "mlkem",
+    "cmac", "symcipher", "rsa", "ecc", "mldsa", "mlkem",
     # RSA Key Sizes
     "rsa1024", "rsa2048", "rsa3072", "rsa4096",
     # RSA Schemes
@@ -67,7 +67,8 @@ cbc = []
 ecb = []
 
 # Base Algorithm Families
-cmac = []
+cmac = ["symcipher"]
+symcipher = []
 rsa = [] # Enables OAEP, requires at least one RSA Key Size
 ecc = [] # Enables ECDH, requires at least one ECC Curve
 mldsa = [] # Requires at least one ML-DSA Parameter Set
@@ -126,6 +127,3 @@ mlkem_1024 = ["mlkem"]
 
 [dependencies]
 bitflags = { workspace = true }
-
-[dev-dependencies]
-tpm2-rustcrypto = { path = "../tpm2-rustcrypto" }

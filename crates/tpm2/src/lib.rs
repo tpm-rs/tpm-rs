@@ -51,11 +51,14 @@
 //! - **Symmetric ciphers** (at least one required): `aes128`, `aes192`,
 //!   `aes256`, `sm4_128`, `camellia128`, `camellia192`, `camellia256`
 //! - **Symmetric modes** (`CFB` is always enabled): `ctr`, `ofb`, `cbc`, `ecb`
-//! - **CMAC**: `cmac`
+//! - **Symmetric objects**: `symcipher` (gates standalone `SYMCIPHER` object
+//!   variants; symmetric encryption for parameter encryption and wrapping is
+//!   always available whenever a symmetric cipher feature is enabled)
+//! - **CMAC**: `cmac` (implies `symcipher`)
 //! - **Asymmetric families**: `rsa`, `ecc`, `mldsa` (pure ML-DSA), `mlkem`.
 //!   These are implied by the more specific features below. Each family always
 //!   includes its TPM secret sharing primitive: RSA-OAEP, ECDH (including
-//!   X25519/X448), or ML-KEM.
+//!   X25519/X448 and `KDF1_SP800_56A`), or ML-KEM.
 //! - **RSA key sizes** (at least one required with `rsa`): `rsa1024`,
 //!   `rsa2048`, `rsa3072`, `rsa4096`
 //! - **RSA schemes** (`OAEP` is always enabled with `rsa`): `rsassa`,

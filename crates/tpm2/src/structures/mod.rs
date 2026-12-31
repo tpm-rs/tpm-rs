@@ -62,6 +62,7 @@ use crate::{Alg, Marshal, Unmarshal, errors::UnmarshalError, marshal::marshal_he
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum PublicParmsAndId<'a> {
     KeyedHash(Option<TpmtKeyedHashScheme>, Tpm2bDigest<'a>),
+    #[cfg(feature = "symcipher")]
     Sym(TpmtSymDefObject, Tpm2bDigest<'a>),
     #[cfg(feature = "rsa")]
     Rsa(TpmsRsaParms, Tpm2bPublicKeyRsa<'a>),
@@ -95,6 +96,7 @@ impl PublicParmsAndId<'_> {
     pub const fn parms(self) -> TpmtPublicParms {
         match self {
             Self::KeyedHash(p, _) => TpmtPublicParms::KeyedHash(p),
+            #[cfg(feature = "symcipher")]
             Self::Sym(p, _) => TpmtPublicParms::Sym(p),
             #[cfg(feature = "rsa")]
             Self::Rsa(p, _) => TpmtPublicParms::Rsa(p),
@@ -119,7 +121,9 @@ impl PublicParmsAndId<'_> {
 impl<'a> PublicParmsAndId<'a> {
     pub(crate) fn is_valid_selector(selector: Alg) -> bool {
         match selector {
-            Alg::KEYEDHASH | Alg::SYMCIPHER => true,
+            Alg::KEYEDHASH => true,
+            #[cfg(feature = "symcipher")]
+            Alg::SYMCIPHER => true,
             #[cfg(feature = "rsa")]
             Alg::RSA => true,
             #[cfg(feature = "ecc")]
@@ -139,6 +143,7 @@ impl<'a> PublicParmsAndId<'a> {
             Alg::KEYEDHASH => {
                 Self::KeyedHash(Unmarshal::unmarshal(src)?, Unmarshal::unmarshal(src)?)
             }
+            #[cfg(feature = "symcipher")]
             Alg::SYMCIPHER => Self::Sym(Unmarshal::unmarshal(src)?, Unmarshal::unmarshal(src)?),
             #[cfg(feature = "rsa")]
             Alg::RSA => Self::Rsa(Unmarshal::unmarshal(src)?, Unmarshal::unmarshal(src)?),
@@ -160,7 +165,9 @@ impl<'a> PublicParmsAndId<'a> {
 impl Marshal for PublicParmsAndId<'_> {
     const MAX_SIZE: usize = max!(
         <Option<TpmtKeyedHashScheme>>::MAX_SIZE + Tpm2bDigest::MAX_SIZE,
-        TpmtSymDefObject::MAX_SIZE + Tpm2bDigest::MAX_SIZE,
+        #[cfg(feature = "symcipher")]
+        TpmtSymDefObject::MAX_SIZE
+            + Tpm2bDigest::MAX_SIZE,
         #[cfg(feature = "rsa")]
         TpmsRsaParms::MAX_SIZE
             + Tpm2bPublicKeyRsa::MAX_SIZE,
@@ -185,6 +192,7 @@ impl Marshal for PublicParmsAndId<'_> {
                 let count = marshal_helper(parms, dst, 0);
                 marshal_helper(id, dst, count)
             }
+            #[cfg(feature = "symcipher")]
             Self::Sym(parms, id) => {
                 let count = marshal_helper(parms, dst, 0);
                 marshal_helper(id, dst, count)

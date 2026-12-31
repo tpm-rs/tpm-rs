@@ -61,6 +61,7 @@ jobs:
         # Each entry is added to a minimal base of hash and symmetric features.
         features:
           - ""
+          - "symcipher"
           - "cmac"
           - "rsa2048"
           - "rsa2048,rsassa,rsapss,rsaes"

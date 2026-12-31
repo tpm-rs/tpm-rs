@@ -1081,6 +1081,7 @@ fn get_capability_algs_curves_and_commands() {
     assert!(ids.contains(&Alg::HMAC));
     assert!(ids.contains(&Alg::AES));
     assert!(ids.contains(&Alg::ECC));
+    assert!(ids.contains(&Alg::KDF1_SP800_56A));
     assert!(ids.contains(&Alg::EDDSA));
     assert!(ids.contains(&Alg::MLDSA));
     assert!(ids.contains(&Alg::HASH_MLDSA));
@@ -1089,6 +1090,121 @@ fn get_capability_algs_curves_and_commands() {
     assert!(!ids.contains(&Alg::SHA512));
     assert!(!ids.contains(&Alg::CAMELLIA));
     assert!(!ids.contains(&Alg::CMAC));
+
+    // A backend with hashes and Ed25519 (no Weierstrass/Montgomery ECDH) omits KDF1_SP800_56A.
+    struct NoEcdhCrypto;
+    impl Random for NoEcdhCrypto {
+        type Rng = TestRng;
+        type Drbg = TestRng;
+    }
+    impl Hash for NoEcdhCrypto {
+        type Sha1 = !;
+        type Sha256 = FakeHash32;
+        type Sha384 = !;
+        type Sha512 = !;
+        type Sm3_256 = !;
+        type Sha3_256 = !;
+        type Sha3_384 = !;
+        type Sha3_512 = !;
+    }
+    impl Hmac for NoEcdhCrypto {
+        type Sha1 = !;
+        type Sha256 = FakeHmac32;
+        type Sha384 = !;
+        type Sha512 = !;
+        type Sm3_256 = !;
+        type Sha3_256 = !;
+        type Sha3_384 = !;
+        type Sha3_512 = !;
+    }
+    impl Cmac for NoEcdhCrypto {
+        type Aes128 = !;
+        type Aes192 = !;
+        type Aes256 = !;
+        type Sm4_128 = !;
+        type Camellia128 = !;
+        type Camellia192 = !;
+        type Camellia256 = !;
+    }
+    impl Symmetric for NoEcdhCrypto {
+        type Aes128 = FakeAes128;
+        type Aes192 = !;
+        type Aes256 = !;
+        type Sm4_128 = !;
+        type Camellia128 = !;
+        type Camellia192 = !;
+        type Camellia256 = !;
+    }
+    impl Rsa for NoEcdhCrypto {
+        type Rsa1024 = !;
+        type Rsa2048 = !;
+        type Rsa3072 = !;
+        type Rsa4096 = !;
+    }
+    impl Ecc for NoEcdhCrypto {
+        type NistP192 = !;
+        type NistP224 = !;
+        type NistP256 = !;
+        type NistP384 = !;
+        type NistP521 = !;
+        type BNP256 = !;
+        type BNP638 = !;
+        type SM2P256 = !;
+        type BpP256R1 = !;
+        type BpP384R1 = !;
+        type BpP512R1 = !;
+        type Ed25519 = FakeKey;
+        type Ed448 = !;
+        type X25519 = !;
+        type X448 = !;
+    }
+    impl Mldsa for NoEcdhCrypto {
+        type Mldsa44 = !;
+        type Mldsa65 = !;
+        type Mldsa87 = !;
+    }
+    impl Mlkem for NoEcdhCrypto {
+        type Mlkem512 = !;
+        type Mlkem768 = !;
+        type Mlkem1024 = !;
+    }
+    impl Crypto for NoEcdhCrypto {
+        fn ct_eq(a: &[u8], b: &[u8]) -> bool {
+            a == b
+        }
+    }
+    struct NoEcdhPlatform;
+    impl Platform for NoEcdhPlatform {
+        type Crypto = NoEcdhCrypto;
+        type IndexData = TestIndexData;
+        type ObjectSlots = FixedSlots<LoadedObject<Self::Crypto>, 4>;
+        type SessionSlots = FixedSlots<Session, 4>;
+        type PcrState = PcClientPcrs<PcClientBank<pcr_alg::Sha256, 32>>;
+        fn reseed(&mut self, _: &mut TestRng) -> Result<(), CryptoError> {
+            Ok(())
+        }
+        fn time_ms(&self) -> u64 {
+            0
+        }
+        fn self_test(&mut self, _: bool) -> Result<(), CryptoError> {
+            Ok(())
+        }
+    }
+    let mut no_ecdh_platform = NoEcdhPlatform;
+    let mut no_ecdh_state = State::default();
+    let mut no_ecdh_engine = Engine::init(&mut no_ecdh_platform, &mut no_ecdh_state);
+    startup(&mut no_ecdh_engine, TpmSu::Clear).unwrap();
+    let (_, no_ecdh_data) =
+        exec_get_cap(&mut no_ecdh_engine, TpmCap::Algs, 0, 64, &mut rsp_buf).unwrap();
+    let TpmsCapabilityData::Algorithms(no_ecdh_algs) = no_ecdh_data else {
+        panic!("expected Algorithms");
+    };
+    let no_ecdh_ids: Vec<Alg> = no_ecdh_algs.as_slice().iter().map(|a| a.alg).collect();
+    assert!(no_ecdh_ids.contains(&Alg::SHA256));
+    assert!(no_ecdh_ids.contains(&Alg::ECC));
+    assert!(no_ecdh_ids.contains(&Alg::EDDSA));
+    assert!(!no_ecdh_ids.contains(&Alg::ECDH));
+    assert!(!no_ecdh_ids.contains(&Alg::KDF1_SP800_56A));
 
     // Pagination on TpmCap::Algs.
     let (more, data) = exec_get_cap(&mut engine, TpmCap::Algs, 0, 2, &mut rsp_buf).unwrap();

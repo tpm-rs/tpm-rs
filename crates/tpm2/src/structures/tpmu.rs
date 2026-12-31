@@ -83,6 +83,7 @@ impl Marshal for TpmuAttest<'_> {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum TpmuSensitiveComposite<'a> {
     KeyedHash(Tpm2bSensitiveData<'a>),
+    #[cfg(feature = "symcipher")]
     Sym(Tpm2bSymKey<'a>),
     #[cfg(feature = "rsa")]
     Rsa(Tpm2bPrivateKeyRsa<'a>),
@@ -101,6 +102,7 @@ impl TpmuSensitiveComposite<'_> {
     pub const fn sensitive_type(self) -> Alg {
         match self {
             Self::KeyedHash(_) => Alg::KEYEDHASH,
+            #[cfg(feature = "symcipher")]
             Self::Sym(_) => Alg::SYMCIPHER,
             #[cfg(feature = "rsa")]
             Self::Rsa(_) => Alg::RSA,
@@ -119,6 +121,7 @@ impl<'a> TpmuSensitiveComposite<'a> {
     pub fn unmarshal_variant(selector: Alg, src: &mut &'a [u8]) -> Result<Self, UnmarshalError> {
         Ok(match selector {
             Alg::KEYEDHASH => Self::KeyedHash(Unmarshal::unmarshal(src)?),
+            #[cfg(feature = "symcipher")]
             Alg::SYMCIPHER => Self::Sym(Unmarshal::unmarshal(src)?),
             #[cfg(feature = "rsa")]
             Alg::RSA => Self::Rsa(Unmarshal::unmarshal(src)?),
@@ -138,6 +141,7 @@ impl<'a> TpmuSensitiveComposite<'a> {
 impl Marshal for TpmuSensitiveComposite<'_> {
     const MAX_SIZE: usize = max!(
         Tpm2bSensitiveData::MAX_SIZE,
+        #[cfg(feature = "symcipher")]
         Tpm2bSymKey::MAX_SIZE,
         #[cfg(feature = "rsa")]
         Tpm2bPrivateKeyRsa::MAX_SIZE,
@@ -153,6 +157,7 @@ impl Marshal for TpmuSensitiveComposite<'_> {
     fn marshal(&self, dst: &mut [u8; TpmuSensitiveComposite::MAX_SIZE]) -> usize {
         match self {
             Self::KeyedHash(x) => marshal_helper(x, dst, 0),
+            #[cfg(feature = "symcipher")]
             Self::Sym(x) => marshal_helper(x, dst, 0),
             #[cfg(feature = "rsa")]
             Self::Rsa(x) => marshal_helper(x, dst, 0),
